@@ -9,6 +9,12 @@
 > **Revision 4:** I added **§10, Radix: should the engine go octal?** (recommendation: yes for the engine, keeping base 3 for content) and **§11, Where the questions stand**, a running answer for every open question so far. Where §10 changes a number in an earlier section, §10.4 lists the substitution rather than rewriting that section.
 >
 > **Revision 5:** **Decided: binary throughout** ("I'm not tied to the 3³ bimoblock system: a dense, organized grid of 2×2×2s"). §10.4 is rewritten. Base 3 is no longer kept for content, and the testbed itself ports to binary without losing any of its axes. §11 is updated to match.
+>
+> **Revision 6:** **Step 1 is done.** The radix-4 port is `sol-v4-tower-contact-sheet.html`, with Morton digits and all six axes. `classifyCPU` is held in lockstep by GPU probes plus independent CPU invariants (`npm test`, `npm run test:browser`). The notes are in `docs/`, starting at `docs/README.md`. `sol-v3-tower-contact-sheet.html` is unchanged, so every line number cited below still points at base 3. Two things found on the way change numbers quoted here:
+> - v3's tracer stalls rays at L=6–7 (`docs/tracer-cell-carry.md`);
+> - at 4³, Td splits every shell into 120 chiral pairs, not 8 (`docs/radix4-axes.md`).
+>
+> §11 Q18 is updated; nothing else is rewritten.
 
 ---
 
@@ -510,11 +516,11 @@ A running answer for every open question so far. **"Proposed"** means my recomme
 | 15 | WebGPU-first | proposed: yes | Same as Q1 |
 | 16 | Brick size under binary | **open, measure first** | 16³ (stratum's tile, tidy) or 8³ (less surface waste). Decide from the §8.5 / §10.3 experiment |
 | 17 | Mixed-radix 9³ leaf | **dropped** | Not needed now that content is binary too (Revision 5) |
-| 18 | Port the testbed to binary? | proposed: yes, first | Radix 4 per testbed level keeps every axis (shells 8/24/24/8, Td, polyhedra, graph systems, Oh twists) and makes it the engine's oracle (§10.4) |
+| 18 | Port the testbed to binary? | **done** (Revision 6) | `sol-v4-tower-contact-sheet.html`: radix 4 per testbed level, Morton digits (byte k of a rule = octant k's octree mask), every axis kept (shells 8/24/24/8; Td as 8 of the 120 chiral pairs; polyhedra via `4S − A·e`; graph systems with recomputed λ; Oh twists). `classifyCPU` runs under Node and is verified against the shader (`docs/lockstep-verification.md`) |
 
 **The next concrete steps** are these two, done in this order:
 
-1. **Port the testbed to radix 4** (Q18). It's a contained change: 64-bit masks, `S' = 4S − A·e`, 16³ bricks. It gives the engine an exact, binary-native oracle and content library before any engine code exists, and the contact sheet becomes the regression harness for everything after it.
+1. ~~**Port the testbed to radix 4** (Q18).~~ Done (Revision 6, `docs/`). It's a contained change: 64-bit masks, `S' = 4S − A·e`, 16³ bricks. It gives the engine an exact, binary-native oracle and content library before any engine code exists, and the contact sheet becomes the regression harness for everything after it.
 2. **Run the hash-cons experiment** (§8.5, step 2) on binary content only. Use the ported testbed rows and block-showroom's radix-2/4 specimens (its `tower4` preset is already radix 2 × 4), at 8³ and 16³ bricks. It reports deduplication with and without Oh edge labels, surface fill per brick, and node counts. That answers Q16, puts a size on Q10, and shows how much the symmetry work buys as compression.
 
 ---
