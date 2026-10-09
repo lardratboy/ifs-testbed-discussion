@@ -154,6 +154,41 @@ export function createStore(){
     return { root: grid[0], D };
   }
 
+  /* Straight from a radix-4 automaton, with no dense grid: ifsandwhats.md
+     §8.5 step 1. The automaton is three callbacks: step(l, state, d)
+     returns the child state for digit d at radix-4 level l, or null if
+     the digit is rejected; accept(state) decides a voxel after L levels;
+     keyOf(state) names a state for the memo. One radix-4 level is two
+     binary levels, and the Morton digit order makes the split free:
+     d = 8·k + j puts the child in octant k of the coarse level and octant
+     j of the fine one (byte k of a 64-bit rule is octant k's octree mask,
+     docs/radix4-addressing.md). The memo is the point: a uniform rule
+     stack has one state per level, so even L = 8 (side 65,536) costs a
+     few hundred calls. `states` is the memo's size, i.e. how many
+     (level, state) pairs the automaton reached, which is the bound
+     hash-consing should meet or beat. */
+  function fromRadix4(L, start, step, accept, keyOf){
+    const memo = new Map();
+    const build = (l, st) => {
+      if (l === L) return accept(st) ? FULL : EMPTY;
+      const key = l + '|' + keyOf(st);
+      const hit = memo.get(key);
+      if (hit !== undefined) return hit;
+      const sub = new Uint32Array(64);
+      for (let d = 0; d < 64; d++){
+        const next = step(l, st, d);
+        sub[d] = next === null ? EMPTY : build(l + 1, next);
+      }
+      const lev = 2 * (L - l), outer = new Uint32Array(8);
+      for (let k = 0; k < 8; k++) outer[k] = intern(lev - 1, sub.subarray(8 * k, 8 * k + 8));
+      const id = intern(lev, outer);
+      memo.set(key, id);
+      return id;
+    };
+    const root = build(0, start);
+    return { root, D: 2 * L, states: memo.size };
+  }
+
   // The §8.5 oracle query: walk D levels, one octant per level.
   function query(root, D, x, y, z){
     let id = root;
@@ -191,7 +226,7 @@ export function createStore(){
     return out;
   }
 
-  return { intern, levelOf, child, fromDense, query, expand, transform,
+  return { intern, levelOf, child, fromDense, fromRadix4, query, expand, transform,
            get size(){ return nodes.size; }, get maxId(){ return nodes.size + FIRST_NODE - 1; } };
 }
 

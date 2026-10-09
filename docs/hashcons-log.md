@@ -72,3 +72,36 @@ The experiment records these specimens as `empty` in the JSON and leaves them ou
 ## 7. Census walks reachable nodes only
 
 Before the first full run I changed `census()` to collect the nodes reachable from its roots, rather than scanning every id in the store. Each R interns its whole corpus into one store, and a full scan per specimen would cost (specimens × store size). I made this change in advance; I did not measure the slow version.
+
+## 8. Step 2b: simple shapes and the testbed rows (2026-10-09, branch `feature/shapes-and-testbed-rows`)
+
+You answered the open questions: test the easy fields (1), and add the testbed rows if they're easy and help keep things validated (4). Questions 2 and 3 are answered in [labels-and-bricks.md](labels-and-bricks.md).
+
+**Shapes** (`experiments/shapes.mjs`): eight predicates on the voxel centre, run at R = 64 and 256 as a third corpus kind, `shape`:
+
+- sphere, shell, torus, a tilted half-space;
+- a value-noise heightfield, a gyroid sheet;
+- a rotated box, and an asymmetric blob of four balls.
+
+They're left out at R=16, where the 0.1-thick shell falls between voxel centres and comes out empty. The first quick run crashed on exactly that: the empty-specimen branch assumed a block-showroom recipe.
+
+**Testbed rows** (`experiments/testbed-corpus.mjs`):
+
+- `rowsOf()` rebuilds `buildRows()`'s six axes from the pure core, since `buildRows` itself is inside `main()`. That's 194 rows, with rule rows in all four depth modes (g48 = 13).
+- `automatonOf()` is `classifyCPU` unrolled into the callbacks of a new `store.fromRadix4(L, start, step, accept, keyOf)`. It builds the DAG straight from the automaton, memoized on (level, state), with no dense grid. The Morton digit order makes the radix-4 to binary split free: d = 8k + j is octant k, then octant j.
+
+**The oracle check is one comparison per build.** Build a row both ways, `fromRadix4` and `fromDense(classifyCPU)`, *in the same store*. Hash-consing gives equal voxel sets equal ids, so `rootA === rootB` checks every voxel at once.
+
+- All 194 rows × L = 1, 2, 3 agree.
+- Past dense range, the census's voxel count is compared with the core's own counters (popcount products, `countGraphVoxels`, `countPolyhedronVoxels`) at L = 4, 5 and 8.
+- That's 582 root checks and 574 count checks in 3 s, all equal. `test/dag-core.test.js` runs a smaller version (L ≤ 2 for every row, L = 3 for one row per axis, counts up to L = 8) in about half a second.
+
+Mutation run on the new path:
+
+| planted bug | caught? |
+|---|---|
+| radix-4 digit split j-major instead of k-major | yes (root check) |
+| binary level of a radix-4 node off by one | yes (root check) |
+| lower residual clamp removed in `automatonOf` | **no: an equivalent mutant** |
+
+The clamp one is worth knowing. After clamping, `v < −U` rejects the digit anyway, so clamping v up to −(U+1) first never changes the outcome. `classifyCPU` and the GLSL `classify()` carry the same redundant clamp. It's harmless, so I haven't touched the page. (`solidExtent` is different: it clamps without rejecting on the next line, so its lower clamp may well matter.) Only the upper clamp is load-bearing: it keeps the state set finite.

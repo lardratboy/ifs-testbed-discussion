@@ -5,7 +5,7 @@ The IFS tower contact sheet and the design discussion around turning it into a s
 - `sol-v3-tower-contact-sheet.html`: the **base-3** testbed. **Do not edit it.** ifsandwhats.md cites its line numbers.
 - `sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page.
 - `dag-core.js`: a pure ES module (no DOM, no imports): hash-consed binary voxel DAG, Oh-labelled classes (SSVDAG), census. The seed of ifsandwhats.md §8.5 step 1.
-- `experiments/`: the step-2 hash-cons experiment over block-showroom specimens (`../block-showroom`, or `BLOCK_SHOWROOM=/path`).
+- `experiments/`: the step-2 hash-cons experiment over three corpora: block-showroom specimens (`../block-showroom`, or `BLOCK_SHOWROOM=/path`), simple shapes (`shapes.mjs`) and sol-v4's rows (`testbed-corpus.mjs`, whose `automatonOf` mirrors `classifyCPU` line for line, so **it changes when `classifyCPU` does**).
 - `docs/`: notes on the port and the experiment. Start at `docs/README.md`.
 
 Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
@@ -14,7 +14,7 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 
 - `npm test`: CPU invariants for v4's pure core under Node (`test/core.test.js`, ~2 s). `test/load-core.js` slices the script between the `TOWER CORE (pure) BEGIN` and `END` marker lines and evaluates it, so **keep that slice free of DOM and gl at load time**.
 - `npm test` also runs `test/dag-core.test.js` (~1 s): every DAG count checked against an independent dense brute force, and the root stabilizer against block-showroom's `autOrder`. The specimen test skips if `../block-showroom` is missing.
-- `npm run hashcons` (~90 s, ~1 GB) regenerates `docs/hashcons-results.md` and `docs/data/hashcons.json`; `node experiments/hashcons.mjs --quick` (~5 s) prints R ≤ 64 to the terminal and writes nothing.
+- `npm run hashcons` (~2 min, ~1.1 GB) regenerates `docs/hashcons-results.md` and `docs/data/hashcons.json`; `node experiments/hashcons.mjs --quick` (~5 s) prints R ≤ 64 to the terminal and writes nothing.
 - `npm run test:browser`: headless Chrome with software GL, no dependencies (`test/browser/harness.js`, borrowed from ../block-showroom). Two files:
   - `lockstep.test.js` drives the page's `towerSelftest()`: the classify probe must agree with `classifyCPU` **exactly**, and the trace probe may have no bad rays (~75 s; `TESTBED_QUICK=1` for ~20 s);
   - `ui.test.js` covers permalinks, exports and keys.

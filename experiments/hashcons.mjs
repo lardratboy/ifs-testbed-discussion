@@ -1,6 +1,6 @@
 /* The step-2 hash-cons experiment (docs/hashcons-plan.md).
 
-     node experiments/hashcons.mjs            # full corpus, ~90 s, ~1 GB peak
+     node experiments/hashcons.mjs            # full corpus, ~2 min, ~1 GB peak
      node experiments/hashcons.mjs --quick    # R=16 and R=64 only, ~15 s
 
    Builds block-showroom specimens, interns them into one dag-core store
@@ -18,6 +18,8 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createStore, createClasses, census, MIRROR8, OH48 } from '../dag-core.js';
 import { loadShowroom, showroomRevision, STACKS, sampleRecipe } from './showroom-corpus.mjs';
+import { SHAPES, denseShape } from './shapes.mjs';
+import { loadTestbed, rowsOf, automatonOf, denseOf, independentCount, AXIS_NAMES } from './testbed-corpus.mjs';
 
 const QUICK = process.argv.includes('--quick');
 const core = await loadShowroom();
@@ -38,6 +40,10 @@ const PLAN = [
 ].filter(p => !QUICK || p.R <= 64);
 
 const BRICKS = [[2, 4], [3, 8], [4, 16]];      // [level, side]
+/* Three corpora per R: block-showroom specimens folded globally, folded
+   per tier, and the simple shapes of shapes.mjs (smooth content, added
+   for Q16 after the first run: docs/hashcons-log.md §8). */
+const KINDS = ['global', 'tier', 'shape'];
 
 /* Surface voxels: occupied with at least one empty 6-neighbour, the
    outside of the grid counting as empty (a specimen stands in air). A
@@ -99,18 +105,21 @@ for (const plan of PLAN){
   }
   for (const stack of plan.tier) for (let n = 0; n < plan.perTier; n++)
     jobs.push({ kind: 'tier', stack, ...sampleRecipe(core, plan.R * 1000 + 500 + n, STACKS[stack], { tierSymmetry: true }) });
+  // Shapes from R=64 up: at R=16 the 0.1-thick shell is thinner than a
+  // voxel and falls between the centres.
+  if (plan.R >= 64) for (const shape of SHAPES) jobs.push({ kind: 'shape', stack: '-', shape });
 
-  const roots = { global: [], tier: [] };
+  const roots = Object.fromEntries(KINDS.map(k => [k, []]));
   for (const job of jobs){
     const t0 = performance.now();
-    const { occ, R, filled } = core.buildBlock(job.P, job.levels);
+    const { occ, R, filled } = job.shape ? { ...denseShape(job.shape, plan.R), R: plan.R } : core.buildBlock(job.P, job.levels);
     const t1 = performance.now();
     if (!filled){
       // Radix-2 tier folds send every digit of a 2³ toward one corner, so
       // some envelopes (hollow, totem, ...) see no cell at all. block-showroom
       // draws these empty too. Recorded, but left out of every statistic.
-      records.push({ R, kind: job.kind, stack: job.stack, empty: true, sym: job.P.sym,
-        tiers: job.levels.map(l => l.sym), arch: core.ARCH_NAMES[job.P.arch], field: core.FIELD_NAMES[job.P.field] });
+      records.push({ R, kind: job.kind, stack: job.stack, empty: true, ...(job.shape ? { shape: job.shape.name } : { sym: job.P.sym,
+        tiers: job.levels.map(l => l.sym), arch: core.ARCH_NAMES[job.P.arch], field: core.FIELD_NAMES[job.P.field] }) });
       continue;
     }
     const { root, D } = store.fromDense(occ, R);
@@ -119,13 +128,14 @@ for (const plan of PLAN){
     const c = census(store, [root], views);
     const { surface, surfaceBricks } = surfaceStats(occ, R);
     roots[job.kind].push(root);
-    const g = core.GROUPS[job.P.sym];
+    const g = job.shape ? null : core.GROUPS[job.P.sym];
     records.push({
       R, D, kind: job.kind, stack: job.stack,
-      sym: job.P.sym, group: g.name, order: g.order,
-      tiers: job.P.tierSymmetry ? job.levels.map(l => core.GROUPS[l.sym].name.split(':')[0]) : null,
-      arch: core.ARCH_NAMES[job.P.arch], field: core.FIELD_NAMES[job.P.field], lift: core.LIFT_NAMES[job.P.lift],
-      density: +job.P.density.toFixed(3), seed: job.P.seed.toString(16).padStart(16, '0'),
+      ...(job.shape ? { shape: job.shape.name } : {
+        sym: job.P.sym, group: g.name, order: g.order,
+        tiers: job.P.tierSymmetry ? job.levels.map(l => core.GROUPS[l.sym].name.split(':')[0]) : null,
+        arch: core.ARCH_NAMES[job.P.arch], field: core.FIELD_NAMES[job.P.field], lift: core.LIFT_NAMES[job.P.lift],
+        density: +job.P.density.toFixed(3), seed: job.P.seed.toString(16).padStart(16, '0') }),
       voxels: filled, surface, stab: views[1].stabOfNode(root),
       svo: [...c.svo], dag: [...c.dag], m8: c.classes[0], oh: c.classes[1],
       bytes: bytes(c, D),
@@ -135,7 +145,7 @@ for (const plan of PLAN){
       ms: { build: +(t1 - t0).toFixed(1), dag: +(t2 - t1).toFixed(1) },
     });
   }
-  for (const kind of ['global', 'tier']){
+  for (const kind of KINDS){
     const D = Math.log2(plan.R), c = census(store, roots[kind], views, D);
     corpora.push({ R: plan.R, kind, specimens: roots[kind].length, svo: [...c.svo], dag: [...c.dag],
       m8: c.classes[0], oh: c.classes[1], bytes: bytes(c, D) });
@@ -152,7 +162,7 @@ records = records.filter(r => !r.empty);
 const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[n >> 1] : (s[n/2 - 1] + s[n/2]) / 2) : NaN; };
 const fx = (x, d = 1) => Number.isFinite(x) ? x.toFixed(d) : '-';
 const n0 = x => Math.round(x).toLocaleString('en-US');
-const kb = x => x >= 1048576 ? `${(x / 1048576).toFixed(1)} MB` : `${(x / 1024).toFixed(1)} KB`;
+const kb = x => { const u = ['KB', 'MB', 'GB', 'TB', 'PB']; let v = x / 1024, i = 0; while (v >= 1024 && i < u.length - 1){ v /= 1024; i++; } return `${v.toFixed(1)} ${u[i]}`; };
 const pct = x => `${(100 * x).toFixed(1)}%`;
 const nodes = (a, D) => sum(a, 2, D);         // levels 2..D: 4³ leaves and up
 const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n');
@@ -200,9 +210,19 @@ const tierRows = PLAN.map(p => p.R).flatMap(R => [...new Set(records.filter(r =>
 md.push(`### Tier-folded specimens`, '', `Each tier folds by its own group, so the symmetry repeats at every scale, the way an IFS does.`, '',
   table(['R', 'stack', 'n', 'SVO→DAG', 'Oh gain', 'bytes gain', 'SVDAG (median)', 'SSVDAG-48 (median)'], tierRows), '');
 
+md.push(`### Simple shapes (smooth content)`, '',
+  `The fields in experiments/shapes.mjs. *Surface fill* is per brick size, as in §4: seen voxels over the voxels of the bricks that have surface. *16³ ÷ 8³ attributes* is how much more 1 B/voxel attribute memory 16³ bricks need than 8³.`, '');
+for (const R of PLAN.map(p => p.R)){
+  const rs = records.filter(r => r.R === R && r.kind === 'shape'); if (!rs.length) continue;
+  md.push(`#### R = ${R}`, '', table(['shape', 'voxels', 'surface', 'stab', 'SVO→DAG', 'Oh gain', 'SVDAG', 'SSVDAG-48', 'fill 4³', 'fill 8³', 'fill 16³', '16³ ÷ 8³ attributes'],
+    rs.map(r => [r.shape, n0(r.voxels), pct(r.surface / r.voxels), r.stab,
+      `${fx(nodes(r.svo, r.D) / nodes(r.dag, r.D))}×`, `${fx(nodes(r.dag, r.D) / nodes(r.oh, r.D))}×`, kb(r.bytes.svdag), kb(r.bytes.ssvdag48),
+      ...r.bricks.map(b => pct(r.surface / (b.surfaceBricks * b.side ** 3))), `${fx(r.bricks[2].attr / r.bricks[1].attr, 2)}×`])), '');
+}
+
 md.push(`## 3. Where the deduplication happens, level by level`, '',
   `Summed over each corpus's per-specimen DAGs (no cross-specimen sharing). Level k nodes cover 2^k voxels per side: level 2 = 4³ leaves, level 3 = 8³, level 4 = 16³.`, '');
-for (const R of PLAN.map(p => p.R)) for (const kind of ['global', 'tier']){
+for (const R of PLAN.map(p => p.R)) for (const kind of KINDS){
   const rs = records.filter(r => r.R === R && r.kind === kind); if (!rs.length) continue;
   const D = rs[0].D, S = key => Array.from({ length: D + 1 }, (_, k) => rs.reduce((s, r) => s + (r[key][k] || 0), 0));
   const svo = S('svo'), dag = S('dag'), m8 = S('m8'), oh = S('oh');
@@ -212,7 +232,7 @@ for (const R of PLAN.map(p => p.R)) for (const kind of ['global', 'tier']){
 
 md.push(`## 4. Bricks: 4³, 8³ or 16³ (Q16)`, '',
   `Totals over each corpus's specimens. *Surface bricks* contain at least one surface voxel; the rest of the non-empty bricks are solid. *Surface fill* is surface voxels over the voxels of the surface bricks: the fraction of a 1 B/voxel attribute page that's actually seen. *Unique* bricks are per specimen, summed. The bytes columns follow the byte model in the script's header.`, '');
-for (const R of PLAN.map(p => p.R)) for (const kind of ['global', 'tier']){
+for (const R of PLAN.map(p => p.R)) for (const kind of KINDS){
   const rs = records.filter(r => r.R === R && r.kind === kind); if (!rs.length) continue;
   const surface = rs.reduce((s, r) => s + r.surface, 0), voxels = rs.reduce((s, r) => s + r.voxels, 0);
   md.push(`### R = ${R}, ${kind}: ${n0(voxels)} voxels, ${n0(surface)} on the surface (${pct(surface / voxels)})`, '',
@@ -236,19 +256,79 @@ for (const c of corpora){
 
 md.push(`## 6. Per-specimen bytes (a 64³ specimen is one Q10 chunk)`, '',
   table(['R', 'kind', 'n', 'voxels (median)', 'SVO tree', 'SVDAG', 'SSVDAG-8', 'SSVDAG-48', '64-tree DAG', '16³ pages: occupancy + tree', '8³ pages: occupancy + tree'],
-    PLAN.map(p => p.R).flatMap(R => ['global', 'tier'].map(kind => {
+    PLAN.map(p => p.R).flatMap(R => KINDS.map(kind => {
       const rs = records.filter(r => r.R === R && r.kind === kind); if (!rs.length) return null;
       const m = f => kb(median(rs.map(f)));
       return [R, kind, rs.length, n0(median(rs.map(r => r.voxels))), m(r => r.bytes.tree), m(r => r.bytes.svdag), m(r => r.bytes.ssvdag8), m(r => r.bytes.ssvdag48),
         m(r => r.bytes.tree64), m(r => r.bricks[2].occ + r.bricks[2].top), m(r => r.bricks[1].occ + r.bricks[1].top)];
     }).filter(Boolean))), '');
 
+/* ---- sol-v4's rows -------------------------------------------------------
+   Built straight from each row's automaton (fromRadix4), never densely,
+   so L = 8 (side 65,536) is as cheap as L = 4. Every build is checked
+   first: at L <= 3 its root must be the same id as fromDense applied to
+   classifyCPU's occupancy (one store, so equal voxel sets mean equal ids),
+   and at L = 4, 5 and 8 its voxel count must equal the core's own counters.
+   A failure is printed in the report and fails the run. */
+const tb = loadTestbed(), tbRows = rowsOf(tb), tbStart = performance.now();
+let rootChecks = 0, countChecks = 0;
+const tbFail = [];
+for (const row of tbRows){
+  for (const L of [1, 2, 3]){
+    const cfg = row.cfgFor(L), st = createStore(), a = automatonOf(tb, cfg);
+    const A = st.fromRadix4(L, a.start, a.step, a.accept, a.keyOf), B = st.fromDense(denseOf(tb, cfg, L), 4 ** L);
+    rootChecks++;
+    if (A.root !== B.root) tbFail.push(`${row.label} ${row.depth} L=${L}: automaton root ${A.root} != dense root ${B.root}`);
+  }
+}
+const tbRecords = [];
+for (const L of [4, 8]){
+  const st = createStore(), vs = [createClasses(st, MIRROR8), createClasses(st, OH48)];
+  for (const row of tbRows){
+    const cfg = row.cfgFor(L), a = automatonOf(tb, cfg);
+    const { root, D, states } = st.fromRadix4(L, a.start, a.step, a.accept, a.keyOf);
+    vs.forEach(v => v.update());
+    const c = census(st, [root], vs, D);
+    for (const LL of (L === 4 ? [4, 5] : [8])){
+      const cf = row.cfgFor(LL), ind = independentCount(tb, row, cf, LL);
+      if (ind === null) continue;
+      let got = c.svo[0];
+      if (LL !== L){ const s2 = createStore(), a2 = automatonOf(tb, cf), r2 = s2.fromRadix4(LL, a2.start, a2.step, a2.accept, a2.keyOf); got = census(s2, [r2.root], [], r2.D).svo[0]; }
+      countChecks++;
+      if (got !== ind) tbFail.push(`${row.label} ${row.depth} L=${LL}: census ${got} voxels, core counter ${ind}`);
+    }
+    tbRecords.push({ L, D, axis: row.axis, label: row.label, depth: row.depth, states, voxels: c.svo[0],
+      svo: [...c.svo], dag: [...c.dag], m8: c.classes[0], oh: c.classes[1], stab: vs[1].stabOfNode(root), bytes: bytes(c, D) });
+  }
+}
+const tbSeconds = (performance.now() - tbStart) / 1000;
+console.log(`testbed rows: ${tbRows.length} rows, ${rootChecks} root checks, ${countChecks} count checks, ${tbFail.length} failures, ${tbSeconds.toFixed(1)} s`);
+
+md.push(`## 7. sol-v4's contact-sheet rows`, '',
+  `${tbRows.length} rows: the six axes with the page's defaults (seed 42, density 0.44, field 0), and rule rows in all four depth modes (g48 = 13). Each is built straight from its automaton with \`fromRadix4\`, never densely, so L = 8 (side 65,536, binary depth 16) costs about as much as L = 4. In ${tbSeconds.toFixed(1)} s.`, '',
+  `**Oracle checks:** ${rootChecks} roots compared with \`fromDense(classifyCPU)\` at L ≤ 3, and ${countChecks} voxel counts compared with the core's counters at L = 4, 5 and 8. **${tbFail.length ? tbFail.length + ' FAILED' : 'All equal'}.**`, '');
+if (tbFail.length) md.push(...tbFail.map(f => `- FAIL: ${f}`), '');
+md.push(`*States* is how many (level, state) pairs the automaton reached, the bound §1 predicts hash-consing meets or beats (each radix-4 state becomes at most 1 + 8 binary nodes). Medians per axis:`, '');
+for (const L of [4, 8]){
+  const D = 2 * L;
+  md.push(`### L = ${L} (side ${n0(4 ** L)})`, '', table(['axis', 'rows', 'voxels', 'SVO nodes', 'DAG nodes', 'max DAG nodes', 'Oh classes', 'states', 'SVO tree bytes', 'SVDAG', 'SSVDAG-48'],
+    AXIS_NAMES.map((name, ax) => {
+      const rs = tbRecords.filter(r => r.L === L && r.axis === ax), m = f => median(rs.map(f));
+      return [name, rs.length, n0(m(r => r.voxels)), n0(m(r => nodes(r.svo, D))), n0(m(r => nodes(r.dag, D))), n0(Math.max(...rs.map(r => nodes(r.dag, D)))),
+        n0(m(r => nodes(r.oh, D))), n0(m(r => r.states)), kb(m(r => r.bytes.tree)), kb(m(r => r.bytes.svdag)), kb(m(r => r.bytes.ssvdag48))];
+    })), '');
+}
+md.push(`### Every row at L = 8, uniform depth`, '', table(['axis', 'row', 'voxels', 'DAG nodes', 'Oh classes', 'states', 'stab', 'SVDAG', 'SVO tree'],
+  tbRecords.filter(r => r.L === 8 && (r.depth === 'uniform' || r.depth === '-')).map(r => [AXIS_NAMES[r.axis], `\`${r.label}\``, n0(r.voxels),
+    n0(nodes(r.dag, 16)), n0(nodes(r.oh, 16)), n0(r.states), r.stab, kb(r.bytes.svdag), kb(r.bytes.tree)])), '');
+
 mkdirSync(new URL('../docs/data/', import.meta.url), { recursive: true });
 if (!QUICK){
   writeFileSync(new URL('../docs/hashcons-results.md', import.meta.url), md.join('\n'));
   writeFileSync(new URL('../docs/data/hashcons.json', import.meta.url),
-    JSON.stringify({ generated: new Date().toISOString(), showroom: showroomRevision(), seconds: +seconds.toFixed(1), corpora, records: all }));
+    JSON.stringify({ generated: new Date().toISOString(), showroom: showroomRevision(), seconds: +seconds.toFixed(1), corpora, records: all, testbed: tbRecords }));
   console.log(`wrote docs/hashcons-results.md and docs/data/hashcons.json (${seconds.toFixed(0)} s)`);
 } else {
   console.log(md.join('\n'));
 }
+if (tbFail.length){ console.error(tbFail.join('\n')); process.exitCode = 1; }

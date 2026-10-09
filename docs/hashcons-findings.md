@@ -101,7 +101,7 @@ My reading: **8³ is the brick size, for occupancy and for attributes.**
 
 16³'s advantages are layout tidiness (stratum's 64×64 tile, one radix-4 level pair) and the fewest page-table entries. Neither shows up as bytes.
 
-**A caveat that matters.** These specimens are porous: 54% of all voxels at R=256 are surface voxels, against a few percent for a solid object. §10.3's estimate (a flat surface uses 256 of a 16³'s 4096 voxels, 6%) is the *thin-surface* case. This corpus is the *noisy* case, where fill is much higher and the brick-size penalty is smaller. Solid, terrain-like or mesh-derived content would make 16³ look *worse*, not better: fill falls by about 2× per doubling of side for a smooth surface. So 8³ is the safer choice either way. The number for smooth content is still unmeasured (see the open questions below).
+**A caveat that matters.** These specimens are porous: 54% of all voxels at R=256 are surface voxels, against a few percent for a solid object. §10.3's estimate (a flat surface uses 256 of a 16³'s 4096 voxels, 6%) is the *thin-surface* case. This corpus is the *noisy* case, where fill is much higher and the brick-size penalty is smaller. Solid, terrain-like or mesh-derived content should make 16³ look *worse*, not better, since fill falls by about 2× per doubling of side for a smooth surface. [Step 2b](#step-2b-smooth-shapes-and-the-testbed-rows) measured that, and it does.
 
 ## 5. Q10: chunk size
 
@@ -122,9 +122,55 @@ At R=256, the corpus interned together has 1.06× fewer 4³ nodes than the speci
 
 So the streaming design can keep **one DAG per chunk**, with no cross-chunk dictionary to maintain. A small shared table of common 4³ leaves would buy at most ~6%.
 
-## Open questions this raises
+## Open questions this raised, and where they went
 
-1. **Smooth content for Q16.** You chose specimens only, and the specimens are porous. Do you want a second, small run on solid shapes (sphere, torus, a noise heightfield) to put a number on the thin-surface case before Q16 is closed? It's about 30 lines in `experiments/`, using the same census code.
-2. **Labels in the node format.** Adopt 6-bit Oh labels on every pointer (26-bit index, up to 67M nodes per DAG)? The data says yes for anything folded. For unfolded content they cost 3 bits more than mirror labels for a 1.1–1.3× gain.
-3. **8³ bricks against stratum's 16³ tile.** If 8³ is adopted, does the tiled-2D page stay 64×64 (8 bricks of 8³ per tile, in Morton order), or become 32×16 per brick (§10.3)? Follow-up 8 from step 1 (should bricks be Morton too?) now matters.
-4. **The testbed rows.** They weren't in this run. They'd take one more corpus entry: `classifyCPU` into an `occ`, or better, a DAG built straight from the automaton. That's §8.5 step 1's oracle test, and `dag-core.js` is ready for it.
+1. **Smooth content for Q16.** Done: [Step 2b](#step-2b-smooth-shapes-and-the-testbed-rows).
+2. **Labels in the node format.** Explained in [labels-and-bricks.md](labels-and-bricks.md) §Q2. The real cost is a running-transform byte in the traversal loop, not bits.
+3. **8³ bricks in stratum's 64×64 tile.** Answered in [labels-and-bricks.md](labels-and-bricks.md) §Q3. Yes, as eight independent slots under a 16³ page node. One question back to you: filtered attributes or crisp cubes?
+4. **The testbed rows.** Done: [Step 2b](#step-2b-smooth-shapes-and-the-testbed-rows). `dag-core` now builds every row straight from its automaton and is checked against `classifyCPU`.
+
+## Step 2b: smooth shapes and the testbed rows
+
+### Smooth shapes settle Q16 on 8³
+
+Eight simple fields (`experiments/shapes.mjs`) at R=256. Only 5.3% of their voxels are on the surface, against 54% for the specimens.
+
+| shape | surface fill 4³ | 8³ | 16³ | 16³ ÷ 8³ attributes |
+|---|---|---|---|---|
+| sphere | 15.7% | 7.4% | 3.5% | 2.08× |
+| shell (thin wall) | 15.7% | 7.3% | 4.8% | 1.54× |
+| torus | 16.2% | 7.7% | 4.2% | 1.83× |
+| half-space (planar cut) | 21.4% | 11.0% | **5.9%** | 1.88× |
+| terrain | 23.0% | 11.7% | 6.1% | 1.90× |
+| gyroid (porous sheet) | 15.5% | 9.8% | 6.3% | 1.54× |
+| rotated box | 16.6% | 7.9% | 3.9% | 2.01× |
+| blob | 15.8% | 7.6% | 3.8% | 1.98× |
+
+- **§10.3's estimate holds.** It predicted that a flat surface uses ~6% of a 16³ brick. The planar cut measures 5.9%.
+- **Fill halves with each doubling of brick side**, as it should for a 2D surface in a 3D brick: about 16% → 8% → 4%.
+- **Over the shape corpus, attributes come to 18.0 MB at 8³ against 31.2 MB at 16³ (1.73×).** Even with a one-voxel filtering apron on every brick (10³ against 18³), 8³ still wins: 35.2 MB against 44.4 MB. For the porous specimens the apron flips it to 16³ by 7% ([labels-and-bricks.md](labels-and-bricks.md) §Q3).
+- **Occupancy is cheap for smooth content at every brick size:** 0.7–1.7 MB with the tree, against 18–31 MB of attributes. So the brick size is decided by attributes, and attributes say 8³.
+
+**Q16, my proposal now:** 8³ bricks. 16³ costs 1.5–2.1× more attribute memory on smooth content and 1.27× on porous content. The only case where 16³ wins is porous content with filtered attributes, by 7%.
+
+Labels help symmetric shapes as much as folded specimens: sphere 36×, shell 37×, gyroid 36×, torus 15×. Asymmetric ones (terrain, blob, box) get 1.5–3.6×. The half-space is one plane repeated, so plain hash-consing alone takes it from 11M voxels to 1 KB (5350× over the SVO).
+
+### The testbed rows: §1's claim, at side 65,536
+
+All 194 rows are built straight from their automata (`fromRadix4`), never densely, and checked: 582 roots equal to `fromDense(classifyCPU)` at L ≤ 3, and 574 voxel counts equal to the core's counters up to L = 8. At L = 8 (side 65,536, 2.8 × 10¹⁴ voxels for the full rule):
+
+| axis | DAG nodes (median / max) | Oh classes (median) | automaton states (median) | SVDAG | SVO tree |
+|---|---|---|---|---|---|
+| shell subsets | 64 / 64 | 15 | 8 | 1.1 KB | ~460 GB |
+| Td tetrahedra | 54 / 64 | 22 | 8 | 1.1 KB | ~600 GB |
+| convex polyhedra | 230 / 478 | 41 | 412 | 6.0 KB | ~22 TB |
+| graph systems | 97 / 110 | 26 | 14 | 2.5 KB | ~7 TB |
+| symmetry groups | 64 / 64 | 36 | 8 | 1.2 KB | ~184 GB |
+| seed scan | 64 / 64 | 64 | 8 | 1.2 KB | ~184 GB |
+
+What this shows:
+
+- **A rule row is at most 1 + 8 binary nodes per radix-4 level.** That's one 64-tree node, plus its eight octant bytes as 2³ nodes, so at most 64 nodes over L = 8. That's the whole content, at any depth.
+- **The labels see the rule's own symmetry.** A shell subset is Oh-invariant, so its eight octant bytes are rotations of one another: 15 classes, one per binary level. The seed-scan rows have no symmetry, and their classes equal their nodes (64).
+- **Hash-consing beats the automaton on polyhedra.** The rhombic dodecahedron's automaton reaches 2,687 (level, residual) states, but only 478 distinct subtrees. Most residual vectors describe the same voxels. The DAG is the *minimal* automaton, exactly as §1 says.
+- **`dag-core` is now the oracle the plan called for** (§8.5 step 1: "a DAG point query must equal `classifyCPU`"). It's checked in `npm test` on every row.
