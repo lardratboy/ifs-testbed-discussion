@@ -4,13 +4,17 @@ The IFS tower contact sheet and the design discussion around turning it into a s
 
 - `sol-v3-tower-contact-sheet.html`: the **base-3** testbed. **Do not edit it.** ifsandwhats.md cites its line numbers.
 - `sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page.
-- `docs/`: notes on the port. Start at `docs/README.md`.
+- `dag-core.js`: a pure ES module (no DOM, no imports): hash-consed binary voxel DAG, Oh-labelled classes (SSVDAG), census. The seed of ifsandwhats.md §8.5 step 1.
+- `experiments/`: the step-2 hash-cons experiment over block-showroom specimens (`../block-showroom`, or `BLOCK_SHOWROOM=/path`).
+- `docs/`: notes on the port and the experiment. Start at `docs/README.md`.
 
 Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 
 ## Commands
 
 - `npm test`: CPU invariants for v4's pure core under Node (`test/core.test.js`, ~2 s). `test/load-core.js` slices the script between the `TOWER CORE (pure) BEGIN` and `END` marker lines and evaluates it, so **keep that slice free of DOM and gl at load time**.
+- `npm test` also runs `test/dag-core.test.js` (~1 s): every DAG count checked against an independent dense brute force, and the root stabilizer against block-showroom's `autOrder`. The specimen test skips if `../block-showroom` is missing.
+- `npm run hashcons` (~90 s, ~1 GB) regenerates `docs/hashcons-results.md` and `docs/data/hashcons.json`; `node experiments/hashcons.mjs --quick` (~5 s) prints R ≤ 64 to the terminal and writes nothing.
 - `npm run test:browser`: headless Chrome with software GL, no dependencies (`test/browser/harness.js`, borrowed from ../block-showroom). Two files:
   - `lockstep.test.js` drives the page's `towerSelftest()`: the classify probe must agree with `classifyCPU` **exactly**, and the trace probe may have no bad rays (~75 s; `TESTBED_QUICK=1` for ~20 s);
   - `ui.test.js` covers permalinks, exports and keys.
@@ -26,7 +30,9 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 - **`classify()` (GLSL) and `classifyCPU()` change together, line for line.** The same goes for `solidExtent` / `solidExtentCPU`, `classifyBricks` / the brick compiler, and `bindRow` / the pack functions. Run both suites after any change. `docs/lockstep-verification.md` explains why lockstep alone is not enough: a bug both sides share passes it.
 - **Digit order is Morton, octant-major**, decided in `digitOf` / `DIGIT_Q` / `centreOf` (JS) and `digitOf` (GLSL) only. Never compute a digit any other way.
 - **64-bit masks are `[lo, hi]` uint32 pairs**; rule stacks are `Uint32Array(2*MAXL)`. End every write with `>>> 0`.
-- A new kind of row needs an **independent** count or geometry check in `core.test.js`, not just lockstep.
+- A new kind of row needs an **independent** count or geometry check in `core.test.js`, not just lockstep. The same goes for a new `census()` count in `dag-core.test.js`.
+- `dag-core.js` relies on **ids being interned children-first** (a child's id is always below its parent's). `createClasses` and `census` walk ids in order on the strength of it.
+- `docs/hashcons-results.md` is generated; the reading of it goes in `docs/hashcons-findings.md`.
 - Comment like the rest of the file: a prose block that says *why*, the number that was measured, and the trap that was hit.
 - Keep notes in `docs/` as you go. The user studies them afterwards.
 

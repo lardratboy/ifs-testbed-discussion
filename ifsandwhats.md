@@ -508,20 +508,20 @@ A running answer for every open question so far. **"Proposed"** means my recomme
 | 7 | Half-space automaton: source or modifier | proposed: both | Exact clip and CSG at any depth, in either radix (§10.2). Fragment-stage SDF clip for cheap interactive cutaways (§9.4) |
 | 8 | Detail synthesis below data | proposed: yes | A radix-4 rule or graph system continues below the last data level, so no radix mixes (§10.4). How a material is chosen per leaf is open |
 | 9 | Raster or ray first | proposed | Raster first on block-showroom's pool, cache and record pipeline; ray for the far field and porous content (§8.5) |
-| 10 | Chunk size | proposed | 64³ (18-bit index, 30-bit record) under binary (§10.3) |
+| 10 | Chunk size | proposed | 64³ (18-bit index, 30-bit record) under binary (§10.3). Measured on block-showroom specimens (step 2): a 64³ chunk is about 16 KB as an SVDAG and 3 KB with Oh-labelled edges (medians; `docs/hashcons-findings.md` §5) |
 | 11 | Upgrade three.js | proposed: mostly moot | With a WebGPU core, the voxel path doesn't go through three r128. block-showroom's CPU side carries over unchanged |
 | 12 | Showroom lattice as a streaming test | proposed: yes | Each lattice cell is already a deterministic, chunk-sized source |
 | 13 | Attribute format per page | open | Suggest starting with an 8-bit palette index (0 = empty); revisit after the brick-size measurement |
 | 14 | Tiled 2D images on disk | proposed (partly) | Yes for attributes (PNG/WebP, decoded free by the browser); occupancy and the DAG in a custom binary format |
 | 15 | WebGPU-first | proposed: yes | Same as Q1 |
-| 16 | Brick size under binary | **open, measure first** | 16³ (stratum's tile, tidy) or 8³ (less surface waste). Decide from the §8.5 / §10.3 experiment |
+| 16 | Brick size under binary | proposed: **8³** (measured) | Step 2, on porous specimens at R=256: occupancy + tree is 18.3 MB at 8³ against 26.9 MB at 16³; attributes at 1 B/voxel are 205 MB against 261 MB; surface fill is 32% against 25% (`docs/hashcons-findings.md` §4). Smooth content would favour 8³ further but is unmeasured |
 | 17 | Mixed-radix 9³ leaf | **dropped** | Not needed now that content is binary too (Revision 5) |
 | 18 | Port the testbed to binary? | **done** (Revision 6) | `sol-v4-tower-contact-sheet.html`: radix 4 per testbed level, Morton digits (byte k of a rule = octant k's octree mask), every axis kept (shells 8/24/24/8; Td as 8 of the 120 chiral pairs; polyhedra via `4S − A·e`; graph systems with recomputed λ; Oh twists). `classifyCPU` runs under Node and is verified against the shader (`docs/lockstep-verification.md`) |
 
 **The next concrete steps** are these two, done in this order:
 
 1. ~~**Port the testbed to radix 4** (Q18).~~ Done (Revision 6, `docs/`). It's a contained change: 64-bit masks, `S' = 4S − A·e`, 16³ bricks. It gives the engine an exact, binary-native oracle and content library before any engine code exists, and the contact sheet becomes the regression harness for everything after it.
-2. **Run the hash-cons experiment** (§8.5, step 2) on binary content only. Use the ported testbed rows and block-showroom's radix-2/4 specimens (its `tower4` preset is already radix 2 × 4), at 8³ and 16³ bricks. It reports deduplication with and without Oh edge labels, surface fill per brick, and node counts. That answers Q16, puts a size on Q10, and shows how much the symmetry work buys as compression.
+2. **Run the hash-cons experiment** (§8.5, step 2) on binary content only. *Done on block-showroom specimens (`dag-core.js`, `docs/hashcons-findings.md`). Oh-labelled edges shrink a |G|-folded specimen by close to |G| (39× for Oh at R=256), plain dedup is small above 16³, and 8³ bricks beat 16³. The testbed rows are still to do.* Use the ported testbed rows and block-showroom's radix-2/4 specimens (its `tower4` preset is already radix 2 × 4), at 8³ and 16³ bricks. It reports deduplication with and without Oh edge labels, surface fill per brick, and node counts. That answers Q16, puts a size on Q10, and shows how much the symmetry work buys as compression.
 
 ---
 

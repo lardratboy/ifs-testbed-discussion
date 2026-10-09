@@ -1,4 +1,11 @@
-# Notes on the radix-4 port
+# Notes on the testbed work
+
+Two steps of [ifsandwhats.md §11](../ifsandwhats.md) so far:
+
+1. **The radix-4 port** (merged as PR #1), described below.
+2. **The hash-cons experiment** (branch `feature/hashcons-experiment`), in [Step 2](#step-2-the-hash-cons-experiment) at the end.
+
+# Step 1: the radix-4 port
 
 Step 1 of [ifsandwhats.md §11](../ifsandwhats.md): port the tower contact sheet from base 3 to radix 4 (two binary levels per testbed level), keep every axis working, and keep `classifyCPU` in lockstep with the shader.
 
@@ -40,4 +47,34 @@ TESTBED_QUICK=1 npm run test:browser       # short settings matrix (~20 s)
 npm run serve            # then http://localhost:8000/sol-v4-tower-contact-sheet.html
                          #  ?selftest      quick probe in your real GPU's browser
                          #  ?selftest=full the whole matrix (~1 min)
+```
+
+# Step 2: the hash-cons experiment
+
+Hash-cons block-showroom's specimens into a binary voxel DAG and count:
+
+- how much plain deduplication gives;
+- how much more Oh-labelled edges (SSVDAG) give;
+- how full 4³, 8³ and 16³ bricks are.
+
+This answers Q16 and puts a size on Q10.
+
+| File | What it's for |
+|---|---|
+| [hashcons-plan.md](hashcons-plan.md) | Decisions, what gets built, and the verification list |
+| [hashcons-findings.md](hashcons-findings.md) | **Start here for the answers**: the hand-written reading of the results |
+| [hashcons-results.md](hashcons-results.md) | Generated tables (`npm run hashcons` overwrites this file) |
+| [data/hashcons.json](data/hashcons.json) | Every per-specimen number behind the tables |
+| [hashcons-log.md](hashcons-log.md) | What happened, in order: the design change, the test bugs, the mutation run, the empty specimens |
+
+Code:
+
+- [../dag-core.js](../dag-core.js): the pure module (DAG, classes, census);
+- [../experiments/](../experiments/): the corpus and the experiment;
+- [../test/dag-core.test.js](../test/dag-core.test.js): the independent checks.
+
+```
+npm test                                  # includes dag-core.test.js (~1 s)
+node experiments/hashcons.mjs --quick     # R <= 64, prints only (~5 s)
+npm run hashcons                          # full corpus, rewrites the results (~90 s, ~1 GB)
 ```
