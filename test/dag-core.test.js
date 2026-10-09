@@ -1,0 +1,204 @@
+/* dag-core.js against independent dense computations (docs/hashcons-plan.md,
+   "Verification"). Every count the experiment reports is checked here by
+   code that shares nothing with the DAG: plain loops over `occ`, Sets of
+   block bit-strings, and block-showroom's own autOrder().
+
+   The class tests use block-showroom specimens of every group on purpose.
+   Random occupancy almost never contains two blocks that are rotations of
+   each other, so pose bugs don't show in it: in the mutation run
+   (docs/hashcons-log.md), storing g* instead of g*⁻¹ as the pose passed
+   every random test and was caught only here. The specimens are skipped, with a message, if
+   ../block-showroom isn't checked out; the random tests still run. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createStore, createClasses, census, applyG, MUL, INV,
+         IDENTITY, MIRROR8, OH48, EMPTY } from '../dag-core.js';
+import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
+
+/* ---- independent dense helpers ---------------------------------------- */
+function rng(seed){
+  let s = seed >>> 0 || 1;
+  return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
+}
+function randomOcc(R, p, seed){
+  const r = rng(seed), occ = new Uint8Array(R ** 3);
+  for (let i = 0; i < occ.length; i++) occ[i] = r() < p ? 1 : 0;
+  return occ;
+}
+// Structured but asymmetric: a tilted half-space with a hole, so blocks repeat.
+function slabOcc(R){
+  const occ = new Uint8Array(R ** 3);
+  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+    occ[x + R * (y + R * z)] = (x + 2 * y + 3 * z < 2.5 * R && (x - R / 2) ** 2 + (y - R / 3) ** 2 > R) ? 1 : 0;
+  return occ;
+}
+// The block of side s at block coordinates (bx,by,bz), as a string, x fastest.
+function blockString(occ, R, s, bx, by, bz){
+  let out = '';
+  for (let z = 0; z < s; z++) for (let y = 0; y < s; y++) for (let x = 0; x < s; x++)
+    out += occ[(bx * s + x) + R * ((by * s + y) + R * (bz * s + z))];
+  return out;
+}
+// Dense g·block about its own centre: out[g·p] = in[p].
+function transformDense(occ, s, e){
+  const out = new Uint8Array(s ** 3), h = s - 1;
+  for (let z = 0; z < s; z++) for (let y = 0; y < s; y++) for (let x = 0; x < s; x++){
+    const w = applyG([2 * x - h, 2 * y - h, 2 * z - h], e);
+    out[(w[0] + h) / 2 + s * ((w[1] + h) / 2 + s * ((w[2] + h) / 2))] = occ[x + s * (y + s * z)];
+  }
+  return out;
+}
+const blockArray = (str) => Uint8Array.from(str, ch => +ch);
+
+/* Non-empty sub-blocks of side t inside a block string of side s. */
+function nonEmptySub(str, s, t){
+  if (t < 1) return 0;
+  const n = s / t, seen = new Set();
+  for (let z = 0; z < s; z++) for (let y = 0; y < s; y++) for (let x = 0; x < s; x++)
+    if (str[x + s * (y + s * z)] === '1') seen.add(((x / t) | 0) + n * (((y / t) | 0) + n * ((z / t) | 0)));
+  return seen.size;
+}
+
+/* Per level k: non-empty blocks, distinct blocks, distinct H-classes, and
+   the child counts the byte models use, summed over distinct blocks
+   (kids, grandkids) and over distinct classes (classKids). Level-1
+   grandchildren are voxels, which census() doesn't count, hence s >= 4. */
+function denseCensus(occ, R, H){
+  const D = Math.log2(R), out = [];
+  for (let k = 1; k <= D; k++){
+    const s = 1 << k, n = R / s, all = new Set(), canon = new Set();
+    let nonEmpty = 0, kids = 0, grandkids = 0, classKids = 0;
+    for (let bz = 0; bz < n; bz++) for (let by = 0; by < n; by++) for (let bx = 0; bx < n; bx++){
+      const str = blockString(occ, R, s, bx, by, bz);
+      if (!str.includes('1')) continue;
+      nonEmpty++;
+      if (!all.has(str)){
+        all.add(str);
+        kids += nonEmptySub(str, s, s / 2);
+        if (s >= 4) grandkids += nonEmptySub(str, s, s / 4);
+      }
+      if (H){
+        const a = blockArray(str);
+        let best = null;
+        for (const e of H){ const t = transformDense(a, s, e).join(''); if (best === null || t < best) best = t; }
+        if (!canon.has(best)){ canon.add(best); classKids += nonEmptySub(best, s, s / 2); }
+      }
+    }
+    out.push({ k, nonEmpty, unique: all.size, classes: canon.size, kids, grandkids, classKids });
+  }
+  return out;
+}
+
+/* ---- group tables ------------------------------------------------------ */
+test('MUL and INV make Oh a group, and OCT agrees with applyG', () => {
+  for (let a = 0; a < 48; a++){
+    assert.equal(MUL[a * 48 + INV[a]], 0);
+    assert.equal(MUL[INV[a] * 48 + a], 0);
+    for (let b = 0; b < 48; b++){
+      const v = [1, 2, 3], ab = applyG(applyG(v, b), a);
+      assert.deepEqual(applyG(v, MUL[a * 48 + b]), ab);
+    }
+  }
+});
+
+/* ---- round trip, SVO and unique counts (random + structured) ----------- */
+const RANDOM_CASES = [
+  ['random R=8 p=0.5', () => randomOcc(8, 0.5, 1), 8],
+  ['random R=16 p=0.1', () => randomOcc(16, 0.1, 2), 16],
+  ['random R=16 p=0.9', () => randomOcc(16, 0.9, 3), 16],
+  ['slab R=32', () => slabOcc(32), 32],
+  ['empty R=8', () => new Uint8Array(512), 8],
+  ['full R=8', () => new Uint8Array(512).fill(1), 8],
+];
+
+for (const [name, make, R] of RANDOM_CASES){
+  test(`${name}: expand, query, SVO and DAG counts match dense scans`, () => {
+    const occ = make(), s = createStore(), { root, D } = s.fromDense(occ, R);
+    assert.deepEqual(s.expand(root, D), occ);
+    for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+      assert.equal(s.query(root, D, x, y, z), occ[x + R * (y + R * z)]);
+    const c = census(s, [root]);
+    assert.equal(c.svo[0] || 0, occ.reduce((a, b) => a + b, 0));
+    if (root === EMPTY) return;
+    for (const { k, nonEmpty, unique, kids, grandkids } of denseCensus(occ, R, null)){
+      assert.equal(c.svo[k], nonEmpty, `SVO level ${k}`);
+      assert.equal(c.dag[k], unique, `DAG level ${k}`);
+      assert.equal(c.kids[k], kids, `kids level ${k}`);
+      assert.equal(c.grandkids[k], grandkids, `grandkids level ${k}`);
+    }
+  });
+}
+
+test('transform matches the dense transform for all 48 elements (random R=8, slab R=16)', () => {
+  for (const [occ, R] of [[randomOcc(8, 0.4, 7), 8], [slabOcc(16), 16]]){
+    const s = createStore(), { root, D } = s.fromDense(occ, R);
+    for (let e = 0; e < 48; e++)
+      assert.deepEqual(s.expand(s.transform(root, e), D), transformDense(occ, R, e), `e=${e}`);
+  }
+});
+
+test('class counts match a dense brute force (random R=8, slab R=16)', () => {
+  for (const [occ, R] of [[randomOcc(8, 0.3, 11), 8], [slabOcc(16), 16]]){
+    for (const H of [IDENTITY, MIRROR8, OH48]){
+      const s = createStore(), { root } = s.fromDense(occ, R), v = createClasses(s, H);
+      const c = census(s, [root], [v]);
+      for (const { k, classes, classKids } of denseCensus(occ, R, H)){
+        assert.equal(c.classes[0][k], classes, `|H|=${H.length} level ${k}`);
+        assert.equal(c.classKids[0][k], classKids, `|H|=${H.length} classKids level ${k}`);
+      }
+    }
+  }
+});
+
+test('createClasses rejects a set that is not a group', () => {
+  // {0, 8} would be a group (8 swaps y and z, an involution); adding the
+  // x flip breaks closure, since 1∘8 is not in the set.
+  assert.throws(() => createClasses(createStore(), [0, 1, 8]), /not closed/);
+});
+
+/* ---- block-showroom specimens: the symmetric cases -------------------- */
+const why = showroomAvailable() ? false : '../block-showroom not found (set BLOCK_SHOWROOM)';
+
+test('specimens of every group: classes, poses and stabilizers', { skip: why }, async () => {
+  const core = await loadShowroom();
+  const cases = [];
+  for (let sym = 0; sym < core.GROUPS.length; sym++)
+    for (const stack of ['tower4', 'n4']) cases.push(sampleRecipe(core, 100 + sym, STACKS[stack], { sym }));
+  for (let n = 0; n < 6; n++) cases.push(sampleRecipe(core, 200 + n, STACKS.tower4, { tierSymmetry: true }));
+  for (let n = 0; n < 4; n++) cases.push(sampleRecipe(core, 300 + n, STACKS.n4, { tierSymmetry: true }));
+
+  for (const { P, levels } of cases){
+    const label = `sym=${P.sym}${P.tierSymmetry ? ' tiers=' + levels.map(l => l.sym).join(',') : ''} arch=${P.arch} field=${P.field}`;
+    const { occ, R } = core.buildBlock(P, levels);
+    const s = createStore(), { root, D } = s.fromDense(occ, R);
+    assert.deepEqual(s.expand(root, D), occ, label);
+    const views = [createClasses(s, MIRROR8), createClasses(s, OH48)];
+    const classified = s.maxId;    // transform() below interns more nodes; those have no class
+    const c = census(s, [root], views);
+    const dense = [denseCensus(occ, R, MIRROR8), denseCensus(occ, R, OH48)];
+    for (let i = 0; i < 2; i++) for (const { k, classes, classKids, unique, nonEmpty } of dense[i]){
+      assert.equal(c.classes[i][k], classes, `${label} |H|=${i ? 48 : 8} level ${k}`);
+      assert.equal(c.classKids[i][k], classKids, `${label} |H|=${i ? 48 : 8} classKids level ${k}`);
+      assert.equal(c.dag[k], unique, `${label} level ${k}`);
+      assert.equal(c.svo[k], nonEmpty, `${label} level ${k}`);
+    }
+    // Stabilizer of the whole specimen, three ways: block-showroom's
+    // autOrder, the materialized transform, and the class pass.
+    const aut = core.autOrder(occ, R);
+    let fixed = 0;
+    for (let e = 0; e < 48; e++) if (s.transform(root, e) === root) fixed++;
+    assert.equal(fixed, aut, `${label}: transform fixes ${fixed}, autOrder ${aut}`);
+    assert.equal(views[1].stabOfNode(root), aut, `${label}: class stabilizer`);
+    // Poses: n1 = p1·rep and n2 = p2·rep, so n2 = (p2∘p1⁻¹)·n1.
+    for (const v of views){
+      const first = new Map();
+      for (let id = 2; id <= classified; id++){
+        if (s.levelOf(id) === 0) continue;
+        const k = v.cls(id);
+        if (!first.has(k)){ first.set(k, id); continue; }
+        const n1 = first.get(k), g = MUL[v.pose(id) * 48 + INV[v.pose(n1)]];
+        assert.equal(s.transform(n1, g), id, `${label}: pose of node ${id}`);
+      }
+    }
+  }
+});
