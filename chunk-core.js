@@ -21,8 +21,14 @@
    bz<<2), so a depth-first walk emits records already sorted by index, and
    `index >> 9` is the 8³ brick. Bit 3k of the index is bit k of x, 3k+1 of
    y, 3k+2 of z.
+
+   Step 6 adds an attribute word per record (attr-core.js's layout), in a
+   parallel array in the same order, so a record's index is its rank among
+   the chunk's shown cells (Q13: only shown voxels get a word). See
+   cellAttr for the coarse mean.
    ===================================================================== */
 import { EMPTY, FIRST_NODE } from './dag-core.js';
+import { attrOf8 } from './attr-core.js';
 
 export const CHUNK_LEVELS = 6, CHUNK_SIDE = 64;
 export const BRICK_LEVELS = 3;                  // the pose is the 8³ brick's (Q16)
@@ -190,7 +196,7 @@ function walk(ctx, id, k, X0, Y0, Z0, index, pose){
   if (k === ctx.lod){
     const c = ctx.counts ? ctx.counts.of(id) : 1;
     if (ctx.rule === 'majority' && 2 * c < ctx.cellVoxels) return;
-    ctx.visit(X0, Y0, Z0, index, pose, c);
+    ctx.visit(X0, Y0, Z0, index, pose, c, id);
     return;
   }
   const h = 1 << (k - 1 - ctx.lod), lo = ctx.lo, hi = ctx.hi;
@@ -206,13 +212,13 @@ function walk(ctx, id, k, X0, Y0, Z0, index, pose){
    keep the k fullest, then visit the kept ones inside the box in Morton
    order, so records stay sorted. Coordinates are Int16 because an apron
    brick sits at negative chunk-relative positions. */
-const B_LOCAL = new Uint16Array(512), B_COUNT = new Float64Array(512), B_ORDER = new Uint16Array(512);
+const B_LOCAL = new Uint16Array(512), B_COUNT = new Float64Array(512), B_ORDER = new Uint16Array(512), B_ID = new Uint32Array(512);
 const B_X = new Int16Array(512), B_Y = new Int16Array(512), B_Z = new Int16Array(512), B_KEEP = new Uint8Array(512);
 let bn = 0;
 function listCells(ctx, id, j, x, y, z, local){
   if (id === EMPTY) return;
   if (j === ctx.lod){
-    B_LOCAL[bn] = local; B_X[bn] = x; B_Y[bn] = y; B_Z[bn] = z; B_COUNT[bn] = ctx.counts.of(id); bn++;
+    B_LOCAL[bn] = local; B_X[bn] = x; B_Y[bn] = y; B_Z[bn] = z; B_COUNT[bn] = ctx.counts.of(id); B_ID[bn] = id; bn++;
     return;
   }
   const h = 1 << (j - 1 - ctx.lod);
@@ -233,8 +239,49 @@ function brick(ctx, id, k, X0, Y0, Z0, index, pose){
     if (!B_KEEP[i]) continue;
     const x = B_X[i], y = B_Y[i], z = B_Z[i];
     if (x < lo[0] || y < lo[1] || z < lo[2] || x > hi[0] || y > hi[1] || z > hi[2]) continue;
-    ctx.visit(x, y, z, index << 3 * levels | B_LOCAL[i], pose, B_COUNT[i]);
+    ctx.visit(x, y, z, index << 3 * levels | B_LOCAL[i], pose, B_COUNT[i], B_ID[i]);
   }
+}
+
+/* ---- attributes: a shown cell's word (docs/attrs-plan.md, step 6) ---------
+   At lod 0 a cell is a voxel, and its word is the colour field at the
+   voxel's centre. At lod l the word is the mean of the cell's children,
+   weighted by their voxel counts (Q13, your call 2026-10-10), so it is the
+   mean of every voxel under the cell whichever lod it is built from.
+
+   Exactly, that is 8^l field evaluations per cell, 512 at lod 3, and a job
+   can't afford it. So the walk descends at most `meanDepth` levels below
+   the cell (`floor` = lod − meanDepth), and a sub-cell at the floor counts
+   as its voxel count times the field at its centre. Exact while lod ≤
+   meanDepth; the error beyond is measured (experiments/attrs.mjs).
+
+   Only occupied children are visited, and the sum is a float of 8-bit
+   channels, quantized once at the end (decision 6): averaging 6-bit words
+   lod by lod would round at every level. The field gets voxel units, a
+   level-f cell's centre being its corner + 2^f / 2 (corner + 0.5 for a
+   voxel). */
+const ACC = new Float64Array(3);
+function meanUnder(store, counts, colour, id, level, floor, x, y, z){
+  if (id === EMPTY) return;
+  if (level === floor){
+    const w = counts ? counts.of(id) : 1, h = 2 ** level / 2, c = colour(x + h, y + h, z + h);
+    ACC[0] += w * (c & 255); ACC[1] += w * (c >> 8 & 255); ACC[2] += w * (c >> 16 & 255);
+    return;
+  }
+  const h = 2 ** (level - 1);
+  for (let o = 0; o < 8; o++)
+    meanUnder(store, counts, colour, store.child(id, o), level - 1, floor,
+              x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h);
+}
+export function cellAttr(store, counts, colour, id, lod, meanDepth, x, y, z){
+  if (lod === 0){
+    const c = colour(x + 0.5, y + 0.5, z + 0.5);
+    return attrOf8(c & 255, c >> 8 & 255, c >> 16 & 255);
+  }
+  ACC.fill(0);
+  meanUnder(store, counts, colour, id, lod, Math.max(0, lod - meanDepth), x, y, z);
+  const n = counts.of(id);
+  return attrOf8(ACC[0] / n, ACC[1] / n, ACC[2] / n);
 }
 
 /* The six apron slabs: which neighbour chunk, where its corner sits
@@ -266,6 +313,12 @@ const WHOLE_LO = [0, 0, 0], WHOLE_HI = [63, 63, 63];
             cells    true: also return every kept cell, buried ones too,
                      as packed x | y<<8 | z<<16 (chunk-relative)
             seams    true: append the border tail (below); needs counts
+            colour   a colour field (colours.js): also return `attrs`, one
+                     attribute word per record, tail included, in record
+                     order, so a record's index is its rank among the
+                     chunk's shown cells (step 6). Needs counts above lod 0
+            meanDepth  how many levels the coarse mean descends (default
+                     1; see cellAttr)
    With seams, `records` is the main records (exactly what it is without
    seams) followed by the **border tail**: cells the apron alone buried,
    with mask 0, which only an open side can show. `borderStart` is where
@@ -289,6 +342,8 @@ export function expandChunk(store, root, D, chunk, opts = {}){
   if (!LOD_RULES.includes(rule)) throw new Error(`expandChunk: unknown lodRule '${rule}'`);
   if (rule !== 'any' && !counts) throw new Error(`expandChunk: lodRule '${rule}' needs opts.counts (createCounts)`);
   if (opts.seams && !counts) throw new Error('expandChunk: seams need opts.counts (createCounts)');
+  const colour = opts.colour || null, meanDepth = opts.meanDepth ?? 1;
+  if (colour && lod > 0 && !counts) throw new Error('expandChunk: a coarse colour needs opts.counts (createCounts)');
   if (!grid) grid = new Uint8Array(G * G * G);
   grid.fill(0);
 
@@ -298,16 +353,21 @@ export function expandChunk(store, root, D, chunk, opts = {}){
                 brickAt: Math.min(lod + BRICK_LEVELS, start.level),
                 lo: WHOLE_LO, hi: WHOLE_HI, visit: null };
   // Occupied cells in walk order: index, packed xyz, pose.
+  // With a colour, each cell's node too, for the mean under it.
   let cells = new Uint32Array(4096), xyz = new Uint32Array(4096), poses = new Uint8Array(4096);
+  let ids = colour ? new Uint32Array(4096) : null;
   let n = 0, keptVoxels = 0;
-  ctx.visit = (x, y, z, index, pose, c) => {
+  ctx.visit = (x, y, z, index, pose, c, id) => {
     if (n === cells.length){
       const c2 = new Uint32Array(n * 2); c2.set(cells); cells = c2;
       const x2 = new Uint32Array(n * 2); x2.set(xyz); xyz = x2;
       const p2 = new Uint8Array(n * 2); p2.set(poses); poses = p2;
+      if (ids){ const i2 = new Uint32Array(n * 2); i2.set(ids); ids = i2; }
     }
     grid[gIndex(x, y, z)] = 1;
-    cells[n] = index; xyz[n] = x | y << 8 | z << 16; poses[n] = pose; n++;
+    cells[n] = index; xyz[n] = x | y << 8 | z << 16; poses[n] = pose;
+    if (ids) ids[n] = id;
+    n++;
     keptVoxels += c;
   };
   walk(ctx, start.id, start.level, 0, 0, 0, 0, 0);
@@ -326,10 +386,11 @@ export function expandChunk(store, root, D, chunk, opts = {}){
   }
 
   // Face masks, and the records for every cell that shows a face.
-  const records = new Uint32Array(n);
-  let count = 0, quads = 0, tail = null, tn = 0;
-  if (opts.seams) tail = new Uint32Array(Math.min(n, 6 * 64 * 64));
+  const records = new Uint32Array(n), attrs = colour ? new Uint32Array(n) : null;
+  let count = 0, quads = 0, tail = null, tailAttrs = null, tn = 0;
+  if (opts.seams){ tail = new Uint32Array(Math.min(n, 6 * 64 * 64)); if (colour) tailAttrs = new Uint32Array(tail.length); }
   const fullCount = 8 ** (lod + 1), X0 = cx * 64, Y0 = cy * 64, Z0 = cz * 64;
+  const cs = 2 ** lod, attrAt = (i, x, y, z) => cellAttr(store, counts, colour, ids[i], lod, meanDepth, (X0 + x) * cs, (Y0 + y) * cs, (Z0 + z) * cs);
   const coarseFull = (x, y, z) => {
     const id = nodeAt(store, root, D, lod + 1, (X0 + x) >> 1, (Y0 + y) >> 1, (Z0 + z) >> 1);
     return id !== EMPTY && counts.of(id) === fullCount;
@@ -345,21 +406,26 @@ export function expandChunk(store, root, D, chunk, opts = {}){
       const b = boundaryBits(x, y, z);
       if (b && ((b & 1 && !coarseFull(x + 1, y, z)) || (b & 2 && !coarseFull(x - 1, y, z))
              || (b & 4 && !coarseFull(x, y + 1, z)) || (b & 8 && !coarseFull(x, y - 1, z))
-             || (b & 16 && !coarseFull(x, y, z + 1)) || (b & 32 && !coarseFull(x, y, z - 1))))
+             || (b & 16 && !coarseFull(x, y, z + 1)) || (b & 32 && !coarseFull(x, y, z - 1)))){
+        if (tailAttrs) tailAttrs[tn] = attrAt(i, x, y, z);
         tail[tn++] = packRecord(cells[i], 0, poses[i]);
+      }
       continue;
     }
+    if (attrs) attrs[count] = attrAt(i, x, y, z);
     records[count++] = packRecord(cells[i], m, poses[i]);
     quads += popcount6(m);
   }
   const cellSize = 2 ** lod, span = CHUNK_SIDE * cellSize;
-  let recs = records.slice(0, count);
+  let recs = records.slice(0, count), words = attrs ? attrs.slice(0, count) : null;
   if (tail){ recs = new Uint32Array(count + tn); recs.set(records.subarray(0, count)); recs.set(tail.subarray(0, tn), count); }
+  if (tailAttrs){ words = new Uint32Array(count + tn); words.set(attrs.subarray(0, count)); words.set(tailAttrs.subarray(0, tn), count); }
   const out = {
     records: recs, count, borderStart: count, borderCount: tn, quads, occupied: n, buried: n - count,
     lod, lodRule: rule, chunk: [cx, cy, cz], origin: [cx * span, cy * span, cz * span], cellSize,
     bytes: recs.byteLength, keptVoxels: counts ? keptVoxels : NaN,
   };
+  if (words) out.attrs = words;
   if (opts.cells) out.cells = xyz.slice(0, n);
   return out;
 }

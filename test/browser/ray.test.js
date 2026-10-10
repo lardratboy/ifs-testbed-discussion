@@ -44,14 +44,16 @@ after(async () => {
   await server?.close();
 });
 
-test('raySelftest: classify exact, trace without bad rays, raster and ray draw the same voxels', { skip, timeout: 900000 }, async t => {
+test('raySelftest: classify exact, trace without bad rays, raster and ray draw the same voxels and words', { skip, timeout: 900000 }, async t => {
   const r = await browser.session.evaluate('raySelftest()');
   for (const c of r.cases){
     const v = c.rasterVsRay;
     t.diagnostic(`${c.world} D=${c.depth} ray ≥ lod ${c.rayLod}: ${c.rayChunks} ray chunks, ${c.pages} pages on ${c.bricks} bricks; ` +
       `classify ${c.classify.cells} cells, ${c.classify.mismatches} mismatches; trace ${c.trace.rays} rays, ${c.trace.same} same, ` +
       `${c.trace.sameCoarse} same coarse cell, ${c.trace.graze} graze, ${c.trace.bad} bad, steps median ${c.trace.stepStats.median} max ${c.trace.stepStats.max}; ` +
-      `raster vs ray ${(100 * v.agree).toFixed(2)}% agree, ${v.graze} graze, ${v.bad} bad`);
+      `raster vs ray ${(100 * v.agree).toFixed(2)}% agree, ${v.graze} graze, ${v.bad} bad; ` +
+      `attr ${c.attr.hits} hits, ${c.attr.mismatches} mismatches, ${c.attr.none} without a word; ` +
+      `words ${c.words.compared} same cell (${c.words.same} same word, ${c.words.differ} differ, ${c.words.rayNone} ray none), ${c.words.otherCell} other cells`);
     assert.ok(c.convergedRaster && c.converged, `${c.world}: didn't converge`);
     assert.equal(c.failedJobs, 0, `${c.world}: failed jobs`);
     assert.ok(c.rayChunks > 0, `${c.world}: nothing was traced`);
@@ -61,6 +63,15 @@ test('raySelftest: classify exact, trace without bad rays, raster and ray draw t
     assert.equal(c.trace.truncated, 0, `${c.world}: truncated rays`);
     assert.equal(v.bad, 0, `${c.world}: raster and ray disagree: ${JSON.stringify(v.first)}`);
     assert.ok(v.both > 1000, `${c.world}: the comparison saw too little`);
+    // Step 6: the GPU's word lookup equals the CPU's at every hit, exactly;
+    // the heap never filled; and where the two paths hit the same cell
+    // they show the same word, exactly.
+    assert.ok(c.attr.hits > 1000, `${c.world}: the attr probe hit too little`);
+    assert.equal(c.attr.mismatches, 0, `${c.world}: ${JSON.stringify(c.attr.first)}`);
+    assert.equal(c.heapFull, 0, `${c.world}: the heap filled`);
+    assert.ok(c.words.compared > 1000, `${c.world}: the word comparison saw too little`);
+    assert.equal(c.words.differ, 0, `${c.world}: raster and ray words differ on one cell: ${JSON.stringify(c.words.first)}`);
+    assert.equal(c.words.rayNone, 0, `${c.world}: ray hits without a word`);
   }
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);

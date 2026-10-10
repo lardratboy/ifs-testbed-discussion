@@ -16,7 +16,8 @@ import assert from 'node:assert/strict';
 import { createStore, createCounts, createClasses, OH48, EMPTY, FIRST_NODE } from '../dag-core.js';
 import { expandChunk } from '../chunk-core.js';
 import { createWorld, selectChunks, coverOf, childrenOf, keyOf, createStreamer, worldSnapshot,
-         createJobRunner, clearance, SIDES, DEFAULTS } from '../stream-core.js';
+         createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH } from '../stream-core.js';
+import { colourOf } from '../colours.js';
 import { createSim, line, still, after as waitThen, TEST_COST } from '../experiments/stream-sim.mjs';
 import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
@@ -26,11 +27,11 @@ const tb = loadTestbed(), ROWS = rowsOf(tb);
 function rowWorld(row, L){
   const s = createStore(), a = automatonOf(tb, row.cfgFor(L));
   const { root, D } = s.fromRadix4(L, a.start, a.step, a.accept, a.keyOf);
-  return { label: `row ${row.label} ${row.depth} L=${L}`, store: s, root, D };
+  return { label: `row ${row.label} ${row.depth} L=${L}`, store: s, root, D, colour: { kind: 'row', D } };
 }
 function shapeWorld(name, D){
   const s = createStore(), { root } = s.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
-  return { label: `${name} D=${D}`, store: s, root, D };
+  return { label: `${name} D=${D}`, store: s, root, D, colour: { kind: 'shape', name, D } };
 }
 const SEED_ROW = ROWS.find(r => r.axis === 5), GRAPH_ROW = ROWS.find(r => r.axis === 3);
 const prepared = new Map();
@@ -40,7 +41,7 @@ function prep(w){
     // memo: every simulated job's result, shared by every test that flies
     // this world, so each chunk is expanded once per run of the file.
     prepared.set(w.label, { ...w, counts, world: createWorld(w.store, w.root, w.D), memo: new Map(),
-                            snap: worldSnapshot(w.store, w.root, w.D, { counts, classes }) });
+                            snap: worldSnapshot(w.store, w.root, w.D, { counts, classes, colour: w.colour || null }) });
   }
   return prepared.get(w.label);
 }
@@ -316,15 +317,20 @@ test('a job on the snapshot is the same expandChunk as on the store, buried-chun
     return { label: 'solid with one hole D=8', store: s, root, D: 8 };
   })();
   for (const w of [shapeWorld('terrain', 8), shapeWorld('terrain', 9), shapeWorld('box', 8), holed]){
-    const { snap, counts } = prep(w), run = createJobRunner(snap), classes = createClasses(w.store, OH48);
+    // The runner's words too (step 6): the same field, resolved from the
+    // snapshot's descriptor, at the runner's meanDepth.
+    const { snap, counts } = prep(w), run = createJobRunner(snap, colourOf), classes = createClasses(w.store, OH48);
+    const colour = colourOf(w.colour || null);
     for (const lod of [0, 1, 2]){
       const g = 2 ** (w.D - lod - 6);
       for (let z = 0; z < g; z++) for (let y = 0; y < g; y++) for (let x = 0; x < g; x++){
         const job = { lod, cx: x, cy: y, cz: z, lodRule: lod ? 'adaptive' : 'any' };
         const a = run(job), b = expandChunk(w.store, w.root, w.D, { lod, cx: x, cy: y, cz: z },
-                                           { classes, counts, lodRule: job.lodRule, seams: true });
+                                           { classes, counts, lodRule: job.lodRule, seams: true, colour, meanDepth: MEAN_DEPTH });
         assert.deepEqual(Array.from(a.records), Array.from(b.records), `${w.label} lod ${lod} chunk ${x},${y},${z}`);
         assert.equal(a.borderStart, b.borderStart);
+        if (colour) assert.deepEqual(Array.from(a.attrs), Array.from(b.attrs), `${w.label} lod ${lod} chunk ${x},${y},${z}: words`);
+        else assert.equal(a.attrs, null);
         if (a.buriedChunk){ shortcuts++; assert.equal(b.records.length, 0); }
       }
     }
@@ -336,7 +342,7 @@ test('a job on the snapshot is the same expandChunk as on the store, buried-chun
    One checker for every simulated frame. `evicted` is everything disposed
    during the frame; the cut's leaves are the same in update() and in
    service(), so a wanted leaf must never be among them. */
-function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, noHolesAfterTop = false } = {}){
+function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, noHolesAfterTop = false, coloured = true } = {}){
   let topSeen = false, frames = 0;
   return (row, { st }) => {
     frames++;
@@ -354,6 +360,10 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
       const keep = st.protectedKeys();
       for (const k of S.cache.keys()) assert.ok(keep.has(k), `${at}: over budget with ${k} unprotected`);
     }
+    // Step 6: a records entry of a coloured world holds one word per record.
+    if (st.S.world && sel) for (const e of S.cache.values())
+      if (coloured && (e.kind === 'records' ? e.words !== e.total : e.words !== e.shown))
+        assert.fail(`${at}: ${e.key} has ${e.words} words for ${e.kind === 'records' ? e.total + ' records' : e.shown + ' shown cells'}`);
     topSeen ||= S.cache.has(S.pinned);
     if (noHolesAfterTop && topSeen) assert.equal(fr.holes.length, 0, `${at}: a hole after the top chunk arrived`);
   };

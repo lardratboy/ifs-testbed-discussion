@@ -31,12 +31,27 @@
    space to the ray: raster draws the first, and nothing is drawn in the
    others. The cover is a partition, so the two paths never draw the same
    voxel, and the depth test composes them.
+
+   **Attributes** (step 6, docs/attrs-plan.md decisions 7–9). Only shown
+   cells get a word (Q13), and whether a cell is shown depends on its
+   neighbours, so a page's words can't live in the shared bricks. Each page
+   brings an attribute block of runs, one per brick with shown cells:
+     run     16 words of shown mask (laid out like a brick's bits), then
+             one attribute word per shown cell in Morton order.
+   The block goes into a global **heap** (one R32UI texture, HEAP_W words
+   a row) at a base the allocator picks, and a second page texture,
+   pageAttr (R32UI, PAGE_WORDS a row like the pages), holds for each grid
+   entry its run's heap index, or ATTR_NONE when the brick shows nothing.
+   A hit's word is the run's word at the cell's rank among the shown bits
+   (attrAtCPU); a cell outside the mask (the ray started inside the
+   solid) has none.
    ===================================================================== */
 import { EMPTY, FIRST_NODE } from './dag-core.js';
-import { CHUNK_LEVELS, mortonOf, nodeAt } from './chunk-core.js';
+import { CHUNK_LEVELS, mortonOf, nodeAt, cellOf } from './chunk-core.js';
 
 export const PAGE_WORDS = 512, BRICK_WORDS = 16, TREE_WORDS = 12;
 export const KIND_SPLIT = 0, KIND_RAY = 1, KIND_RASTER = 2;
+export const ATTR_NONE = 0xffffffff, HEAP_W = 4096, RUN_HEAD = BRICK_WORDS;
 
 /* ---- pages ---------------------------------------------------------------
    From a chunk's kept cells (expandChunk's opts.cells, packed
@@ -82,6 +97,95 @@ export function fullPage(store, root, D, { lod, cx, cy, cz }){
   const id = nodeAt(store, root, D, lod + 3, 8 * cx, 8 * cy, 8 * cz);
   return { kind: 'page', grid: new Uint32Array(PAGE_WORDS).fill(id), ids: Uint32Array.of(id),
            bits: new Uint32Array(BRICK_WORDS).fill(0xffffffff), count: 64 ** 3 };
+}
+
+/* ---- a page's attribute block (step 6) -----------------------------------------
+   From expandChunk's records and words with seams (records, then the seam
+   tail): the shown cells are exactly those (docs/attrs-plan.md decision
+   8). The tail comes after the main records, so the pairs are sorted by
+   cell first; a cell's index is its brick (index >> 9) and its place in
+   the brick (index & 511), as in the page grid and the brick bits.
+   attrAt[b] is the run's offset in the block, ATTR_NONE for a brick with
+   nothing shown. */
+export function pageAttrBlock(records, attrs){
+  const n = records.length, order = new Uint32Array(n);
+  for (let i = 0; i < n; i++) order[i] = i;
+  order.sort((a, b) => cellOf(records[a]) - cellOf(records[b]));
+  const attrAt = new Uint32Array(PAGE_WORDS).fill(ATTR_NONE);
+  let len = 0;
+  for (let i = 0; i < n; i++){
+    const b = cellOf(records[order[i]]) >> 9;
+    if (attrAt[b] === ATTR_NONE){ attrAt[b] = len; len += RUN_HEAD; }
+    len++;
+  }
+  const attr = new Uint32Array(len), next = new Uint32Array(PAGE_WORDS);
+  for (let i = 0; i < n; i++){
+    const j = order[i], c = cellOf(records[j]), b = c >> 9, l = c & 511, run = attrAt[b];
+    attr[run + (l >> 5)] = (attr[run + (l >> 5)] | 1 << (l & 31)) >>> 0;
+    attr[run + RUN_HEAD + next[b]++] = attrs[j];
+  }
+  return { attr, attrAt, shown: n };
+}
+
+const popcount32 = x => { x -= x >>> 1 & 0x55555555; x = (x & 0x33333333) + (x >>> 2 & 0x33333333); return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+/* The word of voxel v of the ray page at tree node `node` (corner lo), or
+   ATTR_NONE. R adds two arrays to classifyPagesCPU's: pageAttr (PAGE_WORDS
+   per page slot, heap indices) and heap. GLSL_RAY_ATTR's rayAttr is this
+   function line for line. */
+export function attrAtCPU(R, node, lx, ly, lz, x, y, z){
+  const { tree, pageAttr, heap } = R;
+  const lod = tree[node * TREE_WORDS + 1], page = tree[node * TREE_WORDS + 2];
+  const cx = (x - lx) >> lod, cy = (y - ly) >> lod, cz = (z - lz) >> lod;
+  const run = pageAttr[page * PAGE_WORDS + mortonOf(cx >> 3, cy >> 3, cz >> 3)];
+  if (run === ATTR_NONE) return ATTR_NONE;
+  const l = mortonOf(cx & 7, cy & 7, cz & 7), w = l >> 5, m = heap[run + w];
+  if (!(m >>> (l & 31) & 1)) return ATTR_NONE;
+  let rank = popcount32(m & ((1 << (l & 31)) - 1) >>> 0);
+  for (let k = 0; k < w; k++) rank += popcount32(heap[run + k]);
+  return heap[run + RUN_HEAD + rank];
+}
+// The word a traceCPU hit shows: the hit voxel's page, found again.
+export function hitAttrCPU(R, cell){
+  const leaf = { node: -1, lo: null, size: 0 };
+  if (classifyPagesCPU(R, cell[0], cell[1], cell[2], leaf) !== 0 || leaf.node < 0) return ATTR_NONE;
+  return attrAtCPU(R, leaf.node, leaf.lo[0], leaf.lo[1], leaf.lo[2], cell[0], cell[1], cell[2]);
+}
+
+/* ---- the attribute heap --------------------------------------------------------
+   Word runs in one big texture, first fit with coalescing (decision 9).
+   A page's block is one contiguous run, so a heap index plus an offset is
+   a word; the viewer uploads it in at most three texSubImage2D calls (the
+   first partial row, whole rows, the last partial row). alloc returns the
+   start, or -1 when no free run is long enough. Index 0 is never handed
+   out, so a zero in pageAttr can't look like a run by accident. */
+export function createHeap(capacity){
+  const free = [[1, capacity - 1]], used = new Map();
+  let inUse = 0;
+  return {
+    capacity, get used(){ return inUse; }, get runs(){ return free.length; },
+    alloc(n){
+      if (n <= 0) return 0;
+      for (let i = 0; i < free.length; i++){
+        const [start, len] = free[i];
+        if (len < n) continue;
+        if (len === n) free.splice(i, 1); else free[i] = [start + n, len - n];
+        used.set(start, n); inUse += n;
+        return start;
+      }
+      return -1;
+    },
+    free(start){
+      if (start === 0) return;
+      const n = used.get(start);
+      if (n === undefined) throw new Error(`heap: free of ${start}, never allocated`);
+      used.delete(start); inUse -= n;
+      let i = 0;
+      while (i < free.length && free[i][0] < start) i++;
+      free.splice(i, 0, [start, n]);
+      if (i + 1 < free.length && free[i][0] + free[i][1] === free[i + 1][0]){ free[i][1] += free[i + 1][1]; free.splice(i + 1, 1); }
+      if (i > 0 && free[i - 1][0] + free[i - 1][1] === free[i][0]){ free[i - 1][1] += free[i][1]; free.splice(i, 1); }
+    },
+  };
 }
 
 /* ---- the brick pool ----------------------------------------------------------
@@ -267,10 +371,22 @@ export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0){
 }
 
 /* The page job, for createJobRunner: the chunk's kept cells as a page, or
-   the full page without a walk when the chunk's node is completely full. */
-export function pageJob(store, root, D, counts, chunk, expand){
+   the full page without a walk when the chunk's node is completely full.
+   `expand` is expandChunk with cells (and, for a coloured world, seams and
+   the colour). With `coloured`, the page also carries its attribute
+   block. A full chunk still needs its shown cells for that, unless
+   `buried()` says all six neighbours are full too, the records job's
+   shortcut: then nothing is shown, and the block is empty. */
+export function pageJob(store, root, D, counts, chunk, expand, { coloured = false, buried = () => false } = {}){
   const { lod, cx, cy, cz } = chunk;
   const id = nodeAt(store, root, D, lod + CHUNK_LEVELS, cx, cy, cz);
-  if (id >= FIRST_NODE && counts.of(id) === 8 ** (lod + CHUNK_LEVELS)) return { ...fullPage(store, root, D, chunk), fullChunk: true };
-  return pageFromCells(store, root, D, chunk, expand().cells);
+  const withAttrs = (page, ex) => {
+    if (!coloured) return page;
+    const block = ex ? pageAttrBlock(ex.records, ex.attrs) : { attr: new Uint32Array(0), attrAt: new Uint32Array(PAGE_WORDS).fill(ATTR_NONE), shown: 0 };
+    return { ...page, ...block };
+  };
+  if (id >= FIRST_NODE && counts.of(id) === 8 ** (lod + CHUNK_LEVELS))
+    return withAttrs({ ...fullPage(store, root, D, chunk), fullChunk: true }, coloured && !buried() ? expand() : null);
+  const ex = expand();
+  return withAttrs(pageFromCells(store, root, D, chunk, ex.cells), ex);
 }

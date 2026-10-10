@@ -27,12 +27,13 @@
   <label>shape <select id="shape"></select></label>
   <label>R <select id="R"><option>64</option><option selected>128</option><option>256</option></select></label>
   <label>lod <select id="lod"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
-  <label>colour <select id="color"><option value="0">gamut</option><option value="1">pose (8³ brick)</option>
+  <label>colour <select id="color"><option value="4">attribute (step 6)</option><option value="0">gamut</option><option value="1">pose (8³ brick)</option>
     <option value="2">chunk</option><option value="3">plain</option></select></label>
+  <label>mean depth <select id="mean"><option>0</option><option selected>1</option><option>2</option><option>3</option></select></label>
   <label>borders <select id="border"><option value="apron">apron</option><option value="closed">closed</option></select></label>
   <label>lod rule <select id="rule"><option>any</option><option>majority</option><option>volume</option><option>opacity</option><option>adaptive</option></select></label>
   <div class="keys">drag: orbit   wheel: zoom
-?shape=&amp;R=&amp;lod=&amp;color=&amp;border=&amp;rule=
+?shape=&amp;R=&amp;lod=&amp;color=&amp;border=&amp;rule=&amp;mean=
 ?selftest runs the decode probe</div>
 </div>
 <div id="hud"></div>
@@ -61,11 +62,18 @@
    ONLY decode: the render program and the selftest probe both prepend it,
    the way sol-v4's probes reuse GLSL_CLASSIFY. The probe runs it under
    transform feedback and compares every field with chunk-core's CPU
-   decode, exactly, open sides included. */
+   decode, exactly, open sides included.
+
+   Step 6 (docs/attrs-plan.md): each record has an attribute word, the
+   shape's colour field at the voxel (or the mean under a coarse cell,
+   descending `mean` levels). The words follow the records in the same
+   buffer and arrive as a second integer attribute; GLSL_ATTR decodes
+   them, and the probe holds that decode to attr-core's attrRGB too. */
 import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
 import { expandWorld, mortonXYZ, cellOf, maskOf, poseOf, packRecord, shownMask } from './chunk-core.js';
-import { GLSL_DECODE } from './chunk-glsl.js';
-import { SHAPES, denseShape } from './experiments/shapes.mjs';
+import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
+import { packAttr, attrRGB, ATTR_RESERVED } from './attr-core.js';
+import { SHAPES, denseShape, colourFieldOf } from './experiments/shapes.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
@@ -88,6 +96,7 @@ precision highp float;
 precision highp int;
 ${GLSL_DECODE}
 layout(location = 0) in uint aRec;
+layout(location = 1) in uint aAttr;
 uniform mat4 uViewProj;
 uniform float uScale;      // voxels → unit box
 uniform float uHalf;       // half the world side, voxels
@@ -97,12 +106,14 @@ const vec3 NORMAL[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1
 out vec3 vUnit;
 out vec3 vNormal;
 flat out uint vPose;
+flat out uint vAttr;
 void main(){
   uint corner = uint(gl_VertexID), face = corner / 4u;
   vec3 p = recCentre(aRec) + CORNER[corner] * uCellSize;
   vUnit = (p - uHalf) * uScale;
   vNormal = NORMAL[face];
   vPose = recPose(aRec);
+  vAttr = aAttr;
   gl_Position = uViewProj * vec4(vUnit, 1.0);
   // block-showroom's INSTANCING_MASK: a hidden face leaves the clip volume.
   if (!faceShown(aRec, face)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -111,9 +122,11 @@ void main(){
 const FS = `#version 300 es
 precision highp float;
 precision highp int;
+${GLSL_ATTR}
 in vec3 vUnit;
 in vec3 vNormal;
 flat in uint vPose;
+flat in uint vAttr;
 uniform int uColorMode;
 uniform vec3 uChunkColor;
 out vec4 outColor;
@@ -130,7 +143,8 @@ vec3 orbitColor(float bi, float order){
 void main(){
   vec3 base = uColorMode == 0 ? vUnit * 0.5 + 0.5
             : uColorMode == 1 ? (vPose == 0u ? vec3(0.42) : orbitColor(float(vPose), 48.0))
-            : uColorMode == 2 ? uChunkColor : vec3(0.75);
+            : uColorMode == 2 ? uChunkColor
+            : uColorMode == 4 ? attrColour(vAttr) : vec3(0.75);
   float shade = 0.55 + 0.45 * max(dot(vNormal, normalize(vec3(0.5, 0.8, 0.35))), 0.0)
               + 0.12 * max(dot(vNormal, normalize(vec3(-0.6, -0.2, -0.7))), 0.0);
   outColor = vec4(base * shade, 1.0);
@@ -165,16 +179,25 @@ const cubeIndex = gl.createBuffer();
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
 }
 
-/* One VAO per chunk: the cube index plus the records, one per instance. */
-function chunkVAO(records){
+/* One VAO per chunk: the cube index, then one buffer holding the records
+   and after them their attribute words, one of each per instance. */
+function recordsBuffer(records, attrs){
+  const both = new Uint32Array(2 * records.length);
+  both.set(records); both.set(attrs, records.length);
+  return both;
+}
+function chunkVAO(records, attrs){
   const vao = gl.createVertexArray(), buf = gl.createBuffer();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cubeIndex);
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, records, gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, recordsBuffer(records, attrs), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 4, 0);
   gl.vertexAttribDivisor(0, 1);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 4, 4 * records.length);
+  gl.vertexAttribDivisor(1, 1);
   gl.bindVertexArray(null);
   return { vao, buf };
 }
@@ -184,11 +207,11 @@ const params = new URLSearchParams(location.search);
 const state = {
   shape: params.get('shape') || 'gyroid',
   R: +(params.get('R') || 128), lod: +(params.get('lod') || 0),
-  color: +(params.get('color') || 1), border: params.get('border') || 'apron',
-  rule: params.get('rule') || 'any',
+  color: +(params.get('color') || 4), border: params.get('border') || 'apron',
+  rule: params.get('rule') || 'any', mean: +(params.get('mean') ?? 1),
 };
 for (const s of SHAPES) $('shape').add(new Option(s.name, s.name));
-for (const k of ['shape', 'R', 'lod', 'color', 'border', 'rule']){
+for (const k of ['shape', 'R', 'lod', 'color', 'border', 'rule', 'mean']){
   $(k).value = String(state[k]);
   $(k).addEventListener('change', () => {
     state[k] = k === 'shape' || k === 'border' || k === 'rule' ? $(k).value : +$(k).value;
@@ -213,6 +236,7 @@ function buildWorld(){
   const classes = createClasses(store, OH48), counts = createCounts(store);
   const t3 = performance.now();
   world = { key: state.shape + '@' + state.R, store, root, D, classes, counts, filled, nodes: store.size, classCount: classes.size,
+            colour: colourFieldOf(shape, D),
             ms: { field: t1 - t0, dag: t2 - t1, classes: t3 - t2 } };
 }
 function rebuild(){
@@ -221,9 +245,10 @@ function rebuild(){
   const lod = Math.min(state.lod, world.D);
   const t0 = performance.now();
   const ex = expandWorld(world.store, world.root, world.D, lod, { classes: world.classes, border: state.border,
-                                                                  lodRule: state.rule, counts: world.counts });
+                                                                  lodRule: state.rule, counts: world.counts,
+                                                                  colour: world.colour, meanDepth: state.mean });
   const t1 = performance.now();
-  chunks = ex.map(c => ({ ...c, gpu: chunkVAO(c.records), color: chunkColor(c.chunk) }));
+  chunks = ex.map(c => ({ ...c, gpu: chunkVAO(c.records, c.attrs), color: chunkColor(c.chunk) }));
   stats = {
     lod, chunks: chunks.length, records: sum(chunks, 'count'), occupied: sum(chunks, 'occupied'),
     buried: sum(chunks, 'buried'), quads: sum(chunks, 'quads'), bytes: sum(chunks, 'bytes'),
@@ -310,7 +335,7 @@ function hud(){
     `<span class="sec">volume</span> ${(s.occupied * 8 ** s.lod / world.filled).toFixed(2)}× true, ` +
       `voxel error ${((s.occupied * 8 ** s.lod + world.filled - 2 * s.keptVoxels) / world.filled).toFixed(2)}\n` +
     `<span class="sec">dag</span> ${k(world.nodes)} nodes, ${k(world.classCount)} Oh classes\n` +
-    `<span class="sec">records</span> <b>${k(s.records)}</b> × 4 B = <b>${kb(s.bytes)}</b> in ${s.chunks} chunk${s.chunks === 1 ? '' : 's'}\n` +
+    `<span class="sec">records</span> <b>${k(s.records)}</b> × (4 + 4) B = <b>${kb(2 * s.bytes)}</b> in ${s.chunks} chunk${s.chunks === 1 ? '' : 's'}, words included\n` +
     `<span class="sec">skipped</span> ${k(s.buried)} buried of ${k(s.occupied)} (${(100 * s.buried / Math.max(1, s.occupied)).toFixed(1)}%)\n` +
     `<span class="sec">faces</span> ${k(s.quads)} quads, ${(s.quads / Math.max(1, s.records)).toFixed(2)} per record\n` +
     `<span class="sec">vs showroom</span> ${kb(s.occupied * 14)} at 14 B per occupied voxel\n` +
@@ -329,15 +354,24 @@ function hud(){
    cycling through every value, then the real chunks of a few shapes at
    lod 0–2, at their real origins and cell sizes, with their seam tails
    (step 4). Each runs under several uOpenSides values, and the six
-   faceShown() answers must equal chunk-core's shownMask(). */
+   faceShown() answers must equal chunk-core's shownMask().
+
+   Step 6: each record also carries an attribute word, read back through
+   GLSL_ATTR's attrRGB and compared with attr-core's. The synthetic chunk
+   gives all 2^18 colours once, with junk in the reserved bits (a reader
+   must ignore them); the real chunks give their shapes' coloured words. */
 const PROBE_VS = `#version 300 es
 precision highp float;
 precision highp int;
 ${GLSL_DECODE}
+${GLSL_ATTR}
 layout(location = 0) in uint aRec;
+layout(location = 1) in uint aAttr;
 flat out uvec4 vFields;    // x, y, z, mask | pose << 6 | shown << 12
 out vec3 vCentre;
+flat out uvec3 vRGB;       // attrRGB(aAttr)
 void main(){
+  vRGB = attrRGB(aAttr);
   uvec3 c = recCell(aRec);
   uint shown = 0u;
   for (uint f = 0u; f < 6u; f++) if (faceShown(aRec, f)) shown |= 1u << f;
@@ -352,22 +386,26 @@ out vec4 o;
 void main(){ o = vec4(0.0); }`;
 let probe = null;
 
-function probeChunk(records, origin, cellSize, open = 0){
+function probeChunk(records, attrs, origin, cellSize, open = 0){
   if (!probe){
-    const p = link(PROBE_VS, PROBE_FS, ['vFields', 'vCentre']);
+    const p = link(PROBE_VS, PROBE_FS, ['vFields', 'vCentre', 'vRGB']);
     probe = { prog: p, U: uniformsOf(p, ['uOrigin', 'uCellSize', 'uOpenSides']) };
   }
   const n = records.length;
   const vao = gl.createVertexArray(), src = gl.createBuffer();
-  const outF = gl.createBuffer(), outC = gl.createBuffer(), tf = gl.createTransformFeedback();
+  const outF = gl.createBuffer(), outC = gl.createBuffer(), outA = gl.createBuffer(), tf = gl.createTransformFeedback();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, src);
-  gl.bufferData(gl.ARRAY_BUFFER, records, gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, recordsBuffer(records, attrs), gl.STATIC_DRAW);   // the render's layout
   gl.enableVertexAttribArray(0);
   gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 4, 0);
   gl.vertexAttribDivisor(0, 1);       // one instance per record, as in the render
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 4, 4 * n);
+  gl.vertexAttribDivisor(1, 1);
   gl.bindBuffer(gl.ARRAY_BUFFER, outF); gl.bufferData(gl.ARRAY_BUFFER, n * 16, gl.STREAM_READ);
   gl.bindBuffer(gl.ARRAY_BUFFER, outC); gl.bufferData(gl.ARRAY_BUFFER, n * 12, gl.STREAM_READ);
+  gl.bindBuffer(gl.ARRAY_BUFFER, outA); gl.bufferData(gl.ARRAY_BUFFER, n * 12, gl.STREAM_READ);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
   gl.useProgram(probe.prog);
   gl.uniform3f(probe.U.uOrigin, origin[0], origin[1], origin[2]);
@@ -376,6 +414,7 @@ function probeChunk(records, origin, cellSize, open = 0){
   gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
   gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, outF);
   gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 1, outC);
+  gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 2, outA);
   gl.enable(gl.RASTERIZER_DISCARD);
   gl.beginTransformFeedback(gl.POINTS);
   gl.drawArraysInstanced(gl.POINTS, 0, 1, n);
@@ -383,13 +422,15 @@ function probeChunk(records, origin, cellSize, open = 0){
   gl.disable(gl.RASTERIZER_DISCARD);
   gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
   gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 1, null);
+  gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 2, null);
   gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
-  const fields = new Uint32Array(n * 4), centres = new Float32Array(n * 3);
+  const fields = new Uint32Array(n * 4), centres = new Float32Array(n * 3), rgbs = new Uint32Array(n * 3);
   gl.bindBuffer(gl.ARRAY_BUFFER, outF); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, fields);
   gl.bindBuffer(gl.ARRAY_BUFFER, outC); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, centres);
+  gl.bindBuffer(gl.ARRAY_BUFFER, outA); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, rgbs);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
   gl.bindVertexArray(null);
-  for (const b of [src, outF, outC]) gl.deleteBuffer(b);
+  for (const b of [src, outF, outC, outA]) gl.deleteBuffer(b);
   gl.deleteVertexArray(vao); gl.deleteTransformFeedback(tf);
 
   let mismatches = 0; const first = [];
@@ -400,10 +441,12 @@ function probeChunk(records, origin, cellSize, open = 0){
     let ok = true;
     for (let a = 0; a < 4; a++) if (fields[4 * i + a] !== want[a]) ok = false;
     for (let a = 0; a < 3; a++) if (centres[3 * i + a] !== Math.fround(centre[a])) ok = false;
+    const rgb = attrRGB(attrs[i]);
+    for (let a = 0; a < 3; a++) if (rgbs[3 * i + a] !== rgb[a]) ok = false;
     if (!ok){
       mismatches++;
-      if (first.length < 8) first.push({ i, record: r >>> 0, open, want, got: Array.from(fields.subarray(4 * i, 4 * i + 4)),
-        wantCentre: centre, gotCentre: Array.from(centres.subarray(3 * i, 3 * i + 3)) });
+      if (first.length < 8) first.push({ i, record: r >>> 0, attr: attrs[i] >>> 0, open, want, got: Array.from(fields.subarray(4 * i, 4 * i + 4)),
+        wantCentre: centre, gotCentre: Array.from(centres.subarray(3 * i, 3 * i + 3)), wantRGB: rgb, gotRGB: Array.from(rgbs.subarray(3 * i, 3 * i + 3)) });
     }
   }
   return { n, mismatches, first };
@@ -419,20 +462,27 @@ window.chunkSelftest = function chunkSelftest(opts = {}){
   // Every index once, with every mask and pose value.
   const all = new Uint32Array(1 << 18);
   for (let i = 0; i < all.length; i++) all[i] = packRecord(i, i % 64, (i >> 6) % 48);
-  add('all indices', probeChunk(all, [0, 0, 0], 1));
-  add('all indices, far origin', probeChunk(all, [1 << 20, 3 << 18, 65536], 8));
+  // Every colour once (a scrambled order), reserved bits full of junk.
+  const words = new Uint32Array(1 << 18);
+  for (let i = 0; i < words.length; i++){
+    const c = Math.imul(i, 0x9e3779b1) & 0x3ffff;   // odd multiplier, low 18 bits: a bijection
+    words[i] = (packAttr(c & 63, c >> 6 & 63, c >> 12 & 63) | (Math.imul(i, 0x85ebca6b) & ATTR_RESERVED)) >>> 0;
+  }
+  add('all indices', probeChunk(all, words, [0, 0, 0], 1));
+  add('all indices, far origin', probeChunk(all, words, [1 << 20, 3 << 18, 65536], 8));
   // Open sides: every side alone, all of them, and two mixtures.
   for (const open of [1, 2, 4, 8, 16, 32, 63, 21, 42])
-    add(`all indices, open ${open}`, probeChunk(all, [0, 0, 0], 1, open));
+    add(`all indices, open ${open}`, probeChunk(all, words, [0, 0, 0], 1, open));
   // Real chunks.
   const shapes = opts.shapes || ['sphere', 'gyroid', 'half-space'];
   for (const name of shapes){
     const { occ } = denseShape(SHAPES.find(s => s.name === name), 128);
     const s = createStore(), { root, D } = s.fromDense(occ, 128), classes = createClasses(s, OH48), counts = createCounts(s);
+    const colour = colourFieldOf(SHAPES.find(s => s.name === name), D);
     for (const lod of [0, 1, 2])
-      for (const c of expandWorld(s, root, D, lod, { classes, counts, seams: true }))
+      for (const c of expandWorld(s, root, D, lod, { classes, counts, seams: true, colour }))
         if (c.records.length) for (const open of [0, 63, 21])
-          add(`${name} lod ${lod} chunk ${c.chunk} open ${open}`, probeChunk(c.records, c.origin, c.cellSize, open));
+          add(`${name} lod ${lod} chunk ${c.chunk} open ${open}`, probeChunk(c.records, c.attrs, c.origin, c.cellSize, open));
   }
   report.ms = Math.round(performance.now() - t0);
   // And a frame: the render program must have drawn something.

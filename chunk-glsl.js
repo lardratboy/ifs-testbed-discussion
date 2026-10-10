@@ -20,8 +20,16 @@
    every boundary face on a side the virtualiser has flagged open, because
    the neighbour across it is drawn at another lod (chunk-core.js,
    "seams between lods"). chunk-viewer sets uOpenSides = 0, which makes it
-   the plain mask. */
+   the plain mask.
+
+   GLSL_ATTR (step 6) is the attribute word's decode, attr-core.js's
+   attrRGB in GLSL: layout A, colour in the high 6 bits of each of the R, G
+   and B bytes, the reserved bits ignored. The same probe reads every word
+   back through it and compares with attrRGB, exactly (CLAUDE.md, "An
+   attribute word's layout"). Every program that shades with the word
+   prepends it: both viewers' raster passes and the ray pass. */
 import { CELL_MASK, MASK_SHIFT, POSE_SHIFT } from './chunk-core.js';
+import { R_SHIFT, G_SHIFT, B_SHIFT } from './attr-core.js';
 
 export const GLSL_DECODE = `
 uvec3 mortonDecode(uint i){
@@ -46,4 +54,9 @@ uint  boundaryBits(uvec3 c){
 }
 uint  recShown(uint r){ return recMask(r) | (boundaryBits(recCell(r)) & uOpenSides); }
 bool  faceShown(uint r, uint f){ return ((recShown(r) >> f) & 1u) == 1u; }
+`;
+
+export const GLSL_ATTR = `
+uvec3 attrRGB(uint w){ return uvec3((w >> ${R_SHIFT}u) & 63u, (w >> ${G_SHIFT}u) & 63u, (w >> ${B_SHIFT}u) & 63u); }
+vec3  attrColour(uint w){ return vec3(attrRGB(w)) / 63.0; }
 `;

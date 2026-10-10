@@ -13,7 +13,17 @@
      uBricks  RGBA32UI, BRICK_ROW bricks a row, 4 texels a brick
    Everything is in voxels, with integer cells; positions are floats only
    inside the march, and the crossed cell is carried as an integer, as in
-   sol-v4's traceTower (docs/tracer-cell-carry.md). */
+   sol-v4's traceTower (docs/tracer-cell-carry.md).
+
+   GLSL_RAY_ATTR (step 6) is ray-core's attrAtCPU line for line: the word
+   of a hit cell, from its page's run in the attribute heap, at the cell's
+   rank among the run's shown bits. GLSL ES 3.00 has no bitCount, so the
+   rank is a SWAR popcount over at most 16 mask words. Two more textures:
+     uPageAttr  R32UI, PAGE_WORDS wide, one page per row (as uPages):
+                the run's heap index per grid entry, or ATTR_NONE
+     uAttrHeap  R32UI, HEAP_W wide: the runs
+   A probe holds it to attrAtCPU exactly (stream-viewer's raySelftest). */
+import { ATTR_NONE, HEAP_W, RUN_HEAD } from './ray-core.js';
 export const TREE_TEXELS = 3, TREE_W = 768, BRICK_ROW = 256;
 
 export const GLSL_RAY = `
@@ -145,4 +155,33 @@ bool traceRay(vec3 o, vec3 d, float tMin, out float tHit, out ivec3 cell, out in
   rayTruncated = true;
   return false;
 }
+`;
+
+export const GLSL_RAY_ATTR = `
+uniform highp usampler2D uPageAttr;
+uniform highp usampler2D uAttrHeap;
+const uint ATTR_NONE = ${ATTR_NONE}u;
+uint heapWord(uint i){ return texelFetch(uAttrHeap, ivec2(int(i % ${HEAP_W}u), int(i / ${HEAP_W}u)), 0).x; }
+uint popcount32(uint x){
+  x -= (x >> 1u) & 0x55555555u;
+  x = (x & 0x33333333u) + ((x >> 2u) & 0x33333333u);
+  return (((x + (x >> 4u)) & 0x0f0f0f0fu) * 0x01010101u) >> 24u;
+}
+uint rayAttrAt(int node, ivec3 lo, ivec3 v){
+  uvec4 head = treeTexel(node, 0);
+  int lod = int(head.y), page = int(head.z);
+  ivec3 c = (v - lo) >> lod;
+  uint run = texelFetch(uPageAttr, ivec2(morton3(c >> 3), page), 0).x;
+  if (run == ATTR_NONE) return ATTR_NONE;
+  int l = morton3(c & 7), w = l >> 5;
+  uint m = heapWord(run + uint(w));
+  if (((m >> uint(l & 31)) & 1u) == 0u) return ATTR_NONE;
+  uint rank = popcount32(m & ((1u << uint(l & 31)) - 1u));
+  for (int k = 0; k < w; k++) rank += popcount32(heapWord(run + uint(k)));
+  return heapWord(run + ${RUN_HEAD}u + rank);
+}
+// The word the last traceRay hit shows. Its page is still in rayLeaf*: a
+// hit always comes from pageCell, reached either way (ray-core's
+// hitAttrCPU finds the same page by classifying the cell again).
+uint rayHitAttr(ivec3 cell){ return rayLeafNode < 0 ? ATTR_NONE : rayAttrAt(rayLeafNode, rayLeafLo, cell); }
 `;

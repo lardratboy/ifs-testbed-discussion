@@ -1,6 +1,6 @@
 # Notes on the testbed work
 
-Seven pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
+Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
 2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment).
@@ -8,7 +8,8 @@ Seven pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 4. **Step 3b, which coarse cells to draw** (Q6), in [Step 3b](#step-3b-which-coarse-cells-to-draw-q6).
 5. **Step 4, the chunk virtualiser**, in [Step 4](#step-4-the-chunk-virtualiser).
 6. **Step 5, the ray path**, in [Step 5](#step-5-the-ray-path).
-7. **Q13, the attribute word** (a decision, no code yet), in [Q13](#q13-the-attribute-word) at the end.
+7. **Q13, the attribute word** (the decision), in [Q13](#q13-the-attribute-word).
+8. **Step 6, attributes** (the word on screen, both paths), in [Step 6](#step-6-attributes) at the end.
 
 # Step 1: the radix-4 port
 
@@ -200,3 +201,33 @@ npm run serve                             # then http://localhost:8000/stream-vi
 # Q13: the attribute word
 
 Decided 2026-10-10: one 32-bit attribute word per voxel, 18 bits of RGB (6:6:6) and 14 reserved. Also decided: the bit layout (RGBA8 bytes, colour in the high 6 bits of each colour byte) and storing only shown voxels, since full 8³ tiles per brick slot would be 58–736 MB a view. [attributes-q13.md](attributes-q13.md) has the reasoning, the numbers from steps 2 and 5, and the coarse-lod reduction (mean colour, proposed).
+
+# Step 6: attributes
+
+Q13's word on screen. Every world names a colour field (`colours.js`); a job gives every shown cell a word (the field at a voxel, the count-weighted mean under a coarse cell, descending `meanDepth` = 1 level); raster chunks carry one word per record, and ray pages carry a run per brick (a shown mask, then the words) in a global heap. Both paths draw the same word on the same cell, exactly.
+
+| File | What it's for |
+|---|---|
+| [attrs-plan.md](attrs-plan.md) | The decisions (colour fields, the word in one place, words in record order, the sampled mean, page runs and the heap) and the checks |
+| [attrs-findings.md](attrs-findings.md) | **Start here for the answers**: mean accuracy, what colour costs a job, bytes per view on both paths |
+| [attrs-results.md](attrs-results.md) | Generated tables (`node experiments/attrs.mjs` overwrites this file) |
+| [data/attrs.json](data/attrs.json) | Every number behind the tables |
+| [attrs-log.md](attrs-log.md) | What happened: the mutations, the slow flights, the test with no buried chunk, and 2.4% of pixels that were neighbouring cells |
+| [images/](images/) | `chunk-attr-*.png` (every shape's colour, the terrain at lod 3 with mean depth 0, 1, 3) and `stream-attr-*.png` (raster and hybrid views) |
+
+Code:
+
+- [../attr-core.js](../attr-core.js): the word's layout;
+- [../colours.js](../colours.js) and the `colour` of each shape in [../experiments/shapes.mjs](../experiments/shapes.mjs): the fields;
+- [../chunk-core.js](../chunk-core.js): `expandChunk`'s `colour` / `meanDepth` and `cellAttr`;
+- [../chunk-glsl.js](../chunk-glsl.js): `GLSL_ATTR`;
+- [../ray-core.js](../ray-core.js): `pageAttrBlock`, `attrAtCPU`, `hitAttrCPU`, `createHeap`; [../ray-glsl.js](../ray-glsl.js): `GLSL_RAY_ATTR`;
+- [../test/attrs.test.js](../test/attrs.test.js), and attribute tests in `ray-core.test.js`, `stream-core.test.js` and the three browser suites;
+- [../experiments/attrs.mjs](../experiments/attrs.mjs): the measurements.
+
+```
+npm test                                  # includes attrs.test.js (~3 s)
+node --test test/browser/ray.test.js      # attribute probe, raster against ray on words (~3 min)
+node experiments/attrs.mjs                # rewrites attrs-results.md (~5 min)
+npm run serve                             # then http://localhost:8000/stream-viewer.html (colour: attribute is the default)
+```
