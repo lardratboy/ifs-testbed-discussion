@@ -1,13 +1,14 @@
 # Notes on the testbed work
 
-Six pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
+Seven pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
 2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment).
 3. **`expand(chunk, lod)` into instance records**, in [Step 3](#step-3-expandchunk-lod-into-instance-records).
 4. **Step 3b, which coarse cells to draw** (Q6), in [Step 3b](#step-3b-which-coarse-cells-to-draw-q6).
 5. **Step 4, the chunk virtualiser**, in [Step 4](#step-4-the-chunk-virtualiser).
-6. **Step 5, the ray path**, in [Step 5](#step-5-the-ray-path) at the end.
+6. **Step 5, the ray path**, in [Step 5](#step-5-the-ray-path).
+7. **Q13, the attribute word** (a decision, no code yet), in [Q13](#q13-the-attribute-word) at the end.
 
 # Step 1: the radix-4 port
 
@@ -195,3 +196,7 @@ node --test test/browser/ray.test.js      # probes and raster against ray (~3 mi
 node experiments/rays.mjs                 # rewrites ray-results.md (~80 s)
 npm run serve                             # then http://localhost:8000/stream-viewer.html?bench
 ```
+
+# Q13: the attribute word
+
+Decided 2026-10-10: one 32-bit attribute word per voxel, 18 bits of RGB (6:6:6) and 14 reserved. Also decided: the bit layout (RGBA8 bytes, colour in the high 6 bits of each colour byte) and storing only shown voxels, since full 8³ tiles per brick slot would be 58–736 MB a view. [attributes-q13.md](attributes-q13.md) has the reasoning, the numbers from steps 2 and 5, and the coarse-lod reduction (mean colour, proposed).
