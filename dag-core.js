@@ -189,6 +189,43 @@ export function createStore(){
     return { root, D: 2 * L, states: memo.size };
   }
 
+  /* Top-down, from a classifier of node boxes: ifsandwhats.md §8.5 step 4
+     (docs/stream-plan.md, decision 13). cell(k, x, y, z) looks at the
+     level-k node at node coordinates (x, y, z), i.e. voxels
+     [x·2^k, (x+1)·2^k) on each axis, and answers 0 (empty), 1 (full) or
+     -1 (can't tell, split it). At level 0 it must answer 0 or 1.
+     Only undecided nodes are split, so a smooth solid costs its surface:
+     a D = 12 sphere visits ~10^8 fewer voxels than fromDense would.
+
+     A full level-k node is interned as eight full level-(k−1) nodes,
+     which is exactly what fromDense makes of a solid block, so the two
+     builders give the same id for the same voxels in one store. The tests
+     use that: equal sets are equal ids. Each level has its own child
+     buffer, because intern() copies the 8 ids only once all 8 exist. */
+  const solids = [FULL];
+  function solid(k){
+    while (solids.length <= k) solids.push(intern(solids.length, new Uint32Array(8).fill(solids[solids.length - 1])));
+    return solids[k];
+  }
+  function fromField(D, cell){
+    const buf = Array.from({ length: D + 1 }, () => new Uint32Array(8));
+    const build = (k, x, y, z) => {
+      const v = cell(k, x, y, z);
+      if (v === 0) return EMPTY;
+      if (v === 1) return solid(k);
+      if (k === 0) throw new Error(`fromField: undecided voxel (${x}, ${y}, ${z})`);
+      const ch = buf[k];
+      for (let o = 0; o < 8; o++) ch[o] = build(k - 1, 2 * x + (o & 1), 2 * y + (o >> 1 & 1), 2 * z + (o >> 2));
+      return intern(k, ch);
+    };
+    return { root: build(D, 0, 0, 0), D };
+  }
+
+  /* What a worker needs to walk the DAG, as one transferable array: the
+     node keys (level + 8 child ids, 9 words a node) in id order. storeView
+     reads it back. Copied, so the store can keep growing. */
+  const snapshot = () => ({ keys: nodes.keys.slice(0, nodes.size * 9) });
+
   // The §8.5 oracle query: walk D levels, one octant per level.
   function query(root, D, x, y, z){
     let id = root;
@@ -226,8 +263,26 @@ export function createStore(){
     return out;
   }
 
-  return { intern, levelOf, child, fromDense, fromRadix4, query, expand, transform,
+  return { intern, levelOf, child, fromDense, fromRadix4, fromField, solid, snapshot, query, expand, transform,
            get size(){ return nodes.size; }, get maxId(){ return nodes.size + FIRST_NODE - 1; } };
+}
+
+/* ---- a read-only store ----------------------------------------------------
+   The store as a chunk worker sees it (docs/stream-plan.md, decision 9):
+   child, levelOf and query over a snapshot's keys, and nothing that
+   interns. expandChunk, createCounts and createClasses only ever call
+   child, levelOf and maxId, so they run on a view unchanged. */
+export function storeView({ keys }){
+  const n = keys.length / 9;
+  const child = (id, o) => keys[(id - FIRST_NODE) * 9 + 1 + o];
+  const levelOf = id => id < FIRST_NODE ? 0 : keys[(id - FIRST_NODE) * 9];
+  function query(root, D, x, y, z){
+    let id = root;
+    for (let k = D - 1; k >= 0 && id >= FIRST_NODE; k--)
+      id = child(id, ((x >> k) & 1) | (((y >> k) & 1) << 1) | (((z >> k) & 1) << 2));
+    return id === FULL ? 1 : 0;
+  }
+  return { child, levelOf, query, size: n, maxId: n + FIRST_NODE - 1 };
 }
 
 /* ---- labelled classes (SSVDAG) without materializing anything -----------

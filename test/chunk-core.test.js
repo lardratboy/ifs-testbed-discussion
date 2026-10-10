@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, createCounts, applyG, INV, OH48, FIRST_NODE } from '../dag-core.js';
 import { expandChunk, expandWorld, mortonOf, mortonXYZ, packRecord, cellOf, maskOf, poseOf,
-         cellBox, CELL_MASK, LOD_RULES } from '../chunk-core.js';
+         cellBox, CELL_MASK, LOD_RULES, shownMask } from '../chunk-core.js';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 import { SHAPES, denseShape } from '../experiments/shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf, denseOf } from '../experiments/testbed-corpus.mjs';
@@ -447,4 +447,112 @@ test('LOD rules: an unknown rule, or a rule without counts, is refused', () => {
   const s = createStore(), { root, D } = s.fromDense(new Uint8Array(512).fill(1), 8);
   assert.throws(() => expandChunk(s, root, D, { lod: 1 }, { lodRule: 'mode' }), /unknown lodRule/);
   assert.throws(() => expandChunk(s, root, D, { lod: 1 }, { lodRule: 'volume' }), /needs opts.counts/);
+  assert.throws(() => expandChunk(s, root, D, { lod: 1 }, { seams: true }), /seams need opts.counts/);
+});
+
+/* ---- seams between lods (docs/stream-plan.md, decision 11) ---------------
+   The oracle works on dense grids only: ruleDownsample gives the kept
+   cells at lod l, a face is hidden when the kept neighbour across it
+   exists anywhere in the world (the apron, without chunks), and a coarse
+   cell is full when plain loops count 8^(l+1) voxels under it. From those
+   it names every main record (cell, mask) and every tail cell of every
+   chunk. shownMask with all six sides open must then be the 'closed'
+   expansion's mask, cell for cell, except for the buried boundary cells
+   the full test drops; and the main records must not move at all. */
+function seamOracle(occ, R, l, rule){
+  const N = R >> l, M = N >> 1, G = ruleDownsample(occ, R, l, rule), full = new Float64Array(M ** 3);
+  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+    if (occ[x + R * (y + R * z)]) full[(x >> (l + 1)) + M * ((y >> (l + 1)) + M * (z >> (l + 1)))]++;
+  const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < N && y < N && z < N;
+  const at = (x, y, z) => inside(x, y, z) && G[x + N * (y + N * z)] === 1;
+  const fullAt = (x, y, z) => inside(x, y, z) && full[(x >> 1) + M * ((y >> 1) + M * (z >> 1))] === 8 ** (l + 1);
+  const D6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const main = new Map(), tail = new Set(), closed = new Map();     // keyed by absolute cell index
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){
+    if (!at(x, y, z)) continue;
+    const lx = x & 63, ly = y & 63, lz = z & 63, key = x + N * (y + N * z);
+    const onSide = [lx === 63, lx === 0, ly === 63, ly === 0, lz === 63, lz === 0];
+    let m = 0, b = 0, cracks = false;
+    D6.forEach(([dx, dy, dz], f) => {
+      if (!at(x + dx, y + dy, z + dz)) m |= 1 << f;
+      if (onSide[f]){ b |= 1 << f; if (!fullAt(x + dx, y + dy, z + dz)) cracks = true; }
+    });
+    if (m) main.set(key, m);
+    else if (b && cracks) tail.add(key);
+    if (m | b) closed.set(key, m | b);
+  }
+  return { N, main, tail, closed };
+}
+const absKey = (c, r, N) => {
+  const [x, y, z] = mortonXYZ(cellOf(r)), o = c.origin.map(v => v / c.cellSize);
+  return (o[0] + x) + N * ((o[1] + y) + N * (o[2] + z));
+};
+
+test('seams: main records are unchanged, the tail is exactly the oracle\'s, and all-open equals closed', () => {
+  const tb = loadTestbed(), row = rowsOf(tb).find(r => r.axis === 5);
+  const cases = [
+    ...['sphere', 'terrain', 'gyroid'].map(n => ({ label: `${n} R=128 lod 0`, occ: denseShape(SHAPES.find(x => x.name === n), 128).occ, R: 128, l: 0 })),
+    ...['sphere', 'terrain'].map(n => ({ label: `${n} R=256 lod 1`, occ: denseShape(SHAPES.find(x => x.name === n), 256).occ, R: 256, l: 1 })),
+    { label: `row ${row.label} R=256 lod 1`, occ: denseOf(tb, row.cfgFor(4), 4), R: 256, l: 1 },
+  ];
+  let tails = 0, dropped = 0;
+  for (const { label, occ, R, l } of cases){
+    const rule = l ? 'adaptive' : 'any';
+    const s = createStore(), { root, D } = s.fromDense(occ, R), counts = createCounts(s);
+    const plain = expandWorld(s, root, D, l, { lodRule: rule, counts });
+    const seamed = expandWorld(s, root, D, l, { lodRule: rule, counts, seams: true });
+    const closedX = expandWorld(s, root, D, l, { lodRule: rule, counts, border: 'closed' });
+    assert.equal(seamed.length, 8, `${label}: 2³ chunks`);
+    const { N, main, tail, closed } = seamOracle(occ, R, l, rule);
+    const gotMain = new Map(), gotTail = new Set(), gotClosed = new Map();
+    seamed.forEach((c, i) => {
+      assert.ok(bytesOf(c.records.subarray(0, c.borderStart)).equals(bytesOf(plain[i].records)), `${label} chunk ${c.chunk}: main records moved`);
+      assert.equal(c.records.length, c.borderStart + c.borderCount);
+      c.records.forEach((r, j) => {
+        const k = absKey(c, r, N);
+        if (j < c.borderStart) gotMain.set(k, maskOf(r));
+        else { assert.equal(maskOf(r), 0, `${label}: a tail record has a mask`); gotTail.add(k); }
+        gotClosed.set(k, shownMask(r, 63));
+      });
+    });
+    for (const c of closedX) for (const r of c.records){
+      const k = absKey(c, r, N);
+      if (!gotClosed.has(k)){ assert.ok(!tail.has(k)); dropped++; }
+      else assert.equal(gotClosed.get(k), maskOf(r), `${label}: all-open mask differs from closed at cell ${k}`);
+    }
+    assert.deepEqual([...gotMain].sort((a, b) => a[0] - b[0]), [...main].sort((a, b) => a[0] - b[0]), `${label}: main`);
+    assert.deepEqual([...gotTail].sort((a, b) => a - b), [...tail].sort((a, b) => a - b), `${label}: tail`);
+    assert.equal(gotClosed.size + [...closed.keys()].filter(k => !gotClosed.has(k)).length, closed.size);
+    tails += tail.size;
+  }
+  // Both halves must have happened, or the test proves nothing.
+  assert.ok(tails > 1000, `only ${tails} tail cells`);
+  assert.ok(dropped > 1000, `only ${dropped} cells dropped by the full test`);
+});
+
+/* The lemma the tail test rests on (stream-plan.md): a coarse cell whose
+   voxels are all present is kept by every rule, at every lod. *any* and
+   *majority* keep it by definition; the per-brick rules keep at least
+   round(n·p) ≥ (full cells) and sort full cells first. Checked on the
+   dense oracle, so it holds for the specification, not just the code
+   (the LOD rule tests hold the code to the oracle). */
+test('seams: a completely full coarse cell is kept by every rule at every lod', () => {
+  const tb = loadTestbed(), row = rowsOf(tb).find(r => r.axis === 0);
+  const cases = [
+    { label: 'sphere', occ: denseShape(SHAPES.find(x => x.name === 'sphere'), 128).occ, R: 128 },
+    { label: 'gyroid', occ: denseShape(SHAPES.find(x => x.name === 'gyroid'), 128).occ, R: 128 },
+    { label: 'terrain', occ: denseShape(SHAPES.find(x => x.name === 'terrain'), 128).occ, R: 128 },
+    { label: `row ${row.label}`, occ: denseOf(tb, row.cfgFor(3), 3), R: 64 },
+  ];
+  let fullCells = 0;
+  for (const { label, occ, R } of cases) for (const rule of LOD_RULES) for (const l of [1, 2, 3]){
+    const N = R >> l, cnt = new Float64Array(N ** 3), kept = ruleDownsample(occ, R, l, rule);
+    for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+      if (occ[x + R * (y + R * z)]) cnt[(x >> l) + N * ((y >> l) + N * (z >> l))]++;
+    for (let i = 0; i < cnt.length; i++) if (cnt[i] === 8 ** l){
+      fullCells++;
+      assert.equal(kept[i], 1, `${label} ${rule} lod ${l}: full cell ${i} dropped`);
+    }
+  }
+  assert.ok(fullCells > 10000);
 });

@@ -57,6 +57,22 @@ export const poseOf = r => r >>> POSE_SHIFT & 63;
 
 const popcount6 = m => (m & 1) + (m >> 1 & 1) + (m >> 2 & 1) + (m >> 3 & 1) + (m >> 4 & 1) + (m >> 5 & 1);
 
+/* ---- seams between lods (docs/stream-plan.md, decision 11) --------------
+   The apron hides a face against the neighbouring chunk's cell at the
+   same lod. When the virtualiser draws that neighbour at another lod, the
+   hidden face can leave a crack, so the vertex shader also shows a cell's
+   boundary faces on every side the virtualiser flags open (uOpenSides).
+   boundaryBits says which of a cell's faces lie on the chunk's boundary,
+   in the mask's order; shownMask is the CPU twin of the shader's
+   recShown(), and chunk-viewer.html's probe holds the two to each other.
+   With every side open, shownMask is exactly border: 'closed''s mask. */
+export const boundaryBits = (x, y, z) =>
+  (x === 63 ? 1 : 0) | (x === 0 ? 2 : 0) | (y === 63 ? 4 : 0) | (y === 0 ? 8 : 0) | (z === 63 ? 16 : 0) | (z === 0 ? 32 : 0);
+export function shownMask(r, openSides){
+  const [x, y, z] = mortonXYZ(cellOf(r));
+  return maskOf(r) | (boundaryBits(x, y, z) & openSides);
+}
+
 /* ---- addressing --------------------------------------------------------
    A DAG of depth D has, at level l, a grid of side 2^(D−l) nodes. A chunk at
    lod l is a node at level l + 6, i.e. 64³ level-l cells. When the whole
@@ -64,7 +80,7 @@ const popcount6 = m => (m & 1) + (m >> 1 & 1) + (m >> 2 & 1) + (m >> 3 & 1) + (m
    lod 0), chunk (0,0,0) holds the world in its low corner and every other
    chunk is empty: the walk below starts at the root, and the Morton index
    simply has its high bits zero. */
-function nodeAt(store, root, D, level, X, Y, Z){
+export function nodeAt(store, root, D, level, X, Y, Z){
   const side = 2 ** (D - level);
   if (X < 0 || Y < 0 || Z < 0 || X >= side || Y >= side || Z >= side) return EMPTY;
   let id = root;
@@ -74,7 +90,7 @@ function nodeAt(store, root, D, level, X, Y, Z){
   }
   return id;
 }
-function chunkNode(store, root, D, lod, cx, cy, cz){
+export function chunkNode(store, root, D, lod, cx, cy, cz){
   if (D >= lod + CHUNK_LEVELS) return { id: nodeAt(store, root, D, lod + CHUNK_LEVELS, cx, cy, cz), level: lod + CHUNK_LEVELS };
   return { id: (cx | cy | cz) === 0 ? root : EMPTY, level: D };
 }
@@ -249,6 +265,18 @@ const WHOLE_LO = [0, 0, 0], WHOLE_HI = [63, 63, 63];
                      experiments that sweep it
             cells    true: also return every kept cell, buried ones too,
                      as packed x | y<<8 | z<<16 (chunk-relative)
+            seams    true: append the border tail (below); needs counts
+   With seams, `records` is the main records (exactly what it is without
+   seams) followed by the **border tail**: cells the apron alone buried,
+   with mask 0, which only an open side can show. `borderStart` is where
+   the tail begins; draw records [0, borderStart) when every side is
+   exact and all of them when any side is open. A buried boundary cell
+   joins the tail only if, across one of its boundary faces, the coarser
+   cell (the level-(lod+1) node holding the neighbour) is not completely
+   full. A full cell is drawn by every rule at every lod, so no crack can
+   open against it (the proof is in docs/stream-plan.md), and without the
+   test a solid chunk underground would carry its whole boundary shell,
+   ~23K records.
    Returns the records plus what it cost and what it skipped. `origin` is
    the chunk's low corner in level-0 voxels and `cellSize` a cell's side in
    voxels; the shader's centre is origin + (cell + 0.5) · cellSize.
@@ -260,6 +288,7 @@ export function expandChunk(store, root, D, chunk, opts = {}){
   const rule = opts.lodRule || 'any', counts = opts.counts || null;
   if (!LOD_RULES.includes(rule)) throw new Error(`expandChunk: unknown lodRule '${rule}'`);
   if (rule !== 'any' && !counts) throw new Error(`expandChunk: lodRule '${rule}' needs opts.counts (createCounts)`);
+  if (opts.seams && !counts) throw new Error('expandChunk: seams need opts.counts (createCounts)');
   if (!grid) grid = new Uint8Array(G * G * G);
   grid.fill(0);
 
@@ -298,22 +327,38 @@ export function expandChunk(store, root, D, chunk, opts = {}){
 
   // Face masks, and the records for every cell that shows a face.
   const records = new Uint32Array(n);
-  let count = 0, quads = 0;
+  let count = 0, quads = 0, tail = null, tn = 0;
+  if (opts.seams) tail = new Uint32Array(Math.min(n, 6 * 64 * 64));
+  const fullCount = 8 ** (lod + 1), X0 = cx * 64, Y0 = cy * 64, Z0 = cz * 64;
+  const coarseFull = (x, y, z) => {
+    const id = nodeAt(store, root, D, lod + 1, (X0 + x) >> 1, (Y0 + y) >> 1, (Z0 + z) >> 1);
+    return id !== EMPTY && counts.of(id) === fullCount;
+  };
   for (let i = 0; i < n; i++){
     const p = xyz[i], x = p & 255, y = p >> 8 & 255, z = p >> 16;
     const g = gIndex(x, y, z);
     const m = (grid[g + 1] ? 0 : 1)  | (grid[g - 1] ? 0 : 2)
             | (grid[g + G] ? 0 : 4)  | (grid[g - G] ? 0 : 8)
             | (grid[g + GG] ? 0 : 16) | (grid[g - GG] ? 0 : 32);
-    if (!m) continue;
+    if (!m){
+      if (!tail) continue;
+      const b = boundaryBits(x, y, z);
+      if (b && ((b & 1 && !coarseFull(x + 1, y, z)) || (b & 2 && !coarseFull(x - 1, y, z))
+             || (b & 4 && !coarseFull(x, y + 1, z)) || (b & 8 && !coarseFull(x, y - 1, z))
+             || (b & 16 && !coarseFull(x, y, z + 1)) || (b & 32 && !coarseFull(x, y, z - 1))))
+        tail[tn++] = packRecord(cells[i], 0, poses[i]);
+      continue;
+    }
     records[count++] = packRecord(cells[i], m, poses[i]);
     quads += popcount6(m);
   }
   const cellSize = 2 ** lod, span = CHUNK_SIDE * cellSize;
+  let recs = records.slice(0, count);
+  if (tail){ recs = new Uint32Array(count + tn); recs.set(records.subarray(0, count)); recs.set(tail.subarray(0, tn), count); }
   const out = {
-    records: records.slice(0, count), count, quads, occupied: n, buried: n - count,
+    records: recs, count, borderStart: count, borderCount: tn, quads, occupied: n, buried: n - count,
     lod, lodRule: rule, chunk: [cx, cy, cz], origin: [cx * span, cy * span, cz * span], cellSize,
-    bytes: count * 4, keptVoxels: counts ? keptVoxels : NaN,
+    bytes: recs.byteLength, keptVoxels: counts ? keptVoxels : NaN,
   };
   if (opts.cells) out.cells = xyz.slice(0, n);
   return out;

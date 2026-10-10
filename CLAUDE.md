@@ -6,8 +6,13 @@ The IFS tower contact sheet and the design discussion around turning it into a s
 - `sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page.
 - `dag-core.js`: a pure ES module (no DOM, no imports): hash-consed binary voxel DAG, Oh-labelled classes (SSVDAG), census. The seed of ifsandwhats.md §8.5 step 1.
 - `chunk-core.js`: a pure ES module (imports only `dag-core.js`): `expandChunk` turns one 64³ chunk of a DAG at a given lod into 4-byte instance records (Morton cell, face mask, 8³-brick Oh pose). ifsandwhats.md §8.5 step 3. Its `lodRule` option (step 3b, Q6) picks which coarse cells are drawn, from `createCounts` voxel counts. The default `'any'` is step 3's behaviour; **`'adaptive'` is the decided rule for coarse lods**.
+- `chunk-glsl.js`: `GLSL_DECODE`, the record decode every shader prepends (moved out of chunk-viewer in step 4).
 - `chunk-viewer.html`: draws those records as instanced cubes in raw WebGL2, decoding the centre in the vertex shader. `?selftest` runs its decode probe.
-- `experiments/`: the step-2 hash-cons experiment over three corpora: block-showroom specimens (`../block-showroom`, or `BLOCK_SHOWROOM=/path`), simple shapes (`shapes.mjs`) and sol-v4's rows (`testbed-corpus.mjs`, whose `automatonOf` mirrors `classifyCPU` line for line, so **it changes when `classifyCPU` does**).
+- `stream-core.js`: a pure ES module (imports `dag-core.js`, `chunk-core.js`): the **chunk virtualiser** of ifsandwhats.md §8.5 step 4. `selectChunks` (the distance-refined cut of 64³ chunks), `coverOf` (what to draw from what is resident), `createStreamer` (job order, admission under budgets, LRU eviction), `createJobRunner` (one `expandChunk` on a `worldSnapshot`), `clearance`.
+- `stream-pool.js` + `chunk-worker.js`: the browser threads under a streamer (block-showroom's `GenerationPool`, minus every decision).
+- `stream-viewer.html`: flies through big worlds (testbed rows to L = 8, shapes to D = 12) through the streamer. `?selftest` runs `streamSelftest()`.
+- `testbed-rows.js`: pure: `sliceCore(html)`, `rowsOf`, `automatonOf`. `automatonOf` mirrors `classifyCPU` line for line, so **it changes when `classifyCPU` does**.
+- `experiments/`: the measurements. Corpora: block-showroom specimens (`../block-showroom`, or `BLOCK_SHOWROOM=/path`), simple shapes (`shapes.mjs`, each with a Lipschitz bound for `fromField`) and sol-v4's rows (`testbed-corpus.mjs`, re-exporting `testbed-rows.js`). `stream-sim.mjs` runs the streamer on a virtual clock with simulated workers.
 - `docs/`: notes on the port and the experiment. Start at `docs/README.md`.
 
 Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
@@ -16,21 +21,24 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 
 - `npm test`: CPU invariants for v4's pure core under Node (`test/core.test.js`, ~2 s). `test/load-core.js` slices the script between the `TOWER CORE (pure) BEGIN` and `END` marker lines and evaluates it, so **keep that slice free of DOM and gl at load time**.
 - `npm test` also runs `test/dag-core.test.js` (~1 s): every DAG count checked against an independent dense brute force, and the root stabilizer against block-showroom's `autOrder`. The specimen test skips if `../block-showroom` is missing.
-- `npm test` also runs `test/chunk-core.test.js` (~4 s): block-showroom's own `instanceArrays` / `expandInstances` are the oracle, and expanded meshes must match byte for byte. It skips the showroom parts without `../block-showroom`.
+- `npm test` also runs `test/chunk-core.test.js` (~10 s): block-showroom's own `instanceArrays` / `expandInstances` are the oracle, and expanded meshes must match byte for byte. It skips the showroom parts without `../block-showroom`. The seam tail has its own dense oracle.
+- `npm test` also runs `test/stream-core.test.js` (~25 s): the cut against a brute force, the cover over random residency, and simulated flights checked frame by frame. **Simulated tests pass `cost: TEST_COST`**, never measured job times, or the schedule changes from run to run.
 - `node experiments/records.mjs` (~1 min) regenerates `docs/records-results.md`; `--quick` (R=128, ~5 s) prints only.
 - `node experiments/coverage.mjs` (~2 min, ~0.8 GB) regenerates `docs/coverage-results.md` and `docs/data/coverage.json`; `--quick` (R=128, ~5 s) prints only.
 - `node experiments/coverage-far.mjs` (~20 s) prints slab coverage to lod 5 for three shapes (coverage-findings §3, "Far lods").
+- `node experiments/stream.mjs` (~5 min) regenerates `docs/stream-results.md` and `docs/data/stream.json`; `--quick` (~20 s) prints only. It measures job times, so **run it on an idle machine**.
 - `npm run hashcons` (~2 min, ~1.1 GB) regenerates `docs/hashcons-results.md` and `docs/data/hashcons.json`; `node experiments/hashcons.mjs --quick` (~5 s) prints R ≤ 64 to the terminal and writes nothing.
 - `npm run test:browser`: headless Chrome with software GL, no dependencies (`test/browser/harness.js`, borrowed from ../block-showroom). Two files:
   - `lockstep.test.js` drives the page's `towerSelftest()`: the classify probe must agree with `classifyCPU` **exactly**, and the trace probe may have no bad rays (~75 s; `TESTBED_QUICK=1` for ~20 s);
   - `ui.test.js` covers permalinks, exports and keys;
-  - `chunk.test.js` drives `chunk-viewer.html`'s `chunkSelftest()`: the vertex shader's record decode must equal chunk-core's **exactly** (~15 s).
+  - `chunk.test.js` drives `chunk-viewer.html`'s `chunkSelftest()`: the vertex shader's record decode must equal chunk-core's **exactly**, open sides included (~45 s);
+  - `stream.test.js` drives `stream-viewer.html`'s `streamSelftest()`: real workers, scripted flights, the tiny cache and a world switch, every frame held to the streamer's invariants (~50 s).
 
   Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 - `TESTBED_PAGE=<file>` points either suite at another copy of the page (used for mutation checks).
 - `node test/browser/explain.mjs '<towerSelftest opts JSON>'`: print a report and explain its first failures.
-- `node test/browser/shots.mjs <page> <tag>`: screenshot every axis into `docs/images/`. `node test/browser/chunk-shots.mjs` does the same for the chunk viewer.
-- `npm run serve`, then `http://localhost:8000/sol-v4-tower-contact-sheet.html`. Add `?selftest` (quick) or `?selftest=full` to run the probes on this machine's real GPU.
+- `node test/browser/shots.mjs <page> <tag>`: screenshot every axis into `docs/images/`. `node test/browser/chunk-shots.mjs` and `stream-shots.mjs` do the same for the two viewers (stream shots wait for convergence, several minutes under SwiftShader).
+- `npm run serve`, then `http://localhost:8000/sol-v4-tower-contact-sheet.html`. Add `?selftest` (quick) or `?selftest=full` to run the probes on this machine's real GPU. The streamer: `http://localhost:8000/stream-viewer.html`.
 
 ## Rules
 
@@ -38,9 +46,11 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 - **Digit order is Morton, octant-major**, decided in `digitOf` / `DIGIT_Q` / `centreOf` (JS) and `digitOf` (GLSL) only. Never compute a digit any other way.
 - **64-bit masks are `[lo, hi]` uint32 pairs**; rule stacks are `Uint32Array(2*MAXL)`. End every write with `>>> 0`.
 - A new kind of row needs an **independent** count or geometry check in `core.test.js`, not just lockstep. The same goes for a new `census()` count in `dag-core.test.js`.
-- **A record's layout** (bits 0–17 Morton cell, 18–23 mask, 24–29 pose) is decided in `chunk-core.js` (`packRecord`, `mortonOf`) and decoded in `chunk-viewer.html`'s `GLSL_DECODE` only. The render and the probe both use `GLSL_DECODE`; change the two sides together and run `chunk.test.js`.
+- **A record's layout** (bits 0–17 Morton cell, 18–23 mask, 24–29 pose) is decided in `chunk-core.js` (`packRecord`, `mortonOf`, `shownMask`) and decoded in `chunk-glsl.js`'s `GLSL_DECODE` only. Both viewers and the probe prepend `GLSL_DECODE`; change the two sides together and run `chunk.test.js`.
+- **`stream-core.js` stays pure** (no DOM, no gl, no Worker): every decision the streamer makes is tested in Node. `stream-pool.js` and the page only move messages and buffers. A new streamer decision needs a frame invariant in `frameChecker` (`test/stream-core.test.js`) and the same check in the page's `invariants()`.
+- **A chunk job is `expandChunk` with `seams: true`**, plus the buried-chunk shortcut in `createJobRunner`. The runner is held to `expandChunk` on every chunk; keep shortcuts in the runner, not in `expandChunk`, so the dense oracles stay put.
 - `dag-core.js` relies on **ids being interned children-first** (a child's id is always below its parent's). `createClasses` and `census` walk ids in order on the strength of it.
-- `docs/hashcons-results.md`, `docs/records-results.md` and `docs/coverage-results.md` are generated; the readings go in `docs/hashcons-findings.md`, `docs/expand-findings.md` and `docs/coverage-findings.md`.
+- `docs/hashcons-results.md`, `docs/records-results.md`, `docs/coverage-results.md` and `docs/stream-results.md` are generated; the readings go in `docs/hashcons-findings.md`, `docs/expand-findings.md`, `docs/coverage-findings.md` and `docs/stream-findings.md`.
 - **A new `lodRule` needs its formula written again in `ruleDownsample`** (`test/chunk-core.test.js`), the dense oracle, and a sparse case: dense content caps every per-brick rule at "keep all", so a mutant can hide there (`docs/coverage-log.md` §3). Per-brick rules decide per 8³ brick of coarse cells so the apron sees what the neighbour draws; keep them a function of the brick's node only.
 - Comment like the rest of the file: a prose block that says *why*, the number that was measured, and the trap that was hit.
 - Keep notes in `docs/` as you go. The user studies them afterwards.

@@ -1,11 +1,12 @@
 # Notes on the testbed work
 
-Four pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
+Five pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
 2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment).
 3. **`expand(chunk, lod)` into instance records**, in [Step 3](#step-3-expandchunk-lod-into-instance-records).
-4. **Step 3b, which coarse cells to draw** (Q6), in [Step 3b](#step-3b-which-coarse-cells-to-draw-q6) at the end.
+4. **Step 3b, which coarse cells to draw** (Q6), in [Step 3b](#step-3b-which-coarse-cells-to-draw-q6).
+5. **Step 4, the chunk virtualiser**, in [Step 4](#step-4-the-chunk-virtualiser) at the end.
 
 # Step 1: the radix-4 port
 
@@ -133,4 +134,35 @@ npm test                                  # includes the LOD rule and count test
 node experiments/coverage.mjs --quick     # R = 128, prints only (~5 s)
 node experiments/coverage.mjs             # rewrites coverage-results.md (~2 min, ~0.8 GB)
 npm run serve                             # then http://localhost:8000/chunk-viewer.html?lod=3&rule=adaptive
+```
+
+# Step 4: the chunk virtualiser
+
+Which `(chunk, lod)` pairs exist right now. The eye wants a distance-refined cut of the chunk octree (the clipmap of §8.4), module workers expand the missing chunks, results are admitted under block-showroom's per-frame budgets, and each region is drawn by the finest *complete* set of resident chunks until its replacement is whole. Lod transitions get a seam tail so they can't crack. Worlds are big: testbed rows to 65,536³ and shapes to 4,096³.
+
+| File | What it's for |
+|---|---|
+| [stream-plan.md](stream-plan.md) | The decisions (the cut, the cover, the pool and budgets, seams, the content), including three added during the work |
+| [stream-findings.md](stream-findings.md) | **Start here for the answers**: what a view costs, how flights degrade, what the whole cut and the tiny cache cost |
+| [stream-results.md](stream-results.md) | Generated tables (`node experiments/stream.mjs` overwrites this file) |
+| [data/stream.json](data/stream.json) | Every number behind the tables |
+| [stream-log.md](stream-log.md) | What happened: the flight that changed what the streamer wants, a bound I got wrong, clock-dependent tests, the clearance bug, the buried-chunk shortcut, the mutation runs |
+| [images/](images/) | `stream-*.png`, the viewer on rows and shapes, and seams on and off |
+
+Code:
+
+- [../stream-core.js](../stream-core.js): the pure streamer (`selectChunks`, `coverOf`, `createStreamer`, `createJobRunner`, `clearance`);
+- [../stream-pool.js](../stream-pool.js), [../chunk-worker.js](../chunk-worker.js): the threads;
+- [../stream-viewer.html](../stream-viewer.html): the viewer and `streamSelftest()`;
+- [../chunk-core.js](../chunk-core.js) (`seams`, `shownMask`), [../chunk-glsl.js](../chunk-glsl.js) (`GLSL_DECODE`, now shared);
+- [../dag-core.js](../dag-core.js) (`fromField`, `snapshot`, `storeView`), [../testbed-rows.js](../testbed-rows.js);
+- [../test/stream-core.test.js](../test/stream-core.test.js), [../test/browser/stream.test.js](../test/browser/stream.test.js), and the seam tests in [../test/chunk-core.test.js](../test/chunk-core.test.js);
+- [../experiments/stream-sim.mjs](../experiments/stream-sim.mjs) (the virtual-clock simulator) and [../experiments/stream.mjs](../experiments/stream.mjs) (the measurements).
+
+```
+npm test                                  # includes stream-core.test.js (~25 s)
+node --test test/browser/stream.test.js   # real workers, scripted flights (~50 s)
+node experiments/stream.mjs --quick       # small worlds, prints only (~20 s)
+node experiments/stream.mjs               # rewrites stream-results.md (~5 min, idle machine)
+npm run serve                             # then http://localhost:8000/stream-viewer.html
 ```

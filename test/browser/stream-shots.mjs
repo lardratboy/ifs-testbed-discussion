@@ -1,0 +1,41 @@
+/* Screenshots of stream-viewer.html for docs/stream-findings.md.
+   node test/browser/stream-shots.mjs [outdir] [filter]   (default docs/images)
+   Each shot is a query string; the file is stream-<name>.png. A shot is
+   taken once the view has converged (the whole cut resident, nothing
+   pending, no holes), so it shows what the streamer settles on. */
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
+
+export const SHOTS = {
+  'oh-row-lod':        'world=row:142&depth=8&eye=-9830,72090,-16384&yaw=0.62&pitch=-0.5&color=0',
+  'oh-row-pose':       'world=row:142&depth=8&eye=-9830,72090,-16384&yaw=0.62&pitch=-0.5&color=1',
+  'seed-row-inside':   'world=row:146&depth=8&eye=32768,40632,32768&yaw=2.4&pitch=-0.3&color=0',
+  'terrain-lod':       'world=shape:terrain&depth=11&eye=1024,1597,164&yaw=0&pitch=-0.35&color=0',
+  // 80 voxels above the ground, looking along it: lod 0 → 1 at 128 voxels,
+  // 1 → 2 at 256, so the transitions cross the middle of the frame.
+  'terrain-low-lod':   'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=0',
+  'terrain-seams-off': 'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=4&seams=0',
+  'terrain-seams-on':  'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=4&seams=1',
+  'sphere-surface':    'world=shape:sphere&depth=12&eye=2048,2300,180&yaw=0&pitch=-0.2&color=0',
+};
+const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
+const chrome = findChrome();
+if (!chrome){ console.error('no Chrome found'); process.exit(1); }
+const server = await serveStatic(), browser = await launchChrome(chrome), s = browser.session;
+await s.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 680, deviceScaleFactor: 1, mobile: false });
+const only = process.argv[3] ? new RegExp(process.argv[3]) : null;
+for (const [name, q] of Object.entries(SHOTS)){
+  if (only && !only.test(name)) continue;
+  // ?quiet: the page doesn't draw until converged, so admission isn't
+  // held to SwiftShader's frame rate.
+  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${q}&quiet` });
+  await s.waitFor('window.__stream && window.__stream.cut && window.__stream.missing === 0 && window.__stream.pending === 0 && window.__stream.holes === 0',
+                  { timeout: 600000, label: `${name} to converge` });
+  await new Promise(r => setTimeout(r, 1500));       // a few more frames, and the HUD
+  const { data } = await s.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(out, `stream-${name}.png`), Buffer.from(data, 'base64'));
+  const v = await s.evaluate('window.__stream');
+  console.log(name, JSON.stringify({ cut: v.cut, resident: v.resident, MB: +(v.cacheBytes / 1048576).toFixed(1), drawn: v.view.drawn, cubes: v.view.instances }));
+}
+await browser.close(); await server.close();

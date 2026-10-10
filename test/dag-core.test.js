@@ -12,7 +12,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, createCounts, census, applyG, MUL, INV,
-         IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE } from '../dag-core.js';
+         IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE, storeView } from '../dag-core.js';
+import { SHAPES, denseShape, fieldOf } from '../experiments/shapes.mjs';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 
 /* ---- independent dense helpers ---------------------------------------- */
@@ -184,6 +185,57 @@ test('voxel counts are incremental: a new root is counted only after update()', 
   assert.throws(() => counts.of(root), /not counted/);
   counts.update();
   assert.equal(counts.of(root), 512);
+});
+
+/* ---- step 4: top-down construction and the worker's view ---------------
+   (docs/stream-plan.md, decisions 9 and 13). fromField and fromDense
+   intern into one store, so the same voxels must give the same root id:
+   hash-consing makes set equality id equality. That holds every shape's
+   Lipschitz bound to account voxel for voxel. */
+test('fromField equals fromDense for every shape (R = 32, 64, 128), and a full world is solid(D)', () => {
+  for (const sh of SHAPES){
+    const s = createStore();
+    for (const R of [32, 64, 128]){
+      const D = Math.log2(R), dense = s.fromDense(denseShape(sh, R).occ, R).root;
+      assert.equal(s.fromField(D, fieldOf(sh, D)).root, dense, `${sh.name} R=${R}`);
+    }
+  }
+  const s = createStore();
+  assert.equal(s.fromField(5, () => 1).root, s.solid(5));
+  assert.equal(s.fromField(5, () => 1).root, s.fromDense(new Uint8Array(32 ** 3).fill(1), 32).root);
+  assert.equal(s.fromField(5, () => 0).root, EMPTY);
+  // A checkerboard can't be decided above level 0, and level 0 must decide.
+  const checker = (k, x, y, z) => k ? -1 : (x + y + z) & 1;
+  const occ = new Uint8Array(512).map((_, i) => ((i & 7) + (i >> 3 & 7) + (i >> 6)) & 1);
+  assert.equal(s.fromField(3, checker).root, s.fromDense(occ, 8).root);
+  assert.throws(() => s.fromField(2, () => -1), /undecided voxel/);
+});
+
+test('a storeView walks, counts and classes exactly like its store', () => {
+  const s = createStore();
+  const roots = [s.fromDense(randomOcc(16, 0.4, 5), 16).root, s.fromDense(slabOcc(16), 16).root,
+                 s.fromField(7, fieldOf(SHAPES.find(x => x.name === 'torus'), 7)).root];
+  const snap = s.snapshot(), v = storeView(snap);
+  assert.equal(v.size, s.size);
+  assert.equal(v.maxId, s.maxId);
+  for (let id = FIRST_NODE; id <= s.maxId; id++){
+    assert.equal(v.levelOf(id), s.levelOf(id));
+    for (let o = 0; o < 8; o++) assert.equal(v.child(id, o), s.child(id, o));
+  }
+  const r = rng(9);
+  for (let i = 0; i < 2000; i++){
+    const x = r() * 128 | 0, y = r() * 128 | 0, z = r() * 128 | 0;
+    assert.equal(v.query(roots[2], 7, x, y, z), s.query(roots[2], 7, x, y, z));
+  }
+  const cs = createCounts(s), cv = createCounts(v), ks = createClasses(s, OH48), kv = createClasses(v, OH48);
+  for (let id = FIRST_NODE; id <= s.maxId; id++){
+    assert.equal(cv.of(id), cs.of(id));
+    assert.equal(kv.pose(id), ks.pose(id));
+    assert.equal(kv.cls(id), ks.cls(id));
+  }
+  // The snapshot is a copy: the store can keep growing under it.
+  s.fromDense(randomOcc(8, 0.5, 77), 8);
+  assert.equal(snap.keys.length, v.size * 9);
 });
 
 test('createClasses rejects a set that is not a group', () => {
