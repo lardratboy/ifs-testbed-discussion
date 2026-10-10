@@ -1,12 +1,13 @@
 # Notes on the testbed work
 
-Five pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
+Six pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
 2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment).
 3. **`expand(chunk, lod)` into instance records**, in [Step 3](#step-3-expandchunk-lod-into-instance-records).
 4. **Step 3b, which coarse cells to draw** (Q6), in [Step 3b](#step-3b-which-coarse-cells-to-draw-q6).
-5. **Step 4, the chunk virtualiser**, in [Step 4](#step-4-the-chunk-virtualiser) at the end.
+5. **Step 4, the chunk virtualiser**, in [Step 4](#step-4-the-chunk-virtualiser).
+6. **Step 5, the ray path**, in [Step 5](#step-5-the-ray-path) at the end.
 
 # Step 1: the radix-4 port
 
@@ -165,4 +166,32 @@ node --test test/browser/stream.test.js   # real workers, scripted flights (~50 
 node experiments/stream.mjs --quick       # small worlds, prints only (~20 s)
 node experiments/stream.mjs               # rewrites stream-results.md (~5 min, idle machine)
 npm run serve                             # then http://localhost:8000/stream-viewer.html
+```
+
+# Step 5: the ray path
+
+Chunks at lod ≥ `rayLod` become **pages** instead of records: an 8³ grid of brick slots plus 8³ occupancy bricks, deduplicated by DAG node in a GPU atlas. One full-screen pass marches the cover from the eye (sol-v4's skip march, with a page lookup for `classify`) and composites with the raster by depth. A view costs 0.5–2.7 MB as pages; the densest porous row drops from 103 MB to 1.2 MB.
+
+| File | What it's for |
+|---|---|
+| [ray-plan.md](ray-plan.md) | The decisions (hybrid by lod, the page format, brick dedup, the cover tree, the march, the checks), including three added during the work |
+| [ray-findings.md](ray-findings.md) | **Start here for the answers**: bytes against records, dedup, the split, march steps |
+| [ray-results.md](ray-results.md) | Generated tables (`node experiments/rays.mjs` overwrites this file) |
+| [data/ray.json](data/ray.json) | Every number behind the tables |
+| [ray-log.md](ray-log.md) | What happened: the texture the page count overwrote, the flush the workers didn't know about, and 3% of a porous view traced to sub-pixel snapping |
+| [images/](images/) | `stream-ray-*.png`: rows traced from lod 0, the terrain split by path |
+
+Code:
+
+- [../ray-core.js](../ray-core.js): pages, the brick pool, the cover tree, and the CPU twin (`classifyPagesCPU`, `traceCPU`);
+- [../ray-glsl.js](../ray-glsl.js): `GLSL_RAY`, the shader half;
+- [../stream-viewer.html](../stream-viewer.html): the ray pass, `rayLod`, GPU timers, `raySelftest()`, `streamBench()` / `?bench`;
+- [../test/ray-core.test.js](../test/ray-core.test.js), [../test/browser/ray.test.js](../test/browser/ray.test.js);
+- [../experiments/rays.mjs](../experiments/rays.mjs): the measurements.
+
+```
+npm test                                  # includes ray-core.test.js (~25 s)
+node --test test/browser/ray.test.js      # probes and raster against ray (~3 min)
+node experiments/rays.mjs                 # rewrites ray-results.md (~80 s)
+npm run serve                             # then http://localhost:8000/stream-viewer.html?bench
 ```
