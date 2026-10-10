@@ -15,7 +15,8 @@ import { createStore, createCounts, EMPTY } from '../dag-core.js';
 import { expandChunk, mortonXYZ } from '../chunk-core.js';
 import { createWorld, selectChunks, coverOf, childrenOf, worldSnapshot, createJobRunner } from '../stream-core.js';
 import { PAGE_WORDS, BRICK_WORDS, KIND_RAY, KIND_RASTER, createBrickPool, installPage, releasePage,
-         buildCoverTree, classifyPagesCPU, traceCPU } from '../ray-core.js';
+         buildCoverTree, classifyPagesCPU, traceCPU, pageCell } from '../ray-core.js';
+import { mortonOf } from '../chunk-core.js';
 import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
 
@@ -106,6 +107,27 @@ test('the brick pool: one slot per (node, lod), counted by its pages, reused whe
   slotsOf.forEach((slots, i) => { for (let b = 0; b < PAGE_WORDS; b++) assert.equal(!!slots[b], !!pages[i].grid[b]); });
   pages.forEach(p => releasePage(big, 0, p));
   assert.equal(big.size, 0);
+});
+
+/* Inside a brick, an empty cell reports the largest empty aligned block
+   around it: in Morton order an aligned 2³ is one byte of the brick and
+   an aligned 4³ two whole words (docs/ray-log.md §8). One occupied cell
+   at (0,0,0) of a lod-1 page, by hand. */
+test('pageCell: the largest empty aligned block inside a brick (cell, 2³, 4³, brick)', () => {
+  const tree = new Uint32Array(12); tree[0] = KIND_RAY; tree[1] = 1; tree[2] = 1;    // a top chunk that is one ray page, lod 1
+  const pages = new Uint32Array(2 * PAGE_WORDS), bricks = new Uint32Array(2 * BRICK_WORDS);
+  pages[PAGE_WORDS + 0] = 1;                       // brick 0 of page 1 is slot 1
+  bricks[BRICK_WORDS + 0] = 1;                     // its cell (0,0,0)
+  const R = { tree, pages, bricks, top: 0, D: 7 }, at = (x, y, z) => pageCell(R, 0, 0, 0, 0, 2 * x, 2 * y, 2 * z);
+  assert.equal(at(0, 0, 0), 0);
+  assert.equal(at(1, 1, 1), 2, 'same 2³ as the occupied cell: one cell (2 voxels at lod 1)');
+  assert.equal(at(2, 0, 0), 4, 'another 2³ of the same 4³: a 2³ block');
+  assert.equal(at(5, 6, 1), 8, 'another 4³ of the brick: a 4³ block');
+  assert.equal(at(8, 0, 0), 16, 'an empty brick');
+  assert.equal(classifyPagesCPU(R, 10, 12, 2), 8);
+  bricks[BRICK_WORDS + 1] = 1 << 31;               // cell 63, the far corner of the first 4³
+  assert.equal(at(2, 0, 0), 4, 'a 4³ with a cell elsewhere still skips the empty 2³');
+  assert.equal(mortonOf(3, 3, 3), 63);
 });
 
 /* ---- classify and trace against the dense world the ray should see ----------

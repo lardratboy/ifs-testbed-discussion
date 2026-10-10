@@ -51,3 +51,22 @@ The raster-against-ray check now uses sol-v4's graze excuse, in pixels. A disagr
 ## 7. In the browser
 
 `test/browser/ray.test.js` drives `raySelftest()`: three worlds, the classify probe (65,536 cells a world, 0 mismatches), the trace probe (6,912 rays a world, 0 bad, 0 truncated), and raster against ray (0 bad). It also checks that `streamBench()` reports every mode. Step 4's `stream.test.js` now runs with the ray on from lod 3, the viewer's default, so its flights, tiny cache and world switch exercise the hybrid too. It passed unchanged.
+
+## 8. Your GPU, and a faster march (branch feature/ray-speed)
+
+Your first two screenshots (2026-10-10) gave real numbers:
+
+- **The default view** (the Oh row from outside, everything traced at `rayLod = 3`): **62 ms** of GPU time for the ray pass, and a 33 ms frame interval. Raster had drawn the same view as ~21K cubes, well under a millisecond.
+- **A terrain view, raster only**: 263K cubes in **1.43 ms**, about 5 ns a cube. Its "ray 4.75 ms" was stale: no ray pass ran that frame, and the HUD kept the last smoothed value. It now clears.
+
+Counted on the CPU twin for that view at 320 × 200: 75% of pixels send a ray into the world, only 22% hit, and a ray in the world takes 42.5 steps on average. **72% of the steps advanced one empty lod-8 cell**: at that scale the Oh row is sparse dust, and rays crawled cell by cell through bricks holding a few cells. Each step also walked the cover tree from the root (2.8 nodes, 3 texels each) before reading the page and the brick, so about 11 dependent texture reads a step and ~450 a ray.
+
+Two changes, in `ray-core.js` and `ray-glsl.js` together:
+
+1. **Larger empty blocks inside a brick.** An empty cell reports the largest empty aligned 4³ or 2³ block around it. In Morton order those are two whole words or one byte of the brick's bits, so the test costs one or two more word reads. Steps on the Oh view: mean 42.5 → 22.2, p95 126 → 57.
+2. **The march remembers its ray page** and skips the walk from the root while the ray stays in that chunk (§5.3's option 1). Root walks drop to 0.19 per step.
+
+Together: **~124 texture reads a ray instead of ~450** on your view, about 3.6× less work. Across the experiment's worlds, ray-only mean steps fell by 15–25% and maxima by 30–48% (the Oh row's view from inside: 28.7 → 22.4 mean, 116 → 77 max). The GPU probes still agree exactly. A unit test pins each block size on a hand-made brick, and three planted bugs in the new code (the 4³ words, the 2³ byte, the leaf bound) were all caught.
+
+**The viewer now defaults to raster only** (`?ray=` or the control turns tracing on). On your GPU, raster is cheap where content is sparse, and the ray only pays where cubes run into the millions. `?bench` decides where the line is.
+
