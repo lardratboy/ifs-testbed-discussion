@@ -4,7 +4,7 @@
 
 This replaces the earlier suggestion of an 8-bit palette index ([ifsandwhats.md](../ifsandwhats.md) §11 Q13). Q16 already decided that attributes are **crisp** (nearest-sampled, never filtered, so pages carry no apron), and that still holds.
 
-No attribute code exists yet. This note records the decision, the bit layout, what the word costs against numbers already measured, the storage layout that follows from it, and what it changes elsewhere.
+This note records the decision, the bit layout, what the word costs against numbers already measured, the storage layout that follows from it, and what it changes elsewhere. *Step 6 built it ([attrs-findings.md](attrs-findings.md)); §6's estimates are measured there (§3).*
 
 ## 1. What the word gives up and gains
 
