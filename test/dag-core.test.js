@@ -11,8 +11,8 @@
    ../block-showroom isn't checked out; the random tests still run. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createStore, createClasses, census, applyG, MUL, INV,
-         IDENTITY, MIRROR8, OH48, EMPTY } from '../dag-core.js';
+import { createStore, createClasses, createCounts, census, applyG, MUL, INV,
+         IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE } from '../dag-core.js';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 
 /* ---- independent dense helpers ---------------------------------------- */
@@ -150,6 +150,42 @@ test('class counts match a dense brute force (random R=8, slab R=16)', () => {
   }
 });
 
+/* ---- voxel counts (docs/coverage-plan.md) -----------------------------
+   Every node at every level against a popcount of its block by plain
+   loops. The node is found by walking the DAG to the block's position, so
+   a count stored on the wrong id fails here. */
+function checkCounts(occ, R, label){
+  const s = createStore(), { root, D } = s.fromDense(occ, R), counts = createCounts(s);
+  for (let k = 0; k <= D; k++){
+    const side = 1 << k, n = R >> k;
+    for (let bz = 0; bz < n; bz++) for (let by = 0; by < n; by++) for (let bx = 0; bx < n; bx++){
+      let want = 0;
+      for (let z = 0; z < side; z++) for (let y = 0; y < side; y++) for (let x = 0; x < side; x++)
+        want += occ[(bx * side + x) + R * ((by * side + y) + R * (bz * side + z))];
+      let id = root;
+      for (let j = D - 1; j >= k && id >= FIRST_NODE; j--){
+        const b = j - k;
+        id = s.child(id, (bx >> b & 1) | (by >> b & 1) << 1 | (bz >> b & 1) << 2);
+      }
+      assert.equal(counts.of(id), want, `${label}: level ${k} block (${bx},${by},${bz})`);
+    }
+  }
+}
+
+test('voxel counts match a dense popcount of every block (random, slab, empty, full)', () => {
+  for (const [name, make, R] of RANDOM_CASES) checkCounts(make(), R, name);
+});
+
+test('voxel counts are incremental: a new root is counted only after update()', () => {
+  const s = createStore();
+  s.fromDense(randomOcc(8, 0.5, 21), 8);
+  const counts = createCounts(s);
+  const { root } = s.fromDense(new Uint8Array(512).fill(1), 8);
+  assert.throws(() => counts.of(root), /not counted/);
+  counts.update();
+  assert.equal(counts.of(root), 512);
+});
+
 test('createClasses rejects a set that is not a group', () => {
   // {0, 8} would be a group (8 swaps y and z, an involution); adding the
   // x flip breaks closure, since 1∘8 is not in the set.
@@ -172,6 +208,7 @@ test('specimens of every group: classes, poses and stabilizers', { skip: why }, 
     const { occ, R } = core.buildBlock(P, levels);
     const s = createStore(), { root, D } = s.fromDense(occ, R);
     assert.deepEqual(s.expand(root, D), occ, label);
+    if (R <= 32) checkCounts(occ, R, label);
     const views = [createClasses(s, MIRROR8), createClasses(s, OH48)];
     const classified = s.maxId;    // transform() below interns more nodes; those have no class
     const c = census(s, [root], views);
@@ -237,6 +274,10 @@ test('testbed rows: voxel counts from the census equal the core counters up to L
     const s = createStore(), a = automatonOf(core, cfg);
     const { root, D } = s.fromRadix4(L, a.start, a.step, a.accept, a.keyOf);
     assert.equal(census(s, [root], [], D).svo[0], ind, `${row.label} ${row.depth} L=${L}`);
+    // The root's count is the same number by a different route: summed
+    // children-first over ids, never by path multiplicity. At L = 8 it
+    // passes 2^32 for the dense rows, which a Uint32 count would wrap.
+    assert.equal(createCounts(s).of(root), ind, `${row.label} ${row.depth} L=${L}: root count`);
     checked++;
   }
   assert.ok(checked > 500);

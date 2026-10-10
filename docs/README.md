@@ -1,10 +1,11 @@
 # Notes on the testbed work
 
-Three steps of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
+Four pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
 2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment).
-3. **`expand(chunk, lod)` into instance records**, in [Step 3](#step-3-expandchunk-lod-into-instance-records) at the end.
+3. **`expand(chunk, lod)` into instance records**, in [Step 3](#step-3-expandchunk-lod-into-instance-records).
+4. **Step 3b, which coarse cells to draw** (Q6), in [Step 3b](#step-3b-which-coarse-cells-to-draw-q6) at the end.
 
 # Step 1: the radix-4 port
 
@@ -105,4 +106,31 @@ npm test                                  # includes chunk-core.test.js (~4 s)
 node --test test/browser/chunk.test.js    # the GPU decode probe (~15 s)
 node experiments/records.mjs              # rewrites records-results.md (~1 min)
 npm run serve                             # then http://localhost:8000/chunk-viewer.html
+```
+
+# Step 3b: which coarse cells to draw (Q6)
+
+At lod l a coarse cell holds c of its 8^l voxels. "Any" draws it if c ≥ 1, which fills porous content in solid. dag-core now carries a voxel count per node, and `expandChunk` takes a `lodRule`. Five rules were measured on 218 worlds for volume, voxel error and slab coverage (how much light the coarse version blocks, against the true voxels).
+
+| File | What it's for |
+|---|---|
+| [coverage-plan.md](coverage-plan.md) | The decisions: the rules, per-brick selection, the tie-break, the measures |
+| [coverage-findings.md](coverage-findings.md) | **Start here for the answers**: why each simple rule fails, the exponent sweep, *adaptive*, sheets and lattice dust |
+| [coverage-results.md](coverage-results.md) | Generated tables (`node experiments/coverage.mjs` overwrites this file) |
+| [data/coverage.json](data/coverage.json) | Every per-world number behind the tables |
+| [coverage-log.md](coverage-log.md) | What happened: the brick buffer bug, the mutation run and its one test gap, the claim the data didn't support |
+| [images/](images/) | `chunk-{gyroid,shell}-lod3-<rule>.png`, each rule in the viewer |
+
+Code:
+
+- [../dag-core.js](../dag-core.js): `createCounts`;
+- [../chunk-core.js](../chunk-core.js): `LOD_RULES`, `keepCount`, `adaptiveDepth`, `TIE_RANK`, and `expandChunk`'s `lodRule`, `counts`, `cells` and `rayDepth` options;
+- [../test/chunk-core.test.js](../test/chunk-core.test.js) (the dense rule oracle) and [../test/dag-core.test.js](../test/dag-core.test.js) (counts);
+- [../experiments/coverage.mjs](../experiments/coverage.mjs): the measurements.
+
+```
+npm test                                  # includes the LOD rule and count tests
+node experiments/coverage.mjs --quick     # R = 128, prints only (~5 s)
+node experiments/coverage.mjs             # rewrites coverage-results.md (~2 min, ~0.8 GB)
+npm run serve                             # then http://localhost:8000/chunk-viewer.html?lod=3&rule=adaptive
 ```

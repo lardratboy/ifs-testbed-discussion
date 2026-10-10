@@ -86,19 +86,138 @@ const G = 66, GG = G * G;
 const gIndex = (x, y, z) => (x + 1) + G * ((y + 1) + G * (z + 1));
 let grid = null;
 
+/* ---- coarse cells: which ones a lod keeps (docs/coverage-plan.md) -------
+   At lod 0 a cell is a voxel and there is nothing to decide. At lod l a
+   cell is a level-l node holding c of its 8^l voxels, and a rule decides
+   whether it is drawn:
+
+     any       c ≥ 1. Step 3's rule, the default. Exact on smooth solids,
+               but it fills porous content in solid (expand-findings §4).
+     majority  2c ≥ 8^l, per cell. It gets the fewest voxels wrong per
+               cell, and it erases anything thinner than half a cell.
+     volume    per 8³ brick of cells: keep the k = round(C / 8^l) cells
+               with the most voxels, C being the brick's voxel count. The
+               brick keeps its volume to within half a cell.
+     opacity   per brick: k = round(n·(1 − (1 − p)^(2^l))), where p is the
+               brick's density and n its cell count. That is
+               block-showroom's siteTier() target, with a coarse cell
+               2^l fine cells deep instead of 3, and p taken from the
+               brick instead of the whole world, because a streamed world
+               has no global density. A ray crossing 2^l fine cells of
+               density p hits one with that probability, so the coarse
+               brick blocks as much light along an axis as the fine one.
+
+     adaptive  opacity with the depth measured per brick, not assumed (see
+               keepCount): m = 1 for a solid, 2^l for independent noise.
+
+   The brick is the pose brick (a node at level lod + 3, Q16). It nests
+   inside the chunk, so the apron walk sees exactly what the neighbouring
+   chunk draws, and a brick's coarse version depends only on its node.
+   Ties (and a flat sheet makes nearly every cell a tie) are broken by
+   TIE_RANK, a fixed shuffle of the 512 Morton indices inside a brick.
+   Ranking by Morton index itself would always drop the brick's high
+   corner first, which leaves regular holes. */
+export const LOD_RULES = ['any', 'majority', 'volume', 'opacity', 'adaptive'];
+export const PER_BRICK = new Set(['volume', 'opacity', 'adaptive']);
+export const TIE_RANK = (() => {
+  const h = i => { let x = Math.imul(i + 0x9e37, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); return (x ^ x >>> 16) >>> 0; };
+  const order = Array.from({ length: 512 }, (_, i) => i).sort((a, b) => h(a) - h(b) || a - b);
+  const rank = new Uint16Array(512);
+  order.forEach((i, r) => { rank[i] = r; });
+  return rank;
+})();
+
+/* How many cells a per-brick rule keeps, from the brick's voxel count C,
+   its cell count n, the lod, and how many of its cells are occupied.
+
+   The two rules are one family: k = n·(1 − (1 − p)^m) with p = C/(n·8^l).
+   m = 1 gives n·p = C/8^l, which is volume; m = 2^l is opacity. m is how
+   many independent fine cells a ray through one coarse cell is taken to
+   cross. `depth` overrides it for opacity, so experiments/coverage.mjs can
+   sweep it; volume is kept as its own exact formula, since n·(1 − (1 − p))
+   can round differently from C/8^l in floating point.
+
+   The sweep found no single m: the best one per world ran from 1 (solids)
+   to 6 (porous specimens) at lod 3 (docs/coverage-findings.md §3). m is
+   a correlation length, and the brick already holds a measure of it. If
+   its voxels were independent, a cell of 8^l of them would be occupied
+   with probability q = 1 − (1 − p)^(8^l); if they were one solid lump,
+   q = p. So the share of occupied cells q gives the number of
+   independent samples per cell, s = log(1 − q) / log(1 − p), and a ray
+   crosses about s^(1/3) of them. That is adaptive's m, clamped to
+   [1, 2^l] (q = 1 means "no evidence of correlation", so 2^l). */
+export function adaptiveDepth(C, n, lod, occupied){
+  const p = C / (n * 8 ** lod), q = occupied / n, top = 2 ** lod;
+  if (q >= 1 || p >= 1) return top;
+  const s = Math.log(1 - q) / Math.log(1 - p);
+  return Math.min(top, Math.max(1, Math.cbrt(s)));
+}
+export function keepCount(rule, C, n, lod, occupied, depth = 2 ** lod){
+  const v = 8 ** lod;
+  if (rule === 'adaptive') depth = adaptiveDepth(C, n, lod, occupied);
+  const k = rule === 'volume' ? Math.round(C / v)
+          : Math.round(n * (1 - (1 - C / (n * v)) ** depth));
+  return Math.min(k, occupied);
+}
+
 /* Depth-first, octant order, so cells come out in Morton order. `lo`/`hi`
    clip the walk to a box of cells (inclusive, chunk-relative): the whole
    chunk for the interior, a one-cell slab for an apron, so an apron costs a
-   walk of the neighbour's facing side and nothing else. */
-function walk(store, id, k, lod, X0, Y0, Z0, lo, hi, visit, poseAt, classes, pose, index){
+   walk of the neighbour's facing side and nothing else. At the brick level
+   (`ctx.brickAt`) the pose is read, and a per-brick rule takes over. */
+function walk(ctx, id, k, X0, Y0, Z0, index, pose){
   if (id === EMPTY) return;
-  if (k === poseAt && classes && id >= FIRST_NODE) pose = classes.pose(id);
-  if (k === lod){ visit(X0, Y0, Z0, index, pose); return; }
-  const h = 1 << (k - 1 - lod);
+  if (k === ctx.brickAt){
+    if (ctx.classes && id >= FIRST_NODE) pose = ctx.classes.pose(id);
+    if (ctx.perBrick){ brick(ctx, id, k, X0, Y0, Z0, index, pose); return; }
+  }
+  if (k === ctx.lod){
+    const c = ctx.counts ? ctx.counts.of(id) : 1;
+    if (ctx.rule === 'majority' && 2 * c < ctx.cellVoxels) return;
+    ctx.visit(X0, Y0, Z0, index, pose, c);
+    return;
+  }
+  const h = 1 << (k - 1 - ctx.lod), lo = ctx.lo, hi = ctx.hi;
   for (let o = 0; o < 8; o++){
     const x = X0 + (o & 1) * h, y = Y0 + (o >> 1 & 1) * h, z = Z0 + (o >> 2) * h;
     if (x > hi[0] || y > hi[1] || z > hi[2] || x + h <= lo[0] || y + h <= lo[1] || z + h <= lo[2]) continue;
-    walk(store, store.child(id, o), k - 1, lod, x, y, z, lo, hi, visit, poseAt, classes, pose, index << 3 | o);
+    walk(ctx, ctx.store.child(id, o), k - 1, x, y, z, index << 3 | o, pose);
+  }
+}
+
+/* One brick under a per-brick rule: list its occupied cells (all of them,
+   ignoring the clip box, since the choice depends on the whole brick),
+   keep the k fullest, then visit the kept ones inside the box in Morton
+   order, so records stay sorted. Coordinates are Int16 because an apron
+   brick sits at negative chunk-relative positions. */
+const B_LOCAL = new Uint16Array(512), B_COUNT = new Float64Array(512), B_ORDER = new Uint16Array(512);
+const B_X = new Int16Array(512), B_Y = new Int16Array(512), B_Z = new Int16Array(512), B_KEEP = new Uint8Array(512);
+let bn = 0;
+function listCells(ctx, id, j, x, y, z, local){
+  if (id === EMPTY) return;
+  if (j === ctx.lod){
+    B_LOCAL[bn] = local; B_X[bn] = x; B_Y[bn] = y; B_Z[bn] = z; B_COUNT[bn] = ctx.counts.of(id); bn++;
+    return;
+  }
+  const h = 1 << (j - 1 - ctx.lod);
+  for (let o = 0; o < 8; o++)
+    listCells(ctx, ctx.store.child(id, o), j - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h, local << 3 | o);
+}
+function brick(ctx, id, k, X0, Y0, Z0, index, pose){
+  const { lo, hi } = ctx, levels = k - ctx.lod;
+  bn = 0;
+  listCells(ctx, id, k, X0, Y0, Z0, 0);
+  const m = bn, keep = keepCount(ctx.rule, ctx.counts.of(id), 8 ** levels, ctx.lod, m, ctx.rayDepth);
+  if (keep < m){
+    for (let i = 0; i < m; i++){ B_ORDER[i] = i; B_KEEP[i] = 0; }
+    const ord = B_ORDER.subarray(0, m).sort((a, b) => B_COUNT[b] - B_COUNT[a] || TIE_RANK[B_LOCAL[a]] - TIE_RANK[B_LOCAL[b]]);
+    for (let i = 0; i < keep; i++) B_KEEP[ord[i]] = 1;
+  } else B_KEEP.fill(1, 0, m);
+  for (let i = 0; i < m; i++){
+    if (!B_KEEP[i]) continue;
+    const x = B_X[i], y = B_Y[i], z = B_Z[i];
+    if (x < lo[0] || y < lo[1] || z < lo[2] || x > hi[0] || y > hi[1] || z > hi[2]) continue;
+    ctx.visit(x, y, z, index << 3 * levels | B_LOCAL[i], pose, B_COUNT[i]);
   }
 }
 
@@ -121,21 +240,38 @@ const WHOLE_LO = [0, 0, 0], WHOLE_HI = [63, 63, 63];
                      cells are hidden exactly as in the whole world;
                      'closed': outside the chunk counts as empty, so every
                      border face is emitted (the cheap option of §8.2)
+            lodRule  'any' (default), 'majority', 'volume', 'opacity' or
+                     'adaptive':
+                     which coarse cells are drawn (see LOD_RULES above)
+            counts   createCounts(store) result; needed by every rule but
+                     'any', and for keptVoxels
+            rayDepth opacity only: the m in keepCount (default 2^lod), for
+                     experiments that sweep it
+            cells    true: also return every kept cell, buried ones too,
+                     as packed x | y<<8 | z<<16 (chunk-relative)
    Returns the records plus what it cost and what it skipped. `origin` is
    the chunk's low corner in level-0 voxels and `cellSize` a cell's side in
-   voxels; the shader's centre is origin + (cell + 0.5) · cellSize. */
+   voxels; the shader's centre is origin + (cell + 0.5) · cellSize.
+   `keptVoxels` is how many true voxels lie under the kept cells, so
+   occupied·8^lod − keptVoxels is what the lod added that isn't there. */
 export function expandChunk(store, root, D, chunk, opts = {}){
   const { lod = 0, cx = 0, cy = 0, cz = 0 } = chunk;
   const classes = opts.classes || null, border = opts.border || 'apron';
+  const rule = opts.lodRule || 'any', counts = opts.counts || null;
+  if (!LOD_RULES.includes(rule)) throw new Error(`expandChunk: unknown lodRule '${rule}'`);
+  if (rule !== 'any' && !counts) throw new Error(`expandChunk: lodRule '${rule}' needs opts.counts (createCounts)`);
   if (!grid) grid = new Uint8Array(G * G * G);
   grid.fill(0);
 
   const start = chunkNode(store, root, D, lod, cx, cy, cz);
-  const poseAt = Math.min(lod + BRICK_LEVELS, start.level);
+  const ctx = { store, counts, classes, rule, lod, cellVoxels: 8 ** lod, rayDepth: opts.rayDepth ?? 2 ** lod,
+                perBrick: PER_BRICK.has(rule),
+                brickAt: Math.min(lod + BRICK_LEVELS, start.level),
+                lo: WHOLE_LO, hi: WHOLE_HI, visit: null };
   // Occupied cells in walk order: index, packed xyz, pose.
   let cells = new Uint32Array(4096), xyz = new Uint32Array(4096), poses = new Uint8Array(4096);
-  let n = 0;
-  walk(store, start.id, start.level, lod, 0, 0, 0, WHOLE_LO, WHOLE_HI, (x, y, z, index, pose) => {
+  let n = 0, keptVoxels = 0;
+  ctx.visit = (x, y, z, index, pose, c) => {
     if (n === cells.length){
       const c2 = new Uint32Array(n * 2); c2.set(cells); cells = c2;
       const x2 = new Uint32Array(n * 2); x2.set(xyz); xyz = x2;
@@ -143,13 +279,20 @@ export function expandChunk(store, root, D, chunk, opts = {}){
     }
     grid[gIndex(x, y, z)] = 1;
     cells[n] = index; xyz[n] = x | y << 8 | z << 16; poses[n] = pose; n++;
-  }, poseAt, classes, 0, 0);
+    keptVoxels += c;
+  };
+  walk(ctx, start.id, start.level, 0, 0, 0, 0, 0);
 
   if (border === 'apron' && n > 0){
-    const mark = (x, y, z) => { grid[gIndex(x, y, z)] = 1; };
+    ctx.classes = null;
+    ctx.visit = (x, y, z) => { grid[gIndex(x, y, z)] = 1; };
     for (const a of APRONS){
       const nb = chunkNode(store, root, D, lod, cx + a.d[0], cy + a.d[1], cz + a.d[2]);
-      walk(store, nb.id, nb.level, lod, 64 * a.d[0], 64 * a.d[1], 64 * a.d[2], a.lo, a.hi, mark, -1, null, 0, 0);
+      // ctx.brickAt stays ours: a non-empty neighbour is always a full
+      // chunk node, so its bricks sit at the same level (when the world is
+      // smaller than a chunk, every neighbour is EMPTY).
+      ctx.lo = a.lo; ctx.hi = a.hi;
+      walk(ctx, nb.id, nb.level, 64 * a.d[0], 64 * a.d[1], 64 * a.d[2], 0, 0);
     }
   }
 
@@ -167,11 +310,13 @@ export function expandChunk(store, root, D, chunk, opts = {}){
     quads += popcount6(m);
   }
   const cellSize = 2 ** lod, span = CHUNK_SIDE * cellSize;
-  return {
+  const out = {
     records: records.slice(0, count), count, quads, occupied: n, buried: n - count,
-    lod, chunk: [cx, cy, cz], origin: [cx * span, cy * span, cz * span], cellSize,
-    bytes: count * 4,
+    lod, lodRule: rule, chunk: [cx, cy, cz], origin: [cx * span, cy * span, cz * span], cellSize,
+    bytes: count * 4, keptVoxels: counts ? keptVoxels : NaN,
   };
+  if (opts.cells) out.cells = xyz.slice(0, n);
+  return out;
 }
 
 /* Every non-empty chunk of the world at one lod, in chunk raster order. */

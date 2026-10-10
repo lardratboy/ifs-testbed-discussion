@@ -5,7 +5,7 @@ The IFS tower contact sheet and the design discussion around turning it into a s
 - `sol-v3-tower-contact-sheet.html`: the **base-3** testbed. **Do not edit it.** ifsandwhats.md cites its line numbers.
 - `sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page.
 - `dag-core.js`: a pure ES module (no DOM, no imports): hash-consed binary voxel DAG, Oh-labelled classes (SSVDAG), census. The seed of ifsandwhats.md §8.5 step 1.
-- `chunk-core.js`: a pure ES module (imports only `dag-core.js`): `expandChunk` turns one 64³ chunk of a DAG at a given lod into 4-byte instance records (Morton cell, face mask, 8³-brick Oh pose). ifsandwhats.md §8.5 step 3.
+- `chunk-core.js`: a pure ES module (imports only `dag-core.js`): `expandChunk` turns one 64³ chunk of a DAG at a given lod into 4-byte instance records (Morton cell, face mask, 8³-brick Oh pose). ifsandwhats.md §8.5 step 3. Its `lodRule` option (step 3b, Q6) picks which coarse cells are drawn, from `createCounts` voxel counts. The default `'any'` is step 3's behaviour; **`'adaptive'` is the decided rule for coarse lods**.
 - `chunk-viewer.html`: draws those records as instanced cubes in raw WebGL2, decoding the centre in the vertex shader. `?selftest` runs its decode probe.
 - `experiments/`: the step-2 hash-cons experiment over three corpora: block-showroom specimens (`../block-showroom`, or `BLOCK_SHOWROOM=/path`), simple shapes (`shapes.mjs`) and sol-v4's rows (`testbed-corpus.mjs`, whose `automatonOf` mirrors `classifyCPU` line for line, so **it changes when `classifyCPU` does**).
 - `docs/`: notes on the port and the experiment. Start at `docs/README.md`.
@@ -18,6 +18,8 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 - `npm test` also runs `test/dag-core.test.js` (~1 s): every DAG count checked against an independent dense brute force, and the root stabilizer against block-showroom's `autOrder`. The specimen test skips if `../block-showroom` is missing.
 - `npm test` also runs `test/chunk-core.test.js` (~4 s): block-showroom's own `instanceArrays` / `expandInstances` are the oracle, and expanded meshes must match byte for byte. It skips the showroom parts without `../block-showroom`.
 - `node experiments/records.mjs` (~1 min) regenerates `docs/records-results.md`; `--quick` (R=128, ~5 s) prints only.
+- `node experiments/coverage.mjs` (~2 min, ~0.8 GB) regenerates `docs/coverage-results.md` and `docs/data/coverage.json`; `--quick` (R=128, ~5 s) prints only.
+- `node experiments/coverage-far.mjs` (~20 s) prints slab coverage to lod 5 for three shapes (coverage-findings §3, "Far lods").
 - `npm run hashcons` (~2 min, ~1.1 GB) regenerates `docs/hashcons-results.md` and `docs/data/hashcons.json`; `node experiments/hashcons.mjs --quick` (~5 s) prints R ≤ 64 to the terminal and writes nothing.
 - `npm run test:browser`: headless Chrome with software GL, no dependencies (`test/browser/harness.js`, borrowed from ../block-showroom). Two files:
   - `lockstep.test.js` drives the page's `towerSelftest()`: the classify probe must agree with `classifyCPU` **exactly**, and the trace probe may have no bad rays (~75 s; `TESTBED_QUICK=1` for ~20 s);
@@ -38,7 +40,8 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 - A new kind of row needs an **independent** count or geometry check in `core.test.js`, not just lockstep. The same goes for a new `census()` count in `dag-core.test.js`.
 - **A record's layout** (bits 0–17 Morton cell, 18–23 mask, 24–29 pose) is decided in `chunk-core.js` (`packRecord`, `mortonOf`) and decoded in `chunk-viewer.html`'s `GLSL_DECODE` only. The render and the probe both use `GLSL_DECODE`; change the two sides together and run `chunk.test.js`.
 - `dag-core.js` relies on **ids being interned children-first** (a child's id is always below its parent's). `createClasses` and `census` walk ids in order on the strength of it.
-- `docs/hashcons-results.md` and `docs/records-results.md` are generated; the readings go in `docs/hashcons-findings.md` and `docs/expand-findings.md`.
+- `docs/hashcons-results.md`, `docs/records-results.md` and `docs/coverage-results.md` are generated; the readings go in `docs/hashcons-findings.md`, `docs/expand-findings.md` and `docs/coverage-findings.md`.
+- **A new `lodRule` needs its formula written again in `ruleDownsample`** (`test/chunk-core.test.js`), the dense oracle, and a sparse case: dense content caps every per-brick rule at "keep all", so a mutant can hide there (`docs/coverage-log.md` §3). Per-brick rules decide per 8³ brick of coarse cells so the apron sees what the neighbour draws; keep them a function of the brick's node only.
 - Comment like the rest of the file: a prose block that says *why*, the number that was measured, and the trap that was hit.
 - Keep notes in `docs/` as you go. The user studies them afterwards.
 

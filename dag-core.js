@@ -343,6 +343,40 @@ export function createClasses(store, H){
   };
 }
 
+/* ---- voxel counts -------------------------------------------------------
+   How many voxels each node holds: the "one word per node" that coverage-
+   preserving LOD needs (docs/coverage-plan.md). A coarse cell at lod l is
+   a level-l node, and its count says how full it is, which "any" throws
+   away.
+
+   Float64, not Uint32: a rule row at L = 8 holds 8^16 = 2^48 voxels under
+   its root. A double is exact to 2^53, so the sum is exact up to D = 17,
+   and counts are only ever summed, never multiplied. Like createClasses
+   it walks ids in order (children first) and is incremental. */
+export function createCounts(store){
+  let n = new Float64Array(1024);
+  n[FULL] = 1;
+  let done = FIRST_NODE;
+  function update(){
+    const top = store.maxId;
+    if (top >= n.length){
+      let len = n.length; while (len <= top) len *= 2;
+      const n2 = new Float64Array(len); n2.set(n); n = n2;
+    }
+    for (let id = done; id <= top; id++){
+      let c = 0;
+      for (let o = 0; o < 8; o++) c += n[store.child(id, o)];
+      n[id] = c;
+    }
+    done = top + 1;
+  }
+  update();
+  return {
+    update,
+    of: id => { if (id >= done) throw new Error(`counts: id ${id} not counted, call update()`); return n[id]; },
+  };
+}
+
 /* ---- census -------------------------------------------------------------
    For a set of roots in one store: per level, the tree (SVO) count, the
    unique (DAG) count and, for each labelled view given, the class count.
