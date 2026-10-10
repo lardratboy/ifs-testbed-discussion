@@ -7,8 +7,8 @@
    revision. A job for any other revision is refused, which can only
    happen if a message is lost, because the pool posts the world before
    any job of its revision and a worker's messages arrive in order. The
-   records go back as a transferable buffer: 4 bytes a record, nothing
-   else crosses. */
+   result goes back as transferable buffers: 4 bytes a record, or a ray
+   page's grid and bricks (step 5). */
 import { createJobRunner } from './stream-core.js';
 
 let runner = null, revision = -1;
@@ -20,9 +20,12 @@ self.onmessage = ({ data }) => {
   }
   try {
     if (data.type !== 'expand') throw new Error('unknown job type ' + data.type);
-    if (!runner || data.revision !== revision) throw new Error(`no world for revision ${data.revision} (have ${revision})`);
+    if (!runner || data.world !== revision) throw new Error(`no world ${data.world} (have ${revision})`);
     const result = runner(data);
-    self.postMessage({ jobId: data.jobId, result }, [result.records.buffer]);
+    // A records job sends its records; a page job (step 5) its brick grid,
+    // node ids and bits. Either way the buffers move, nothing is copied.
+    const transfer = result.kind === 'page' ? [result.grid.buffer, result.ids.buffer, result.bits.buffer] : [result.records.buffer];
+    self.postMessage({ jobId: data.jobId, result }, transfer);
   } catch (error){
     self.postMessage({ jobId: data.jobId, error: String(error.message || error) });
   }

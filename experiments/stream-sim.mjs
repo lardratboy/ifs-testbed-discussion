@@ -31,7 +31,7 @@ import { createStreamer, createJobRunner } from '../stream-core.js';
 export function createSim({ world, snap, memo = new Map() }){
   const runner = createJobRunner(snap);
   const run = job => {
-    const k = job.key + '/' + job.lodRule;
+    const k = job.key + '/' + job.lodRule + '/' + (job.kind || 'records');
     let r = memo.get(k);
     if (!r){ r = runner(job); memo.set(k, r); }
     return r;

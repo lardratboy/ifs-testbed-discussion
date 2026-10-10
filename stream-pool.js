@@ -7,10 +7,12 @@
    next, what is still wanted, what to admit) moved into stream-core.js's
    createStreamer, which Node tests, so this file only moves messages.
 
-   The world travels separately from the jobs: setWorld(snap, revision)
+   The world travels separately from the jobs: setWorld(snap, epoch)
    posts the DAG snapshot to every worker once (structured clone, so each
    worker gets its own copy, §8.4), and a restarted worker gets it again
-   before its first job. */
+   before its first job. Jobs carry that epoch, so a worker can refuse a
+   job meant for another world. The streamer's revision is a different
+   thing (which results are stale) and never reaches the worker. */
 import { createJobRunner } from './stream-core.js';
 
 export class StreamPool {
@@ -116,8 +118,11 @@ export class StreamPool {
       slot.job = job;
       slot.timer = setTimeout(() => slot.fail('worker job timed out'), 30000);
       try {
-        slot.worker.postMessage({ type: 'expand', jobId: job.jobId, revision: job.revision, lod: job.lod,
-                                  cx: job.cx, cy: job.cy, cz: job.cz, lodRule: job.lodRule });
+        // `world` is the pool's world epoch, not the streamer's revision: the
+        // streamer bumps its revision on any flush (a new rayLod, say), and
+        // the worker's world is still good then (docs/ray-log.md §4).
+        slot.worker.postMessage({ type: 'expand', jobId: job.jobId, world: this.world.revision, lod: job.lod,
+                                  cx: job.cx, cy: job.cy, cz: job.cz, lodRule: job.lodRule, kind: job.kind });
       } catch (e){ slot.fail(e.message); }
     }
   }
