@@ -199,4 +199,4 @@ npm run serve                             # then http://localhost:8000/stream-vi
 
 # Q13: the attribute word
 
-Decided 2026-10-10: one 32-bit attribute word per voxel, 18 bits of RGB (6:6:6) and 14 reserved. [attributes-q13.md](attributes-q13.md) proposes the bit layout (RGBA8 bytes, colour in the top 6 bits), the coarse-lod reduction (mean colour), and what 4 B costs against steps 2 and 5's numbers: full 8³ tiles per brick slot are 58–736 MB a view, so only shown voxels should be stored.
+Decided 2026-10-10: one 32-bit attribute word per voxel, 18 bits of RGB (6:6:6) and 14 reserved. Also decided: the bit layout (RGBA8 bytes, colour in the high 6 bits of each colour byte) and storing only shown voxels, since full 8³ tiles per brick slot would be 58–736 MB a view. [attributes-q13.md](attributes-q13.md) has the reasoning, the numbers from steps 2 and 5, and the coarse-lod reduction (mean colour, proposed).

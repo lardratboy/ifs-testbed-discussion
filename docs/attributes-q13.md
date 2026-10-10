@@ -4,7 +4,7 @@
 
 This replaces the earlier suggestion of an 8-bit palette index ([ifsandwhats.md](../ifsandwhats.md) §11 Q13). Q16 already decided that attributes are **crisp** (nearest-sampled, never filtered, so pages carry no apron), and that still holds.
 
-No attribute code exists yet. This note records the decision, a proposed bit layout, what the word costs against numbers already measured, and what it changes elsewhere.
+No attribute code exists yet. This note records the decision, the bit layout, what the word costs against numbers already measured, the storage layout that follows from it, and what it changes elsewhere.
 
 ## 1. What the word gives up and gains
 
@@ -12,7 +12,9 @@ No attribute code exists yet. This note records the decision, a proposed bit lay
 - **No palette.** Content doesn't need a palette built per chunk or per world, and a coarse cell can take the *mean* of its children's colours instead of the mode of their indices (§4).
 - **No "0 = empty".** The palette suggestion reserved index 0 for empty space. Occupancy lives in the DAG (§5.5), so the attribute never has to say "empty", and a zero word is just black.
 
-## 2. Bit layout: proposed, waiting on you
+## 2. Bit layout: decided, A
+
+**Decided (your call, 2026-10-10): layout A**, colour in the high 6 bits of each colour byte.
 
 Two candidates:
 
@@ -24,7 +26,7 @@ Two candidates:
 | image codecs (Q14) | each channel stays in its own byte | g straddles bytes 0 and 1, b straddles 1 and 2 |
 | decode | `texel.rgb >> 2` | three shifts and masks |
 
-**My proposal is A.** PNG's filters and WebP-lossless's transforms (subtract-green, the colour transform) predict per byte and per channel. B mixes two channels in each of its low bytes, so those predictors see noise. I haven't measured this; it's the reason to prefer A, and it's worth one measurement when the first attribute images exist. A also leaves a whole byte (A) for the first reserved field, which is the likely home of a material id.
+**Why A.** PNG's filters and WebP-lossless's transforms (subtract-green, the colour transform) predict per byte and per channel. B mixes two channels in each of its low bytes, so those predictors see noise. I haven't measured this; it was the reason to prefer A, and it's worth one measurement when the first attribute images exist. A also leaves a whole byte (A) for the first reserved field, which is the likely home of a material id.
 
 B's case is that the 14 bits are contiguous and that it reads like the instance record (`packRecord`). A's reserved bits come in pieces (2 + 2 + 2 + 8).
 
@@ -75,11 +77,11 @@ A 4-byte word is 4× every attribute figure quoted so far, which were all at 1 B
 What that says:
 
 - **Full 8³ tiles per brick slot are out at 4 B.** They cost about 100–500× the traced occupancy. Surface fill at 8³ is 7–12% on smooth shapes and 32% on porous specimens (step 2), so most of a tile describes voxels nobody sees.
-- **Storing only shown voxels is the workable layout.** Each brick slot keeps an offset into a flat attribute buffer, and a voxel's index is the rank of its cell among the brick's shown cells (a popcount over the brick's shown mask below the cell). This is the standard compaction of ESVO and Dado et al. It needs the shown mask per brick, which the ray path doesn't store yet (it stores occupancy).
+- **Storing only shown voxels is the workable layout, and it's decided (your call, 2026-10-10)** for both paths. Each brick slot keeps an offset into a flat attribute buffer, and a voxel's index is the rank of its cell among the brick's shown cells (a popcount over the brick's shown mask below the cell). This is the standard compaction of ESVO and Dado et al. It needs the shown mask per brick, which the ray path doesn't store yet (it stores occupancy).
 - **Attributes don't share the bricks' dedup.** The ray atlas keeps one brick per (DAG node, lod), so a row's view needs 26–44 distinct bricks. A stored colour belongs to a place in the world, not to a node, so it can't ride that dedup: the attribute pool grows with slots (or shown voxels), not with distinct bricks. That's §5.5's split (occupancy deduplicated, attributes not), now with numbers. Colours generated from the address (as `colorize` does on the testbed) cost nothing to store, and stay the cheap case.
 - **Raster records double.** If the raster path carries one word per record, a view's 1–100 MB of records becomes 2–200 MB. Fetching the word by (brick slot, rank) instead keeps the record at 4 bytes.
 
 ## 7. Questions this raises
 
-1. **Layout A or B** (§2)? My proposal is A.
-2. **Shown-voxel compaction** (§6) as the storage layout, for both paths? It's the only option above that fits a browser budget on porous views, but it makes "which voxels are shown" part of the page format.
+1. ~~**Layout A or B** (§2)?~~ Decided: A, colour in the high 6 bits of each colour byte.
+2. ~~**Shown-voxel compaction** (§6) as the storage layout, for both paths?~~ Decided: yes. It's the only option above that fits a browser budget on porous views. The cost is that "which voxels are shown" becomes part of the page format: a ray page must carry a shown mask per brick beside its occupancy, and the raster path must find a record's word by (brick slot, rank) rather than by its position in the record buffer. Both are for when attributes get code.
