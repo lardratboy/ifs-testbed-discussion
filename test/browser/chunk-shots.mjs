@@ -17,6 +17,11 @@ const SHOTS = {
     [`gyroid-lod3-${rule}`, `shape=gyroid&R=256&lod=3&color=0&rule=${rule}`],
     [`shell-lod3-${rule}`,  `shape=shell&R=256&lod=3&color=0&rule=${rule}`],
   ])),
+  // Step 6 (docs/attrs-findings.md): every shape's colour field, and the
+  // coarse mean at lod 3 descending 0, 1 and 3 levels (3 is exact).
+  ...Object.fromEntries(['sphere', 'shell', 'torus', 'half-space', 'terrain', 'gyroid', 'box', 'blob'].map(n =>
+    [`attr-${n}`, `shape=${n}&R=256&color=4`])),
+  ...Object.fromEntries([0, 1, 3].map(m => [`attr-terrain-lod3-mean${m}`, `shape=terrain&R=256&lod=3&color=4&rule=adaptive&mean=${m}`])),
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();

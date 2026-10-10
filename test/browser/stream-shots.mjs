@@ -24,6 +24,14 @@ export const SHOTS = {
   'ray-seed-row':      'world=row:146&depth=8&eye=32768,40632,32768&yaw=2.4&pitch=-0.3&color=0&ray=0',
   'ray-graph-row':     'world=row:100&depth=8&eye=-9830,72090,-16384&yaw=0.62&pitch=-0.5&color=3&ray=0',
   'ray-terrain-path':  'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=6&ray=1',
+  // Step 6 (docs/attrs-findings.md): attribute words, raster and traced.
+  'attr-terrain':      'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=8',
+  'attr-terrain-ray':  'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=8&ray=1',
+  'attr-terrain-high': 'world=shape:terrain&depth=11&eye=1024,1597,164&yaw=0&pitch=-0.35&color=8',
+  'attr-seed-row':     'world=row:146&depth=8&eye=32768,40632,32768&yaw=2.4&pitch=-0.3&color=8',
+  'attr-oh-row':       'world=row:142&depth=8&eye=-9830,72090,-16384&yaw=0.62&pitch=-0.5&color=8',
+  'attr-sphere':       'world=shape:sphere&depth=12&eye=2048,2300,180&yaw=0&pitch=-0.2&color=8',
+  'attr-half-space':   'world=shape:half-space&depth=12&eye=2048,3072,3072&yaw=3.6&pitch=-0.4&color=8',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
