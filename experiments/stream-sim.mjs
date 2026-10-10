@@ -27,9 +27,12 @@
    so a sweep over budgets or worker counts pays for each chunk once. The
    memo keeps the measured time too, so a repeat costs what the first did. */
 import { createStreamer, createJobRunner } from '../stream-core.js';
+import { colourOf } from '../colours.js';
 
+// The snapshot's colour descriptor, if any, is resolved as a worker would
+// (colours.js), so simulated jobs carry their attribute words (step 6).
 export function createSim({ world, snap, memo = new Map() }){
-  const runner = createJobRunner(snap);
+  const runner = createJobRunner(snap, colourOf);
   const run = job => {
     const k = job.key + '/' + job.lodRule + '/' + (job.kind || 'records');
     let r = memo.get(k);

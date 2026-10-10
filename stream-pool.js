@@ -14,6 +14,7 @@
    job meant for another world. The streamer's revision is a different
    thing (which results are stale) and never reaches the worker. */
 import { createJobRunner } from './stream-core.js';
+import { colourOf } from './colours.js';
 
 export class StreamPool {
   constructor(streamer, { workerCount = 4 } = {}){
@@ -105,7 +106,7 @@ export class StreamPool {
     if (this.mode === 'compatibility'){
       const job = this.streamer.nextJob();
       if (!job) return;
-      this.runner ||= createJobRunner(this.world.snap);
+      this.runner ||= createJobRunner(this.world.snap, colourOf);
       try { this.completed++; this.streamer.complete(job, this.runner(job)); }
       catch (e){ this.streamer.fail(job, e.message); }
       return;

@@ -26,7 +26,7 @@
    ===================================================================== */
 import { EMPTY, FULL, FIRST_NODE, storeView } from './dag-core.js';
 import { CHUNK_LEVELS, CHUNK_SIDE, chunkNode, expandChunk } from './chunk-core.js';
-import { pageJob } from './ray-core.js';
+import { pageJob, RUN_HEAD, ATTR_NONE } from './ray-core.js';
 
 // Face order of the record's mask and of uOpenSides: +X −X +Y −Y +Z −Z.
 export const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -256,8 +256,9 @@ export const DEFAULTS = {
   installMs: 1.0, uploadBytes: 8 * 1048576, resultBytes: 96 * 1048576,
   cacheBytes: 256 * 1048576, cacheMax: 4096, resultLimit: 64, maxInstalls: 32,
   // Worst case for one chunk: a record per cell of a 64³ checkerboard,
-  // plus the seam tail of its boundary shell.
-  estimate: 4 * (CHUNK_SIDE ** 3 / 2 + 6 * CHUNK_SIDE ** 2),
+  // plus the seam tail of its boundary shell, and an attribute word for
+  // each (step 6), so 8 bytes a cell.
+  estimate: 8 * (CHUNK_SIDE ** 3 / 2 + 6 * CHUNK_SIDE ** 2),
 };
 
 export function createStreamer(options = {}){
@@ -409,13 +410,18 @@ export function createStreamer(options = {}){
                       bytes: item.bytes, seen: S.tick, gpu: null };
       if (job.kind === 'page'){
         // A page keeps its grid of node ids: the brick pool releases by it.
+        // words / shown: attribute words and shown cells (step 6), equal
+        // when the world has a colour (frameChecker).
         entry.page = result; entry.count = 0; entry.total = 0; entry.cells = result.count;
+        entry.shown = result.shown || 0; entry.words = result.attr ? result.attr.length - RUN_HEAD * result.attrAt.reduce((a, v) => a + (v !== ATTR_NONE), 0) : 0;
       } else {
-        Object.assign(entry, { records: result.records, count: result.count, borderStart: result.borderStart,
-                               total: result.records.length, quads: result.quads });
+        // words: how many attribute words came with the records (step 6);
+        // one per record when the world has a colour (frameChecker).
+        Object.assign(entry, { records: result.records, attrs: result.attrs || null, count: result.count, borderStart: result.borderStart,
+                               total: result.records.length, quads: result.quads, words: result.attrs ? result.attrs.length : 0 });
       }
       entry.gpu = install(entry);
-      if (!cfg.keepRecords){ entry.records = null; if (entry.page) entry.page = { grid: entry.page.grid, count: entry.page.count }; }
+      if (!cfg.keepRecords){ entry.records = null; entry.attrs = null; if (entry.page) entry.page = { grid: entry.page.grid, count: entry.page.count }; }
       S.cache.set(job.key, entry); S.cacheBytes += entry.bytes;
       accepted++; bytes += item.bytes;
     }
@@ -482,14 +488,18 @@ export function clearance(world, eye, budget = 4096){
    worker (chunk-worker.js), the main-thread fallback and the Node
    simulator all expand chunks through createJobRunner. Every job expands
    with seams, since any chunk may end up next to another lod. */
-export function worldSnapshot(store, root, D, { counts, classes = null } = {}){
+/* `colour` is the world's colour descriptor (colours.js), not a function:
+   the snapshot is posted to workers, and a worker turns it back into a
+   field with the colourOf it was handed (docs/attrs-plan.md, decision 2).
+   null means no attributes. */
+export function worldSnapshot(store, root, D, { counts, classes = null, colour = null } = {}){
   const top = store.maxId, c = new Float64Array(top + 1), poses = classes ? new Uint8Array(top + 1) : null;
   c[FULL] = 1;
   for (let id = FIRST_NODE; id <= top; id++){
     c[id] = counts.of(id);
     if (poses) poses[id] = classes.pose(id);
   }
-  return { D, root, keys: store.snapshot().keys, counts: c, poses };
+  return { D, root, keys: store.snapshot().keys, counts: c, poses, colour };
 }
 /* The buried-chunk shortcut (expand-findings question 3, measured in
    docs/stream-findings.md): a chunk whose node is completely full, with
@@ -499,11 +509,19 @@ export function worldSnapshot(store, root, D, { counts, classes = null } = {}){
    nothing, and the job says so without walking its 262,144 cells, which
    is most of a terrain's cut underground. A neighbour outside the world
    is empty, not full, so the world's own walls are always walked. */
-const resultBytes = r => r.kind === 'page' ? r.grid.byteLength + r.ids.byteLength + r.bits.byteLength : r.records.byteLength;
+const resultBytes = r => r.kind === 'page' ? r.grid.byteLength + r.ids.byteLength + r.bits.byteLength + (r.attr ? r.attr.byteLength + r.attrAt.byteLength : 0)
+                                           : r.records.byteLength + (r.attrs ? r.attrs.byteLength : 0);
 export { resultBytes };
 
-export function createJobRunner(snap){
+/* colourOf (colours.js) resolves the snapshot's colour descriptor. It is
+   passed in rather than imported, so this file keeps its imports and a
+   test can hand in any field. With a colour, every records job also
+   returns `attrs`, one word per record (step 6), and meanDepth is the
+   coarse mean's depth (chunk-core's cellAttr). */
+export const MEAN_DEPTH = 1;
+export function createJobRunner(snap, colourOf = null, { meanDepth = MEAN_DEPTH } = {}){
   const store = storeView(snap), C = snap.counts, P = snap.poses;
+  const colour = snap.colour && colourOf ? colourOf(snap.colour) : null;
   const counts = { of: id => C[id] }, classes = P ? { pose: id => P[id] } : null;
   const full = (lod, x, y, z) => {
     const id = chunkNode(store, snap.root, snap.D, lod, x, y, z).id;
@@ -511,17 +529,23 @@ export function createJobRunner(snap){
   };
   return job => {
     const t0 = performance.now(), { lod, cx, cy, cz } = job;
+    const buried = () => snap.D >= lod + CHUNK_LEVELS && full(lod, cx, cy, cz) && SIDES.every(([dx, dy, dz]) => full(lod, cx + dx, cy + dy, cz + dz));
     if (job.kind === 'page'){
+      // A coloured page needs its shown cells, so it expands with seams
+      // and the colour; the cells (all kept ones) don't change with either.
       const page = pageJob(store, snap.root, snap.D, counts, job,
-        () => expandChunk(store, snap.root, snap.D, { lod, cx, cy, cz }, { counts, lodRule: job.lodRule, cells: true }));
+        () => expandChunk(store, snap.root, snap.D, { lod, cx, cy, cz },
+                          colour ? { counts, lodRule: job.lodRule, cells: true, seams: true, colour, meanDepth }
+                                 : { counts, lodRule: job.lodRule, cells: true }),
+        { coloured: !!colour, buried });
       return { ...page, ms: performance.now() - t0 };
     }
-    if (snap.D >= lod + CHUNK_LEVELS && full(lod, cx, cy, cz) && SIDES.every(([dx, dy, dz]) => full(lod, cx + dx, cy + dy, cz + dz)))
-      return { records: new Uint32Array(0), count: 0, borderStart: 0, quads: 0, occupied: CHUNK_SIDE ** 3,
-               buriedChunk: true, ms: performance.now() - t0 };
+    if (buried())
+      return { records: new Uint32Array(0), attrs: colour ? new Uint32Array(0) : null, count: 0, borderStart: 0, quads: 0,
+               occupied: CHUNK_SIDE ** 3, buriedChunk: true, ms: performance.now() - t0 };
     const c = expandChunk(store, snap.root, snap.D, { lod, cx, cy, cz },
-                          { classes, counts, lodRule: job.lodRule, seams: true });
-    return { records: c.records, count: c.count, borderStart: c.borderStart, quads: c.quads,
+                          { classes, counts, lodRule: job.lodRule, seams: true, colour, meanDepth });
+    return { records: c.records, attrs: c.attrs || null, count: c.count, borderStart: c.borderStart, quads: c.quads,
              occupied: c.occupied, ms: performance.now() - t0 };
   };
 }
