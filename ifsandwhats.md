@@ -15,6 +15,8 @@
 > - at 4³, Td splits every shell into 120 chiral pairs, not 8 (`docs/radix4-axes.md`).
 >
 > §11 Q18 is updated; nothing else is rewritten.
+>
+> **Revision 7:** **Step 3 has started** (§8.5): `chunk-core.js` expands a 64³ chunk of the DAG at any lod into 4-byte records (18-bit Morton cell, 6-bit face mask, 6-bit Oh pose of the 8³ brick), and `chunk-viewer.html` draws them as instanced cubes in raw WebGL2, decoding the centre in the vertex shader. block-showroom's `expandInstances` gives byte-identical meshes from its own record and from ours. The notes are in `docs/expand-*.md`. Q16 is decided (8³, crisp attributes); §11 is updated.
 
 ---
 
@@ -311,7 +313,7 @@ Given what already exists, I'd reorder §6 like this:
 0. **Split the testbed** the way block-showroom was split: same `refactorplan.md` approach, goldens first.
 1. **`dag-core.js`**, a pure factory in the `createBimoblockCore` style. It builds DAGs from IFS rows and graph systems (with cycles and Oh edge labels) and from showroom specimens. Its oracle test: a DAG point query must equal `classifyCPU` / `occ`.
 2. **First experiment:** hash-cons block-showroom's specimens. Cut each into 3³ and 9³ subtrees and count unique nodes with and without Oh-labelled edges. Specimens are built by orbit folding, so symmetric ones should shrink by close to |G|. That gives a cheap, real number for how much the symmetry work buys as compression.
-3. **`expand(chunk, lod)` into 4–6 B records**, drawn by a fork of `InstancedSpecimen` that decodes the centre in the shader. Golden test: the same occupancy through `instanceArrays` and through `expand` must produce identical expanded meshes.
+3. **`expand(chunk, lod)` into 4–6 B records**, drawn by a fork of `InstancedSpecimen` that decodes the centre in the shader. Golden test: the same occupancy through `instanceArrays` and through `expand` must produce identical expanded meshes. *Started (Revision 7), under binary numbers: 64³ chunks, a 4-byte record, raw WebGL2 with an integer attribute. The golden test passes byte for byte, and a transform-feedback probe holds the GPU decode to the CPU's exactly (`docs/expand-findings.md`).*
 4. **Chunk virtualiser**: the 3D clipmap over `GenerationPool` and `Virtualiser`, with the existing byte and upload budgets and the keep-old-while-waiting fallback.
 5. **Ray path for the far field and porous content.** The same DAG and the same worker jobs, emitting 9³ brick pages (§5.1) instead of instance records.
 
@@ -504,7 +506,7 @@ A running answer for every open question so far. **"Proposed"** means my recomme
 | 3 | Primary source data | proposed | Radix-4 rules and graph systems from the ported testbed first, exact on the binary grid (§10.4); stratum's GPU ingest second (§9.2); meshes later |
 | 4 | Static or editable | open | Start static. If editing is wanted, stratum's selection plus buffer-copy undo is the minimal model (§9.4); HashDAG later |
 | 5 | Stay in base 3? | **decided: no, binary throughout** | Your call: a dense, organized grid of 2×2×2s. Stored as a 64-tree (4³ nodes = the binary bimoblock) with dense bricks at the bottom; content included (§10) |
-| 6 | LOD for porous content | proposed (partly) | Coverage per node, measured by stratum-style count tables and chosen like `siteTier()` (§8.1, §9.2). *How* to draw coverage (alpha, stochastic or volumetric) is still open |
+| 6 | LOD for porous content | proposed (partly) | Coverage per node, measured by stratum-style count tables and chosen like `siteTier()` (§8.1, §9.2). *How* to draw coverage (alpha, stochastic or volumetric) is still open. Measured in step 3: the plain "any" rule keeps solid smooth shapes within 2–19% of their volume at lod 2 but bloats porous specimens 1.2–6.8×, filling them in solid (`docs/expand-findings.md` §4). A coverage threshold is needed before coarse porous chunks stream |
 | 7 | Half-space automaton: source or modifier | proposed: both | Exact clip and CSG at any depth, in either radix (§10.2). Fragment-stage SDF clip for cheap interactive cutaways (§9.4) |
 | 8 | Detail synthesis below data | proposed: yes | A radix-4 rule or graph system continues below the last data level, so no radix mixes (§10.4). How a material is chosen per leaf is open |
 | 9 | Raster or ray first | proposed | Raster first on block-showroom's pool, cache and record pipeline; ray for the far field and porous content (§8.5) |

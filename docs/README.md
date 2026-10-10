@@ -1,9 +1,10 @@
 # Notes on the testbed work
 
-Two steps of [ifsandwhats.md §11](../ifsandwhats.md) so far:
+Three steps of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
-2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment) at the end.
+2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment).
+3. **`expand(chunk, lod)` into instance records**, in [Step 3](#step-3-expandchunk-lod-into-instance-records) at the end.
 
 # Step 1: the radix-4 port
 
@@ -78,4 +79,30 @@ Code:
 npm test                                  # includes dag-core.test.js (~1 s)
 node experiments/hashcons.mjs --quick     # R <= 64, prints only (~5 s)
 npm run hashcons                          # full corpus, rewrites the results (~2 min, ~1.1 GB)
+```
+
+# Step 3: `expand(chunk, lod)` into instance records
+
+A 64³ chunk of the DAG, at any lod, becomes 4-byte records: Morton cell, face mask, and the 8³ brick's Oh pose. A vertex shader rebuilds each cube from the record and two uniforms. block-showroom's `expandInstances` gives byte-identical meshes from its own record and from ours.
+
+| File | What it's for |
+|---|---|
+| [expand-plan.md](expand-plan.md) | The decisions (record layout, Morton, lod, apron, raw WebGL2) and what gets built |
+| [expand-findings.md](expand-findings.md) | **Start here for the answers**: what records cost, per-face against per-cube, borders, LOD bloat |
+| [records-results.md](records-results.md) | Generated tables (`node experiments/records.mjs` overwrites this file) |
+| [expand-log.md](expand-log.md) | What happened: the walk, the mutation runs and the two gaps they found, the exact decode probe |
+| [images/](images/) | `chunk-*.png`, the viewer in pose, chunk and gamut colouring |
+
+Code:
+
+- [../chunk-core.js](../chunk-core.js): the pure module (`expandChunk`, `expandWorld`, record and Morton helpers);
+- [../chunk-viewer.html](../chunk-viewer.html): the raw-WebGL2 viewer and its `chunkSelftest()` decode probe;
+- [../test/chunk-core.test.js](../test/chunk-core.test.js) and [../test/browser/chunk.test.js](../test/browser/chunk.test.js): the checks;
+- [../experiments/records.mjs](../experiments/records.mjs): the measurements.
+
+```
+npm test                                  # includes chunk-core.test.js (~4 s)
+node --test test/browser/chunk.test.js    # the GPU decode probe (~15 s)
+node experiments/records.mjs              # rewrites records-results.md (~1 min)
+npm run serve                             # then http://localhost:8000/chunk-viewer.html
 ```
