@@ -364,8 +364,10 @@ const state = {
   cache: +(params.get('cache') ?? 256),
   seams: params.get('seams') !== '0',
   // Chunks at lod >= rayLod are traced (docs/ray-plan.md, decision 1);
-  // Infinity is step 4's raster only.
-  rayLod: !params.has('ray') || params.get('ray') === 'off' ? (params.has('ray') ? Infinity : 3) : +params.get('ray'),
+  // Infinity is step 4's raster only, and the default until ?bench on a
+  // real GPU says where tracing pays: on the default view it cost 62 ms
+  // against well under 1 for raster (docs/ray-log.md §8).
+  rayLod: !params.has('ray') || params.get('ray') === 'off' ? Infinity : +params.get('ray'),
   freeze: false,
 };
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
@@ -680,7 +682,11 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     }
     gl.bindVertexArray(null);
   });
-  if (!view.rayChunks) return;
+  if (!view.rayChunks){
+    // No ray pass this frame: don't let the HUD show the last one's time.
+    if (timeIt) timers.ray = NaN;
+    return;
+  }
   run('ray', () => {
     gl.useProgram(rayProg);
     bindRayTextures(RU);
@@ -737,7 +743,7 @@ function hud(){
     `<span class="sec">jobs</span> ${pool.mode} ${pool.busy}/${pool.liveWorkers || workerCount}  pending ${S.pending.size}  waiting ${S.results.length}  done ${k(pool.completed)}  discarded ${S.stats.discarded}\n` +
     `<span class="sec">ray</span> ${state.rayLod === Infinity ? 'off' : `lod ≥ ${state.rayLod}: ${view.rayChunks} chunks, ${ray.pageCount} pages, ${ray.brickPool.size.toLocaleString()} bricks (${ray.uploads.toLocaleString()} uploaded), tree ${ray.treeNodes}`}\n` +
     `<span class="sec">gpu</span> ${timerExt ? `raster ${Number.isFinite(timers.raster) ? timers.raster.toFixed(2) : '–'} ms  ray ${Number.isFinite(timers.ray) ? timers.ray.toFixed(2) : '–'} ms` : 'no timer extension'}\n` +
-    `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms (display-bound)  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB`;
+    `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms rAF interval  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB`;
   window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes },
     eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,

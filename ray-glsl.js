@@ -43,8 +43,31 @@ uint brickWord(int slot, int w){
   return c == 0 ? t.x : c == 1 ? t.y : c == 2 ? t.z : t.w;
 }
 
+// The page half of classifyPages (ray-core's pageCell): inside the ray
+// page at tree node \`node\` with corner lo, 0 for an occupied cell, else the
+// largest empty aligned block: the brick (8 cells), a 4³ (two whole
+// Morton words), a 2³ (one Morton byte), or the cell.
+int pageCell(int node, ivec3 lo, ivec3 v){
+  uvec4 head = treeTexel(node, 0);
+  int lod = int(head.y), page = int(head.z);
+  ivec3 c = (v - lo) >> lod;
+  int slot = int(texelFetch(uPages, ivec2(morton3(c >> 3), page), 0).x);
+  if (slot == 0) return 8 << lod;
+  int l = morton3(c & 7);
+  uint w = brickWord(slot, l >> 5);
+  if (((w >> uint(l & 31)) & 1u) == 1u){ rayHitLod = lod; return 0; }
+  int q = (l >> 6) * 2;
+  if (brickWord(slot, q) == 0u && brickWord(slot, q + 1) == 0u) return 4 << lod;
+  if (((w >> uint(l & 24)) & 255u) == 0u) return 2 << lod;
+  return 1 << lod;
+}
+
 // 0: the voxel is in an occupied cell of a ray page. Otherwise the side of
 // an aligned empty block that holds it (classifyPagesCPU, line for line).
+// A ray-page leaf is left in rayLeaf*, so traceRay can skip the walk while
+// the ray stays in that chunk.
+int rayLeafNode = -1, rayLeafSize = 0;
+ivec3 rayLeafLo = ivec3(0);
 int classifyPages(ivec3 v){
   int node = 0, size = 64 << uTop;
   ivec3 lo = ivec3(0);
@@ -65,14 +88,8 @@ int classifyPages(ivec3 v){
       continue;
     }
     if (kind != 1) return size;
-    int lod = int(head.y), page = int(head.z);
-    ivec3 c = (v - lo) >> lod;
-    int slot = int(texelFetch(uPages, ivec2(morton3(c >> 3), page), 0).x);
-    if (slot == 0) return 8 << lod;
-    int l = morton3(c & 7);
-    if (((brickWord(slot, l >> 5) >> uint(l & 31)) & 1u) == 0u) return 1 << lod;
-    rayHitLod = lod;
-    return 0;
+    rayLeafNode = node; rayLeafLo = lo; rayLeafSize = size;
+    return pageCell(node, lo, v);
   }
   return 1;
 }
@@ -85,7 +102,7 @@ int classifyPages(ivec3 v){
    what the raster pass clips (docs/ray-log.md §5). */
 bool rayTruncated = false;
 bool traceRay(vec3 o, vec3 d, float tMin, out float tHit, out ivec3 cell, out int axis){
-  tHit = 0.0; cell = ivec3(0); axis = -1; raySteps = 0; rayTruncated = false;
+  tHit = 0.0; cell = ivec3(0); axis = -1; raySteps = 0; rayTruncated = false; rayLeafNode = -1;
   float S = float(1 << uD);
   int Si = 1 << uD;
   vec3 inv = 1.0 / d;
@@ -106,7 +123,10 @@ bool traceRay(vec3 o, vec3 d, float tMin, out float tHit, out ivec3 cell, out in
     if (it > uSteps){ rayTruncated = true; return false; }
     raySteps = it;
     if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(Si))) || t >= tExit) return false;
-    int size = classifyPages(c);
+    int size;
+    if (rayLeafNode >= 0 && all(greaterThanEqual(c, rayLeafLo)) && all(lessThan(c, rayLeafLo + rayLeafSize)))
+      size = pageCell(rayLeafNode, rayLeafLo, c);
+    else { rayLeafNode = -1; size = classifyPages(c); }
     if (size == 0){ tHit = t; cell = c; return true; }
     ivec3 lo = c - c % size;
     vec3 tbd = (vec3(mix(vec3(lo), vec3(lo + size), step(vec3(0.0), d))) - o) * inv;

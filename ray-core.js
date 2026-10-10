@@ -169,9 +169,32 @@ export function buildCoverTree(top, draw, leafOf){
    classifyPagesCPU(R, x, y, z), voxel coordinates: 0 when the voxel lies
    in an occupied cell of a ray page; otherwise the side of an aligned
    empty block holding it: an empty octant of the tree, a raster chunk,
-   an empty brick (8·2^lod) or an empty cell (2^lod). */
-export function classifyPagesCPU(R, x, y, z){
+   an empty brick (8·2^lod), or inside a brick the largest empty aligned
+   4³, 2³ or single cell (docs/ray-log.md §8). The last is free in Morton
+   order: an aligned 2³ block of a brick is one byte of its bits, and an
+   aligned 4³ block two whole words. On a sparse far view that halved the
+   march (62 ms on a real GPU before it).
+
+   `leaf`, when given, receives the ray page the voxel fell in (node,
+   corner, side), so traceCPU can skip the walk from the root while the
+   ray stays in that chunk (§5.3's option 1). The answer is the same
+   either way: pageCell is the second half of the same function. */
+export function pageCell(R, node, lx, ly, lz, x, y, z){
   const { tree, pages, bricks } = R;
+  const lod = tree[node * TREE_WORDS + 1], page = tree[node * TREE_WORDS + 2];
+  const cx = (x - lx) >> lod, cy = (y - ly) >> lod, cz = (z - lz) >> lod;
+  const slot = pages[page * PAGE_WORDS + mortonOf(cx >> 3, cy >> 3, cz >> 3)];
+  if (!slot) return 8 << lod;
+  const l = mortonOf(cx & 7, cy & 7, cz & 7), base = slot * BRICK_WORDS;
+  const w = bricks[base + (l >> 5)];
+  if (w >>> (l & 31) & 1) return 0;
+  const q = base + (l >> 6) * 2;
+  if (bricks[q] === 0 && bricks[q + 1] === 0) return 4 << lod;
+  if ((w >>> (l & 24) & 255) === 0) return 2 << lod;
+  return 1 << lod;
+}
+export function classifyPagesCPU(R, x, y, z, leaf = null){
+  const tree = R.tree;
   let i = 0, size = 64 * 2 ** R.top, lx = 0, ly = 0, lz = 0;
   for (let guard = 0; guard < 32; guard++){
     const kind = tree[i * TREE_WORDS];
@@ -188,12 +211,8 @@ export function classifyPagesCPU(R, x, y, z){
       continue;
     }
     if (kind !== KIND_RAY) return size;
-    const lod = tree[i * TREE_WORDS + 1], page = tree[i * TREE_WORDS + 2];
-    const cx = (x - lx) >> lod, cy = (y - ly) >> lod, cz = (z - lz) >> lod;
-    const slot = pages[page * PAGE_WORDS + mortonOf(cx >> 3, cy >> 3, cz >> 3)];
-    if (!slot) return 8 << lod;
-    const l = mortonOf(cx & 7, cy & 7, cz & 7);
-    return (bricks[slot * BRICK_WORDS + (l >> 5)] >>> (l & 31) & 1) ? 0 : 1 << lod;
+    if (leaf){ leaf.node = i; leaf.lo = [lx, ly, lz]; leaf.size = size; }
+    return pageCell(R, i, lx, ly, lz, x, y, z);
   }
   throw new Error('classifyPagesCPU: tree deeper than 32');
 }
@@ -226,9 +245,15 @@ export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0){
     return Math.max(lo[a], Math.min(hi[a], c));
   });
   let c = cellAt(t, [0, 0, 0], [S - 1, S - 1, S - 1]);
+  // The ray page the last step was in: while the ray stays inside it, the
+  // walk from the root is skipped (GLSL_RAY does the same).
+  const leaf = { node: -1, lo: null, size: 0 };
+  const inLeaf = () => leaf.node >= 0 && c.every((v, a) => v >= leaf.lo[a] && v < leaf.lo[a] + leaf.size);
   for (let step = 1; step <= maxSteps; step++){
     if (c.some(v => v < 0 || v >= S) || t >= tExit) return { hit: false, steps: step };
-    const size = classifyPagesCPU(R, c[0], c[1], c[2]);
+    let size;
+    if (inLeaf()) size = pageCell(R, leaf.node, leaf.lo[0], leaf.lo[1], leaf.lo[2], c[0], c[1], c[2]);
+    else { leaf.node = -1; size = classifyPagesCPU(R, c[0], c[1], c[2], leaf); }
     if (size === 0) return { hit: true, t, cell: c, axis, steps: step };
     const lo = c.map(v => v - v % size);
     const tb = [0, 1, 2].map(a => ((d[a] > 0 ? lo[a] + size : lo[a]) - o[a]) * inv[a]);
