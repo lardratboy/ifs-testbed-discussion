@@ -1,0 +1,187 @@
+/* Step 5: the ray path, measured (docs/ray-plan.md).
+
+     node experiments/rays.mjs            # ~3 min; writes docs/ray-results.md and docs/data/ray.json
+     node experiments/rays.mjs --quick    # small worlds, prints only (~20 s)
+
+   For each world, at step 4's default detail (2) with the whole cut
+   resident, and for each split between raster and ray (rayLod = ∞, 3, 1,
+   0), what the converged view costs:
+   - GPU bytes: records for the rasterized chunks; for the traced ones a
+     2 KB grid per page plus 64 B per *distinct* brick (deduplicated by DAG
+     node and lod, as the viewer does), and what the bricks would cost
+     without deduplication;
+   - cubes the raster still draws, and chunks the ray traces;
+   - job time per chunk, records against pages;
+   - march steps per pixel of a 160 × 120 view, from ray-core's traceCPU
+     over the same arrays the shader reads: the GPU's work, up to a
+     constant per step (the GPU's own time needs your machine:
+     stream-viewer.html?bench).
+   Nothing here touches a GPU. */
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { createStore, createCounts, createClasses, OH48 } from '../dag-core.js';
+import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, resultBytes } from '../stream-core.js';
+import { PAGE_WORDS, BRICK_WORDS, KIND_RAY, KIND_RASTER, createBrickPool, installPage, buildCoverTree, traceCPU } from '../ray-core.js';
+import { SHAPES, fieldOf } from './shapes.mjs';
+import { loadTestbed, rowsOf, automatonOf, AXIS_NAMES } from './testbed-corpus.mjs';
+
+const QUICK = process.argv.includes('--quick');
+const started = performance.now();
+const tb = loadTestbed(), ROWS = rowsOf(tb);
+function rowWorld(index, L, view){
+  const row = ROWS[index], s = createStore(), a = automatonOf(tb, row.cfgFor(L));
+  const { root, D } = s.fromRadix4(L, a.start, a.step, a.accept, a.keyOf);
+  return { name: `${row.label}${row.depth === '-' ? '' : ' ' + row.depth}`, kind: AXIS_NAMES[row.axis], store: s, root, D, ...view };
+}
+function shapeWorld(name, D, view){
+  const s = createStore(), { root } = s.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
+  return { name, kind: 'shape', store: s, root, D, ...view };
+}
+// Eyes as fractions of the side, with a view direction (yaw, pitch), as in
+// the viewer: inside the rows looking across them, above the terrain
+// looking along it, off the sphere looking at it, above the half-space.
+const INSIDE = { eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3 };
+const WORLDS = QUICK ? [
+  () => rowWorld(146, 6, INSIDE),
+  () => shapeWorld('terrain', 9, { eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3 }),
+] : [
+  () => rowWorld(146, 8, INSIDE),
+  () => rowWorld(142, 8, INSIDE),
+  () => rowWorld(100, 8, INSIDE),
+  () => shapeWorld('terrain', 11, { eye: [0.5, 0.53, 0.15], yaw: 0, pitch: -0.25 }),
+  () => shapeWorld('sphere', 12, { eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08 }),
+  () => shapeWorld('half-space', 12, { eye: [0.5, 0.75, 0.75], yaw: 3.6, pitch: -0.4 }),
+];
+const RAY_LODS = [Infinity, 3, 1, 0];
+const W = 160, H = 120;
+
+const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : NaN; };
+const mb = b => (b / 1048576).toFixed(b < 10 * 1048576 ? 2 : 1);
+const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n');
+
+// The camera basis of stream-viewer.html's rayBasis, at aspect W/H.
+function basis(yaw, pitch){
+  const f = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)];
+  const z = f.map(v => -v), n = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+  const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+  const x = n(cross([0, 1, 0], z)), y = cross(z, x), t = Math.tan(0.45);
+  return { fwd: f, rightT: x.map(v => v * t * W / H), upT: y.map(v => v * t) };
+}
+
+const out = { quick: QUICK, worlds: [], views: [] };
+for (const make of WORLDS){
+  const w = make(), t0 = performance.now();
+  const counts = createCounts(w.store), classes = createClasses(w.store, OH48);
+  const world = createWorld(w.store, w.root, w.D), run = createJobRunner(worldSnapshot(w.store, w.root, w.D, { counts, classes }));
+  const side = world.side, eye = w.eye.map(v => v * side);
+  const sel = selectChunks(world, eye, { detail: 2 });
+  const fr = coverOf(sel, () => true);                     // converged: every leaf drawn
+  const memo = new Map();
+  const job = (c, kind) => {
+    const k = c.key + '/' + kind;
+    if (!memo.has(k)) memo.set(k, run({ lod: c.lod, cx: c.x, cy: c.y, cz: c.z, lodRule: c.lod ? 'adaptive' : 'any', kind }));
+    return memo.get(k);
+  };
+  out.worlds.push({ name: w.name, kind: w.kind, D: w.D, nodes: w.store.size, leaves: sel.leaves.length, split: sel.nodes.size - sel.leaves.length });
+  const B = basis(w.yaw, w.pitch);
+  for (const rayLod of RAY_LODS){
+    // Resident: the whole cut (leaves and split chunks), as the streamer keeps it.
+    let recordBytes = 0, pageGrids = 0, brickRefs = 0, cubes = 0, rayDrawn = 0;
+    const pool = createBrickPool(1 << 22), pagesArr = [], slotOf = new Map();
+    const recMs = [], pageMs = [];
+    for (const c of sel.nodes.values()){
+      if (c.lod >= rayLod){
+        const p = job(c, 'page');
+        pageMs.push(p.ms); pageGrids++;
+        for (let b = 0; b < PAGE_WORDS; b++) if (p.grid[b]) brickRefs++;
+        slotOf.set(c.key, pagesArr.length);
+        pagesArr.push(installPage(pool, c.lod, p, () => {}));
+      } else {
+        const r = job(c, 'records');
+        recMs.push(r.ms); recordBytes += resultBytes(r);
+      }
+    }
+    for (const d of fr.draw){
+      if (d.lod >= rayLod) rayDrawn++;
+      else { const r = job(d, 'records'); cubes += d.open ? r.records.length : r.count; }
+    }
+    const brickBytes = pool.size * BRICK_WORDS * 4, gridBytes = pageGrids * PAGE_WORDS * 4;
+    // March steps for every pixel, over the arrays exactly as uploaded.
+    let steps = null, hits = 0;
+    if (rayDrawn){
+      const pages = new Uint32Array(PAGE_WORDS * (pagesArr.length + 1)), bricks = new Uint32Array(BRICK_WORDS * (pool.size + 64));
+      // Bit contents don't change step counts' meaning, but traceCPU needs
+      // real bricks: refill them from the jobs.
+      const pool2 = createBrickPool(1 << 22);
+      let i = 1;
+      for (const c of sel.nodes.values()){
+        if (c.lod < rayLod) continue;
+        const p = job(c, 'page');
+        pages.set(installPage(pool2, c.lod, p, (slot, bits) => {
+          if (BRICK_WORDS * (slot + 1) > bricks.length) throw new Error('brick array too small');
+          bricks.set(bits, BRICK_WORDS * slot);
+        }), PAGE_WORDS * i);
+        slotOf.set(c.key, i++);
+      }
+      const tree = buildCoverTree(world.top, fr.draw, d => d.lod >= rayLod ? { kind: KIND_RAY, page: slotOf.get(d.key) } : { kind: KIND_RASTER });
+      const R = { tree, pages, bricks, top: world.top, D: w.D };
+      steps = [];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
+        const nx = (x + 0.5) / W * 2 - 1, ny = (y + 0.5) / H * 2 - 1;
+        let d = B.fwd.map((f, a) => f + nx * B.rightT[a] + ny * B.upT[a]);
+        const n = Math.hypot(...d); d = d.map(v => v / n);
+        const t = traceCPU(R, eye, d);
+        steps.push(t.steps); if (t.hit) hits++;
+      }
+    }
+    out.views.push({
+      world: w.name, rayLod, recordBytes, gridBytes, brickBytes, brickBytesNoDedup: brickRefs * BRICK_WORDS * 4,
+      distinctBricks: pool.size, brickRefs, cubes, rayDrawn, rasterDrawn: fr.draw.length - rayDrawn,
+      recMs: med(recMs), pageMs: med(pageMs), pageMsP95: pct(pageMs, 0.95),
+      steps: steps ? { median: med(steps), p95: pct(steps, 0.95), max: Math.max(...steps), mean: steps.reduce((a, b) => a + b, 0) / steps.length } : null,
+      hitShare: steps ? hits / steps.length : null,
+    });
+  }
+  console.log(`${w.name} (D=${w.D}): ${((performance.now() - t0) / 1000).toFixed(0)} s, ${memo.size} jobs`);
+}
+const seconds = (performance.now() - started) / 1000;
+
+const lodName = l => l === Infinity ? 'raster only' : l === 0 ? 'ray only' : `ray ≥ lod ${l}`;
+const text = [
+  '# Step 5 results: the ray path',
+  '',
+  `Generated by \`node experiments/rays.mjs${QUICK ? ' --quick' : ''}\` on ${new Date().toISOString().slice(0, 10)} in ${seconds.toFixed(0)} s. ` +
+  'The reading is in [ray-findings.md](ray-findings.md), the method in [ray-plan.md](ray-plan.md). Each world is viewed at detail 2 with the whole cut resident, as the streamer keeps it. ' +
+  'Job times are this machine\'s in Node; march steps are ray-core\'s traceCPU over the arrays the shader reads, for a 160 × 120 view. Nothing here touches a GPU.',
+  '',
+  '## Worlds',
+  '',
+  table(['world', 'kind', 'D', 'DAG nodes', 'leaves', 'split'], out.worlds.map(w => [w.name, w.kind, w.D, w.nodes.toLocaleString('en'), w.leaves, w.split])),
+  '',
+  '## 1. What the view costs, by split',
+  '',
+  '*records* are the rasterized chunks\' bytes; *pages* the traced chunks\' grids (2 KB each) plus their distinct bricks (64 B each). ' +
+  '*no dedup* is what the bricks would cost if every page kept its own. *cubes* are what the raster still draws.',
+  '',
+  table(['world', 'split', 'records MB', 'pages MB', 'total MB', 'bricks: distinct / used', 'no dedup MB', 'cubes', 'raster / ray chunks'],
+    out.views.map(v => [v.world, lodName(v.rayLod), mb(v.recordBytes), mb(v.gridBytes + v.brickBytes), mb(v.recordBytes + v.gridBytes + v.brickBytes),
+      `${v.distinctBricks.toLocaleString('en')} / ${v.brickRefs.toLocaleString('en')}`, mb(v.brickBytesNoDedup + v.gridBytes),
+      v.cubes.toLocaleString('en'), `${v.rasterDrawn} / ${v.rayDrawn}`])),
+  '',
+  '## 2. Jobs and march steps',
+  '',
+  '*job ms* is the median per chunk (records jobs at lods below the split, page jobs above it). *steps* are per pixel, for the traced part of the view; a pixel that crosses only raster chunks still marches past them.',
+  '',
+  table(['world', 'split', 'records job ms', 'page job ms (p95)', 'steps median', 'p95', 'max', 'mean', 'pixels hit'],
+    out.views.filter(v => v.steps).map(v => [v.world, lodName(v.rayLod), Number.isFinite(v.recMs) ? v.recMs.toFixed(1) : '–',
+      `${v.pageMs.toFixed(1)} (${v.pageMsP95.toFixed(1)})`, v.steps.median, v.steps.p95, v.steps.max, v.steps.mean.toFixed(1), (100 * v.hitShare).toFixed(0) + '%'])),
+  '',
+].join('\n');
+
+if (QUICK) console.log(text);
+else {
+  mkdirSync(new URL('../docs/data/', import.meta.url), { recursive: true });
+  writeFileSync(new URL('../docs/ray-results.md', import.meta.url), text);
+  writeFileSync(new URL('../docs/data/ray.json', import.meta.url), JSON.stringify(out, (k, v) => v === Infinity ? 'Infinity' : v, 1));
+  console.log(`wrote docs/ray-results.md and docs/data/ray.json (${seconds.toFixed(0)} s)`);
+}

@@ -26,6 +26,7 @@
    ===================================================================== */
 import { EMPTY, FULL, FIRST_NODE, storeView } from './dag-core.js';
 import { CHUNK_LEVELS, CHUNK_SIDE, chunkNode, expandChunk } from './chunk-core.js';
+import { pageJob } from './ray-core.js';
 
 // Face order of the record's mask and of uOpenSides: +X −X +Y −Y +Z −Z.
 export const SIDES = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -248,6 +249,9 @@ export const DEFAULTS = {
   // false: want only the cut's leaves, the first version's rule, kept so
   // experiments/stream.mjs can show what it costs (docs/stream-log.md §3).
   splitsResident: true,
+  // Step 5 (docs/ray-plan.md, decision 1): chunks at lod >= rayLod are
+  // expanded as ray pages, the rest as records. Infinity is step 4.
+  rayLod: Infinity,
   lodRuleOf: lod => lod === 0 ? 'any' : 'adaptive',   // Q6, decided in step 3b
   installMs: 1.0, uploadBytes: 8 * 1048576, resultBytes: 96 * 1048576,
   cacheBytes: 256 * 1048576, cacheMax: 4096, resultLimit: 64, maxInstalls: 32,
@@ -270,15 +274,26 @@ export function createStreamer(options = {}){
   const has = key => S.cache.has(key);
 
   function setWorld(world){
-    S.revision++;
-    for (const e of S.cache.values()) dispose(e);
-    S.cache.clear(); S.cacheBytes = 0;
-    S.pending.clear(); S.results.length = 0; S.failures.clear();
+    reset();
     S.world = world; S.sel = null; S.queue = [];
     S.pinned = world && world.root !== EMPTY ? keyOf(world.top, 0, 0, 0) : null;
     S.frame = coverOf({ root: null }, has);
   }
-  function setOptions(o){ Object.assign(cfg, o); }
+  // Forget every chunk and every job, keeping the world: a new revision.
+  function reset(){
+    S.revision++;
+    for (const e of S.cache.values()) dispose(e);
+    S.cache.clear(); S.cacheBytes = 0;
+    S.pending.clear(); S.results.length = 0; S.failures.clear();
+    S.frame = coverOf({ root: null }, has);
+  }
+  // A new rayLod changes what kind of entry a chunk is, so everything goes.
+  function setOptions(o){
+    const flush = 'rayLod' in o && o.rayLod !== cfg.rayLod;
+    Object.assign(cfg, o);
+    if (flush) reset();
+  }
+  const kindOf = lod => lod >= cfg.rayLod ? 'page' : 'records';
 
   function recover(){
     const t0 = now();
@@ -347,7 +362,7 @@ export function createStreamer(options = {}){
     for (const c of S.queue){
       if (has(c.key) || S.pending.has(c.key) || (S.failures.get(c.key) || 0) >= 2) continue;
       if (r && r + cfg.estimate > cfg.resultBytes) return null;
-      const job = { key: c.key, lod: c.lod, cx: c.x, cy: c.y, cz: c.z, lodRule: cfg.lodRuleOf(c.lod),
+      const job = { key: c.key, lod: c.lod, cx: c.x, cy: c.y, cz: c.z, lodRule: cfg.lodRuleOf(c.lod), kind: kindOf(c.lod),
                     revision: S.revision, jobId: ++S.serial, estimate: cfg.estimate, done: false };
       S.pending.set(c.key, job);
       return job;
@@ -359,7 +374,7 @@ export function createStreamer(options = {}){
     if (S.pending.get(job.key) !== job) return;
     if (!demanded(job.key)){ S.pending.delete(job.key); S.stats.discarded++; return; }
     job.done = true;
-    S.results.push({ job, result, bytes: result.records.byteLength });
+    S.results.push({ job, result, bytes: resultBytes(result) });
   }
   function fail(job, error){
     if (job.revision !== S.revision || S.pending.get(job.key) !== job) return;
@@ -389,12 +404,18 @@ export function createStreamer(options = {}){
       if (accepted && (now() - started >= cfg.installMs || bytes + item.bytes > cfg.uploadBytes)) break;
       S.results.shift(); S.pending.delete(job.key); S.failures.delete(job.key);
       const size = CHUNK_SIDE * 2 ** job.lod;
-      const entry = { key: job.key, lod: job.lod, x: job.cx, y: job.cy, z: job.cz,
+      const entry = { key: job.key, kind: job.kind, lod: job.lod, x: job.cx, y: job.cy, z: job.cz,
                       origin: [job.cx * size, job.cy * size, job.cz * size], cellSize: 2 ** job.lod,
-                      records: result.records, count: result.count, borderStart: result.borderStart,
-                      total: result.records.length, quads: result.quads, bytes: item.bytes, seen: S.tick, gpu: null };
+                      bytes: item.bytes, seen: S.tick, gpu: null };
+      if (job.kind === 'page'){
+        // A page keeps its grid of node ids: the brick pool releases by it.
+        entry.page = result; entry.count = 0; entry.total = 0; entry.cells = result.count;
+      } else {
+        Object.assign(entry, { records: result.records, count: result.count, borderStart: result.borderStart,
+                               total: result.records.length, quads: result.quads });
+      }
       entry.gpu = install(entry);
-      if (!cfg.keepRecords) entry.records = null;
+      if (!cfg.keepRecords){ entry.records = null; if (entry.page) entry.page = { grid: entry.page.grid, count: entry.page.count }; }
       S.cache.set(job.key, entry); S.cacheBytes += entry.bytes;
       accepted++; bytes += item.bytes;
     }
@@ -478,6 +499,9 @@ export function worldSnapshot(store, root, D, { counts, classes = null } = {}){
    nothing, and the job says so without walking its 262,144 cells, which
    is most of a terrain's cut underground. A neighbour outside the world
    is empty, not full, so the world's own walls are always walked. */
+const resultBytes = r => r.kind === 'page' ? r.grid.byteLength + r.ids.byteLength + r.bits.byteLength : r.records.byteLength;
+export { resultBytes };
+
 export function createJobRunner(snap){
   const store = storeView(snap), C = snap.counts, P = snap.poses;
   const counts = { of: id => C[id] }, classes = P ? { pose: id => P[id] } : null;
@@ -487,6 +511,11 @@ export function createJobRunner(snap){
   };
   return job => {
     const t0 = performance.now(), { lod, cx, cy, cz } = job;
+    if (job.kind === 'page'){
+      const page = pageJob(store, snap.root, snap.D, counts, job,
+        () => expandChunk(store, snap.root, snap.D, { lod, cx, cy, cz }, { counts, lodRule: job.lodRule, cells: true }));
+      return { ...page, ms: performance.now() - t0 };
+    }
     if (snap.D >= lod + CHUNK_LEVELS && full(lod, cx, cy, cz) && SIDES.every(([dx, dy, dz]) => full(lod, cx + dx, cy + dy, cz + dz)))
       return { records: new Uint32Array(0), count: 0, borderStart: 0, quads: 0, occupied: CHUNK_SIDE ** 3,
                buriedChunk: true, ms: performance.now() - t0 };

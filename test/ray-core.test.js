@@ -1,0 +1,222 @@
+/* ray-core.js against dense computations (docs/ray-plan.md, decision 8).
+
+   Three layers, each checked by something that shares nothing with it:
+   - pages: a page's bricks, read back cell by cell, must be exactly the
+     kept cells expandChunk reports (which chunk-core.test.js holds to a
+     dense rule oracle), and equal (node, lod) must mean equal bricks;
+   - classifyPagesCPU: against a dense grid of everything the ray should
+     see, with an "any occupied" pyramid to check that each empty block it
+     names really is empty;
+   - traceCPU: against a plain voxel DDA (Amanatides–Woo) over the same
+     dense grid: the same first voxel, ray for ray. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createStore, createCounts, EMPTY } from '../dag-core.js';
+import { expandChunk, mortonXYZ } from '../chunk-core.js';
+import { createWorld, selectChunks, coverOf, childrenOf, worldSnapshot, createJobRunner } from '../stream-core.js';
+import { PAGE_WORDS, BRICK_WORDS, KIND_RAY, KIND_RASTER, createBrickPool, installPage, releasePage,
+         buildCoverTree, classifyPagesCPU, traceCPU } from '../ray-core.js';
+import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
+import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
+
+const tb = loadTestbed(), ROWS = rowsOf(tb);
+function rowWorld(row, L){
+  const s = createStore(), a = automatonOf(tb, row.cfgFor(L));
+  const { root, D } = s.fromRadix4(L, a.start, a.step, a.accept, a.keyOf);
+  return { label: `row ${row.label} ${row.depth}`, store: s, root, D };
+}
+function shapeWorld(name, D){
+  const s = createStore(), { root } = s.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
+  return { label: `${name} D=${D}`, store: s, root, D };
+}
+const holedWorld = () => {
+  const s = createStore(), H = [100, 77, 140];
+  const { root } = s.fromField(8, (k, x, y, z) => {
+    const S = 2 ** k, inside = [x, y, z].every((v, a) => H[a] >= v * S && H[a] < (v + 1) * S);
+    return !inside ? 1 : k === 0 ? 0 : -1;
+  });
+  return { label: 'solid with one hole', store: s, root, D: 8 };
+};
+const WORLDS = () => [shapeWorld('sphere', 8), shapeWorld('terrain', 8), rowWorld(ROWS.find(r => r.axis === 5), 4),
+                      rowWorld(ROWS.find(r => r.axis === 3), 4), holedWorld()];
+const prep = w => {
+  const counts = createCounts(w.store);
+  return { ...w, counts, world: createWorld(w.store, w.root, w.D), run: createJobRunner(worldSnapshot(w.store, w.root, w.D, { counts })) };
+};
+// A page's cells, read back from its bricks, packed x | y<<8 | z<<16.
+function pageCells(page){
+  const bitsOf = new Map();
+  page.ids.forEach((id, i) => bitsOf.set(id, page.bits.subarray(16 * i, 16 * i + 16)));
+  const out = [];
+  for (let b = 0; b < PAGE_WORDS; b++){
+    if (!page.grid[b]) continue;
+    const bits = bitsOf.get(page.grid[b]), [bx, by, bz] = mortonXYZ(b);
+    for (let l = 0; l < 512; l++) if (bits[l >> 5] >>> (l & 31) & 1){
+      const [x, y, z] = mortonXYZ(l);
+      out.push((8 * bx + x) | (8 * by + y) << 8 | (8 * bz + z) << 16);
+    }
+  }
+  return out.sort((a, b) => a - b);
+}
+
+test('pages: every page holds exactly its chunk\'s kept cells, and equal (node, lod) means equal bricks', () => {
+  let pages = 0, fulls = 0, shared = 0;
+  const brickOf = new Map();
+  for (const w of WORLDS().map(prep)){
+    for (const lod of [0, 1, 2]){
+      const g = 2 ** (w.D - lod - 6), rule = lod ? 'adaptive' : 'any';
+      for (let z = 0; z < g; z++) for (let y = 0; y < g; y++) for (let x = 0; x < g; x++){
+        const chunk = { lod, cx: x, cy: y, cz: z };
+        const page = w.run({ ...chunk, lodRule: rule, kind: 'page' });
+        const want = Array.from(expandChunk(w.store, w.root, w.D, chunk, { counts: w.counts, lodRule: rule, cells: true }).cells).sort((a, b) => a - b);
+        assert.deepEqual(pageCells(page), want, `${w.label} lod ${lod} chunk ${x},${y},${z}`);
+        pages++; if (page.fullChunk) fulls++;
+        page.ids.forEach((id, i) => {
+          const key = `${w.label}/${id}/${lod}`, bits = Array.from(page.bits.subarray(16 * i, 16 * i + 16)).join();
+          if (brickOf.has(key)){ shared++; assert.equal(brickOf.get(key), bits, `${key}: two bricks for one node`); }
+          else brickOf.set(key, bits);
+        });
+      }
+    }
+  }
+  assert.ok(fulls > 0, 'the full-chunk shortcut never ran');
+  assert.ok(shared > 50, `only ${shared} bricks were shared`);
+  assert.ok(pages > 100);
+});
+
+test('the brick pool: one slot per (node, lod), counted by its pages, reused when free', () => {
+  const pool = createBrickPool(3);
+  assert.deepEqual(pool.acquire(7, 0), { slot: 1, fresh: true });
+  assert.deepEqual(pool.acquire(7, 0), { slot: 1, fresh: false });
+  assert.deepEqual(pool.acquire(7, 1), { slot: 2, fresh: true }, 'another lod is another brick');
+  pool.release(7, 0);
+  assert.equal(pool.refs(7, 0), 1);
+  pool.release(7, 0);
+  assert.equal(pool.refs(7, 0), 0);
+  assert.deepEqual(pool.acquire(9, 0), { slot: 1, fresh: true }, 'a freed slot is reused');
+  pool.acquire(10, 0);
+  assert.throws(() => pool.acquire(11, 0), /pool full/);
+  assert.throws(() => pool.release(12, 0), /never acquired/);
+  // installPage and releasePage mirror each other.
+  const w = prep(rowWorld(ROWS.find(r => r.axis === 5), 4)), big = createBrickPool(1 << 12);
+  const pages = [0, 1, 2, 3].map(i => w.run({ lod: 0, cx: i & 1, cy: i >> 1, cz: 0, lodRule: 'any', kind: 'page' }));
+  let fresh = 0;
+  const slotsOf = pages.map(p => installPage(big, 0, p, () => { fresh++; }));
+  assert.equal(fresh, big.size, 'each distinct brick uploaded once');
+  slotsOf.forEach((slots, i) => { for (let b = 0; b < PAGE_WORDS; b++) assert.equal(!!slots[b], !!pages[i].grid[b]); });
+  pages.forEach(p => releasePage(big, 0, p));
+  assert.equal(big.size, 0);
+});
+
+/* ---- classify and trace against the dense world the ray should see ----------
+   A scene: a cut, its cover with some residency, and a ray/raster split
+   by lod. Its pages go through the pool into flat arrays laid out as the
+   textures are. The dense grid marks every voxel inside a kept cell of a
+   ray chunk; nothing else is visible to the ray. */
+function scene(w, eye, { detail = 2, rayLod = 1, keep = 1, seed = 1 } = {}){
+  const sel = selectChunks(w.world, eye, { detail });
+  let rnd = seed;
+  const r = () => (rnd = (rnd * 1103515245 + 12345) >>> 0) / 4294967296;
+  const pool = [...sel.nodes.values()];
+  for (const l of sel.leaves) pool.push(...childrenOf(w.world, l));
+  const res = new Set(pool.filter(() => r() < keep).map(c => c.key));
+  const fr = coverOf(sel, k => res.has(k));
+  const bp = createBrickPool(1 << 14), cap = fr.draw.length + 1;
+  const pages = new Uint32Array(PAGE_WORDS * cap), bricks = new Uint32Array(BRICK_WORDS * (bp.capacity + 1));
+  const S = 2 ** w.D, dense = new Uint8Array(S ** 3);
+  let next = 1;
+  const slotOf = new Map();
+  for (const d of fr.draw){
+    if (d.lod < rayLod) continue;
+    const rule = d.lod ? 'adaptive' : 'any';
+    const page = w.run({ lod: d.lod, cx: d.x, cy: d.y, cz: d.z, lodRule: rule, kind: 'page' });
+    const slot = next++;
+    pages.set(installPage(bp, d.lod, page, (s, bits) => bricks.set(bits, BRICK_WORDS * s)), PAGE_WORDS * slot);
+    slotOf.set(d.key, slot);
+    const cells = expandChunk(w.store, w.root, w.D, { lod: d.lod, cx: d.x, cy: d.y, cz: d.z }, { counts: w.counts, lodRule: rule, cells: true }).cells;
+    const s = 2 ** d.lod;
+    for (const p of cells){
+      const X = d.lo[0] + (p & 255) * s, Y = d.lo[1] + (p >> 8 & 255) * s, Z = d.lo[2] + (p >> 16) * s;
+      for (let z = Z; z < Z + s; z++) for (let y = Y; y < Y + s; y++) dense.fill(1, X + S * (y + S * z), X + s + S * (y + S * z));
+    }
+  }
+  const tree = buildCoverTree(w.world.top, fr.draw, d => d.lod >= rayLod ? { kind: KIND_RAY, page: slotOf.get(d.key) } : { kind: KIND_RASTER });
+  // "Any occupied" pyramid: level k has side S >> k.
+  const any = [dense];
+  for (let k = 1; (S >> k) >= 1; k++){
+    const n = S >> k, prev = any[k - 1], m = S >> (k - 1), out = new Uint8Array(n ** 3);
+    for (let z = 0; z < m; z++) for (let y = 0; y < m; y++) for (let x = 0; x < m; x++)
+      if (prev[x + m * (y + m * z)]) out[(x >> 1) + n * ((y >> 1) + n * (z >> 1))] = 1;
+    any.push(out);
+  }
+  return { R: { tree, pages, bricks, top: w.world.top, D: w.D }, dense, any, S, fr, rays: fr.draw.filter(d => d.lod >= rayLod).length };
+}
+// The plain voxel DDA: first voxel the ray enters that the dense grid marks.
+function ddaDense(dense, S, o, d){
+  let t0 = 0, t1 = Infinity;
+  for (let a = 0; a < 3; a++){
+    const ta = -o[a] / d[a], tb = (S - o[a]) / d[a];
+    t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb));
+  }
+  if (t0 >= t1) return null;
+  const c = [0, 1, 2].map(a => { const g = o[a] + t0 * d[a]; let v = Math.floor(g); if (d[a] < 0 && g === v) v--; return Math.max(0, Math.min(S - 1, v)); });
+  const step = d.map(v => v > 0 ? 1 : -1), tMax = [0, 1, 2].map(a => (c[a] + (d[a] > 0 ? 1 : 0) - o[a]) / d[a]), tD = d.map(v => Math.abs(1 / v));
+  for (let i = 0; i < 4 * S; i++){
+    if (dense[c[0] + S * (c[1] + S * c[2])]) return c;
+    const a = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
+    c[a] += step[a];
+    if (c[a] < 0 || c[a] >= S) return null;
+    tMax[a] += tD[a];
+  }
+  throw new Error('dda ran away');
+}
+
+test('classifyPagesCPU: 0 exactly on what the ray should see, and every block it skips is empty', () => {
+  let rnd = 77;
+  const r = () => (rnd = (rnd * 1103515245 + 12345) >>> 0) / 4294967296;
+  let blocks = 0, hits = 0;
+  for (const w of WORLDS().slice(0, 4).map(prep)){
+    const S = 2 ** w.D;
+    for (const [eye, opts] of [[[0.4 * S, 0.55 * S, 0.3 * S], { rayLod: 0 }], [[0.1 * S, 0.9 * S, 0.7 * S], { rayLod: 1, keep: 0.8 }],
+                               [[0.5 * S, 0.5 * S, -0.3 * S], { rayLod: 2, keep: 0.6, seed: 9 }]]){
+      const sc = scene(w, eye, opts), label = `${w.label} rayLod ${opts.rayLod}`;
+      assert.ok(sc.rays > 0, `${label}: no ray chunks`);
+      for (let i = 0; i < 60000; i++){
+        const x = r() * S | 0, y = r() * S | 0, z = r() * S | 0;
+        const size = classifyPagesCPU(sc.R, x, y, z), occ = sc.dense[x + S * (y + S * z)];
+        if (size === 0){ assert.equal(occ, 1, `${label}: (${x},${y},${z}) classified occupied, isn't`); hits++; continue; }
+        assert.equal(occ, 0, `${label}: (${x},${y},${z}) occupied, classified as a ${size} block`);
+        const k = Math.log2(size), n = S >> k;
+        assert.ok(Number.isInteger(k) && k <= w.D, `${label}: block size ${size}`);
+        assert.equal(sc.any[k][(x >> k) + n * ((y >> k) + n * (z >> k))], 0, `${label}: the ${size} block at (${x},${y},${z}) isn't empty`);
+        blocks++;
+      }
+    }
+  }
+  assert.ok(hits > 1000 && blocks > 1000, `${hits} hits, ${blocks} blocks`);
+});
+
+test('traceCPU: the same first voxel as a plain DDA over the dense world, ray for ray', () => {
+  let rnd = 4242;
+  const r = () => (rnd = (rnd * 1103515245 + 12345) >>> 0) / 4294967296;
+  let hits = 0, misses = 0, maxSteps = 0;
+  for (const w of WORLDS().map(prep)){
+    const S = 2 ** w.D;
+    for (const [eye, opts] of [[[0.45 * S, 0.62 * S, 0.37 * S], { rayLod: 0 }], [[-0.4 * S, 1.3 * S, 0.2 * S], { rayLod: 1, keep: 0.7 }]]){
+      const sc = scene(w, eye, opts), label = `${w.label} rayLod ${opts.rayLod}`;
+      for (let i = 0; i < 1500; i++){
+        // From the eye, or from random points (inside solids too).
+        const o = i % 3 ? eye : [r() * S, r() * S, r() * S];
+        const d = [r() - 0.5, r() - 0.5, r() - 0.5], n = Math.hypot(...d), dir = d.map(v => v / n);
+        const want = ddaDense(sc.dense, S, o, dir), got = traceCPU(sc.R, o, dir);
+        maxSteps = Math.max(maxSteps, got.steps);
+        assert.ok(!got.truncated, `${label}: truncated`);
+        if (!want){ assert.equal(got.hit, false, `${label}: ray ${i} hit ${got.cell}, the DDA missed`); misses++; continue; }
+        assert.ok(got.hit, `${label}: ray ${i} missed, the DDA hit ${want}`);
+        assert.deepEqual(got.cell, want, `${label}: ray ${i}`);
+        hits++;
+      }
+    }
+  }
+  assert.ok(hits > 2000 && misses > 200, `${hits} hits, ${misses} misses`);
+});
