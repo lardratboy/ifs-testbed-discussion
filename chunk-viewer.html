@@ -57,12 +57,14 @@
      block-showroom's FACE_OFF, so the windings are its windings;
    - raw WebGL2, not three r128 (Q11): r128 has no integer attributes.
 
-   The decode lives in GLSL_DECODE and is the ONLY decode: the render
-   program and the selftest probe both prepend it, the way sol-v4's probes
-   reuse GLSL_CLASSIFY. The probe runs it under transform feedback and
-   compares every field with chunk-core's CPU decode, exactly. */
+   The decode lives in GLSL_DECODE (chunk-glsl.js since step 4) and is the
+   ONLY decode: the render program and the selftest probe both prepend it,
+   the way sol-v4's probes reuse GLSL_CLASSIFY. The probe runs it under
+   transform feedback and compares every field with chunk-core's CPU
+   decode, exactly, open sides included. */
 import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
-import { expandWorld, mortonXYZ, cellOf, maskOf, poseOf, packRecord, CELL_MASK } from './chunk-core.js';
+import { expandWorld, mortonXYZ, cellOf, maskOf, poseOf, packRecord, shownMask } from './chunk-core.js';
+import { GLSL_DECODE } from './chunk-glsl.js';
 import { SHAPES, denseShape } from './experiments/shapes.mjs';
 
 const $ = id => document.getElementById(id);
@@ -71,30 +73,8 @@ const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
 if (!gl) throw new Error('WebGL2 is required');
 
 /* ---- the shared decode ----------------------------------------------
-   Record layout: chunk-core.js's header. mortonDecode undoes mortonOf:
-   bit 3b of the index is bit b of x, 3b+1 of y, 3b+2 of z. The centre is
-   exact in f32: the cell is an integer below 64, + 0.5, times a power of
-   two, plus an integer origin below 2^24, so the probe can demand bit
-   equality, not a tolerance. */
-const GLSL_DECODE = `
-uvec3 mortonDecode(uint i){
-  uvec3 c = uvec3(0u);
-  for (uint b = 0u; b < 6u; b++){
-    c.x |= ((i >> (3u*b))      & 1u) << b;
-    c.y |= ((i >> (3u*b + 1u)) & 1u) << b;
-    c.z |= ((i >> (3u*b + 2u)) & 1u) << b;
-  }
-  return c;
-}
-uniform vec3 uOrigin;      // chunk low corner, voxels
-uniform float uCellSize;   // 2^lod voxels
-uvec3 recCell(uint r){ return mortonDecode(r & ${CELL_MASK}u); }
-uint  recMask(uint r){ return (r >> 18u) & 63u; }
-uint  recPose(uint r){ return (r >> 24u) & 63u; }
-vec3  recCentre(uint r){ return uOrigin + (vec3(recCell(r)) + 0.5) * uCellSize; }
-bool  faceShown(uint r, uint f){ return ((recMask(r) >> f) & 1u) == 1u; }
-`;
-
+   GLSL_DECODE (chunk-glsl.js) is the only decode: the render program and
+   the selftest probe both prepend it, and so does stream-viewer.html. */
 /* block-showroom's FACE_OFF and FACE_D, +X −X +Y −Y +Z −Z, 4 corners each,
    counter-clockwise seen from outside. */
 const FACE_OFF = [
@@ -347,7 +327,9 @@ function hud(){
 
    Cases: a synthetic chunk of all 2^18 indices with masks and poses
    cycling through every value, then the real chunks of a few shapes at
-   lod 0–2, at their real origins and cell sizes. */
+   lod 0–2, at their real origins and cell sizes, with their seam tails
+   (step 4). Each runs under several uOpenSides values, and the six
+   faceShown() answers must equal chunk-core's shownMask(). */
 const PROBE_VS = `#version 300 es
 precision highp float;
 precision highp int;
@@ -370,10 +352,10 @@ out vec4 o;
 void main(){ o = vec4(0.0); }`;
 let probe = null;
 
-function probeChunk(records, origin, cellSize){
+function probeChunk(records, origin, cellSize, open = 0){
   if (!probe){
     const p = link(PROBE_VS, PROBE_FS, ['vFields', 'vCentre']);
-    probe = { prog: p, U: uniformsOf(p, ['uOrigin', 'uCellSize']) };
+    probe = { prog: p, U: uniformsOf(p, ['uOrigin', 'uCellSize', 'uOpenSides']) };
   }
   const n = records.length;
   const vao = gl.createVertexArray(), src = gl.createBuffer();
@@ -390,6 +372,7 @@ function probeChunk(records, origin, cellSize){
   gl.useProgram(probe.prog);
   gl.uniform3f(probe.U.uOrigin, origin[0], origin[1], origin[2]);
   gl.uniform1f(probe.U.uCellSize, cellSize);
+  gl.uniform1ui(probe.U.uOpenSides, open);
   gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
   gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, outF);
   gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 1, outC);
@@ -412,14 +395,14 @@ function probeChunk(records, origin, cellSize){
   let mismatches = 0; const first = [];
   for (let i = 0; i < n; i++){
     const r = records[i], [x, y, z] = mortonXYZ(cellOf(r)), m = maskOf(r), p = poseOf(r);
-    const want = [x, y, z, m | p << 6 | m << 12];
+    const want = [x, y, z, m | p << 6 | shownMask(r, open) << 12];
     const centre = [origin[0] + (x + 0.5) * cellSize, origin[1] + (y + 0.5) * cellSize, origin[2] + (z + 0.5) * cellSize];
     let ok = true;
     for (let a = 0; a < 4; a++) if (fields[4 * i + a] !== want[a]) ok = false;
     for (let a = 0; a < 3; a++) if (centres[3 * i + a] !== Math.fround(centre[a])) ok = false;
     if (!ok){
       mismatches++;
-      if (first.length < 8) first.push({ i, record: r >>> 0, want, got: Array.from(fields.subarray(4 * i, 4 * i + 4)),
+      if (first.length < 8) first.push({ i, record: r >>> 0, open, want, got: Array.from(fields.subarray(4 * i, 4 * i + 4)),
         wantCentre: centre, gotCentre: Array.from(centres.subarray(3 * i, 3 * i + 3)) });
     }
   }
@@ -438,14 +421,18 @@ window.chunkSelftest = function chunkSelftest(opts = {}){
   for (let i = 0; i < all.length; i++) all[i] = packRecord(i, i % 64, (i >> 6) % 48);
   add('all indices', probeChunk(all, [0, 0, 0], 1));
   add('all indices, far origin', probeChunk(all, [1 << 20, 3 << 18, 65536], 8));
+  // Open sides: every side alone, all of them, and two mixtures.
+  for (const open of [1, 2, 4, 8, 16, 32, 63, 21, 42])
+    add(`all indices, open ${open}`, probeChunk(all, [0, 0, 0], 1, open));
   // Real chunks.
   const shapes = opts.shapes || ['sphere', 'gyroid', 'half-space'];
   for (const name of shapes){
     const { occ } = denseShape(SHAPES.find(s => s.name === name), 128);
-    const s = createStore(), { root, D } = s.fromDense(occ, 128), classes = createClasses(s, OH48);
+    const s = createStore(), { root, D } = s.fromDense(occ, 128), classes = createClasses(s, OH48), counts = createCounts(s);
     for (const lod of [0, 1, 2])
-      for (const c of expandWorld(s, root, D, lod, { classes }))
-        if (c.count) add(`${name} lod ${lod} chunk ${c.chunk}`, probeChunk(c.records, c.origin, c.cellSize));
+      for (const c of expandWorld(s, root, D, lod, { classes, counts, seams: true }))
+        if (c.records.length) for (const open of [0, 63, 21])
+          add(`${name} lod ${lod} chunk ${c.chunk} open ${open}`, probeChunk(c.records, c.origin, c.cellSize, open));
   }
   report.ms = Math.round(performance.now() - t0);
   // And a frame: the render program must have drawn something.
