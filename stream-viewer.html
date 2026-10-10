@@ -33,14 +33,17 @@
   <label>max chunks <select id="max"><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option><option>4096</option></select></label>
   <label>lod rule <select id="rule"><option value="adaptive">adaptive (lod ≥ 1)</option><option value="any">any</option></select></label>
   <label>colour <select id="color"><option value="0">lod</option><option value="1">pose (8³ brick)</option>
-    <option value="2">chunk</option><option value="3">gamut</option><option value="4">plain</option></select></label>
+    <option value="2">chunk</option><option value="3">gamut</option><option value="4">plain</option><option value="6">path (raster / ray)</option></select></label>
   <label>cache <select id="cache"><option value="256">256 MB</option><option value="64">64 MB</option><option value="16">16 MB</option><option value="0">tiny (1 byte)</option></select></label>
+  <label>ray from lod <select id="ray"><option value="off">off (raster only)</option><option>0</option><option>1</option><option>2</option>
+    <option>3</option><option>4</option><option>5</option><option>6</option></select></label>
   <label>seams <select id="seams"><option value="1">open sides + tail</option><option value="0">off (cracks)</option></select></label>
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×4   wheel: speed   F: freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
-?quiet draws once converged   ?selftest runs streamSelftest()</div>
+?quiet draws once converged   ?selftest runs streamSelftest()
+?ray=off|0..6   ?bench times raster, hybrid, ray   raySelftest()</div>
 </div>
 <div id="hud"></div>
 
@@ -73,9 +76,13 @@ shift: ×4   wheel: speed   F: freeze cut
    The decisions live in stream-core.js and are tested in Node; the page's
    own check is streamSelftest() (test/browser/stream.test.js). */
 import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
+import { mortonXYZ } from './chunk-core.js';
 import { GLSL_DECODE } from './chunk-glsl.js';
 import { createWorld, createStreamer, worldSnapshot, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
 import { StreamPool } from './stream-pool.js';
+import { GLSL_RAY, TREE_TEXELS, TREE_W, BRICK_ROW } from './ray-glsl.js';
+import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KIND_RASTER, PAGE_WORDS, BRICK_WORDS,
+         TREE_WORDS, classifyPagesCPU, traceCPU } from './ray-core.js';
 import { SHAPES, fieldOf } from './experiments/shapes.mjs';
 import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
 
@@ -107,7 +114,9 @@ out vec3 vRel;
 out vec3 vNormal;
 out vec3 vGamut;
 flat out uint vPose;
+flat out int vInst;
 void main(){
+  vInst = gl_InstanceID;
   uint corner = uint(gl_VertexID), face = corner / 4u;
   vec3 p = recCentre(aRec) + CORNER[corner] * uCellSize;
   vRel = p;
@@ -118,6 +127,27 @@ void main(){
   if (!faceShown(aRec, face)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 
+/* Shading both passes share, so a voxel looks the same drawn either way.
+   Colour mode 5 writes the distance to the eye as a 24-bit number instead
+   of a colour: raySelftest() renders a view both ways and compares them
+   pixel by pixel. Mode 6 tints by path (raster warm, ray cool). */
+const GLSL_SHADE = `
+uniform int uColorMode;
+uniform float uFog;        // 1 / fog distance, voxels
+uniform float uDepthScale; // mode 5: distance × this in [0, 1]
+out vec4 outColor;
+vec4 shadeOut(vec3 base, vec3 normal, vec3 rel){
+  if (uColorMode == 5){
+    float v = clamp(length(rel) * uDepthScale, 0.0, 1.0) * 16777215.0;
+    float r = floor(v / 65536.0), g = floor((v - r * 65536.0) / 256.0), b = v - r * 65536.0 - g * 256.0;
+    return vec4(r, g, b, 255.0) / 255.0;
+  }
+  float shade = 0.55 + 0.45 * max(dot(normal, normalize(vec3(0.5, 0.8, 0.35))), 0.0)
+              + 0.12 * max(dot(normal, normalize(vec3(-0.6, -0.2, -0.7))), 0.0);
+  float fog = 1.0 - exp(-length(rel) * uFog);
+  return vec4(mix(base * shade, vec3(0.027, 0.027, 0.039), fog * 0.85), 1.0);
+}
+`;
 const FS = `#version 300 es
 precision highp float;
 precision highp int;
@@ -125,11 +155,11 @@ in vec3 vRel;
 in vec3 vNormal;
 in vec3 vGamut;
 flat in uint vPose;
-uniform int uColorMode;
+flat in int vInst;
 uniform vec3 uChunkColor;
 uniform vec3 uLodColor;
-uniform float uFog;        // 1 / fog distance, voxels
-out vec4 outColor;
+uniform int uDrawIndex;    // colour mode 7 (debugging): which draw and instance
+${GLSL_SHADE}
 vec3 orbitColor(float bi, float order){
   const float S = 0.62, L = 0.55;
   float c = (1.0 - abs(2.0 * L - 1.0)) * S;
@@ -143,11 +173,59 @@ void main(){
   vec3 base = uColorMode == 0 ? uLodColor
             : uColorMode == 1 ? (vPose == 0u ? vec3(0.42) : orbitColor(float(vPose), 48.0))
             : uColorMode == 2 ? uChunkColor
-            : uColorMode == 3 ? clamp(vGamut, 0.0, 1.0) : vec3(0.75);
-  float shade = 0.55 + 0.45 * max(dot(vNormal, normalize(vec3(0.5, 0.8, 0.35))), 0.0)
-              + 0.12 * max(dot(vNormal, normalize(vec3(-0.6, -0.2, -0.7))), 0.0);
-  float fog = 1.0 - exp(-length(vRel) * uFog);
-  outColor = vec4(mix(base * shade, vec3(0.027, 0.027, 0.039), fog * 0.85), 1.0);
+            : uColorMode == 3 ? clamp(vGamut, 0.0, 1.0)
+            : uColorMode == 6 ? vec3(0.85, 0.62, 0.42) : vec3(0.75);
+  outColor = shadeOut(base, vNormal, vRel);
+  if (uColorMode == 7){
+    int v = uDrawIndex * 32768 + vInst;
+    outColor = vec4(float((v >> 16) & 255), float((v >> 8) & 255), float(v & 255), 255.0) / 255.0;
+  }
+}`;
+
+/* ---- the ray pass (step 5, docs/ray-plan.md) ------------------------------
+   One full-screen triangle after the raster pass. Each pixel marches the
+   cover tree through GLSL_RAY (ray-glsl.js) from the eye, in absolute
+   voxels, and writes the hit's depth through the same view-projection the
+   raster uses, so the depth test keeps whichever path is nearer. Raster
+   chunks and undrawn regions are empty to the ray. */
+const RAY_VS = `#version 300 es
+void main(){
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const GLSL_RAY_CAMERA = `
+uniform vec3 uEye;         // voxels
+uniform vec3 uFwd, uRightT, uUpT;   // camera basis; right and up scaled by the half-fov tangent
+uniform vec4 uViewport;    // x, y, width, height in pixels
+vec3 rayDirAt(vec2 frag){
+  vec2 ndc = (frag - uViewport.xy) / uViewport.zw * 2.0 - 1.0;
+  vec3 d = normalize(uFwd + ndc.x * uRightT + ndc.y * uUpT);
+  return mix(vec3(-1.0), vec3(1.0), greaterThanEqual(d, vec3(0.0))) * max(abs(d), vec3(1e-6));
+}
+`;
+const RAY_FS = `#version 300 es
+precision highp float;
+precision highp int;
+${GLSL_RAY}
+${GLSL_RAY_CAMERA}
+uniform mat4 uViewProj;
+uniform vec3 uEyeN;
+uniform float uInvSide;
+uniform vec3 uLodColors[24];
+uniform float uNear;       // the raster's near plane: the ray starts there too
+${GLSL_SHADE}
+void main(){
+  vec3 d = rayDirAt(gl_FragCoord.xy);
+  float t; ivec3 cell; int axis;
+  if (!traceRay(uEye, d, uNear / dot(d, uFwd), t, cell, axis)) discard;
+  vec3 rel = t * d, n = vec3(0.0);
+  if (axis >= 0) n[axis] = d[axis] > 0.0 ? -1.0 : 1.0;
+  vec4 clip = uViewProj * vec4(rel, 1.0);
+  gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+  vec3 base = uColorMode == 0 ? uLodColors[clamp(rayHitLod, 0, 23)]
+            : uColorMode == 3 ? clamp(uEyeN + rel * uInvSide, 0.0, 1.0)
+            : uColorMode == 6 ? vec3(0.42, 0.66, 0.9) : vec3(0.75);
+  outColor = shadeOut(base, n, rel);
 }`;
 
 function compile(type, src){
@@ -165,8 +243,66 @@ function link(vs, fs){
   return p;
 }
 const prog = link(VS, FS);
-const U = Object.fromEntries(['uViewProj', 'uEyeN', 'uInvSide', 'uOrigin', 'uCellSize', 'uOpenSides',
-  'uColorMode', 'uChunkColor', 'uLodColor', 'uFog'].map(n => [n, gl.getUniformLocation(prog, n)]));
+const uniformsOf = (p, names) => Object.fromEntries(names.map(n => [n, gl.getUniformLocation(p, n)]));
+const U = uniformsOf(prog, ['uViewProj', 'uEyeN', 'uInvSide', 'uOrigin', 'uCellSize', 'uOpenSides',
+  'uColorMode', 'uChunkColor', 'uLodColor', 'uFog', 'uDepthScale', 'uDrawIndex']);
+const rayProg = link(RAY_VS, RAY_FS);
+const RAY_UNIFORMS = ['uTree', 'uPages', 'uBricks', 'uTop', 'uD', 'uSteps', 'uEye', 'uFwd', 'uRightT', 'uUpT', 'uViewport'];
+const RU = uniformsOf(rayProg, [...RAY_UNIFORMS, 'uViewProj', 'uEyeN', 'uInvSide', 'uLodColors', 'uColorMode', 'uFog', 'uDepthScale', 'uNear']);
+const emptyVAO = gl.createVertexArray();
+
+/* The ray path's three textures, with CPU mirrors laid out word for word
+   as the textures are, so ray-core's classifyPagesCPU and traceCPU read
+   exactly what the shader reads (raySelftest's probes need that).
+     tree    RGBA32UI, TREE_W × 64: 16,384 cover-tree nodes
+     pages   R32UI, 512 × 4,096: one page per row
+     bricks  RGBA32UI, 1,024 × 1,024: 262,143 bricks (slot 0 = empty) */
+const TREE_ROWS = 64, PAGE_CAP = 4096, BRICK_ROWS = 1024, BRICK_CAP = BRICK_ROW * BRICK_ROWS - 1;
+function intTexture(internal, format, w, h){
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, internal, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  return { t, internal, format, w, h };
+}
+const ray = {
+  tree: intTexture(gl.RGBA32UI, gl.RGBA_INTEGER, TREE_W, TREE_ROWS),
+  pages: intTexture(gl.R32UI, gl.RED_INTEGER, PAGE_WORDS, PAGE_CAP),
+  bricks: intTexture(gl.RGBA32UI, gl.RGBA_INTEGER, 4 * BRICK_ROW, BRICK_ROWS),
+  treeCPU: new Uint32Array(4 * TREE_W * TREE_ROWS), pagesCPU: new Uint32Array(PAGE_WORDS * PAGE_CAP),
+  bricksCPU: new Uint32Array(BRICK_WORDS * (BRICK_CAP + 1)),
+  brickPool: createBrickPool(BRICK_CAP), freePages: [], nextPage: 1, pageCount: 0, treeNodes: 0, frame: null,
+  uploads: 0,
+};
+function texRows(tex, data, y0, rows){
+  gl.bindTexture(gl.TEXTURE_2D, tex.t);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, tex.w, rows, tex.format, gl.UNSIGNED_INT, data);
+}
+function putBrick(slot, bits){
+  ray.bricksCPU.set(bits, BRICK_WORDS * slot);
+  gl.bindTexture(gl.TEXTURE_2D, ray.bricks.t);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 4 * (slot % BRICK_ROW), Math.floor(slot / BRICK_ROW), 4, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, bits);
+  ray.uploads++;
+}
+/* The cover as the ray sees it: rebuilt and uploaded whenever the
+   streamer's frame changes (a new cut, or an admission). A few hundred
+   nodes, a few KB. */
+function syncCoverTree(){
+  if (!W || ray.frame === streamer.frame) return;
+  ray.frame = streamer.frame;
+  const words = buildCoverTree(W.top, streamer.frame.draw, d => {
+    const e = streamer.entry(d.key);
+    return e && e.kind === 'page' ? { kind: KIND_RAY, page: e.gpu.page } : { kind: KIND_RASTER };
+  });
+  const nodes = words.length / TREE_WORDS;
+  if (nodes * TREE_TEXELS > TREE_W * TREE_ROWS) throw new Error(`cover tree of ${nodes} nodes doesn't fit`);
+  ray.treeCPU.fill(0, 0, words.length + 4 * TREE_W);
+  ray.treeCPU.set(words);
+  const rows = Math.ceil(nodes * TREE_TEXELS / TREE_W);
+  texRows(ray.tree, ray.treeCPU.subarray(0, 4 * TREE_W * rows), 0, rows);
+  ray.treeNodes = nodes;
+}
 const cubeIndex = gl.createBuffer();
 {
   const idx = new Uint8Array(36);
@@ -180,6 +316,17 @@ const cubeIndex = gl.createBuffer();
    it evicts it. An empty chunk owns nothing. */
 const gpu = { buffers: 0, bytes: 0 };
 function install(entry){
+  if (entry.kind === 'page'){
+    // A page row, and an atlas slot per distinct brick (shared with every
+    // other page holding the same DAG node at this lod).
+    const page = ray.freePages.length ? ray.freePages.pop() : ray.nextPage < PAGE_CAP ? ray.nextPage++ : 0;
+    if (!page) throw new Error('page pool full');
+    const slots = installPage(ray.brickPool, entry.lod, entry.page, putBrick);
+    ray.pagesCPU.set(slots, PAGE_WORDS * page);
+    texRows(ray.pages, slots, page, 1);
+    ray.pageCount++;
+    return { page };
+  }
   if (!entry.total) return null;
   const vao = gl.createVertexArray(), buf = gl.createBuffer();
   gl.bindVertexArray(vao);
@@ -195,6 +342,12 @@ function install(entry){
 }
 function dispose(entry){
   if (!entry.gpu) return;
+  if (entry.kind === 'page'){
+    releasePage(ray.brickPool, entry.lod, entry.page);
+    ray.freePages.push(entry.gpu.page); ray.pageCount--;
+    entry.gpu = null;
+    return;
+  }
   gl.deleteVertexArray(entry.gpu.vao); gl.deleteBuffer(entry.gpu.buf);
   gpu.buffers--; gpu.bytes -= entry.bytes;
   entry.gpu = null;
@@ -210,13 +363,16 @@ const state = {
   color: +(params.get('color') || 0),
   cache: +(params.get('cache') ?? 256),
   seams: params.get('seams') !== '0',
+  // Chunks at lod >= rayLod are traced (docs/ray-plan.md, decision 1);
+  // Infinity is step 4's raster only.
+  rayLod: !params.has('ray') || params.get('ray') === 'off' ? (params.has('ray') ? Infinity : 3) : +params.get('ray'),
   freeze: false,
 };
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
 const cacheBytes = mb => mb ? mb * 1048576 : 1;
 const streamer = createStreamer({ install, dispose, detail: state.detail, maxChunks: state.max,
   cacheBytes: cacheBytes(state.cache), cacheMax: state.cache ? DEFAULTS.cacheMax : 1,
-  lodRuleOf: lod => lod === 0 || state.rule === 'any' ? 'any' : 'adaptive' });
+  lodRuleOf: lod => lod === 0 || state.rule === 'any' ? 'any' : 'adaptive', rayLod: state.rayLod });
 const pool = new StreamPool(streamer, { workerCount });
 pool.start();
 addEventListener('pagehide', () => pool.suspend());
@@ -252,6 +408,7 @@ function fillDepth(){
   sel.value = String(state.depth);
 }
 
+let worldEpoch = 0;              // which world the workers hold (stream-pool.js)
 let W = null;                    // the current world: { id, store, root, D, side, ... }
 function buildWorld(){
   const t0 = performance.now(), store = createStore();
@@ -270,9 +427,10 @@ function buildWorld(){
   const counts = createCounts(store), classes = createClasses(store, OH48);
   const snap = worldSnapshot(store, root, D, { counts, classes });
   const t2 = performance.now();
-  W = { id: state.world, label, store, root, D, side: 2 ** D, nodes: store.size, buildMs: t1 - t0, prepMs: t2 - t1 };
+  W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, buildMs: t1 - t0, prepMs: t2 - t1 };
+  ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
-  pool.setWorld(snap, streamer.revision);
+  pool.setWorld(snap, ++worldEpoch);
   dirty = true;
 }
 /* Where the eye starts: outside the world's low corner for a row (they
@@ -359,6 +517,8 @@ function bindControls(){
   $('detail').value = state.detail; $('detailV').textContent = state.detail;
   $('max').value = String(state.max); $('rule').value = state.rule; $('color').value = String(state.color);
   $('cache').value = String(state.cache); $('seams').value = state.seams ? '1' : '0';
+  $('ray').value = state.rayLod === Infinity ? 'off' : String(state.rayLod);
+  $('ray').addEventListener('change', () => setRayLod($('ray').value === 'off' ? Infinity : +$('ray').value));
   $('world').addEventListener('change', () => { state.world = $('world').value; state.depth = null; fillDepth(); loadWorld(true); });
   $('depth').addEventListener('change', () => { state.depth = +$('depth').value; loadWorld(true); });
   $('detail').addEventListener('input', () => { state.detail = +$('detail').value; $('detailV').textContent = state.detail; streamer.setOptions({ detail: state.detail }); dirty = true; });
@@ -372,6 +532,14 @@ function bindControls(){
   });
   $('seams').addEventListener('change', () => { state.seams = $('seams').value === '1'; });
   $('freeze').addEventListener('change', () => { state.freeze = $('freeze').value === '1'; dirty = true; });
+}
+// A new rayLod flushes the streamer: every chunk changes kind.
+function setRayLod(l){
+  state.rayLod = l;
+  streamer.setOptions({ rayLod: l });
+  dirty = true; ray.frame = null;
+  const q = new URLSearchParams(location.search);
+  q.set('ray', l === Infinity ? 'off' : l); history.replaceState(null, '', '?' + q);
 }
 function loadWorld(resetView){
   $('hud').textContent = 'building ' + state.world + ' …';
@@ -433,41 +601,121 @@ function draw(){
   const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
   canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  renderView(w, h, state.color, true);
+}
+
+/* GPU time per pass (EXT_disjoint_timer_query_webgl2, where the browser
+   offers it): the answer to "what does a frame cost", which the frame
+   interval can't give, since the display's refresh holds it at 13–17 ms.
+   Results arrive a few frames late and are smoothed. */
+const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+const timers = { pending: [], raster: NaN, ray: NaN, samples: { raster: [], ray: [] } };
+function timed(name, fn){
+  if (!timerExt){ fn(); return; }
+  const q = gl.createQuery();
+  gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q);
+  fn();
+  gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+  timers.pending.push({ name, q });
+}
+function pollTimers(){
+  if (!timerExt) return;
+  const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
+  while (timers.pending.length){
+    const { name, q } = timers.pending[0];
+    if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+    timers.pending.shift();
+    const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
+    gl.deleteQuery(q);
+    if (disjoint) continue;
+    timers[name] = Number.isFinite(timers[name]) ? timers[name] * 0.9 + ms * 0.1 : ms;
+    timers.samples[name].push(ms);
+    if (timers.samples[name].length > 2000) timers.samples[name].shift();
+  }
+}
+
+// Into the bound framebuffer, w × h: the raster pass, then the ray pass.
+function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1]){
   gl.viewport(0, 0, w, h);
-  gl.clearColor(0.027, 0.027, 0.039, 1);
+  gl.clearColor(...clear);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (!W) return;
+  syncCoverTree();
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
-  gl.useProgram(prog);
   view.near = Math.max(0.05, Math.min(64, 0.5 * (view.clear || clearance())));
   const far = 4 * W.side + Math.hypot(...cam.eye);
   const M = viewProj(w / h, view.near, far), planes = frustumPlanes(M);
+  const run = timeIt ? timed : (_, fn) => fn();
+  gl.useProgram(prog);
   gl.uniformMatrix4fv(U.uViewProj, false, M);
   gl.uniform3f(U.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
   gl.uniform1f(U.uInvSide, 1 / W.side);
-  gl.uniform1i(U.uColorMode, state.color);
+  gl.uniform1i(U.uColorMode, colorMode);
   gl.uniform1f(U.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(U.uDepthScale, 1 / (8 * W.side));
   const list = streamer.frame.draw.map(d => {
     const rel = [d.lo[0] - cam.eye[0], d.lo[1] - cam.eye[1], d.lo[2] - cam.eye[2]];
     return { d, rel, dist: Math.hypot(rel[0] + d.size / 2, rel[1] + d.size / 2, rel[2] + d.size / 2) };
   }).sort((a, b) => a.dist - b.dist);
-  view.culled = 0; view.instances = 0; view.drawn = 0;
-  for (const { d, rel } of list){
-    const e = streamer.entry(d.key);
-    if (!e || !e.gpu) continue;
-    if (!boxVisible(planes, rel, d.size)){ view.culled++; continue; }
-    const open = state.seams ? d.open : 0, n = open ? e.total : e.count;
-    if (!n) continue;
-    gl.uniform3f(U.uOrigin, rel[0], rel[1], rel[2]);
-    gl.uniform1f(U.uCellSize, e.cellSize);
-    gl.uniform1ui(U.uOpenSides, open);
-    gl.uniform3fv(U.uLodColor, LOD_COLORS[d.lod]);
-    gl.uniform3fv(U.uChunkColor, chunkColor(d));
-    gl.bindVertexArray(e.gpu.vao);
-    gl.drawElementsInstanced(gl.TRIANGLES, 36, gl.UNSIGNED_BYTE, 0, n);
-    view.drawn++; view.instances += n;
-  }
-  gl.bindVertexArray(null);
+  view.culled = 0; view.instances = 0; view.drawn = 0; view.rayChunks = 0; view.drawList = [];
+  run('raster', () => {
+    for (const { d, rel } of list){
+      const e = streamer.entry(d.key);
+      if (!e || !e.gpu) continue;
+      if (e.kind === 'page'){ view.rayChunks++; continue; }
+      if (!boxVisible(planes, rel, d.size)){ view.culled++; continue; }
+      const open = state.seams ? d.open : 0, n = open ? e.total : e.count;
+      if (!n) continue;
+      gl.uniform3f(U.uOrigin, rel[0], rel[1], rel[2]);
+      gl.uniform1f(U.uCellSize, e.cellSize);
+      gl.uniform1ui(U.uOpenSides, open);
+      gl.uniform3fv(U.uLodColor, LOD_COLORS[d.lod]);
+      gl.uniform3fv(U.uChunkColor, chunkColor(d));
+      gl.uniform1i(U.uDrawIndex, view.drawn);
+      view.drawList[view.drawn] = d.key;
+      gl.bindVertexArray(e.gpu.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, 36, gl.UNSIGNED_BYTE, 0, n);
+      view.drawn++; view.instances += n;
+    }
+    gl.bindVertexArray(null);
+  });
+  if (!view.rayChunks) return;
+  run('ray', () => {
+    gl.useProgram(rayProg);
+    bindRayTextures(RU);
+    setRayCamera(RU, w, h);
+    gl.uniformMatrix4fv(RU.uViewProj, false, M);
+    gl.uniform3f(RU.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
+    gl.uniform1f(RU.uInvSide, 1 / W.side);
+    gl.uniform3fv(RU.uLodColors, LOD_COLORS.flat());
+    gl.uniform1i(RU.uColorMode, colorMode);
+    gl.uniform1f(RU.uFog, 1 / (1.5 * W.side));
+    gl.uniform1f(RU.uDepthScale, 1 / (8 * W.side));
+    gl.uniform1f(RU.uNear, view.near);
+    gl.disable(gl.CULL_FACE);
+    gl.bindVertexArray(emptyVAO);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(null);
+  });
+}
+function bindRayTextures(u){
+  [ray.tree, ray.pages, ray.bricks].forEach((tex, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex.t); });
+  gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1i(u.uTree, 0); gl.uniform1i(u.uPages, 1); gl.uniform1i(u.uBricks, 2);
+  gl.uniform1i(u.uTop, W.top); gl.uniform1i(u.uD, W.D); gl.uniform1i(u.uSteps, 1024);
+}
+// The camera basis viewProj uses, with right and up scaled by the half-fov
+// tangent, so a pixel's ray is fwd + ndc.x · rightT + ndc.y · upT.
+function rayBasis(aspect){
+  const tanH = Math.tan(0.45), f = fwd(), z = f.map(v => -v), x = norm(cross([0, 1, 0], z)), y = cross(z, x);
+  return { fwd: f, rightT: x.map(v => v * tanH * aspect), upT: y.map(v => v * tanH) };
+}
+function setRayCamera(u, w, h, vx = 0, vy = 0){
+  const B = rayBasis(w / h);
+  gl.uniform3f(u.uEye, cam.eye[0], cam.eye[1], cam.eye[2]);
+  gl.uniform3fv(u.uFwd, B.fwd); gl.uniform3fv(u.uRightT, B.rightT); gl.uniform3fv(u.uUpT, B.upT);
+  gl.uniform4f(u.uViewport, vx, vy, w, h);
 }
 
 const k = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : String(Math.round(n));
@@ -487,12 +735,16 @@ function hud(){
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
     `<span class="sec">fallback</span> ${fr.up} coarser, ${fr.down} finer${fr.holes.length ? `  <span class="warn">${fr.holes.length} holes</span>` : ''}${fr.maxUp > 1 ? `  up to ${fr.maxUp} lods` : ''}\n` +
     `<span class="sec">jobs</span> ${pool.mode} ${pool.busy}/${pool.liveWorkers || workerCount}  pending ${S.pending.size}  waiting ${S.results.length}  done ${k(pool.completed)}  discarded ${S.stats.discarded}\n` +
-    `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB`;
+    `<span class="sec">ray</span> ${state.rayLod === Infinity ? 'off' : `lod ≥ ${state.rayLod}: ${view.rayChunks} chunks, ${ray.pageCount} pages, ${ray.brickPool.size.toLocaleString()} bricks (${ray.uploads.toLocaleString()} uploaded), tree ${ray.treeNodes}`}\n` +
+    `<span class="sec">gpu</span> ${timerExt ? `raster ${Number.isFinite(timers.raster) ? timers.raster.toFixed(2) : '–'} ms  ray ${Number.isFinite(timers.ray) ? timers.ray.toFixed(2) : '–'} ms` : 'no timer extension'}\n` +
+    `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms (display-bound)  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB`;
   window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes },
     eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
     resident: S.cache.size, cacheBytes: S.cacheBytes, missing, drawn: fr.draw.length, holes: fr.holes.length,
-    pending: S.pending.size, mode: pool.mode, stats: { ...S.stats } };
+    pending: S.pending.size, mode: pool.mode, stats: { ...S.stats },
+    ray: { rayLod: state.rayLod, pages: ray.pageCount, bricks: ray.brickPool.size, uploads: ray.uploads, tree: ray.treeNodes },
+    gpuMs: { raster: timers.raster, ray: timers.ray } };
 }
 
 let hudTick = 0;
@@ -501,6 +753,7 @@ function loop(now){
   frameMs = frameMs * 0.9 + dt * 0.1;
   if (auto){
     move(dt);
+    pollTimers();
     // ?quiet: don't draw until the view has converged, so that a slow GPU
     // (SwiftShader, in test/browser/stream-shots.mjs) doesn't hold up the
     // once-a-frame admission while the cut fills.
@@ -610,6 +863,340 @@ window.streamSelftest = async function streamSelftest(opts = {}){
   return report;
 };
 
+/* ---- ray probes (docs/ray-plan.md, decision 8) ------------------------------
+   The same GLSL_RAY text the ray pass runs, rendered into a 32-bit integer
+   target and read back:
+     classify  for a hashed sample of voxels (the hash is written twice,
+               here and in JS, with the same integer ops), classifyPages's
+               answer, which must equal classifyPagesCPU's EXACTLY;
+     trace     for a W × H grid of camera rays, (hit | truncated << 1 |
+               steps << 2, cell), held to traceCPU in float64 with
+               sol-v4's graze excuses. */
+const PROBE_HEAD = `#version 300 es
+precision highp float;
+precision highp int;
+${GLSL_RAY}
+${GLSL_RAY_CAMERA}
+uniform int uSeed;
+uniform int uProbeW;
+out ivec4 outProbe;
+uint hash32(uint x){ x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+`;
+const PROBE_CLASSIFY_FS = PROBE_HEAD + `
+void main(){
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  uint i = uint(px.y * uProbeW + px.x), m = uint((1 << uD) - 1);
+  ivec3 v = ivec3(hash32(i * 3u + uint(uSeed)) & m, hash32(i * 3u + 1u + uint(uSeed)) & m, hash32(i * 3u + 2u + uint(uSeed)) & m);
+  int size = classifyPages(v);
+  outProbe = ivec4(size, v);
+}`;
+const PROBE_TRACE_FS = PROBE_HEAD + `
+void main(){
+  vec3 d = rayDirAt(gl_FragCoord.xy);
+  float t; ivec3 cell; int axis;
+  bool hit = traceRay(uEye, d, 0.0, t, cell, axis);
+  outProbe = ivec4((hit ? 1 : 0) | (rayTruncated ? 2 : 0) | (raySteps << 2), cell);
+}`;
+const hash32 = x => { x >>>= 0; x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0; x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0; x ^= x >>> 16; return x >>> 0; };
+let probes = null;
+function probeRun(fs, w, h, setup){
+  if (!probes){
+    const mk = f => { const p = link(RAY_VS, f); return { p, u: uniformsOf(p, [...RAY_UNIFORMS, 'uSeed', 'uProbeW']) }; };
+    probes = { classify: mk(PROBE_CLASSIFY_FS), trace: mk(PROBE_TRACE_FS) };
+  }
+  const P = probes[fs], tex = gl.createTexture(), fb = gl.createFramebuffer();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32I, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(P.p);
+  syncCoverTree();
+  bindRayTextures(P.u);
+  gl.uniform1i(P.u.uProbeW, w);
+  setup(P.u);
+  gl.bindVertexArray(emptyVAO);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindVertexArray(null);
+  const out = new Int32Array(4 * w * h);
+  gl.readPixels(0, 0, w, h, gl.RGBA_INTEGER, gl.INT, out);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
+  return out;
+}
+// ray-core's R: the CPU mirrors, as the textures hold them.
+const rayState = () => ({ tree: ray.treeCPU, pages: ray.pagesCPU, bricks: ray.bricksCPU, top: W.top, D: W.D });
+function classifyProbe(seed, w = 256, h = 256){
+  const got = probeRun('classify', w, h, u => gl.uniform1i(u.uSeed, seed));
+  const R = rayState(), m = 2 ** W.D - 1, rep = { cells: 0, mismatches: 0, hits: 0, first: [] };
+  for (let i = 0; i < w * h; i++){
+    const v = [0, 1, 2].map(a => hash32(i * 3 + a + seed) & m);
+    const want = classifyPagesCPU(R, v[0], v[1], v[2]), g = got[4 * i];
+    rep.cells++; if (want === 0) rep.hits++;
+    const sameCell = got[4 * i + 1] === v[0] && got[4 * i + 2] === v[1] && got[4 * i + 3] === v[2];
+    if (g !== want || !sameCell){ rep.mismatches++; if (rep.first.length < 6) rep.first.push({ v, want, got: Array.from(got.subarray(4 * i, 4 * i + 4)) }); }
+  }
+  return rep;
+}
+/* sol-v4's excuses, in voxels: a mismatch passes only when the exact ray
+   comes within GRAZE of a cell boundary. "near": the shader's voxel is
+   visible to the ray and the exact ray passes within GRAZE of it. "clip":
+   the exact ray never gets more than GRAZE inside the voxel the shader
+   missed. And a hit inside the same occupied coarse cell is the same hit:
+   the voxel a ray enters a 2^lod cell by is float32's choice. GRAZE
+   scales with the coordinates, since float32 does. */
+function rayBox(o, d, lo, hi){
+  let t0 = -Infinity, t1 = Infinity;
+  for (let a = 0; a < 3; a++){ const ta = (lo[a] - o[a]) / d[a], tb = (hi[a] - o[a]) / d[a]; t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb)); }
+  return t0 <= t1 && t1 >= 0 ? [t0, t1] : null;
+}
+function traceProbe(w = 128, h = 96){
+  const got = probeRun('trace', w, h, u => setRayCamera(u, w, h));
+  const R = rayState(), B = rayBasis(w / h), eye = cam.eye.slice();
+  const GRAZE = 1e-3 + 4e-7 * Math.max(W.side, ...eye.map(Math.abs));
+  const lodAt = c => { // lod of the ray page holding voxel c (classify again, at its cell)
+    for (let l = 0; l <= 24; l++){ const sz = classifyPagesCPU(R, c[0], c[1], c[2]); return sz === 0 ? l : -1; } };
+  const coarse = (c, l) => c.map(v => v >> l);
+  const occupied = c => c && classifyPagesCPU(R, c[0], c[1], c[2]) === 0;
+  const rep = { rays: 0, same: 0, sameCoarse: 0, graze: 0, bad: 0, truncated: 0, steps: [], first: [] };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i = 4 * (y * w + x), flags = got[i], gHit = (flags & 1) === 1, gc = [got[i + 1], got[i + 2], got[i + 3]];
+    rep.rays++; rep.steps.push(flags >>> 2);
+    if (flags & 2){ rep.truncated++; continue; }
+    const nx = (x + 0.5) / w * 2 - 1, ny = (y + 0.5) / h * 2 - 1;
+    let d = B.fwd.map((f, a) => f + nx * B.rightT[a] + ny * B.upT[a]);
+    const n = Math.hypot(...d);
+    d = d.map(v => { v /= n; return (v >= 0 ? 1 : -1) * Math.max(Math.abs(v), 1e-6); });
+    const cpu = traceCPU(R, eye, d);
+    if (gHit === cpu.hit && (!gHit || gc.every((v, a) => v === cpu.cell[a]))){ rep.same++; continue; }
+    if (gHit && cpu.hit && occupied(gc)){
+      // Same coarse cell: find the lod by the page's cell size around gc.
+      const R2 = R; let same = false;
+      for (let l = 0; l <= W.D && !same; l++){
+        const a = coarse(gc, l), b = coarse(cpu.cell, l);
+        if (a.every((v, k) => v === b[k])){
+          // Every voxel of that 2^l block occupied means one coarse cell.
+          const lo = a.map(v => v << l);
+          same = classifyPagesCPU(R2, lo[0], lo[1], lo[2]) === 0 && classifyPagesCPU(R2, lo[0] + (1 << l) - 1, lo[1] + (1 << l) - 1, lo[2] + (1 << l) - 1) === 0 && l <= 12;
+        }
+      }
+      if (same){ rep.sameCoarse++; continue; }
+    }
+    const near = gHit && occupied(gc) && !!rayBox(eye, d, gc.map(v => v - GRAZE), gc.map(v => v + 1 + GRAZE));
+    const clip = cpu.hit && !rayBox(eye, d, cpu.cell.map(v => v + GRAZE), cpu.cell.map(v => v + 1 - GRAZE));
+    let ok;
+    if (gHit && cpu.hit){ const rb = near && rayBox(eye, d, gc.map(v => v - GRAZE), gc.map(v => v + 1 + GRAZE)); ok = near && (clip || rb[0] <= cpu.t + 2 * GRAZE); }
+    else ok = gHit ? near : clip;
+    if (ok) rep.graze++;
+    else { rep.bad++; if (rep.first.length < 8) rep.first.push({ px: [x, y], gpu: { hit: gHit, cell: gc, steps: flags >>> 2 }, cpu: { hit: cpu.hit, cell: cpu.cell, t: cpu.t } }); }
+  }
+  rep.steps.sort((a, b) => a - b);
+  rep.stepStats = { median: rep.steps[rep.steps.length >> 1], p99: rep.steps[Math.floor(rep.steps.length * 0.99)], max: rep.steps[rep.steps.length - 1] };
+  delete rep.steps;
+  return rep;
+}
+
+/* Raster against ray: the same converged view rendered both ways into an
+   offscreen, non-multisampled target, with colour mode 5 (distance to the
+   eye as 24 bits). Both sample at pixel centres, so they should agree
+   everywhere but at silhouettes and float32 ties. */
+function renderDistances(w, h){
+  const fb = gl.createFramebuffer(), col = gl.createRenderbuffer(), dep = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, col); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
+  renderView(w, h, 5, false, [0, 0, 0, 0]);     // alpha 0 marks "nothing hit"
+  const px = new Uint8Array(4 * w * h);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col); gl.deleteRenderbuffer(dep);
+  const scale = 8 * W.side, out = new Float64Array(w * h);
+  for (let i = 0; i < w * h; i++)
+    out[i] = px[4 * i + 3] ? (px[4 * i] * 65536 + px[4 * i + 1] * 256 + px[4 * i + 2]) / 16777215 * scale : -1;
+  return out;
+}
+function compareDistances(a, b){
+  const rep = { pixels: a.length, both: 0, neither: 0, onlyA: 0, onlyB: 0, far: 0, maxRel: 0 };
+  for (let i = 0; i < a.length; i++){
+    if (a[i] < 0 && b[i] < 0){ rep.neither++; continue; }
+    if (a[i] < 0){ rep.onlyB++; continue; }
+    if (b[i] < 0){ rep.onlyA++; continue; }
+    rep.both++;
+    const rel = Math.abs(a[i] - b[i]) / Math.max(a[i], b[i]);
+    if (rel > 0.01) rep.far++;
+    rep.maxRel = Math.max(rep.maxRel, rel);
+  }
+  rep.agree = (rep.neither + rep.both - rep.far) / rep.pixels;
+  return rep;
+}
+
+/* raySelftest(): the ray path's three-way check on real worlds.
+     classify  GPU classifyPages against classifyPagesCPU, exact;
+     trace     GPU traceRay against traceCPU, grazes excused;
+     raster against ray  the same converged view both ways, by distance.
+   Worlds: a porous seed row traced from lod 0, a smooth sphere traced
+   from lod 0, and a hybrid terrain (raster at lod 0, ray above), whose
+   cover tree has raster leaves for the ray to skip. */
+window.raySelftest = async function raySelftest(opts = {}){
+  const t0 = performance.now(), savedAuto = auto, savedRay = state.rayLod;
+  auto = false;
+  const report = { cases: [], glError: 0 };
+  // Until the whole cut is resident, or 120 s: SwiftShader's workers share
+  // the CPU with everything else, so frames are not a useful clock.
+  const settle = async (ms = opts.settleMs ?? 120000) => {
+    const end = performance.now() + ms;
+    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) return true; await sleep(opts.frameMs ?? 8); }
+    return false;
+  };
+  const CASES = opts.cases || [
+    { world: 'row:146', depth: 6, eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3, rayLod: 0 },
+    { world: 'shape:sphere', depth: 9, eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08, rayLod: 0 },
+    { world: 'shape:terrain', depth: 9, eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3, rayLod: 1 },
+  ];
+  for (const c of CASES){
+    state.world = c.world; state.depth = c.depth; fillWorlds(); fillDepth();
+    await loadWorld(true);
+    cam.eye = c.eye.map(v => v * W.side); cam.yaw = c.yaw; cam.pitch = c.pitch; dirty = true;
+    const r = { world: c.world, depth: c.depth, rayLod: c.rayLod };
+    // Raster only first, for the comparison, keeping its records so each
+    // pixel can be traced back to the cube that drew it.
+    streamer.setOptions({ keepRecords: true });
+    setRayLod(Infinity);
+    r.convergedRaster = await settle();
+    const raster = renderDistances(160, 120), who = whoDrew(160, 120);
+    streamer.setOptions({ keepRecords: false });
+    setRayLod(c.rayLod);
+    r.converged = await settle();
+    r.rayChunks = streamer.frame.draw.filter(d => streamer.entry(d.key)?.kind === 'page').length;
+    r.classify = [11, 12345].map(seed => classifyProbe(seed, 128, 128))
+      .reduce((a, b) => ({ cells: a.cells + b.cells, hits: a.hits + b.hits, mismatches: a.mismatches + b.mismatches, first: a.first.concat(b.first).slice(0, 4) }));
+    r.trace = traceProbe(96, 72);
+    const rays = renderDistances(160, 120);
+    r.rasterVsRay = gradeRasterVsRay(raster, rays, who, 160, 120);
+    r.bricks = ray.brickPool.size; r.pages = ray.pageCount; r.failedJobs = streamer.S.stats.failed;
+    report.cases.push(r);
+  }
+  report.glError = gl.getError();
+  report.ms = Math.round(performance.now() - t0);
+  setRayLod(savedRay); auto = savedAuto;
+  window.__raySelftest = report;
+  return report;
+};
+
+/* Which raster record drew each pixel (colour mode 7: draw index and
+   instance), with the record itself, so raster against ray can measure how
+   close each disagreement is to a cube edge. Needs keepRecords. */
+function whoDrew(w, h){
+  const fb = gl.createFramebuffer(), col = gl.createRenderbuffer(), dep = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, col); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
+  renderView(w, h, 7, false, [0, 0, 0, 0]);
+  const px = new Uint8Array(4 * w * h);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col); gl.deleteRenderbuffer(dep);
+  const out = [];
+  for (let i = 0; i < w * h; i++){
+    if (!px[4 * i + 3]){ out.push(null); continue; }
+    const v = px[4 * i] << 16 | px[4 * i + 1] << 8 | px[4 * i + 2];
+    const key = view.drawList[v >> 15], e = streamer.entry(key);
+    out.push({ key, record: e && e.records ? e.records[v & 32767] : null, lo: streamer.frame.draw.find(d => d.key === key)?.lo, cellSize: e?.cellSize });
+  }
+  return out;
+}
+
+/* Raster against ray, with sol-v4's graze excuse in pixels. Both paths
+   point-sample the pixel centre, but a rasterizer snaps vertices to a
+   sub-pixel grid (SwiftShader's is coarse), so a cube edge within a few
+   hundredths of a pixel of the centre can go either way. Porous content
+   is nearly all edges: on the seed row 3% of pixels differed, and every
+   one was within 0.025 px (docs/ray-log.md §6). A disagreement is excused
+   only if the raster's cube is within GRAZE_PX of the pixel's ray and the
+   ray's own hit (when it is the nearer one) only clips its cell within
+   GRAZE_PX; anything else is "bad". */
+const GRAZE_PX = 0.05;
+function gradeRasterVsRay(A, B, who, w, h){
+  const R = rayState(), basis = rayBasis(w / h), eye = cam.eye.slice(), pxAngle = 2 * Math.tan(0.45) / h;
+  const box = (lo, hi, d) => { let t0 = -Infinity, t1 = Infinity; for (let a = 0; a < 3; a++){ const ta = (lo[a] - eye[a]) / d[a], tb = (hi[a] - eye[a]) / d[a]; t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb)); } return t0 <= t1 && t1 >= 0; };
+  const rep = compareDistances(A, B);
+  rep.graze = 0; rep.bad = 0; rep.first = [];
+  for (let i = 0; i < A.length; i++){
+    const differ = (A[i] < 0) !== (B[i] < 0) || (A[i] >= 0 && Math.abs(A[i] - B[i]) / Math.max(A[i], B[i]) > 0.01);
+    if (!differ) continue;
+    const x = i % w, y = (i / w) | 0, nx = (x + 0.5) / w * 2 - 1, ny = (y + 0.5) / h * 2 - 1;
+    let d = basis.fwd.map((f, a) => f + nx * basis.rightT[a] + ny * basis.upT[a]);
+    const n = Math.hypot(...d); d = d.map(v => v / n);
+    let ok = true;
+    if (A[i] >= 0){                                     // the raster's cube must be a near miss
+      const q = who[i];
+      if (!q || q.record == null) ok = false;
+      else {
+        const pad = GRAZE_PX * A[i] * pxAngle, lo = mortonXYZ(q.record & 262143).map((c, a) => q.lo[a] + c * q.cellSize);
+        ok = box(lo.map(v => v - pad), lo.map(v => v + q.cellSize + pad), d);
+      }
+    }
+    if (ok && B[i] >= 0 && (A[i] < 0 || B[i] < A[i])){   // a nearer ray hit must only clip its cell
+      const tMin = view.near / (d[0] * basis.fwd[0] + d[1] * basis.fwd[1] + d[2] * basis.fwd[2]);
+      const c = traceCPU(R, eye, d, 4096, tMin);
+      const ch = c.hit && streamer.frame.draw.find(q => [0, 1, 2].every(a => c.cell[a] >= q.lo[a] && c.cell[a] < q.lo[a] + q.size));
+      if (!ch) ok = false;
+      else {
+        const size = 2 ** ch.lod, lo = c.cell.map((v, a) => v - (v - ch.lo[a]) % size), pad = GRAZE_PX * B[i] * pxAngle;
+        ok = !box(lo.map(v => v + pad), lo.map(v => v + size - pad), d);
+      }
+    }
+    if (ok) rep.graze++;
+    else { rep.bad++; if (rep.first.length < 6) rep.first.push({ px: [x, y], raster: A[i], ray: B[i] }); }
+  }
+  return rep;
+}
+
+/* streamBench(): GPU time per pass on this machine, for the current world
+   and eye (docs/ray-plan.md, decision 9). For each mode (raster only, ray
+   from lod 3, from lod 1, ray only) it converges without drawing, then
+   draws `frames` frames and reports the median GPU time of each pass from
+   the timer queries. ?bench runs it once the page has loaded. Without
+   EXT_disjoint_timer_query_webgl2 there is nothing to report. */
+window.streamBench = async function streamBench({ frames = 120, modes = [Infinity, 3, 1, 0] } = {}){
+  if (!timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
+  const saved = { auto, rayLod: state.rayLod }, rows = [];
+  auto = false;
+  const median = a => { const s2 = [...a].sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : NaN; };
+  for (const mode of modes){
+    setRayLod(mode);
+    const end = performance.now() + 120000;
+    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) break; await sleep(8); }
+    timers.samples.raster.length = 0; timers.samples.ray.length = 0;
+    for (let f = 0; f < frames + 10; f++){
+      draw(); pollTimers();
+      await new Promise(r => requestAnimationFrame(r));
+    }
+    for (let k = 0; k < 20 && timers.pending.length; k++){ pollTimers(); await sleep(16); }
+    const raster = median(timers.samples.raster), rayMs = median(timers.samples.ray);
+    rows.push({ mode: mode === Infinity ? 'raster' : mode === 0 ? 'ray' : `ray ≥ lod ${mode}`, converged: isConverged(),
+                rasterMs: raster, rayMs: Number.isFinite(rayMs) ? rayMs : 0,
+                totalMs: raster + (Number.isFinite(rayMs) ? rayMs : 0), cubes: view.instances, rayChunks: view.rayChunks,
+                MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
+  }
+  setRayLod(saved.rayLod); auto = saved.auto;
+  const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), size: [canvas.width, canvas.height],
+                   renderer: gl.getParameter(gl.RENDERER), rows };
+  window.__bench = report;
+  return report;
+};
+
+// The CPU twin's view of the ray textures, for the console.
+window.__ray = {
+  R: () => rayState(),
+  classifyPagesCPU, traceCPU, classifyProbe, traceProbe,
+};
+
 /* ---- boot ------------------------------------------------------------------ */
 async function boot(){
   bindControls();
@@ -626,6 +1213,16 @@ async function boot(){
   }
   await loadWorld(!params.has('eye'));
   requestAnimationFrame(loop);
+  if (params.has('bench')){
+    const r = await streamBench();
+    console.log('streamBench', JSON.stringify(r, null, 1));
+    $('hud').innerHTML += '\n<span class="sec">bench</span> ' + (r.error || r.rows.map(x =>
+      `${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}, ${k(x.cubes)} cubes)`).join('\n      '));
+  }
+  if (params.has('raytest')){
+    const r = await raySelftest();
+    console.log('raySelftest', r);
+  }
   if (params.has('selftest')){
     const r = await streamSelftest();
     console.log('streamSelftest', r);

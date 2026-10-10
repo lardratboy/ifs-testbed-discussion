@@ -1,0 +1,78 @@
+/* The ray path on a real (software) GPU (docs/ray-plan.md, decision 8).
+
+   stream-viewer.html carries raySelftest(). On a porous testbed row and a
+   smooth sphere traced from lod 0, and a terrain split between raster
+   (lod 0) and ray (above), it checks three things against ray-core.js's
+   CPU twin:
+     classify  GLSL classifyPages against classifyPagesCPU, EXACTLY (the
+               classifier is integer-only, so one difference is a bug);
+     trace     GLSL traceRay against traceCPU in float64, with sol-v4's
+               graze excuses (bad must be 0);
+     raster against ray  the same converged view drawn both ways, by
+               distance: every disagreement must be a sub-pixel graze.
+   streamBench() runs too, to check it reports without throwing; its
+   numbers are SwiftShader's and mean nothing.
+
+   STREAM_PAGE picks the page (default stream-viewer.html). */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { findChrome, serveStatic, launchChrome } from './harness.js';
+
+const chrome = findChrome();
+const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
+const PAGE = process.env.STREAM_PAGE || 'stream-viewer.html';
+let server, browser, consoleErrors = [];
+
+before(async () => {
+  if (skip) return;
+  server = await serveStatic();
+  browser = await launchChrome(chrome);
+  const s = browser.session;
+  s.ws.addEventListener('message', ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error')
+      consoleErrors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
+    if (m.method === 'Runtime.exceptionThrown')
+      consoleErrors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  });
+  await s.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=row:146&depth=6&workers=2&quiet` });
+  await s.waitFor(`typeof raySelftest === 'function' && !!window.__stream`, { timeout: 60000, label: 'the stream viewer to boot' });
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+test('raySelftest: classify exact, trace without bad rays, raster and ray draw the same voxels', { skip, timeout: 900000 }, async t => {
+  const r = await browser.session.evaluate('raySelftest()');
+  for (const c of r.cases){
+    const v = c.rasterVsRay;
+    t.diagnostic(`${c.world} D=${c.depth} ray ≥ lod ${c.rayLod}: ${c.rayChunks} ray chunks, ${c.pages} pages on ${c.bricks} bricks; ` +
+      `classify ${c.classify.cells} cells, ${c.classify.mismatches} mismatches; trace ${c.trace.rays} rays, ${c.trace.same} same, ` +
+      `${c.trace.sameCoarse} same coarse cell, ${c.trace.graze} graze, ${c.trace.bad} bad, steps median ${c.trace.stepStats.median} max ${c.trace.stepStats.max}; ` +
+      `raster vs ray ${(100 * v.agree).toFixed(2)}% agree, ${v.graze} graze, ${v.bad} bad`);
+    assert.ok(c.convergedRaster && c.converged, `${c.world}: didn't converge`);
+    assert.equal(c.failedJobs, 0, `${c.world}: failed jobs`);
+    assert.ok(c.rayChunks > 0, `${c.world}: nothing was traced`);
+    assert.ok(c.classify.hits > 0, `${c.world}: the classify sample hit nothing`);
+    assert.equal(c.classify.mismatches, 0, `${c.world}: ${JSON.stringify(c.classify.first)}`);
+    assert.equal(c.trace.bad, 0, `${c.world}: ${JSON.stringify(c.trace.first)}`);
+    assert.equal(c.trace.truncated, 0, `${c.world}: truncated rays`);
+    assert.equal(v.bad, 0, `${c.world}: raster and ray disagree: ${JSON.stringify(v.first)}`);
+    assert.ok(v.both > 1000, `${c.world}: the comparison saw too little`);
+  }
+  assert.equal(r.glError, 0);
+  assert.deepEqual(consoleErrors, []);
+});
+
+test('streamBench runs and reports every mode', { skip, timeout: 900000 }, async t => {
+  const r = await browser.session.evaluate('streamBench({ frames: 8 })');
+  if (r.error){ t.diagnostic(r.error); return; }
+  t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms (SwiftShader)`).join('; '));
+  assert.equal(r.rows.length, 4);
+  for (const x of r.rows) assert.ok(x.converged && Number.isFinite(x.totalMs), JSON.stringify(x));
+  assert.ok(r.rows[3].rayChunks > 0 && r.rows[3].cubes === 0, 'ray only should draw no cubes');
+  assert.ok(r.rows[0].rayChunks === 0 && r.rows[0].cubes > 0, 'raster only should trace nothing');
+  assert.deepEqual(consoleErrors, []);
+});

@@ -1,6 +1,7 @@
 /* Screenshots of stream-viewer.html for docs/stream-findings.md.
    node test/browser/stream-shots.mjs [outdir] [filter]   (default docs/images)
-   Each shot is a query string; the file is stream-<name>.png. A shot is
+   Each shot is a query string; the file is stream-<name>.png (ray-* shots
+   are step 5's). A shot is
    taken once the view has converged (the whole cut resident, nothing
    pending, no holes), so it shows what the streamer settles on. */
 import { writeFileSync } from 'node:fs';
@@ -18,6 +19,11 @@ export const SHOTS = {
   'terrain-seams-off': 'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=4&seams=0',
   'terrain-seams-on':  'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=4&seams=1',
   'sphere-surface':    'world=shape:sphere&depth=12&eye=2048,2300,180&yaw=0&pitch=-0.2&color=0',
+  // Step 5 (docs/ray-findings.md): the ray path. Rows traced from lod 0;
+  // the terrain split at lod 1, coloured by path (raster warm, ray cool).
+  'ray-seed-row':      'world=row:146&depth=8&eye=32768,40632,32768&yaw=2.4&pitch=-0.3&color=0&ray=0',
+  'ray-graph-row':     'world=row:100&depth=8&eye=-9830,72090,-16384&yaw=0.62&pitch=-0.5&color=3&ray=0',
+  'ray-terrain-path':  'world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&color=6&ray=1',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
