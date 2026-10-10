@@ -202,3 +202,42 @@ test('specimens of every group: classes, poses and stabilizers', { skip: why }, 
     }
   }
 });
+
+/* ---- sol-v4's rows: a DAG straight from the automaton ------------------
+   ifsandwhats.md §8.5 step 1's oracle test, done the strong way: build
+   the DAG from the row's rules with fromRadix4, build another from
+   classifyCPU's dense occupancy with fromDense, in the SAME store. Hash-
+   consing makes equal voxel sets equal ids, so one root comparison checks
+   every cell. Past dense range, the census's voxel count must equal the
+   core's own counters (popcount products, transfer matrices, polyhedron
+   z-intervals), none of which go through classifyCPU or a DAG. */
+import { loadTestbed, rowsOf, automatonOf, denseOf, independentCount } from '../experiments/testbed-corpus.mjs';
+
+test('testbed rows: fromRadix4 equals fromDense(classifyCPU) at L <= 2, and at L = 3 for one row per axis', () => {
+  const core = loadTestbed(), rows = rowsOf(core), firstOfAxis = new Set();
+  assert.equal(rows.length, 194);
+  for (const row of rows){
+    const Ls = [1, 2];
+    if (!firstOfAxis.has(row.axis)){ firstOfAxis.add(row.axis); Ls.push(3); }
+    for (const L of Ls){
+      const cfg = row.cfgFor(L), s = createStore(), a = automatonOf(core, cfg);
+      const A = s.fromRadix4(L, a.start, a.step, a.accept, a.keyOf);
+      const B = s.fromDense(denseOf(core, cfg, L), 4 ** L);
+      assert.equal(A.root, B.root, `${row.label} ${row.depth} L=${L}`);
+    }
+  }
+});
+
+test('testbed rows: voxel counts from the census equal the core counters up to L = 8', () => {
+  const core = loadTestbed();
+  let checked = 0;
+  for (const row of rowsOf(core)) for (const L of [4, 5, 8]){
+    const cfg = row.cfgFor(L), ind = independentCount(core, row, cfg, L);
+    if (ind === null) continue;
+    const s = createStore(), a = automatonOf(core, cfg);
+    const { root, D } = s.fromRadix4(L, a.start, a.step, a.accept, a.keyOf);
+    assert.equal(census(s, [root], [], D).svo[0], ind, `${row.label} ${row.depth} L=${L}`);
+    checked++;
+  }
+  assert.ok(checked > 500);
+});

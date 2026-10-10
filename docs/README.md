@@ -3,7 +3,7 @@
 Two steps of [ifsandwhats.md §11](../ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
-2. **The hash-cons experiment** (branch `feature/hashcons-experiment`), in [Step 2](#step-2-the-hash-cons-experiment) at the end.
+2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment) at the end.
 
 # Step 1: the radix-4 port
 
@@ -62,7 +62,8 @@ This answers Q16 and puts a size on Q10.
 | File | What it's for |
 |---|---|
 | [hashcons-plan.md](hashcons-plan.md) | Decisions, what gets built, and the verification list |
-| [hashcons-findings.md](hashcons-findings.md) | **Start here for the answers**: the hand-written reading of the results |
+| [hashcons-findings.md](hashcons-findings.md) | **Start here for the answers**: the hand-written reading of the results, including step 2b (shapes, testbed rows) |
+| [labels-and-bricks.md](labels-and-bricks.md) | What Oh edge labels cost in traversal, and how eight 8³ bricks fit a 64×64 tile under a 16³ page node |
 | [hashcons-results.md](hashcons-results.md) | Generated tables (`npm run hashcons` overwrites this file) |
 | [data/hashcons.json](data/hashcons.json) | Every per-specimen number behind the tables |
 | [hashcons-log.md](hashcons-log.md) | What happened, in order: the design change, the test bugs, the mutation run, the empty specimens |
@@ -70,11 +71,11 @@ This answers Q16 and puts a size on Q10.
 Code:
 
 - [../dag-core.js](../dag-core.js): the pure module (DAG, classes, census);
-- [../experiments/](../experiments/): the corpus and the experiment;
+- [../experiments/](../experiments/): the three corpora (block-showroom specimens, simple shapes, sol-v4's rows) and the experiment;
 - [../test/dag-core.test.js](../test/dag-core.test.js): the independent checks.
 
 ```
 npm test                                  # includes dag-core.test.js (~1 s)
 node experiments/hashcons.mjs --quick     # R <= 64, prints only (~5 s)
-npm run hashcons                          # full corpus, rewrites the results (~90 s, ~1 GB)
+npm run hashcons                          # full corpus, rewrites the results (~2 min, ~1.1 GB)
 ```
