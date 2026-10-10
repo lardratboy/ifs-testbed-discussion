@@ -86,5 +86,5 @@ The apron's cost is a walk of the six neighbouring slabs, which is included in t
 ## Questions this raises
 
 1. **Per-face for smooth chunks?** It takes 3–5× fewer vertices for 1.2–2× more record bytes. I'd measure it on your real GPU before choosing. A second instanced program in the viewer would do it.
-2. **Coverage-preserving LOD (Q6).** Add a voxel count per node in dag-core and a `siteTier`-style threshold in `expandChunk`, then re-measure §4. This seems like the natural next step before the virtualiser (step 4), since a clipmap's outer rings are all coarse lods.
+2. **Coverage-preserving LOD (Q6).** Add a voxel count per node in dag-core and a `siteTier`-style threshold in `expandChunk`, then re-measure §4. This seems like the natural next step before the virtualiser (step 4), since a clipmap's outer rings are all coarse lods. *Done as step 3b: [coverage-findings.md](coverage-findings.md). A `siteTier`-style threshold turned out to act like "any"; the proposed rule is* adaptive*.*
 3. **Solid-subtree shortcut.** The solid sphere's chunks walk 4.5M occupied cells to emit 109K records. A per-node "solid" flag would let the walk visit only a solid subtree's surface. It's an expand-time optimization, worth doing if 0.5–7 ms per chunk turns out to matter in the worker.
