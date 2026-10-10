@@ -46,7 +46,7 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 - `TESTBED_PAGE=<file>` points either suite at another copy of the page (used for mutation checks).
 - `node test/browser/explain.mjs '<towerSelftest opts JSON>'`: print a report and explain its first failures.
 - `node test/browser/shots.mjs <page> <tag>`: screenshot every axis into `docs/images/`. `node test/browser/chunk-shots.mjs` and `stream-shots.mjs` do the same for the two viewers (stream shots wait for convergence, several minutes under SwiftShader).
-- `npm run serve`, then `http://localhost:8000/sol-v4-tower-contact-sheet.html`. Add `?selftest` (quick) or `?selftest=full` to run the probes on this machine's real GPU. The streamer: `http://localhost:8000/stream-viewer.html`.
+- `npm run serve` (`serve.py`: http.server with `Cache-Control: no-store`, so a reload never mixes fresh and cached modules), then `http://localhost:8000/sol-v4-tower-contact-sheet.html`. Add `?selftest` (quick) or `?selftest=full` to run the probes on this machine's real GPU. The streamer: `http://localhost:8000/stream-viewer.html`.
 
 ## Rules
 
