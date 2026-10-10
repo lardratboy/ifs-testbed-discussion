@@ -126,7 +126,7 @@ So the streaming design can keep **one DAG per chunk**, with no cross-chunk dict
 
 1. **Smooth content for Q16.** Done: [Step 2b](#step-2b-smooth-shapes-and-the-testbed-rows).
 2. **Labels in the node format.** Explained in [labels-and-bricks.md](labels-and-bricks.md) §Q2. The real cost is a running-transform byte in the traversal loop, not bits.
-3. **8³ bricks in stratum's 64×64 tile.** Answered in [labels-and-bricks.md](labels-and-bricks.md) §Q3. Yes, as eight independent slots under a 16³ page node. One question back to you: filtered attributes or crisp cubes?
+3. **8³ bricks in stratum's 64×64 tile.** Answered in [labels-and-bricks.md](labels-and-bricks.md) §Q3. Yes, as eight independent slots under a 16³ page node. You answered the question it raised: **crisp cubes**, so no aprons, and Q16 is decided at 8³.
 4. **The testbed rows.** Done: [Step 2b](#step-2b-smooth-shapes-and-the-testbed-rows). `dag-core` now builds every row straight from its automaton and is checked against `classifyCPU`.
 
 ## Step 2b: smooth shapes and the testbed rows

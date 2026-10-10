@@ -102,6 +102,8 @@ If voxels are drawn as cubes with nearest sampling, which is what the testbed an
 
 **This is worth a decision from you: do we ever want filtered (smooth) attributes, or always crisp cubes?**
 
+> **Decided (2026-10-09): crisp.** Voxels are drawn as cubes with nearest sampling, so no brick carries an apron and 8³ wins on every corpus. Q16 is closed at 8³.
+
 ### 3. 8³ sits between the 64-tree's levels
 
 The 64-tree (4³ nodes, two binary levels each) has nodes at 4³, 16³ and 64³. An 8³ brick is at the odd level in between, so a 16³ node can't point at 8³ bricks as its 4×4×4 children.
@@ -116,4 +118,4 @@ Yes to the 64×64 tile of eight 8³ slots, provided that:
 - the 64-tree bottoms out in a 16³ page node;
 - attributes use nearest sampling.
 
-If you want filtered attributes, the brick size should be re-measured with aprons included before Q16 is closed.
+~~If you want filtered attributes, the brick size should be re-measured with aprons included before Q16 is closed.~~ Not needed: attributes are crisp (decided 2026-10-09), so Q16 is closed at 8³.
