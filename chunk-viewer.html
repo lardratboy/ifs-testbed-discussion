@@ -30,8 +30,9 @@
   <label>colour <select id="color"><option value="0">gamut</option><option value="1">pose (8³ brick)</option>
     <option value="2">chunk</option><option value="3">plain</option></select></label>
   <label>borders <select id="border"><option value="apron">apron</option><option value="closed">closed</option></select></label>
+  <label>lod rule <select id="rule"><option>any</option><option>majority</option><option>volume</option><option>opacity</option><option>adaptive</option></select></label>
   <div class="keys">drag: orbit   wheel: zoom
-?shape=&amp;R=&amp;lod=&amp;color=&amp;border=
+?shape=&amp;R=&amp;lod=&amp;color=&amp;border=&amp;rule=
 ?selftest runs the decode probe</div>
 </div>
 <div id="hud"></div>
@@ -60,7 +61,7 @@
    program and the selftest probe both prepend it, the way sol-v4's probes
    reuse GLSL_CLASSIFY. The probe runs it under transform feedback and
    compares every field with chunk-core's CPU decode, exactly. */
-import { createStore, createClasses, OH48 } from './dag-core.js';
+import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
 import { expandWorld, mortonXYZ, cellOf, maskOf, poseOf, packRecord, CELL_MASK } from './chunk-core.js';
 import { SHAPES, denseShape } from './experiments/shapes.mjs';
 
@@ -204,20 +205,23 @@ const state = {
   shape: params.get('shape') || 'gyroid',
   R: +(params.get('R') || 128), lod: +(params.get('lod') || 0),
   color: +(params.get('color') || 1), border: params.get('border') || 'apron',
+  rule: params.get('rule') || 'any',
 };
 for (const s of SHAPES) $('shape').add(new Option(s.name, s.name));
-for (const k of ['shape', 'R', 'lod', 'color', 'border']){
+for (const k of ['shape', 'R', 'lod', 'color', 'border', 'rule']){
   $(k).value = String(state[k]);
   $(k).addEventListener('change', () => {
-    state[k] = k === 'shape' || k === 'border' ? $(k).value : +$(k).value;
+    state[k] = k === 'shape' || k === 'border' || k === 'rule' ? $(k).value : +$(k).value;
     const q = new URLSearchParams(location.search);
     q.set(k, $(k).value); history.replaceState(null, '', '?' + q);
     if (k === 'color') draw(); else rebuild();
   });
 }
 
-/* The DAG is rebuilt only when the shape or R changes; lod and borders just
-   re-expand it, which is the cheap path a clipmap would take. */
+/* The DAG is rebuilt only when the shape or R changes; lod, borders and the
+   lod rule just re-expand it, which is the cheap path a clipmap would take.
+   The voxel counts (docs/coverage-plan.md) are built with the DAG, because
+   every lod rule but 'any' reads them. */
 let world = null, chunks = [], stats = {};
 function buildWorld(){
   const t0 = performance.now();
@@ -226,9 +230,9 @@ function buildWorld(){
   const t1 = performance.now();
   const store = createStore(), { root, D } = store.fromDense(occ, state.R);
   const t2 = performance.now();
-  const classes = createClasses(store, OH48);
+  const classes = createClasses(store, OH48), counts = createCounts(store);
   const t3 = performance.now();
-  world = { key: state.shape + '@' + state.R, store, root, D, classes, filled, nodes: store.size, classCount: classes.size,
+  world = { key: state.shape + '@' + state.R, store, root, D, classes, counts, filled, nodes: store.size, classCount: classes.size,
             ms: { field: t1 - t0, dag: t2 - t1, classes: t3 - t2 } };
 }
 function rebuild(){
@@ -236,12 +240,14 @@ function rebuild(){
   for (const c of chunks){ gl.deleteVertexArray(c.gpu.vao); gl.deleteBuffer(c.gpu.buf); }
   const lod = Math.min(state.lod, world.D);
   const t0 = performance.now();
-  const ex = expandWorld(world.store, world.root, world.D, lod, { classes: world.classes, border: state.border });
+  const ex = expandWorld(world.store, world.root, world.D, lod, { classes: world.classes, border: state.border,
+                                                                  lodRule: state.rule, counts: world.counts });
   const t1 = performance.now();
   chunks = ex.map(c => ({ ...c, gpu: chunkVAO(c.records), color: chunkColor(c.chunk) }));
   stats = {
     lod, chunks: chunks.length, records: sum(chunks, 'count'), occupied: sum(chunks, 'occupied'),
     buried: sum(chunks, 'buried'), quads: sum(chunks, 'quads'), bytes: sum(chunks, 'bytes'),
+    keptVoxels: sum(chunks, 'keptVoxels'),
     expandMs: t1 - t0,
   };
   window.__chunkViewer = { state: { ...state }, stats, world: { nodes: world.nodes, classes: world.classCount, filled: world.filled, D: world.D } };
@@ -320,7 +326,9 @@ function hud(){
   const kb = b => b >= 1 << 20 ? (b / (1 << 20)).toFixed(2) + ' MB' : (b / 1024).toFixed(1) + ' KB';
   const s = stats;
   $('hud').innerHTML =
-    `<b>${state.shape}</b> R=${state.R}  lod ${s.lod} (cell ${2 ** s.lod}³)  ${state.border}\n` +
+    `<b>${state.shape}</b> R=${state.R}  lod ${s.lod} (cell ${2 ** s.lod}³)  ${state.border}  rule ${state.rule}\n` +
+    `<span class="sec">volume</span> ${(s.occupied * 8 ** s.lod / world.filled).toFixed(2)}× true, ` +
+      `voxel error ${((s.occupied * 8 ** s.lod + world.filled - 2 * s.keptVoxels) / world.filled).toFixed(2)}\n` +
     `<span class="sec">dag</span> ${k(world.nodes)} nodes, ${k(world.classCount)} Oh classes\n` +
     `<span class="sec">records</span> <b>${k(s.records)}</b> × 4 B = <b>${kb(s.bytes)}</b> in ${s.chunks} chunk${s.chunks === 1 ? '' : 's'}\n` +
     `<span class="sec">skipped</span> ${k(s.buried)} buried of ${k(s.occupied)} (${(100 * s.buried / Math.max(1, s.occupied)).toFixed(1)}%)\n` +

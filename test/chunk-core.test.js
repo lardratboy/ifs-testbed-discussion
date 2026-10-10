@@ -14,9 +14,9 @@
    ../block-showroom skips with a message without it. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createStore, createClasses, applyG, INV, OH48, FIRST_NODE } from '../dag-core.js';
+import { createStore, createClasses, createCounts, applyG, INV, OH48, FIRST_NODE } from '../dag-core.js';
 import { expandChunk, expandWorld, mortonOf, mortonXYZ, packRecord, cellOf, maskOf, poseOf,
-         cellBox, CELL_MASK } from '../chunk-core.js';
+         cellBox, CELL_MASK, LOD_RULES } from '../chunk-core.js';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 import { SHAPES, denseShape } from '../experiments/shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf, denseOf } from '../experiments/testbed-corpus.mjs';
@@ -269,4 +269,182 @@ test('cellBox and empty chunks', () => {
   // A world smaller than a chunk (side 32 at lod 2) lives in chunk 0 only.
   assert.equal(expandChunk(s, root, D, { lod: 2, cx: 1 }).count, 0);
   assert.equal(expandChunk(s, root, D, { lod: 2, cz: 1 }).count, 0);
+});
+
+/* ---- coverage-preserving LOD (docs/coverage-plan.md) --------------------
+   The oracle downsamples dense occupancy with plain loops: it counts each
+   coarse cell's voxels, finds a cell's brick by dividing its coordinates
+   by 8, and applies each rule as the plan states it. It shares nothing
+   with the DAG walk, the counts or the brick buffer; what it does share is
+   the specification: the two formulas for k, and the tie-break shuffle,
+   which is written out again here from its definition. */
+const TIE = (() => {
+  const h = i => { let x = Math.imul(i + 0x9e37, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); return (x ^ x >>> 16) >>> 0; };
+  const order = [...Array(512).keys()].sort((a, b) => h(a) - h(b) || a - b), rank = new Array(512);
+  order.forEach((i, r) => { rank[i] = r; });
+  return rank;
+})();
+// Morton index of a cell inside its brick, interleaved by hand: x bit b
+// goes to bit 3b, y to 3b+1, z to 3b+2.
+const localMorton = (x, y, z) => { let m = 0; for (let b = 0; b < 3; b++) m |= (x >> b & 1) << 3 * b | (y >> b & 1) << 3 * b + 1 | (z >> b & 1) << 3 * b + 2; return m; };
+
+function ruleDownsample(occ, R, l, rule, depth = 2 ** l){
+  const N = R >> l, v = 8 ** l, cnt = new Float64Array(N ** 3), out = new Uint8Array(N ** 3);
+  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+    if (occ[x + R * (y + R * z)]) cnt[(x >> l) + N * ((y >> l) + N * (z >> l))]++;
+  if (rule === 'any' || rule === 'majority'){
+    for (let i = 0; i < cnt.length; i++) out[i] = rule === 'any' ? +(cnt[i] > 0) : +(2 * cnt[i] >= v);
+    return out;
+  }
+  const B = Math.min(8, N), nb = N / B, n = B ** 3;
+  for (let bz = 0; bz < nb; bz++) for (let by = 0; by < nb; by++) for (let bx = 0; bx < nb; bx++){
+    const list = [];
+    let C = 0;
+    for (let z = 0; z < B; z++) for (let y = 0; y < B; y++) for (let x = 0; x < B; x++){
+      const i = (bx * B + x) + N * ((by * B + y) + N * (bz * B + z));
+      if (cnt[i]){ list.push({ i, c: cnt[i], t: TIE[localMorton(x, y, z)] }); C += cnt[i]; }
+    }
+    if (!list.length) continue;
+    // adaptive: s independent samples per cell explain the occupied share
+    // q = list.length / n at density p, and a ray crosses s^(1/3) of them.
+    const p = C / (n * v), q = list.length / n;
+    if (rule === 'adaptive')
+      depth = q >= 1 || p >= 1 ? 2 ** l : Math.min(2 ** l, Math.max(1, Math.cbrt(Math.log(1 - q) / Math.log(1 - p))));
+    let k = rule === 'volume' ? Math.round(C / v) : Math.round(n * (1 - (1 - p) ** depth));
+    k = Math.min(k, list.length);
+    list.sort((a, b) => b.c - a.c || a.t - b.t);
+    for (let j = 0; j < k; j++) out[list[j].i] = 1;
+  }
+  return out;
+}
+// Every kept cell of a world, from opts.cells, as a dense grid of side N.
+function keptGrid(chunks, N){
+  const out = new Uint8Array(N ** 3);
+  for (const c of chunks){
+    const [ox, oy, oz] = c.origin.map(o => o / c.cellSize);
+    for (const p of c.cells) out[(ox + (p & 255)) + N * ((oy + (p >> 8 & 255)) + N * (oz + (p >> 16)))] = 1;
+  }
+  return out;
+}
+function firstDiff(a, b){ for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return i; return -1; }
+
+const ruleCases = () => {
+  const cases = [
+    { label: 'random p=0.3 R=64', occ: (() => { let s = 7; const o = new Uint8Array(64 ** 3); for (let i = 0; i < o.length; i++){ s ^= s << 13; s ^= s >>> 17; s ^= s << 5; o[i] = (s >>> 0) / 4294967296 < 0.3 ? 1 : 0; } return o; })(), R: 64 },
+    { label: 'shape shell R=128', occ: denseShape(SHAPES.find(x => x.name === 'shell'), 128).occ, R: 128 },
+    { label: 'shape gyroid R=128', occ: denseShape(SHAPES.find(x => x.name === 'gyroid'), 128).occ, R: 128 },
+  ];
+  const tb = loadTestbed(), seen = new Set();
+  for (const row of rowsOf(tb)){
+    if (seen.has(row.axis) || seen.size >= 3) continue;
+    seen.add(row.axis);
+    cases.push({ label: `row ${row.label} ${row.depth}`, occ: denseOf(tb, row.cfgFor(3), 3), R: 64 });
+  }
+  return cases;
+};
+
+/* Lod 4 at R = 64 makes the whole world a 4³-cell brick, smaller than 8³,
+   so n is 64, not 512: the mutation run had n fixed at 512 surviving until
+   it was added (docs/coverage-log.md). */
+test('LOD rules: the kept cells equal a dense rule downsample (lod 1–3, and 4 below a full brick)', () => {
+  for (const { label, occ, R } of ruleCases()){
+    const s = createStore(), { root, D } = s.fromDense(occ, R), counts = createCounts(s);
+    let voxels = 0;
+    for (const v of occ) voxels += v;
+    for (const rule of LOD_RULES) for (const l of R === 64 ? [1, 2, 3, 4] : [1, 2, 3]){
+      const N = R >> l, want = ruleDownsample(occ, R, l, rule);
+      const chunks = expandWorld(s, root, D, l, { lodRule: rule, counts, cells: true });
+      const got = keptGrid(chunks, N), i = firstDiff(got, want);
+      assert.equal(i, -1, `${label} ${rule} lod ${l}: cell ${i} is ${got[i]}, want ${want[i]}`);
+      // keptVoxels: the true voxels under the kept cells, summed densely.
+      let under = 0;
+      for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+        if (occ[x + R * (y + R * z)] && want[(x >> l) + N * ((y >> l) + N * (z >> l))]) under++;
+      assert.equal(chunks.reduce((a, c) => a + c.keptVoxels, 0), under, `${label} ${rule} lod ${l}: keptVoxels`);
+      if (rule === 'any') assert.equal(under, voxels);
+    }
+    // The experiment's knob: opacity with m = 2 instead of 2^l.
+    for (const l of [2, 3]){
+      const got = keptGrid(expandWorld(s, root, D, l, { lodRule: 'opacity', counts, cells: true, rayDepth: 2 }), R >> l);
+      const i = firstDiff(got, ruleDownsample(occ, R, l, 'opacity', 2));
+      assert.equal(i, -1, `${label} opacity m=2 lod ${l}: cell ${i}`);
+    }
+  }
+});
+
+test('LOD rules: records equal instanceArrays on the downsample, across chunk borders', { skip: why }, async () => {
+  const core = await loadShowroom();
+  const { P, levels } = sampleRecipe(core, 901, STACKS.bin7, { sym: 2 });
+  const cases = [{ label: 'bin7 sym=2', occ: core.buildBlock(P, levels).occ, R: 128 },
+                 { label: 'shape shell R=128', occ: denseShape(SHAPES.find(x => x.name === 'shell'), 128).occ, R: 128 },
+                 // 2³ chunks at lod 1: the apron runs through per-brick choices.
+                 { label: 'shape shell R=256', occ: denseShape(SHAPES.find(x => x.name === 'shell'), 256).occ, R: 256, lods: [1] },
+                 { label: 'shape gyroid R=256', occ: denseShape(SHAPES.find(x => x.name === 'gyroid'), 256).occ, R: 256, lods: [1] }];
+  for (const { label, occ, R, lods = [1, 2] } of cases){
+    const s = createStore(), { root, D } = s.fromDense(occ, R), counts = createCounts(s), classes = createClasses(s, OH48);
+    for (const rule of LOD_RULES) for (const l of lods){
+      const N = R >> l, down = ruleDownsample(occ, R, l, rule);
+      const theirs = core.instanceArrays(down, 0, filledOf(down), rep(2, D - l), N);
+      const chunks = expandWorld(s, root, D, l, { lodRule: rule, counts, classes });
+      if (R === 256) assert.equal(chunks.length, 8, `${label}: 2³ chunks`);
+      samePairs(ourPairs(chunks, N), theirPairs(theirs), `${label} ${rule} lod ${l}`);
+    }
+  }
+});
+
+test('LOD rules: at lod 0 every rule is "any", and volume holds each brick within half a cell', () => {
+  const occ = denseShape(SHAPES.find(x => x.name === 'gyroid'), 128).occ;
+  const s = createStore(), { root, D } = s.fromDense(occ, 128), counts = createCounts(s);
+  const any0 = expandWorld(s, root, D, 0);
+  for (const rule of LOD_RULES){
+    const r0 = expandWorld(s, root, D, 0, { lodRule: rule, counts });
+    assert.equal(r0.length, any0.length);
+    r0.forEach((c, i) => assert.ok(bytesOf(c.records).equals(bytesOf(any0[i].records)), `${rule} lod 0 chunk ${i}`));
+  }
+  for (const l of [1, 2]){
+    const v = 8 ** l, N = 128 >> l, B = 8, nb = N / B;
+    const got = keptGrid(expandWorld(s, root, D, l, { lodRule: 'volume', counts, cells: true }), N);
+    const kept = new Float64Array(nb ** 3), truth = new Float64Array(nb ** 3);
+    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++)
+      if (got[x + N * (y + N * z)]) kept[(x >> 3) + nb * ((y >> 3) + nb * (z >> 3))] += v;
+    for (let z = 0; z < 128; z++) for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++)
+      if (occ[x + 128 * (y + 128 * z)]) truth[(x >> (l + 3)) + nb * ((y >> (l + 3)) + nb * (z >> (l + 3)))]++;
+    for (let b = 0; b < kept.length; b++)
+      assert.ok(Math.abs(kept[b] - truth[b]) <= v / 2, `lod ${l} brick ${b}: kept ${kept[b]}, true ${truth[b]}`);
+  }
+});
+
+/* The plan's worked example (decision 6), by hand: a flat 1-voxel sheet,
+   seen at lod 2. Each brick it crosses is 32³ voxels holding 32² of them,
+   spread over 64 coarse cells of 16 voxels each. majority keeps none
+   (16 < 32), volume keeps 1024 / 64 = 16, and opacity keeps
+   round(512·(1 − (31/32)^4)) = 61 of the 64 cells.
+   At lod 4 the whole 64³ world is one brick of 4³ cells (n = 64, not
+   512), and the sheet crosses 16 of them with 256 voxels each: majority
+   keeps 0, volume 4096 / 4096 = 1, opacity round(64·(1 − (63/64)^16)) = 14.
+   This case is what catches n fixed at 512, which gives 16.
+   adaptive is the one that does badly here, by design: it reads the
+   sheet's occupied share (q = 1/8 at lod 2) as s = log(7/8) / log(31/32)
+   ≈ 4.2 independent samples per cell and so m ≈ 1.61, keeping 26 cells,
+   because it assumes correlation is the same along every axis and a
+   sheet is perfectly correlated in two of them. At lod 4, q = 1/4 gives
+   m ≈ 2.63 and 3 of 16 (docs/coverage-findings.md). */
+test('LOD rules: a flat sheet keeps 0, 16, 61, 26, 64 cells per brick at lod 2, and 0, 1, 14, 3, 16 at lod 4', () => {
+  const R = 64, occ = new Uint8Array(R ** 3);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) occ[x + R * (y + R * 37)] = 1;
+  const s = createStore(), { root, D } = s.fromDense(occ, R), counts = createCounts(s);
+  const want = { majority: 0, volume: 16, opacity: 61, adaptive: 26, any: 64 };
+  const want4 = { majority: 0, volume: 1, opacity: 14, adaptive: 3, any: 16 };
+  for (const rule of LOD_RULES){
+    const [c] = expandWorld(s, root, D, 2, { lodRule: rule, counts, cells: true }).concat([{ occupied: 0 }]);
+    assert.equal(c.occupied, 4 * want[rule], `${rule}: 4 bricks × ${want[rule]}`);
+    const [c4] = expandWorld(s, root, D, 4, { lodRule: rule, counts, cells: true }).concat([{ occupied: 0 }]);
+    assert.equal(c4.occupied, want4[rule], `${rule} lod 4: one brick of 4³`);
+  }
+});
+
+test('LOD rules: an unknown rule, or a rule without counts, is refused', () => {
+  const s = createStore(), { root, D } = s.fromDense(new Uint8Array(512).fill(1), 8);
+  assert.throws(() => expandChunk(s, root, D, { lod: 1 }, { lodRule: 'mode' }), /unknown lodRule/);
+  assert.throws(() => expandChunk(s, root, D, { lod: 1 }, { lodRule: 'volume' }), /needs opts.counts/);
 });
