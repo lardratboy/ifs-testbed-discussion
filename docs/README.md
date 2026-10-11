@@ -11,6 +11,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 7. **Q13, the attribute word** (the decision), in [Q13](#q13-the-attribute-word).
 8. **Step 6, attributes** (the word on screen, both paths), in [Step 6](#step-6-attributes) at the end.
 
+Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's endless lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)).
+
 # Step 1: the radix-4 port
 
 Step 1 of [ifsandwhats.md §11](../ifsandwhats.md): port the tower contact sheet from base 3 to radix 4 (two binary levels per testbed level), keep every axis working, and keep `classifyCPU` in lockstep with the shader.
