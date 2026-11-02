@@ -1,6 +1,6 @@
 # The scatter world: block-showroom specimens on a terrain
 
-*Proposed 2026-11-01. Nothing is built. The decisions below are my defaults, and the [questions at the end](#questions) are the ones that need you. The numbers come from a throwaway prototype (the sibling's `buildBlock`, this repo's `dag-core.js`), noted in [§ The prototype](#the-prototype).*
+*Proposed 2026-11-01; **approved 2026-11-02**, with every question answered ([below](#questions)): 1,024 specimens at D = 12, the 24 rotations, resting on contact, on `hills`. Building in the phases below; progress in [scatter-log.md](scatter-log.md). The numbers come from a throwaway prototype (the sibling's `buildBlock`, this repo's `dag-core.js`), noted in [§ The prototype](#the-prototype).*
 
 You asked for: **block-showroom specimens on a terrain, thousands of them, every one unique, each turned by a random rotation, sitting at true ground height.** This plan builds that as **one more world for `stream-viewer.html`**: a single DAG holding the terrain and every specimen, streamed, rastered and traced by the engine as it stands.
 
@@ -101,6 +101,8 @@ At N = 1,024, single-threaded (ms): terrain 10,887; builds 15,177; rotation 1,84
 - **Specimens at other sizes** (R = 32 or 128), or several sizes mixed. R = 64 is the showroom's `MAX_R`.
 
 ## Questions
+
+*Answered 2026-11-02: (1) 1,024 is fine ("might even be overkill"); (2) the 24 rotations; (3) left to me: resting on contact, as decision 5 has it, since it buries nothing and `hills` keeps the overhang to ~12 voxels; (4) `hills`.*
 
 1. **How many, against memory?** The default is D = 12: 1,024 specimens, ~79 MB of snapshot in each of five copies (~400 MB), and a ~10 s build. D = 13 would be 4,096 specimens, ~300 MB a copy: that needs the shared snapshot (Parked) and ~30 s of build. Is 1,024 "thousands" enough for a first version?
 2. **Rotations: the 24 proper ones only?** Adding mirror images (all 48 of Oh) doubles the variety but isn't a rotation. A free yaw angle would resample each specimen's voxels, so it wouldn't be the same specimen any more.
