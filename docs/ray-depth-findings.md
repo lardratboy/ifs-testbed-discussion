@@ -20,6 +20,26 @@ The reading of what [ray-depth-plan.md](ray-depth-plan.md) built: each ray stops
   - **Records per pixel can't separate the two rows on its own.** The graph row's nearest chunks (0.26) are less dense on screen than the seed row's densest (0.28). A chunk's occupancy separates them by 60×.
 - **One visible cost: no MSAA.** Raster edges are now aliased, as ray edges always were (plan, decision 3).
 
+## Your GPU (2026-11-01, after the fix)
+
+**The terrain from low down** (`eye=1024,1090,300`, `pitch=-0.25`), Safari, wall clock, canvas **2560 × 1107**: 27% more pixels than the first bench's 2560 × 871.
+
+| mode | before the fix (871 tall) | after (1107 tall) | cubes / traced chunks |
+|---|---|---|---|
+| raster | 2.6 ms | **1.83** | 511K / 0 |
+| density > 0.2 | — | **1.83** | 511K / 0 |
+| ray ≥ lod 3 | 7.4 (ray pass 5.4) | **4.86** (raster 1.49, ray pass ≈ 3.4; unbounded alone 6.86) | 410K / 14 |
+| ray ≥ lod 1 | 7.7 | 7.71 (raster 0.52; unbounded ray alone 8.36) | 142K / 394 |
+| ray only | 9.3 | 11.2 | 0 / 705 |
+
+- **The bound halves the ray pass where raster covers the screen.** In ray ≥ lod 3, the pass costs 6.86 ms alone (no raster depth, so unbounded) and about 3.4 ms in the frame. The CPU twin predicted that ratio (19.6 → 12.3 mean steps, §1). Ray ≥ lod 1 saves only ~14% (8.36 → ~7.2), also as predicted (25.9 → 23.2).
+- **Density chose the fastest mode**: at this canvas size no terrain chunk clears 0.3 records a pixel, so nothing is traced and there is no ray pass. My "~5 ms" in §2 was for the 871-tall canvas, where 2 chunks just cleared it. The margin is thin, and question 2 would remove the cost of crossing it.
+- **Raster got faster: 2.6 → 1.83 ms, on 27% more pixels.** That fits losing MSAA (decision 3), which buys about 30% here, not just aliasing.
+- **Ray only scales with pixels** (9.3 × 1.27 ≈ 11.8 against 11.2): the per-pixel cost is unchanged.
+- **Hybrids still lose to raster on this view** (4.86 against 1.83 ms), because the ray pass still covers every pixel (question 2).
+
+Still to run: the seed row and the graph row (question 1), which test §2's other two predictions (seed row unchanged at ~2 ms; graph row ~1.5–2.5 ms by density).
+
 ## 1. The bound
 
 From [ray-results.md](ray-results.md) §3, with *covered* the share of pixels whose nearest surface is rasterized:
