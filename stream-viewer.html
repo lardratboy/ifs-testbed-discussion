@@ -712,7 +712,10 @@ function pollTimers(){
 }
 
 // Into the bound framebuffer, w × h: the raster pass, then the ray pass.
-function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1]){
+// `passes` ('both', 'raster', 'ray' or 'none') leaves one out, for the
+// bench's wall-clock fallback, which can't time the passes apart.
+function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1], passes = 'both'){
+  const doRaster = passes === 'both' || passes === 'raster', doRay = passes === 'both' || passes === 'ray';
   gl.viewport(0, 0, w, h);
   gl.clearColor(...clear);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -740,6 +743,7 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
       const e = streamer.entry(d.key);
       if (!e || !e.gpu) continue;
       if (e.kind === 'page'){ view.rayChunks++; continue; }
+      if (!doRaster) continue;
       if (!boxVisible(planes, rel, d.size)){ view.culled++; continue; }
       const open = state.seams ? d.open : 0, n = open ? e.total : e.count;
       if (!n) continue;
@@ -756,7 +760,7 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     }
     gl.bindVertexArray(null);
   });
-  if (!view.rayChunks){
+  if (!view.rayChunks || !doRay){
     // No ray pass this frame: don't let the HUD show the last one's time.
     if (timeIt) timers.ray = NaN;
     return;
@@ -1329,10 +1333,50 @@ function gradeRasterVsRay(A, B, who, w, h){
    and eye (docs/ray-plan.md, decision 9). For each mode (raster only, ray
    from lod 3, from lod 1, ray only) it converges without drawing, then
    draws `frames` frames and reports the median GPU time of each pass from
-   the timer queries. ?bench runs it once the page has loaded. Without
-   EXT_disjoint_timer_query_webgl2 there is nothing to report. */
-window.streamBench = async function streamBench({ frames = 120, modes = [Infinity, 3, 1, 0] } = {}){
-  if (!timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
+   the timer queries. ?bench runs it once the page has loaded.
+
+   Without EXT_disjoint_timer_query_webgl2 (Safari never offers it, and
+   Firefox and some Chrome builds hide it, since a precise GPU clock helps
+   timing attacks; the first ?bench on your machine, 2026-11-01, found it
+   missing) the bench falls back to the wall clock: `wallTime` draws the
+   view back to back for ~300 ms, forcing the GPU to finish with a 1-pixel
+   readPixels every 4 draws, and divides. That times each pass alone
+   ('raster', 'ray') and both together, and a clear-only draw ('none') is
+   subtracted from each, so the sync and the clear drop out. It measures
+   whichever of CPU and GPU is slower, not the GPU alone, so `submitMs`
+   (the JS time spent issuing one view's calls) comes with it: when the
+   two are close, the frame is bound by submission, not by the GPU
+   (webgpuquest.md §2). In Chrome the GPU process's own work on those calls
+   isn't in submitMs; it is in the wall time. `clock: 'timer' | 'wall'`
+   forces one. Checked against the timer under SwiftShader, same views:
+   raster only 2,128 ms wall against 2,057 timer, ray only 164.9 against
+   165.2, so the fallback reads within 3–4% of the GPU clock. */
+const px1 = new Uint8Array(4);
+function finishGPU(){ gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1); }
+function wallTime(passes, minMs = 300){
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const w = canvas.width, h = canvas.height;
+  finishGPU();
+  let n = 0, submit = 0;
+  const t0 = performance.now();
+  while (n < 8 || performance.now() - t0 < minMs){
+    const s = performance.now();
+    renderView(w, h, state.color, false, undefined, passes);
+    submit += performance.now() - s;
+    if (++n % 4 === 0) finishGPU();
+  }
+  finishGPU();
+  return { ms: (performance.now() - t0) / n, submitMs: submit / n, n };
+}
+// The GPU's own name where the browser will say it (Chrome, Firefox);
+// Safari answers with its generic string either way.
+function rendererName(){
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+}
+window.streamBench = async function streamBench({ frames = 120, modes = [Infinity, 3, 1, 0], clock } = {}){
+  if (clock === 'timer' && !timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
+  const useTimer = clock ? clock === 'timer' : !!timerExt;
   const saved = { auto, rayLod: state.rayLod }, rows = [];
   auto = false;
   const median = a => { const s2 = [...a].sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : NaN; };
@@ -1340,21 +1384,33 @@ window.streamBench = async function streamBench({ frames = 120, modes = [Infinit
     setRayLod(mode);
     const end = performance.now() + 120000;
     for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) break; await sleep(8); }
-    timers.samples.raster.length = 0; timers.samples.ray.length = 0;
-    for (let f = 0; f < frames + 10; f++){
-      draw(); pollTimers();
-      await new Promise(r => requestAnimationFrame(r));
+    let raster, rayMs, totalMs, submitMs = NaN;
+    if (useTimer){
+      timers.samples.raster.length = 0; timers.samples.ray.length = 0;
+      for (let f = 0; f < frames + 10; f++){
+        draw(); pollTimers();
+        await new Promise(r => requestAnimationFrame(r));
+      }
+      for (let k = 0; k < 20 && timers.pending.length; k++){ pollTimers(); await sleep(16); }
+      raster = median(timers.samples.raster); rayMs = median(timers.samples.ray);
+      if (!Number.isFinite(rayMs)) rayMs = 0;
+      totalMs = raster + rayMs;
+    } else {
+      draw();   // size the canvas and count this mode's ray chunks
+      const base = wallTime('none'), r = wallTime('raster'), y = view.rayChunks ? wallTime('ray') : null, all = wallTime('both');
+      raster = Math.max(0, r.ms - base.ms);
+      rayMs = y ? Math.max(0, y.ms - base.ms) : 0;
+      totalMs = Math.max(0, all.ms - base.ms);
+      submitMs = all.submitMs;
+      await new Promise(r2 => requestAnimationFrame(r2));
     }
-    for (let k = 0; k < 20 && timers.pending.length; k++){ pollTimers(); await sleep(16); }
-    const raster = median(timers.samples.raster), rayMs = median(timers.samples.ray);
     rows.push({ mode: mode === Infinity ? 'raster' : mode === 0 ? 'ray' : `ray ≥ lod ${mode}`, converged: isConverged(),
-                rasterMs: raster, rayMs: Number.isFinite(rayMs) ? rayMs : 0,
-                totalMs: raster + (Number.isFinite(rayMs) ? rayMs : 0), cubes: view.instances, rayChunks: view.rayChunks,
+                rasterMs: raster, rayMs, totalMs, submitMs, cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks,
                 MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
   }
   setRayLod(saved.rayLod); auto = saved.auto;
   const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), size: [canvas.width, canvas.height],
-                   renderer: gl.getParameter(gl.RENDERER), rows };
+                   clock: useTimer ? 'timer' : 'wall', renderer: rendererName(), agent: navigator.userAgent, rows };
   window.__bench = report;
   return report;
 };
@@ -1385,7 +1441,9 @@ async function boot(){
     const r = await streamBench();
     console.log('streamBench', JSON.stringify(r, null, 1));
     $('hud').innerHTML += '\n<span class="sec">bench</span> ' + (r.error || r.rows.map(x =>
-      `${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}, ${k(x.cubes)} cubes)`).join('\n      '));
+      `${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}` +
+      (Number.isFinite(x.submitMs) ? `, submit ${x.submitMs.toFixed(2)}` : '') + `, ${k(x.cubes)} cubes, ${x.draws} draws)`).join('\n      ') +
+      (r.error ? '' : `\n      clock: ${r.clock}`));
   }
   if (params.has('raytest')){
     const r = await raySelftest();

@@ -9,6 +9,52 @@ The numbers are bytes, chunks and march steps, from the same code the viewer run
 - The default view traced (the Oh row from outside): **62 ms** for the ray pass, against well under 1 ms for raster's ~21K cubes. A sparse far view is the ray path's worst case: most rays cross dust without hitting it.
 - A terrain view, raster only: **263K cubes in 1.43 ms**, about 5 ns a cube. At that rate the densest row's 15.4M cubes would be ~80 ms, which is where the ray (1.2 MB, 2–3 steps a pixel) should win.
 - Since then the march skips empty 2³ and 4³ blocks and remembers its chunk ([ray-log.md](ray-log.md) §8): ~124 texture reads a ray on that view instead of ~450. **The viewer now defaults to raster only** until `?bench` says where tracing pays.
+- **First `?bench` (2026-11-01)**: Safari 27, "Apple GPU", wall clock (no timer extension; [ray-log.md](ray-log.md) §9), canvas 2560 × 871 (2.2M pixels). Seed row #42.0 from inside (`eye=32768,40632,32768`):
+
+  | mode | ms | cubes / draws | submit ms | MB |
+  |---|---|---|---|---|
+  | raster | **2.1–2.6** | 397K / 98 | 0.22 | 15.8 |
+  | ray ≥ lod 3, ≥ lod 1, ray only | **8.5–8.8** | 0 / 0 (428 ray chunks, 36 bricks) | 0.11–0.17 | 14.5 |
+
+  - **Raster is about 4× faster than ray on this view**, at ~6 ns a cube (the same rate as the terrain reading) against ~4 ns a pixel. Both fit a 60 Hz frame easily.
+  - The three ray modes are the same view: from inside a row every leaf is lod 3 or coarser, as §2 predicted.
+  - With words, the two paths hold about the same memory (15.8 against 14.5 MB), so on this row the ray buys nothing.
+  - Issuing the 98 draws takes 0.22 ms of JS, ~2 µs a draw.
+  - The raster pass timed alone (2.57 ms) and with the ray (2.14 ms) differ by ~0.4 ms when they should be equal, so treat differences under ~0.5 ms as noise.
+- **Second `?bench`, same machine and eye: the dense graph row ·FEV/OFEV.**
+
+  | mode | ms | cubes / draws | submit ms | MB |
+  |---|---|---|---|---|
+  | raster | **45–47** | 15.4M / 532 | 0.63 | 206 |
+  | ray (all three modes) | **0.40–0.43** | 0 / 0 (532 ray chunks, 44 bricks) | 0.16–0.18 | 122 |
+
+  - **The ray is about 100× faster than raster here.** Raster misses 60 Hz on its own. The ray reading sits at the wall clock's ~0.5 ms noise floor, so read it as "under half a millisecond", not as 0.40 exactly. It's plausible: from inside the dense row, rays hit within 2–3 steps (§3), and the whole view reads 44 bricks, which stay in cache.
+  - Raster ran at ~3 ns a cube, faster per cube than the seed row's ~6. Most of these cubes are sub-pixel, so they cost vertices and few fragments.
+  - Memory: 206 MB raster against 122 MB ray (the words dominate both; attrs-findings §3).
+- **What the two readings say together:** the right path depends on **content density, not lod**. On the sparse seed row, raster wins 4× (2.1 against 8.5 ms). On the dense graph row, ray wins ~100× (47 against 0.4 ms). A raster chunk costs per cube, and a ray costs per pixel times the empty space it crosses. A single `rayLod` can't pick both, because both rows put every leaf at lod ≥ 3. The choice wants to be made **per chunk, from its record count against its screen area** (question 5).
+- **Third `?bench`: the terrain D = 11 from low down** (`eye=1024,1090,300`, `pitch=-0.25`), the one view where the split by lod changes what's drawn.
+
+  | mode | raster ms | ray ms | total ms | cubes / draws | ray chunks | MB |
+  |---|---|---|---|---|---|---|
+  | raster | 2.6–3.4 | — | **2.6** | 542K / 166 | 0 | 14.0 |
+  | ray ≥ lod 3 | 2.4 | 5.4 | **7.4** | 441K / 152 | 14 | 13.3 |
+  | ray ≥ lod 1 | 0.9 | 6.9 | **7.7** | 158K / 56 | 394 | 13.0 |
+  | ray only | — | 9.5 | **9.3** | 0 | 705 | 13.5 |
+
+  - **Raster only is the fastest, by ~3×,** and memory is the same in every mode (13–14 MB: the words dominate).
+  - **The ray pass has a fixed, full-screen cost.** Tracing only 14 far chunks costs 5.4 ms, more than half of tracing all 705. The ray pass writes `gl_FragDepth`, which turns off early depth testing, and `traceRay` isn't bounded by the raster's depth. So every pixel marches its whole ray, even where a nearer cube already covers it. Low on the terrain, those are long grazing rays (§3). That fixed cost is why no hybrid mode helps here (question 6).
+
+**The three readings together** (Safari 27, Apple GPU, 2560 × 871, wall clock):
+
+| view | raster | ray only | best | cubes per raster chunk |
+|---|---|---|---|---|
+| seed row, inside | 2.1 ms | 8.5 ms | raster, 4× | ~4K |
+| terrain, low | 2.6 ms | 9.3 ms | raster, 3.6× | ~3.3K |
+| graph row, inside | 47 ms | < 0.5 ms | ray, ~100× | ~29K |
+
+- **At its best mode, every view fits in under 3.5 ms.** On this machine the GPU side is fast enough, as long as each chunk takes the right path.
+- **Density decides, and lod doesn't.** Per chunk, the two rasterized-best views average 3–4K cubes and the ray-best view ~29K. Three views are too few to fit a threshold, but that's the shape of question 5's rule.
+- **Keep raster as the default.** A single `rayLod` would help only the graph row and costs 3–4× everywhere else.
 
 ## The short version
 
@@ -70,3 +116,5 @@ Moving the split down trades cubes for march steps, and bytes fall the whole way
 2. *(Done, [ray-log.md](ray-log.md) §8.)* **Start the march from the last node, not the root.** It now remembers its ray page, and also skips empty 2³ and 4³ blocks inside bricks.
 3. **Share bricks across rotations?** Key the atlas by Oh class and put the pose in the grid word (6 of its 32 bits are free). The shader would transform the cell coordinate into the brick's frame (the "running transform" of [labels-and-bricks.md](labels-and-bricks.md), one level deep). It should take the sphere's 10,976 bricks toward the rows' tens. It's the first real use of the Oh labels from step 2.
 4. **Coverage for coarse ray cells (§5.4)?** The ray now draws a coarse cell as solid. It has the voxel counts, so it could draw partial coverage (alpha or dithering by count) where it matters. Step 3b parked partial coverage because your content isn't dust; it stays parked unless you want it.
+5. **Choose the path per chunk, by density** (from the 2026-11-01 benches). Trace a chunk when its records are dense for its size on screen, e.g. cubes ÷ projected pixels above a threshold the bench sets; draw it as cubes otherwise. The streamer already knows each chunk's record count (`expandChunk` returns it) and its distance. It's a new streamer decision, so per CLAUDE.md it needs a frame invariant in `frameChecker` and in the page's `invariants()`. A chunk switching path would also need both kinds resident during the switch, as lods have today.
+6. **Bound the march by the raster's depth.** Draw the raster pass into a framebuffer with a depth texture, and give `traceRay` a `tMax` from it (the CPU twin takes the same bound). A ray then stops as soon as it is behind a raster hit, and covered pixels cost a few steps instead of a whole march. That removes the fixed cost the terrain shows (5.4 ms for 14 ray chunks). It's needed before any hybrid split can pay, per chunk or per lod. It's plain WebGL2.
