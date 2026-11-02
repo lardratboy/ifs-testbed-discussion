@@ -243,11 +243,33 @@ export function placeRange(desc, jobs, store, occs = null, ground = groundOf(des
    the colour descriptor (scatterColour) and the experiment. */
 export const TABLE_WORDS = 6;
 
+/* ---- assembling a world ---------------------------------------------------
+   The steps between the passes, shared by buildScatter and the page's
+   workers (scatter-build.js), so the merge the page does is the one the
+   tests check.
+
+   How far pass A must go: recipes [0, moreUntil(…)) cover `count` cells
+   with a few to spare for duplicates (4 in the first 1,024), and a
+   shortfall asks for 10% more of what is missing. */
+export const moreUntil = (have, count, picked) => have + Math.ceil((count - picked) * (have ? 1.1 : 1.02)) + 4;
+// Cell c gets the c-th surviving recipe: pass B's jobs.
+export const assignCells = (layout, picked) => picked.map((n, cell) => ({ n, cell, ...layout.cells[cell] }));
+/* One part of pass B into the world's store: its store's keys imported
+   (null: placed in the world's store already), its blocks' ids mapped,
+   its placements written to the table. */
+export function mergePart(store, layout, prints, table, blocks, { keys, blocks: b, placed }){
+  const map = keys ? store.importKeys(keys) : null;
+  for (const x of b) blocks.push(map ? { ...x, node: map[x.node] } : x);
+  for (const { cell, n, y0 } of placed){
+    const c = layout.cells[cell];
+    table.set([n, c.rot, c.x0, y0, c.z0, Number(prints[n].split(':')[0])], TABLE_WORDS * cell);
+  }
+}
+
 /* ---- the whole build, on one thread ------------------------------------------
    `parts` splits pass B into that many stores merged by importKeys, as
    the page's workers do; the test builds 1 and 3 parts and requires the
-   same world. Pass A over-builds a few recipes for the duplicates and
-   goes back for more if it falls short. */
+   same world. */
 export function buildScatter(desc, { parts = 1, onPhase = () => {} } = {}){
   const t = {}, mark = (k, t0) => { t[k] = (t[k] || 0) + performance.now() - t0; };
   const layout = scatterLayout(desc), N = layout.cells.length, store = createStore(), ground = groundOf(desc);
@@ -259,24 +281,18 @@ export function buildScatter(desc, { parts = 1, onPhase = () => {} } = {}){
   onPhase('specimens');
   const occs = new Map(), prints = [];
   let picked = [];
-  for (let n1 = Math.ceil(N * 1.02) + 4; picked.length < N; n1 = prints.length + Math.ceil((N - picked.length) * 1.1) + 4){
-    prints.push(...fingerprintRange(desc, prints.length, n1, occs));
+  while (picked.length < N){
+    prints.push(...fingerprintRange(desc, prints.length, moreUntil(prints.length, N, picked.length), occs));
     picked = pickUnique(prints, N);
   }
-  for (const [n] of occs) if (!picked.includes(n)) occs.delete(n);
   mark('build', t0);
   t0 = performance.now();
   onPhase('placing');
-  const jobs = picked.map((n, cell) => ({ n, cell, ...layout.cells[cell] })), blocks = [], table = new Int32Array(TABLE_WORDS * N);
+  const jobs = assignCells(layout, picked), blocks = [], table = new Int32Array(TABLE_WORDS * N);
   for (let p = 0; p < parts; p++){
-    const mine = jobs.filter((_, k) => k % parts === p), local = parts === 1 ? store : createStore();
-    const { blocks: b, placed } = placeRange(desc, mine, local, occs, ground);
-    const map = parts === 1 ? null : store.importKeys(local.snapshot().keys);
-    for (const x of b) blocks.push(map ? { ...x, node: map[x.node] } : x);
-    for (const { cell, n, y0 } of placed){
-      const c = layout.cells[cell];
-      table.set([n, c.rot, c.x0, y0, c.z0, Number(prints[n].split(':')[0])], TABLE_WORDS * cell);
-    }
+    const local = parts === 1 ? store : createStore();
+    const part = placeRange(desc, jobs.filter((_, k) => k % parts === p), local, occs, ground);
+    mergePart(store, layout, prints, table, blocks, { ...part, keys: parts === 1 ? null : local.snapshot().keys });
   }
   mark('place', t0);
   t0 = performance.now();

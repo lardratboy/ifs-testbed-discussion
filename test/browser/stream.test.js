@@ -65,6 +65,13 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
     assert.ok(p.lit > 500, `${p.phase}: the frame drew almost nothing (${p.lit} pixels)`);
   }
   assert.ok(r.tinyResident <= r.tinyProtected, 'the tiny cache kept an unprotected chunk');
+  // The scatter world (docs/scatter-plan.md) built in its own workers, and
+  // the same world Node builds (scatter-core.test.js): 16 specimens at D = 9.
+  t.diagnostic(`scatter: ${JSON.stringify(r.scatter)}`);
+  assert.equal(r.scatter.specimens, 16);
+  assert.equal(r.scatter.voxels, 55656241, 'not the voxels Node builds (buildScatter, D = 9, seed 1)');
+  assert.ok(r.scatter.threads > 0 && !r.scatter.fellBack, `the scatter world was built on the main thread: ${r.scatter.fellBack}`);
+  assert.ok(r.phases.some(p => p.phase === 'switch to scatter'), 'no scatter phase');
   assert.equal(r.mode, 'workers');
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);

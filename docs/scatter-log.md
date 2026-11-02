@@ -103,3 +103,36 @@ Two new tests in `test/attrs.test.js` (~1 s together):
 - **every word** `expandChunk` emits over a D = 8 world of 4 specimens, at lod 0, 2, 3 (meanDepth 1) and 2 (meanDepth 0), against the existing dense oracle.
 
 Planted bugs: the colour turned forward instead of back, and no ground test inside a box. Both are caught by the field test.
+
+## 5. The page
+
+### A change from the plan: workers of its own
+
+Decision 8 had the build as new message types in the chunk pool. It got **short-lived workers of its own** instead: `scatter-worker.js` (three messages: `ground`, `prints`, `place`), driven by `scatter-build.js`, all terminated once the world is built. The chunk pool stays about chunk jobs, and has nothing to do until there is a world anyway. Every decision (how far pass A goes, which recipe goes to which cell, the merge) is in pure, tested `scatter-core.js`: `moreUntil`, `pickUnique`, `assignCells` and `mergePart`, which `buildScatter` now uses too. So the 1-store-against-3 test covers the page's merge. If a worker fails, the page falls back to `buildScatter` on the main thread (the same world, slower), and the HUD says so.
+
+The work is spread out like this:
+
+- one worker builds the ground while the others run pass A over contiguous ranges of recipes;
+- pass B sends each recipe back to the worker that built it, which still holds its occupancy;
+- the main thread imports the ground first (so ids stay children-first), then each part, then grafts and counts.
+
+No classes, so no poses (decision 9).
+
+### The viewer
+
+The world is `scatter:<seed>` ("specimens on hills" in the world list), at D = 9–12 (16 to 1,024 specimens). The default eye is 160 voxels over the ground near one edge, looking across the field. The build's progress shows in the HUD, and the old world keeps drawing until the new one is ready. The HUD gains a line: unique specimens, recipes skipped as repeats, blocks, threads.
+
+### Headless Chrome (SwiftShader), 800 × 600, 3 build threads
+
+| D | specimens | built | of which pass A / pass B | nodes | converged |
+|---|---|---|---|---|---|
+| 10 | 64 | 0.9 s | 0.66 / 0.22 s | 116,858 | 3.9 s after loading |
+| 12 | 1,024 | **10.8 s** | 7.9 / 2.9 s | 1,699,608 | 17.8 s after loading |
+
+The node counts are exactly Node's (§3). At D = 12 with the default path, the converged view had 220 chunks traced and 46 drawn as cubes (245K cubes). Screenshots of both looked right: specimens standing on the hills in their gamut colours, to the far edge of the world.
+
+### Tests
+
+- `test/stream-core.test.js`: a simulated flight low over a D = 10 scatter world, by density, through `frameChecker` every frame. It must converge before and after, and end with both kinds drawn;
+- `streamSelftest` gains a fifth phase, a switch to a D = 9 scatter world (16 specimens), built in the page's workers. `stream.test.js` requires it to converge, to be built off the main thread, and to hold **exactly the voxels Node's `buildScatter` builds** (55,656,241);
+- `raySelftest` gains a fifth case, the scatter world at D = 10 by density from its default view, through every probe. First run: 136 chunks traced, 132 raster, 0 bad rays, 0 bad raster-against-ray pixels, 0 word mismatches. It is now the last case, so `streamBench` in `ray.test.js` measures it.
