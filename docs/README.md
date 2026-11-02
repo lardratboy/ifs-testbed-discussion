@@ -239,7 +239,7 @@ npm run serve                             # then http://localhost:8000/stream-vi
 
 # The ray fix
 
-From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the raster draws offscreen into a depth texture, and the ray pass reads it as `tMax`, so a covered pixel no longer marches its whole ray. And the streamer picks **raster or ray per chunk, by density** (records per pixel of the chunk's footprint, with hysteresis; the threshold now falls with occupancy, from 0.26 for an empty chunk to 0.015 for a full one), switching a chunk without a blank frame. The viewer's default path is now "by density"; the canvas loses MSAA.
+From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the raster draws offscreen into a depth texture, and the ray pass reads it as `tMax`, so a covered pixel no longer marches its whole ray. And the streamer picks **raster or ray per chunk, by density** (records per pixel of the chunk's footprint, with hysteresis; the threshold now falls with occupancy, from 0.27 for an empty chunk to 0.025 for a full one (0.26 and 0.015 until the scatter world's bench joined the fit)), switching a chunk without a blank frame. The viewer's default path is now "by density"; the canvas loses MSAA.
 
 | File | What it's for |
 |---|---|
@@ -249,7 +249,7 @@ From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the 
 | [ray-results.md](ray-results.md) §3 | Generated: the density split and bounded steps |
 | [path-occupancy.md](path-occupancy.md) | **The follow-up (question 3)**: the threshold by occupancy, fitted to your benches; the seam tail left out of the count; why the terrain needs question 2 first |
 | [path-cost-results.md](path-cost-results.md) | Generated (`node experiments/path-cost.mjs`): the fit, and what each rule traces on your three views |
-| [stencil-pass.md](stencil-pass.md) | **Question 2**: the ray pass only on the traced chunks' pixels (a stencil of their boxes, depth-tested by hand), the mask probe, the planted bugs, and the terrain predicted |
+| [stencil-pass.md](stencil-pass.md) | **Question 2**: the ray pass only on the traced chunks' pixels (a stencil of their boxes, depth-tested by hand), the mask probe, the planted bugs, the terrain predicted, and §6: your scatter bench, where the stencil saved nothing until the ray pass stopped discarding |
 
 Code: `traceCPU` / `traceRay`'s `tMax` ([../ray-core.js](../ray-core.js), [../ray-glsl.js](../ray-glsl.js)); §2b `chooseKinds` in [../stream-core.js](../stream-core.js); `rasterTarget`, `GLSL_RAY_BOUND`, `boundProbe`, `markTraced`, `maskProbe` and the path control in [../stream-viewer.html](../stream-viewer.html).
 

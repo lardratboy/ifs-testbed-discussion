@@ -111,7 +111,46 @@ The 160 × 120 view is the CPU twin's, with the eye a few cells off the bench's 
 
 Nothing in the pure cores changed: no march, no path rule, no streamer decision. The lockstep rules (`traceRay` / `traceCPU`, `rasterTMax` / `boundProbe`) are untouched; `rasterTMax`'s text only moved.
 
+## 6. Your scatter bench (2026-11-02), and the `discard` that defeated it
+
+Your bench of the scatter world's default view (Safari, Apple GPU, 2560 × 1357, wall clock), against what [scatter-findings.md](scatter-findings.md) §5 predicted:
+
+| row | predicted | measured | cubes | traced |
+|---|---|---|---|---|
+| raster only | ~6.9 ms | **2.95** | 895K | 0 |
+| by density, stencil | ~4.6 ms | **5.98** (raster 2.58) | 773K | 109 |
+| by density, full-screen ray pass | ~7.0 ms | **5.88** (raster 2.64) | 773K | 109 |
+| ray ≥ lod 3 | | 8.35 | 644K | 132 |
+| ray only | | 14.49 | 0 | 607 |
+
+Two things were wrong.
+
+- **The raster prediction.** My 2.02M cubes counted every chunk of the cut, not those inside the frustum. `experiments/path-cost.mjs`, which culls as the viewer does, finds 880K on this view; at 3.3 ns a cube that is your 2.95 ms. scatter-findings.md said the counts were high "by the same factor" in all three rows. True, but it hid how far off the absolute numbers were.
+- **The stencil saved nothing: 5.98 ms against 5.88.** The ray pass costs ~3.3 ms either way. That is the *full-screen* march: 8.8 bounded steps a pixel at ~0.29 ms a step, scaled to your taller canvas, is ~3.1 ms. And `path-cost.mjs`'s model, with your bench as a fourth view, gives the stencilled frame as 2.83 ms, where you measured 5.98. So on your GPU, every pixel ran the march.
+
+### Why, as far as I can tell
+
+The ray shader ended a miss with `discard`. Safari draws WebGL through Metal (ANGLE), and in Metal a fragment function that can discard runs before the depth and stencil tests, unless it is marked for early fragment tests. GLSL ES 3.0 has no way to ask for that. So the stencil test ran after the march and threw the result away. SwiftShader can't show this: it was 870 ms either way on its bench, but its raster dominates, and on its D = 10 scatter view the mask covers 61% of the screen anyway.
+
+That's a hypothesis, not a measurement, so the next bench tests it directly.
+
+### The fix
+
+A miss now writes transparent black, and the ray pass blends over the raster (`ONE, ONE_MINUS_SRC_ALPHA`). Every hit writes alpha exactly 1 (all colour modes, and the distance encoding), so a hit replaces the pixel exactly and a miss leaves it. That's the same image as before, and `raySelftest` (every probe, five cases) passes unchanged. Without a `discard`, nothing stops the stencil test from running first.
+
+### The bench now answers it
+
+- A new row, **`density, misses discarded (the old pass)`**, sits between *density* and *full-screen*: the same cut and kinds, with the old program. If the hypothesis is right, *density* drops toward raster-plus-a-little while the old pass stays at the full-screen time.
+- Every row with traced chunks reports **the share of the canvas the ray pass runs on**, from its own mask read back at canvas size. That tells "the stencil rejects nothing" apart from "the mask covers the screen".
+- The header gives **the eye**, so a bench says where it was taken.
+- `?raymiss=discard` keeps the old pass for the whole page.
+
+### The fit, with your bench
+
+Your scatter bench joins `experiments/path-cost.mjs`'s `VIEWS` as a fourth view (with its own canvas size; the rest stay at 2560 × 1107). The re-fit: c_px(o) = 0.917 − 0.831·o ns a footprint pixel, c_cube 3.41 ns, so the threshold runs **0.269 → 0.025** (it was 0.262 → 0.015). The scatter view lies 19% above the line (0.477 against 0.400 ns a footprint pixel). The viewer's default is now **0.27…0.025**. On the four views it traces the same chunks, except 42 fewer full chunks under the scatter field (67 of 607 against 109), and the model's frames stay within 0.03 ms. The model reproduces your bench's 109 traced chunks exactly, and its cubes within 2% (761K against 773K).
+
 ## Questions
 
-1. **Re-run `?bench` on the terrain** (your third view, `stream-viewer.html?world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&bench`). The rows to compare are *density* and *density, full-screen ray pass*. §4 predicts the first near 1.2–1.3 ms (below raster only, 1.83) and the second near 4 ms. If the stencil row is still above raster only, the per-pixel cost of the marking or of a rejected fragment is higher on your GPU than the model assumes, and the bench says by how much.
-2. **The graph row and seed row** should be unchanged (their traced chunks cover the screen, or there are none). A bench there checks that the marking pass costs nothing noticeable.
+1. **Re-run `?bench` on the scatter world** (§6), from the default view: `stream-viewer.html?world=scatter:1&depth=12&bench`. The rows to compare are *density* (now without `discard`), *density, misses discarded* and *full-screen*, with the share each one runs on. If *density* comes down to ~3 ms and the old pass stays at ~6, Metal was running the march before the stencil.
+2. **Re-run `?bench` on the terrain** (your third view, `stream-viewer.html?world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&bench`). The rows to compare are *density*, *density, misses discarded* and *full-screen*. §4 predicts the first near 1.2–1.3 ms (below raster only, 1.83) and the second near 4 ms. If the stencil row is still above raster only, the per-pixel cost of the marking or of a rejected fragment is higher on your GPU than the model assumes, and the bench says by how much.
+3. **The graph row and seed row** should be unchanged (their traced chunks cover the screen, or there are none). A bench there checks that the marking pass costs nothing noticeable.

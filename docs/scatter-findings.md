@@ -7,7 +7,7 @@ The reading of [scatter-results.md](scatter-results.md) and the scatter rows of 
 - **It's built and it streams.** `stream-viewer.html?world=scatter:1&depth=12` holds **1,024 block-showroom specimens on `hills`**. Every one is a different shape however it's turned (4 recipes skipped as repeats), each is turned by one of the 24 rotations of the cube, and each rests on the ground's voxels: none buried, at least one standing on it. It is one DAG, so the streamer, both paths, the attribute words and the stencil take it unchanged. `stream-core.js` didn't change.
 - **Building it costs ~35 s of work, ~11 s on the page.** On one thread, 21.7 s goes to building and fingerprinting the specimens, 8.3 s to turning, resting and cutting them, and 5.2 s to the ground. The page spreads that over workers: **10.8 s** at D = 12 on 3 threads under SwiftShader.
 - **Holding it costs ~62 KB per specimen.** That's 1,437 DAG nodes per placed specimen, and 1.70M nodes or **71 MB of snapshot** at D = 12, copied to each chunk worker. Unique content is the DAG's worst case: a raw 64³ bitmask would be 32 KB.
-- **The stencil does what it was built for here.** On the default view, the rule by occupancy traces 134 of 607 chunks and leaves 1.28M cubes of 2.02M. Their traced pixels are **6%** of the screen, and the march falls from 8.8 steps a pixel to **0.8**. The CPU twin predicts ~4.6 ms on your GPU, against ~7 ms raster only and ~7 ms with the full-screen pass. That's a prediction; your bench decides (question 1).
+- **The stencil does what it was built for here.** On the default view, the rule by occupancy traces 134 of 607 chunks and leaves 1.28M cubes of 2.02M. Their traced pixels are **6%** of the screen, and the march falls from 8.8 steps a pixel to **0.8**. The CPU twin predicted ~4.6 ms on your GPU, against ~7 ms raster only and ~7 ms with the full-screen pass. **Your bench (2026-11-02) said otherwise**: raster only 2.95 ms (my cube count wasn't culled to the frustum), by density 5.98, full-screen 5.88. The stencil saved nothing, most likely because the ray shader's `discard` makes Metal run the march before the stencil test. The pass no longer discards; [stencil-pass.md](stencil-pass.md) §6 has the bench, the reasoning and the next bench.
 
 ## 1. Building it
 
@@ -65,7 +65,8 @@ The CPU twin over the viewer's default view at D = 12, 160 × 120 (`node experim
 | ray only | 0 / 607 | 0 | 2.9 | 84% | 34.4 → 33.2 |
 
 - **The rule by occupancy traces the full chunks under the field**: ground below the surface, buried under raster chunks that hold the surface and the specimens. Their cubes leave the raster (−37%), and the stencil sees almost nothing of them.
-- **Predicted on your GPU** (c_cube 3.44 ns, ~0.29 ms a mean step at 2560 × 1107, both from your benches):
+- **Measured, 2026-11-02** (your bench, 2560 × 1357): raster only **2.95 ms** (895K cubes on screen, not 2.02M), by density **5.98**, full-screen pass **5.88**, ray only 14.49. The table below was wrong in both directions: raster far cheaper, and the stencil saving nothing. See [stencil-pass.md](stencil-pass.md) §6.
+- **What I predicted** (c_cube 3.44 ns, ~0.29 ms a mean step at 2560 × 1107, both from your benches), kept for the record:
 
   | | raster | ray pass | frame |
   |---|---|---|---|
@@ -90,6 +91,6 @@ The CPU twin over the viewer's default view at D = 12, 160 × 120 (`node experim
 
 ## Questions
 
-1. **Bench the scatter world**: `stream-viewer.html?world=scatter:1&depth=12&bench` (from the default view, once it has built). §5 predicts raster only ~7 ms, density ~4.6 ms, and density with the full-screen pass ~7 ms. New times can go in `experiments/path-cost.mjs`'s `VIEWS` as a fourth view: it is the first with many small sparse objects over solid ground, the case the cost model has no point for yet.
+1. *(Done 2026-11-02: §5 and [stencil-pass.md](stencil-pass.md) §6. It's now a fourth view in `experiments/path-cost.mjs`.)* **Bench the scatter world** again, with the ray pass that no longer discards: `stream-viewer.html?world=scatter:1&depth=12&bench`.
 2. **How does it look and feel?** In particular the overhangs (§3: median 8 voxels, the worst 46), the gamut colours in the field, and the ~11 s build.
 3. **Poses** (decision 9) are off, so the "pose" colour mode is grey here. Worth computing in a worker after the first frame?
