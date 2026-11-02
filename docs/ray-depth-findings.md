@@ -50,7 +50,18 @@ The reading of what [ray-depth-plan.md](ray-depth-plan.md) built: each ray stops
 - **The bound is what makes this hybrid pay.** In density mode, the ray pass alone (no raster depth) costs 1.56 ms, *more* than tracing everything (0.86): the 104 chunks kept as cubes are empty to the ray, so unbounded rays fly through them to farther content. Bounded, it costs ~0.33 ms. Before the fix this mode would have cost ~2.4 ms.
 - **The bigger canvas keeps more chunks as cubes**: 104 here against the 20 predicted for 871 rows of pixels. The rule is doing what it should (more pixels make the ray dearer against cubes), but these are the full near chunks of §2, which an occupancy term (question 3) would trace, closing most of the 0.35 ms gap.
 
-Still to run: the seed row (question 1), where by density should trace nothing and match raster at ~2 ms.
+**The seed row #42.0**, same machine and canvas: raster **1.35 ms** (364K cubes, 92 draws), by density **1.35** (0 traced: no ray pass), ray ≥ 3 / ≥ 1 / ray only 10.2–10.3 ms (428 traced).
+
+**The three views together** (Safari 27, Apple GPU, 2560 × 1107, wall clock):
+
+| view | raster | by density | ray only | fastest |
+|---|---|---|---|---|
+| seed row, inside | 1.35 | **1.35** (0 traced) | 10.2 | raster |
+| terrain, low | 1.83 | **1.83** (0 traced) | 11.2 | raster |
+| graph row | 3.55 | **1.21** (428 of 532 traced) | 0.86 | ray |
+
+- **By density is the fastest mode on two views and within 0.35 ms of it on the third**, which no single `rayLod` could do. All three of §2's predictions held: the seed row and the terrain stay raster, and the graph row is mostly traced.
+- **Raster got faster everywhere when MSAA went**: the seed row 2.1 → 1.35 ms (−36%), the terrain 2.6 → 1.83 (−30%), both on 27% more pixels. That settles question 4: losing MSAA costs some aliasing and buys about a third of the raster time.
 
 ## 1. The bound
 
@@ -114,4 +125,4 @@ and `rayDensity` becomes `c_px(occupancy) / c_cube` rather than a constant: abou
    That tests §2's estimates, and gives question 3 its numbers. While it runs, the HUD's last line shows its progress (mode, seconds converging); the report then stays there, selectable, and in the console as `streamBench {…}` ([ray-depth-log.md](ray-depth-log.md) §6).
 2. **Limit the ray pass to the pixels of traced chunks?** Draw the traced chunks' boxes into the stencil, then run the full-screen pass with a stencil test, so other pixels are rejected before the shader runs. The march could also start at the box's entry. With 2 traced chunks the pass would cost their screen area, not the screen. It's plain WebGL2, and the step after this one if you want hybrids to pay on the terrain.
 3. **Make the threshold depend on occupancy** (§2's cost comparison)? It's small in code. It needs your bench's per-pixel cost at two or three occupancies, which question 1's views give: dust (seed row), full (graph row) and a surface (terrain).
-4. **Is losing MSAA acceptable?** The alternative is a depth resolve that cuts rays short at silhouettes, or tracing at sample rate. I'd keep it off unless the aliasing bothers you on your screen.
+4. *(Answered by the benches above: raster is 30–36% faster without it.)* **Is losing MSAA acceptable?** The alternative is a depth resolve that cuts rays short at silhouettes, or tracing at sample rate. I'd keep it off unless the aliasing bothers you on your screen.
