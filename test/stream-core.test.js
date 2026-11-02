@@ -332,6 +332,16 @@ test('a job on the snapshot is the same expandChunk as on the store, buried-chun
         if (colour) assert.deepEqual(Array.from(a.attrs), Array.from(b.attrs), `${w.label} lod ${lod} chunk ${x},${y},${z}: words`);
         else assert.equal(a.attrs, null);
         if (a.buriedChunk){ shortcuts++; assert.equal(b.records.length, 0); }
+        // The path's inputs (§2b), the same whichever kind the job is: the
+        // cubes drawn with no side open (the seam tail left out) and the
+        // kept cells. An uncoloured page of a full chunk isn't walked, so
+        // it can't count, and says so (null) unless the chunk is buried.
+        const p = run({ ...job, kind: 'page' }), at = `${w.label} lod ${lod} chunk ${x},${y},${z}`;
+        assert.equal(a.recordCount, b.count, `${at}: recordCount`);
+        assert.equal(a.occupied, b.occupied, `${at}: occupied`);
+        if (!(p.recordCount === null && !colour && p.fullChunk))
+          assert.equal(p.recordCount, b.count, `${at}: the page's recordCount`);
+        assert.equal(p.occupied, b.occupied, `${at}: the page's occupied`);
       }
     }
   }
@@ -358,8 +368,11 @@ function expectedKinds(sel, cache, cfg){
     else {
       const angle = c.size / (c.dist + c.size / 2), pixels = Math.min(cfg.screenPixels, (cfg.pxPerRadian * angle) ** 2);
       const perPixel = e.recordCount / pixels;
-      k = e.kind === 'page' ? (perPixel >= cfg.rayDensity / cfg.densityBand ? 'page' : 'records')
-                            : (perPixel > cfg.rayDensity * cfg.densityBand ? 'page' : 'records');
+      // Linear in occupancy from the empty chunk's threshold to the full one's.
+      const full = cfg.rayDensityFull ?? cfg.rayDensity, o = e.occupancy || 0;
+      const threshold = (1 - o) * cfg.rayDensity + o * full;
+      k = e.kind === 'page' ? (perPixel >= threshold / cfg.densityBand ? 'page' : 'records')
+                            : (perPixel > threshold * cfg.densityBand ? 'page' : 'records');
     }
     want.set(c.key, k);
   }
@@ -570,7 +583,7 @@ test('chooseKinds by hand: the band, unknown counts, inheritance from the parent
   assert.ok(grandkid, 'the cut is too shallow for the test');
   const cfg = { ...DEFAULTS, rayDensity: 0.2, densityBand: 1.5 };
   // An entry of kind `kind` whose records give `density` per footprint pixel.
-  const entry = (c, kind, density) => ({ kind, recordCount: density === null ? null : density * chunkFootprint(c, cfg) });
+  const entry = (c, kind, density, occupancy = 0) => ({ kind, occupancy, recordCount: density === null ? null : density * chunkFootprint(c, cfg) });
   const kinds = entries => chooseKinds(sel, key => entries.get(key), cfg);
   const at = (c, e) => kinds(new Map([[c.key, e]])).get(c.key);
   // The band: records turn into a page only above 0.3, pages into records only below 0.133.
@@ -579,6 +592,26 @@ test('chooseKinds by hand: the band, unknown counts, inheritance from the parent
   assert.equal(at(kid, entry(kid, 'page', 0.14)), 'page');
   assert.equal(at(kid, entry(kid, 'page', 0.13)), 'records');
   assert.equal(at(kid, entry(kid, 'page', null)), 'page', 'an unknown count keeps the kind');
+  // Without rayDensityFull, occupancy changes nothing.
+  assert.equal(at(kid, entry(kid, 'records', 0.29, 1)), 'records');
+  // With it (docs/path-occupancy.md), the threshold runs from 0.2 for an
+  // empty chunk to 0.02 for a full one: 0.11 at half full, so records turn
+  // into a page above 0.165 and back below 0.0733; full, above 0.03 and
+  // below 0.0133. An unknown occupancy counts as empty.
+  const occ = { ...cfg, rayDensityFull: 0.02 };
+  const atO = (c, e) => chooseKinds(sel, key => key === c.key ? e : null, occ).get(c.key);
+  assert.equal(atO(kid, entry(kid, 'records', 0.16, 0.5)), 'records');
+  assert.equal(atO(kid, entry(kid, 'records', 0.17, 0.5)), 'page');
+  assert.equal(atO(kid, entry(kid, 'page', 0.074, 0.5)), 'page');
+  assert.equal(atO(kid, entry(kid, 'page', 0.073, 0.5)), 'records');
+  assert.equal(atO(kid, entry(kid, 'records', 0.029, 1)), 'records');
+  assert.equal(atO(kid, entry(kid, 'records', 0.031, 1)), 'page');
+  assert.equal(atO(kid, entry(kid, 'page', 0.0134, 1)), 'page');
+  assert.equal(atO(kid, entry(kid, 'page', 0.0132, 1)), 'records');
+  assert.equal(atO(kid, entry(kid, 'records', 0.29, 0)), 'records', 'empty: the old threshold');
+  assert.equal(atO(kid, entry(kid, 'records', 0.31, 0)), 'page');
+  assert.equal(atO(kid, { ...entry(kid, 'records', 0.29), occupancy: null }), 'records', 'unknown occupancy: empty');
+  assert.equal(atO(kid, { ...entry(kid, 'records', 0.31), occupancy: null }), 'page');
   // Not resident: the parent's kind, all the way down.
   const dense = kinds(new Map([[root.key, entry(root, 'page', 1)]]));
   assert.equal(dense.get(root.key), 'page');
@@ -599,7 +632,8 @@ test('chooseKinds by hand: the band, unknown counts, inheritance from the parent
    the rule (frameChecker), and once converged nothing more is asked for,
    so the band holds and no chunk flips back and forth. Each chunk of the
    cut switches kind at most once on the way. */
-const DENSITY = { rayDensity: 0.2, densityBand: 1.5 };
+// The viewer's default rule: 0.26 records a pixel for an empty chunk, 0.015 for a full one.
+const DENSITY = { rayDensity: 0.26, rayDensityFull: 0.015, densityBand: 1.5 };
 test('the path by density: the dense row is traced, the sparse row drawn, and a still eye settles', () => {
   const share = {};
   for (const [w, label] of [[rowWorld(SEED_ROW, 6), 'seed'], [rowWorld(GRAPH_ROW, 6), 'graph']]){
@@ -613,13 +647,15 @@ test('the path by density: the dense row is traced, the sparse row drawn, and a 
     const last = log[log.length - 1];
     share[label] = last.rayDrawn / last.drawn;
   }
-  // Measured at L = 6 (2026-11-01): the graph row 80% traced, the seed row
-  // 6%. Not 100 and 0: chunks whose density falls inside the band keep the
-  // kind they arrived in (a lod-3 band of the graph row came as records
-  // before their parents were pages), and a few lod-0 chunks of the seed
-  // row near the eye are as dense as the graph row's.
-  assert.ok(share.graph > 0.7, `the graph row: only ${(100 * share.graph).toFixed(0)}% traced`);
-  assert.ok(share.seed < 0.25, `the seed row: ${(100 * share.seed).toFixed(0)}% traced`);
+  // Measured at L = 6 with the constant rule (rayDensity 0.2, 2026-11-01):
+  // the graph row 80% traced, the seed row 6%. A lod-3 band of the graph
+  // row came as records before their parents were pages, and their
+  // densities fell inside the band, so they stayed cubes. With occupancy
+  // (docs/path-occupancy.md) the graph row's chunks, 97% full, need only
+  // 0.02 a pixel: all 532 of 532 traced. The seed row: 7 of 400, lod-0
+  // chunks near the eye.
+  assert.ok(share.graph > 0.95, `the graph row: only ${(100 * share.graph).toFixed(0)}% traced`);
+  assert.ok(share.seed < 0.1, `the seed row: ${(100 * share.seed).toFixed(0)}% traced`);
 });
 
 /* A kind change used to flush the whole cache (step 5), so the view went

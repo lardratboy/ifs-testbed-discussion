@@ -217,13 +217,28 @@ export function coverOf(sel, has){
    traced. A single rayLod can't pick both, since both rows put every leaf
    at lod 3 or above (docs/ray-depth-plan.md, decisions 4–7).
 
-   So each chunk of the cut gets a kind, from its density: the records it
-   would draw as cubes (`recordCount`, which every job reports, records
-   or page) over its footprint, the pixels its box covers on screen. More
-   than `rayDensity` records a pixel: trace it. With hysteresis: a chunk
-   resident as records turns into a page only above rayDensity · band,
-   and a page back into records only below rayDensity / band, so a chunk
-   near the line doesn't flip back and forth (each flip is a job). A chunk
+   So each chunk of the cut gets a kind, from its density: the cubes it
+   draws (`recordCount`, which every job reports, records or page) over
+   its footprint, the pixels its box covers on screen. More than its
+   threshold records a pixel: trace it. With hysteresis: a chunk resident
+   as records turns into a page only above threshold · band, and a page
+   back into records only below threshold / band, so a chunk near the
+   line doesn't flip back and forth (each flip is a job).
+
+   The threshold depends on the chunk's occupancy, its kept cells over
+   64³ (docs/path-occupancy.md). Tracing beats raster when
+       footprint · c_px(occupancy)  <  cubes · c_cube,
+   and a ray's cost per pixel falls as the chunk fills, because it stops
+   sooner. Records per pixel alone couldn't separate the graph row's near
+   chunks (97% full, traced at 0.11 ns a footprint pixel) from the seed
+   row's densest (1.6% full, 0.91 ns): on screen the graph chunks looked
+   the sparser. So the threshold c_px / c_cube runs linearly from
+   `rayDensity` for an empty chunk to `rayDensityFull` for a full one,
+   fitted to your three benches (0.26 and 0.015). rayDensityFull null
+   is the constant rule of the first version. `recordCount` leaves out
+   the seam tail: raster draws it only at an open side, and on the graph
+   row it was 58% of the records, so counting it made full chunks look
+   2.4× dearer as cubes than they draw. A chunk
    with no count yet (never loaded, or evicted) takes its parent's kind:
    the cut walks parents first, and content this self-similar is usually
    as dense one lod down. If that guess was wrong, the chunk loads once in
@@ -250,9 +265,16 @@ function kindFor(c, e, parentKind, cfg){
   if (!(cfg.rayDensity < Infinity)) return 'records';
   const prior = e ? e.kind : parentKind || 'records', n = e ? e.recordCount : null;
   if (n == null) return prior;
-  const density = n / chunkFootprint(c, cfg);
-  return prior === 'page' ? (density * cfg.densityBand < cfg.rayDensity ? 'records' : 'page')
-                          : (density > cfg.rayDensity * cfg.densityBand ? 'page' : 'records');
+  const density = n / chunkFootprint(c, cfg), threshold = densityThreshold(e.occupancy, cfg);
+  return prior === 'page' ? (density * cfg.densityBand < threshold ? 'records' : 'page')
+                          : (density > threshold * cfg.densityBand ? 'page' : 'records');
+}
+// Records per footprint pixel above which a chunk of this occupancy (kept
+// cells over 64³; 0 when unknown) is cheaper traced.
+export function densityThreshold(occupancy, cfg){
+  if (cfg.rayDensityFull == null) return cfg.rayDensity;
+  const o = occupancy ?? 0;
+  return cfg.rayDensity + (cfg.rayDensityFull - cfg.rayDensity) * o;
 }
 // Every chunk of the cut, parents first (selectChunks inserts a chunk
 // after its parent), keyed: 'records' or 'page'. entryOf(key): the
@@ -311,11 +333,14 @@ export const DEFAULTS = {
   rayLod: Infinity,
   // The path by density (§2b, docs/ray-depth-plan.md): below rayLod, a
   // chunk with more than rayDensity records per pixel of its footprint is
-  // traced. Infinity: never. band is the hysteresis factor either side.
+  // traced. Infinity: never. rayDensityFull, when set, is the threshold
+  // for a full chunk, and rayDensity the one for an empty chunk, linear
+  // in occupancy between them (docs/path-occupancy.md); null keeps one
+  // threshold for all. band is the hysteresis factor either side.
   // pxPerRadian and screenPixels describe the viewport (the viewer sets
   // them from its canvas; these are 1920 × 1080 at the viewer's 0.9 rad
   // vertical field of view). kindRule(chunk), when set, decides alone.
-  rayDensity: Infinity, densityBand: 1.5, pxPerRadian: 1080 / (2 * Math.tan(0.45)), screenPixels: 1920 * 1080,
+  rayDensity: Infinity, rayDensityFull: null, densityBand: 1.5, pxPerRadian: 1080 / (2 * Math.tan(0.45)), screenPixels: 1920 * 1080,
   kindRule: null,
   lodRuleOf: lod => lod === 0 ? 'any' : 'adaptive',   // Q6, decided in step 3b
   installMs: 1.0, uploadBytes: 8 * 1048576, resultBytes: 96 * 1048576,
@@ -484,11 +509,13 @@ export function createStreamer(options = {}){
       if (accepted && (now() - started >= cfg.installMs || bytes + item.bytes > cfg.uploadBytes)) break;
       S.results.shift(); S.pending.delete(job.key); S.failures.delete(job.key);
       const size = CHUNK_SIDE * 2 ** job.lod;
-      // recordCount: the records this chunk draws as cubes, whichever kind
-      // it is, for its density (§2b); null when the job couldn't say.
+      // recordCount: the cubes this chunk draws, whichever kind it is, and
+      // occupancy, its kept cells over 64³, for its density (§2b); null
+      // when the job couldn't say.
       const entry = { key: job.key, kind: job.kind, lod: job.lod, x: job.cx, y: job.cy, z: job.cz,
                       origin: [job.cx * size, job.cy * size, job.cz * size], cellSize: 2 ** job.lod,
-                      bytes: item.bytes, seen: S.tick, gpu: null, recordCount: result.recordCount ?? null };
+                      bytes: item.bytes, seen: S.tick, gpu: null, recordCount: result.recordCount ?? null,
+                      occupancy: result.occupied != null ? result.occupied / CHUNK_SIDE ** 3 : null };
       if (job.kind === 'page'){
         // A page keeps its grid of node ids: the brick pool releases by it.
         // words / shown: attribute words and shown cells (step 6), equal
@@ -630,6 +657,6 @@ export function createJobRunner(snap, colourOf = null, { meanDepth = MEAN_DEPTH 
     const c = expandChunk(store, snap.root, snap.D, { lod, cx, cy, cz },
                           { classes, counts, lodRule: job.lodRule, seams: true, colour, meanDepth });
     return { records: c.records, attrs: c.attrs || null, count: c.count, borderStart: c.borderStart, quads: c.quads,
-             occupied: c.occupied, recordCount: c.records.length, ms: performance.now() - t0 };
+             occupied: c.occupied, recordCount: c.count, ms: performance.now() - t0 };
   };
 }

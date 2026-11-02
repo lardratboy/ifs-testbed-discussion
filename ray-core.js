@@ -387,9 +387,10 @@ export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0, tMax = Infinity){
    `buried()` says all six neighbours are full too, the records job's
    shortcut: then nothing is shown, and the block is empty.
 
-   Every page also reports `recordCount`, the records the same chunk would
-   draw as cubes (expandChunk's, seam tail included when it expanded with
-   seams), so the streamer can judge its density whichever path it took
+   Every page also reports `recordCount`, the cubes the same chunk would
+   draw (expandChunk's `count`: the seam tail left out, since raster draws
+   it only at an open side, and so the same with seams or without), so
+   the streamer can judge its density whichever path it took
    (stream-core's chooseKinds). A full chunk that wasn't walked reports 0
    if it is buried and null (unknown) if not. `occupied` is its kept
    cells, as a records job reports them. */
@@ -397,7 +398,7 @@ export function pageJob(store, root, D, counts, chunk, expand, { coloured = fals
   const { lod, cx, cy, cz } = chunk;
   const id = nodeAt(store, root, D, lod + CHUNK_LEVELS, cx, cy, cz);
   const withAttrs = (page, ex) => {
-    const counted = { ...page, occupied: page.count, recordCount: ex ? ex.records.length : buried() ? 0 : null };
+    const counted = { ...page, occupied: page.count, recordCount: ex ? ex.count : buried() ? 0 : null };
     if (!coloured) return counted;
     const block = ex ? pageAttrBlock(ex.records, ex.attrs) : { attr: new Uint32Array(0), attrAt: new Uint32Array(PAGE_WORDS).fill(ATTR_NONE), shown: 0 };
     return { ...counted, ...block };

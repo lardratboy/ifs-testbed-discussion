@@ -46,7 +46,7 @@
 shift: ×4   wheel: speed   F: freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?quiet draws once converged   ?selftest runs streamSelftest()
-?ray=density|off|0..6   ?density=0.2   ?bench   raySelftest()</div>
+?ray=density|off|0..6   ?density=0.26,0.015   ?bench   raySelftest()</div>
 </div>
 <div id="hud"></div>
 
@@ -91,7 +91,9 @@ shift: ×4   wheel: speed   F: freeze cut
    so a covered pixel no longer marches its whole ray. And the default
    path is "by density": the streamer traces a chunk when its cubes are
    dense for its size on screen, and draws it as cubes otherwise
-   (stream-core §2b), switching a chunk's kind without a blank frame. */
+   (stream-core §2b), switching a chunk's kind without a blank frame. A
+   full chunk needs fewer cubes a pixel to be traced than a sparse one,
+   since its rays stop sooner (docs/path-occupancy.md). */
 import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
 import { mortonXYZ } from './chunk-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
@@ -524,9 +526,11 @@ const state = {
   // raster only as the default, since one rayLod couldn't suit both the
   // sparse rows and the dense ones (ray-findings.md, the 2026-11-01 benches).
   path: params.get('ray') || 'density',
-  // Records per footprint pixel above which a chunk is traced, measured
-  // against your benches (docs/ray-depth-plan.md, decision 5).
-  density: +(params.get('density') || 0.2),
+  // Records per footprint pixel above which a chunk is traced: for an
+  // empty chunk, then for a full one, linear in occupancy between them
+  // (stream-core §2b), fitted to your three benches (docs/path-occupancy.md).
+  // One number is the first version's constant rule (?density=0.2).
+  density: (params.get('density') || '0.26,0.015').split(',').map(Number),
   freeze: false,
 };
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
@@ -534,11 +538,13 @@ const cacheBytes = mb => mb ? mb * 1048576 : 1;
 /* The streamer options of a path. The checkerboard alternates by chunk
    and lod, so every chunk's face neighbours and parent are the other kind. */
 function pathOptions(path){
-  if (path === 'density') return { rayLod: Infinity, rayDensity: state.density, kindRule: null };
+  if (path === 'density') return { rayLod: Infinity, rayDensity: state.density[0], rayDensityFull: state.density[1] ?? null, kindRule: null };
   if (path === 'checker') return { rayLod: Infinity, rayDensity: Infinity, kindRule: c => ((c.x + c.y + c.z + c.lod) & 1) ? 'page' : 'records' };
   return { rayLod: path === 'off' ? Infinity : +path, rayDensity: Infinity, kindRule: null };
 }
-const pathLabel = path => path === 'density' ? `by density > ${state.density}` : path === 'off' ? 'raster only' : path === '0' ? 'ray only'
+// The density thresholds as the HUD and the bench show them.
+const densityText = () => state.density.length > 1 ? `${state.density[0]}…${state.density[1]} by occupancy` : `${state.density[0]}`;
+const pathLabel = path => path === 'density' ? `by density > ${densityText()}` : path === 'off' ? 'raster only' : path === '0' ? 'ray only'
                         : path === 'checker' ? 'checkerboard' : `ray ≥ lod ${path}`;
 /* The viewport, for the density rule's footprints: pixels per radian at
    the centre of viewProj's projection (half-height over tan of the half
@@ -1026,8 +1032,11 @@ function invariants(phase, report, { noHoles }){
     else if (e.recordCount === null) k = e.kind;
     else {
       const angle = c.size / (c.dist + c.size / 2), perPixel = e.recordCount / Math.min(cfg.screenPixels, (cfg.pxPerRadian * angle) ** 2);
-      k = e.kind === 'page' ? (perPixel >= cfg.rayDensity / cfg.densityBand ? 'page' : 'records')
-                            : (perPixel > cfg.rayDensity * cfg.densityBand ? 'page' : 'records');
+      // Linear in occupancy from the empty chunk's threshold to the full one's.
+      const full = cfg.rayDensityFull ?? cfg.rayDensity, o = e.occupancy || 0;
+      const threshold = (1 - o) * cfg.rayDensity + o * full;
+      k = e.kind === 'page' ? (perPixel >= threshold / cfg.densityBand ? 'page' : 'records')
+                            : (perPixel > threshold * cfg.densityBand ? 'page' : 'records');
     }
     want.set(c.key, k);
     if (streamer.kindOf(c.key) !== k){ bad(`${c.key} wants ${streamer.kindOf(c.key)}, the rule says ${k}`); break; }
@@ -1612,7 +1621,7 @@ function rendererName(){
    loop paused with nothing said at all (you, 2026-11-01: "it never
    produced a report"). */
 const benchHud = { status: '', text: '' };
-const benchLabel = mode => mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${state.density}` : `ray ≥ lod ${mode}`;
+const benchLabel = mode => mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${densityText()}` : `ray ≥ lod ${mode}`;
 function benchText(r){
   return `<b>bench</b> ${r.world} ${r.size.join('×')}, ${r.clock} clock\n` + r.rows.map(x =>
     `  ${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}` +
