@@ -43,3 +43,52 @@ Planted bugs:
 | graft's octant bits for y and z swapped | graft |
 | import doesn't map `FULL` | import |
 | no solid shortcut at all | nothing, rightly: the same result, slower |
+
+## 3. `hills` and `scatter-core.js`
+
+### `hills`
+
+The terrain's fbm at 0.24 of the height (0.4 of the terrain's 0.6), low in the world: y ≤ 0.24·fbm − 0.3, so the ground lies between p = −0.25 and −0.10. Lipschitz bound √(1 + 2·1.35²) = 2.17, written as 2.2; `dag-core.test.js`'s `fromField`-against-`fromDense` check runs over it with every other shape and passes. Slope at 20,000 sample points: **median 0.183, p90 0.340, max 0.728** voxels a voxel (the terrain: 0.46, 0.86, 1.8). It is last in `SHAPES`, so the experiments' tables keep their order. Its colour is its own ramp (sand, meadow, forest, rock), since the terrain's biome ramp spans a height range three times as tall.
+
+### The fingerprint, twice
+
+The first version hashed each voxel's **orbit** under Oh (its centred coordinates up to sign and order) and summed: invariant by construction, one pass. Checked against dag-core's classes over recipes 0–1,039 it found the 4 known duplicate pairs and **two false ones**, 59 ~ 226 and 331 ~ 388: different shapes whose voxels fall in the same orbits in the same numbers. Specimens are unions of symmetry-group orbits, so that's less unlikely than it sounds. A false match would only skip a recipe, but it would also make "the test checks it doesn't happen" untrue, so it went.
+
+The second is the plan's: the **minimum over the 48 elements of a 64-bit set hash** (per voxel, random per-axis tables summed and mixed; summed over voxels; two lanes). It is exact up to a 64-bit collision: over 1,040 recipes, 1,036 distinct fingerprints against 1,036 distinct classes. It costs **8.8 ms a specimen**, about one more build, so pass A is ~22 s for 1,040 recipes on one core. That's the price of uniqueness up to rotation.
+
+### `splitBlocks`, once slow
+
+The first version keyed a `Map` by a string per voxel. Rewritten with per-axis lookup tables (which of the two blocks, and where in it), placement is **7.3 ms a specimen**: rotate 0.5, rest 0.5, cut and `fromDense` 6.2 (~6.3 blocks of 64³ each).
+
+### Tests (`test/scatter-core.test.js`, ~10 s)
+
+- `PROPER` is exactly the 24 elements with determinant +1 (the matrix built from `applyG`);
+- `rotateOcc` equals `applyG` on centred coordinates;
+- **the world, voxel for voxel**, at D = 8 with 4 specimens (pitch 128) and 9 (pitch 80): the dense ground (`denseShape`, the shape's `inside` at every voxel) with every specimen rebuilt, turned by `applyG` and stamped at its table corner. It must also be the canonical id;
+- **the placement's promises** on D = 10 (64 specimens): no specimen voxel in the ground, at least one directly above it, no two boxes meeting, all inside the world, every turn a rotation, all 64 of different classes;
+- the fingerprint against classes on 72 recipes (the 4 duplicate pairs, the 2 false pairs, 60 others), both ways, and unchanged under 4 turns including mirrors;
+- 3 stores merged by `importKeys` equal 1 store: the imported root *is* the other build's root.
+
+Planted bugs:
+
+| bug | caught by |
+|---|---|
+| rest one voxel high | placement (a specimen floats) |
+| rest one voxel low | placement (voxels buried) |
+| `rotateOcc`'s flip bits in reverse order | rotateOcc, the world, placement |
+| `splitBlocks`' block edge off by one | the world |
+| mirror images instead of rotations | PROPER, placement |
+| the fingerprint over half the group | the fingerprint |
+| `pickUnique` doesn't skip | the fingerprint test's `pickUnique` case |
+| offsets that ignore the box's size | the world, placement (boxes meet, or leave the world) |
+| the ground's top taken from the height guess alone | nothing, rightly: over 589K sampled columns at D = 8, 10 and 12 the guess `floor(((h + 1)·side − 1)/2)` was never off. The two corrective loops are a guard for float edge cases |
+
+### The numbers, one thread (Node 22, idle)
+
+| D | specimens | nodes | ground nodes | per specimen | snapshot (44 B a node) | blocks | skipped | ground | build + fingerprint | place | graft | counts |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 10 | 64 | 116,858 | 22,543 | 1,474 | 4.9 MB | 444 | 0 | 0.3 s | 1.7 s | 0.5 s | 3 ms | 7 ms |
+| 11 | 256 | 447,498 | 73,613 | 1,460 | 18.8 MB | 1,655 | 0 | 1.3 s | 5.5 s | 2.0 s | 9 ms | 28 ms |
+| 12 | 1,024 | 1,699,608 | 228,490 | 1,437 | 71.3 MB | 6,713 | 4 | 5.2 s | 22.2 s | 8.2 s | 28 ms | 107 ms |
+
+No poses (decision 9), so 44 bytes a node: keys and counts. `hills` is a smaller ground than the prototype's terrain (228K nodes against 371K), so D = 12 is 1.70M nodes against the prototype's 1.83M. On four workers, with the ground built on the main thread meanwhile, passes A and B (~30 s of work) should take ~8 s.
