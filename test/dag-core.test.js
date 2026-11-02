@@ -334,3 +334,70 @@ test('testbed rows: voxel counts from the census equal the core counters up to L
   }
   assert.ok(checked > 500);
 });
+
+/* ---- union, graft, importKeys (docs/scatter-plan.md, decision 7) --------
+   Each against plain loops over dense occupancy: OR for union, stamping
+   for graft, and the same voxels for import. And the store's promise the
+   class and count passes rest on: every node's children have lower ids. */
+function childrenFirst(s){
+  for (let id = FIRST_NODE; id <= s.maxId; id++)
+    for (let o = 0; o < 8; o++) if (s.child(id, o) >= id) return `node ${id}, child ${o} is ${s.child(id, o)}`;
+  return null;
+}
+const sameOcc = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+// A solid cube of side h at (x0, y0, z0), in an R³ grid.
+function cubeOcc(R, x0, y0, z0, h){
+  const occ = new Uint8Array(R ** 3);
+  for (let z = z0; z < z0 + h; z++) for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + h; x++) occ[x + R * (y + R * z)] = 1;
+  return occ;
+}
+
+test('union equals the dense OR, and is hash-consed', () => {
+  for (const R of [8, 16, 32]){
+    const s = createStore();
+    const occs = [randomOcc(R, 0.3, R), randomOcc(R, 0.05, R + 1), slabOcc(R), cubeOcc(R, 0, 0, 0, R), cubeOcc(R, R / 4, 0, R / 2, R / 2),
+                  cubeOcc(R, 1, 3, 2, R / 2 - 1), new Uint8Array(R ** 3)];
+    const ids = occs.map(o => s.fromDense(o, R).root);
+    for (let i = 0; i < occs.length; i++) for (let j = 0; j < occs.length; j++){
+      const u = s.union(ids[i], ids[j]), want = occs[i].map((v, k) => v | occs[j][k]);
+      assert.ok(sameOcc(s.expand(u, Math.log2(R)), want), `R=${R} ${i} ∪ ${j}`);
+      assert.equal(u, s.fromDense(want, R).root, `R=${R} ${i} ∪ ${j}: not the canonical id`);
+      assert.equal(u, s.union(ids[j], ids[i]), `R=${R}: not commutative`);
+    }
+    assert.equal(childrenFirst(s), null);
+  }
+});
+
+test('graft equals stamping blocks into the dense grid', () => {
+  const R = 64, D = 6, r = rng(7);
+  for (const [k, base] of [[3, slabOcc(R)], [2, randomOcc(R, 0.1, 3)], [4, new Uint8Array(R ** 3)], [3, cubeOcc(R, 0, 0, 0, R)]]){
+    const s = createStore(), side = 1 << k, want = base.slice(), blocks = [];
+    for (let b = 0; b < 40; b++){
+      // Some positions twice, so two blocks meet in one node.
+      const x = Math.floor(r() * (R >> k)), y = Math.floor(r() * (R >> k)), z = b % 7 ? Math.floor(r() * (R >> k)) : 0;
+      const occ = randomOcc(side, 0.4, 100 + b);
+      blocks.push({ x, y, z, node: s.fromDense(occ, side).root });
+      for (let w = 0; w < side; w++) for (let v = 0; v < side; v++) for (let u = 0; u < side; u++)
+        if (occ[u + side * (v + side * w)]) want[(x * side + u) + R * ((y * side + v) + R * (z * side + w))] = 1;
+    }
+    const root = s.graft(s.fromDense(base, R).root, D, k, blocks);
+    assert.ok(sameOcc(s.expand(root, D), want), `k=${k}`);
+    assert.equal(root, s.fromDense(want, R).root, `k=${k}: not the canonical id`);
+    assert.equal(childrenFirst(s), null, `k=${k}`);
+  }
+});
+
+test('importKeys brings another store\'s nodes over, children first and merged', () => {
+  const R = 32, a = createStore(), b = createStore();
+  const occA = slabOcc(R), occB = randomOcc(R, 0.2, 9);
+  const rootA = a.fromDense(occA, R).root, rootB = b.fromDense(occB, R).root;
+  b.fromDense(occA, R);                       // b already holds A's content: the import must find it
+  const before = b.size, map = b.importKeys(a.snapshot().keys);
+  assert.ok(sameOcc(b.expand(map[rootA], 5), occA));
+  assert.equal(map[rootA], b.fromDense(occA, R).root, 'an imported node must hash-cons with the same content');
+  assert.equal(b.size, before, 'nothing new: b already had every node');
+  assert.ok(sameOcc(b.expand(rootB, 5), occB));
+  const c = createStore(), m2 = c.importKeys(a.snapshot().keys);
+  assert.ok(sameOcc(c.expand(m2[rootA], 5), occA));
+  assert.equal(childrenFirst(c), null);
+});

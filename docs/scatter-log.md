@@ -21,3 +21,25 @@ The recipe sampler moved in beside it: `sampleRecipe(core, n, levels)` is `exper
 A planted bug (the `shells` field's 9.4248 changed to 9.4249) failed both the goldens and the sibling comparison.
 
 Build times with the port, 1,024 recipes at R = 64, Node 22, idle machine: **median 9.7 ms, p95 30.1, max 75.0, mean 12.8; 13.1 s in all** on one core.
+
+## 2. `union`, `graft`, `importKeys` (dag-core.js)
+
+- `union(a, b)`: memoized per pair, hash-consed. A solid side absorbs the other without walking it: `isSolid` compares with `solid(level)`, made on demand, since a full block from `fromDense` only has `solid(k)`'s id if `solid(k)` exists to compare with.
+- `graft(root, D, k, blocks)` rebuilds only the paths down to the level-k blocks. An `EMPTY` or solid node on the way is split into its implicit children, so a block can land in air or in the ground.
+- `importKeys(keys)` interns another store's snapshot in id order and returns the id map, so ids stay children-first.
+
+Oracles in `test/dag-core.test.js`:
+
+- union against the dense OR on 7 occupancies × 7 at R = 8, 16, 32 (random, slab, full, cubes, empty). It must also be the canonical id (`fromDense` of the OR) and commutative;
+- graft against stamping 40 random blocks (some on one position) at k = 2, 3, 4 into a slab, noise, an empty world and a full one;
+- import into a store that already holds the content (nothing new may be interned) and into an empty one;
+- every store children-first.
+
+Planted bugs:
+
+| bug | caught by |
+|---|---|
+| a solid side returns the *other* side | union, graft |
+| graft's octant bits for y and z swapped | graft |
+| import doesn't map `FULL` | import |
+| no solid shortcut at all | nothing, rightly: the same result, slower |
