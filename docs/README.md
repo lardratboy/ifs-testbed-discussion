@@ -12,6 +12,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 8. **Step 6, attributes** (the word on screen, both paths), in [Step 6](#step-6-attributes).
 9. **The ray fix** (each ray stops at the raster's depth; raster or ray per chunk, by density), in [The ray fix](#the-ray-fix) at the end.
 
+Planned (2026-11-01), not started: **the scatter world**, a thousand unique block-showroom specimens on a terrain, each turned and resting on the ground, as one more world for the stream viewer ([scatter-plan.md](scatter-plan.md)).
+
 Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's endless lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)).
 
 # Step 1: the radix-4 port
