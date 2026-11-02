@@ -208,6 +208,63 @@ export function coverOf(sel, has){
   return out;
 }
 
+/* ---- 2b. the path: raster or ray, per chunk ------------------------------------
+   ray-findings.md question 5, from your three benches (2026-11-01): the
+   right path depends on content density, not lod. Raster costs per cube
+   (3–6 ns on your GPU) and a ray per pixel it marches (0.2 ns a pixel
+   where content is dense and rays hit at once, 4 ns where it is sparse).
+   The seed row drew 4× faster as cubes; the dense graph row 100× faster
+   traced. A single rayLod can't pick both, since both rows put every leaf
+   at lod 3 or above (docs/ray-depth-plan.md, decisions 4–7).
+
+   So each chunk of the cut gets a kind, from its density: the records it
+   would draw as cubes (`recordCount`, which every job reports, records
+   or page) over its footprint, the pixels its box covers on screen. More
+   than `rayDensity` records a pixel: trace it. With hysteresis: a chunk
+   resident as records turns into a page only above rayDensity · band,
+   and a page back into records only below rayDensity / band, so a chunk
+   near the line doesn't flip back and forth (each flip is a job). A chunk
+   with no count yet (never loaded, or evicted) takes its parent's kind:
+   the cut walks parents first, and content this self-similar is usually
+   as dense one lod down. If that guess was wrong, the chunk loads once in
+   the wrong kind, reports its count, and is asked for again.
+
+   The footprint is a square of side pxPerRadian · size / (dist + size/2),
+   the box's angular size from about its centre, capped at the screen.
+   Inside the clipmap that is nearly constant for a leaf at lod ≥ 1
+   (dist is between detail and 2·detail sides), so the rule mostly asks
+   "how many cubes does this chunk have"; it is the lod-0 chunks near the
+   eye whose footprint grows, and a dense one there goes back to cubes.
+
+   rayLod still forces every chunk at lod ≥ rayLod to a page, and
+   `kindRule(c)`, when given, overrides everything (the tests and the
+   viewer's self-test use a checkerboard, so that raster and ray chunks
+   meet everywhere). */
+export function chunkFootprint(c, cfg){
+  const side = cfg.pxPerRadian * c.size / (c.dist + c.size / 2);
+  return Math.min(cfg.screenPixels, side * side);
+}
+function kindFor(c, e, parentKind, cfg){
+  if (cfg.kindRule) return cfg.kindRule(c);
+  if (c.lod >= cfg.rayLod) return 'page';
+  if (!(cfg.rayDensity < Infinity)) return 'records';
+  const prior = e ? e.kind : parentKind || 'records', n = e ? e.recordCount : null;
+  if (n == null) return prior;
+  const density = n / chunkFootprint(c, cfg);
+  return prior === 'page' ? (density * cfg.densityBand < cfg.rayDensity ? 'records' : 'page')
+                          : (density > cfg.rayDensity * cfg.densityBand ? 'page' : 'records');
+}
+// Every chunk of the cut, parents first (selectChunks inserts a chunk
+// after its parent), keyed: 'records' or 'page'. entryOf(key): the
+// resident entry, if any.
+export function chooseKinds(sel, entryOf, cfg){
+  const kinds = new Map();
+  if (!sel || !sel.root) return kinds;
+  for (const c of sel.nodes.values())
+    kinds.set(c.key, kindFor(c, entryOf(c.key), c.parent ? kinds.get(c.parent.key) : null, cfg));
+  return kinds;
+}
+
 /* ---- 3. the streamer -------------------------------------------------------
    block-showroom's Virtualiser + GenerationPool, minus the threads:
    - `update(eye)` re-cuts, re-covers, marks what is seen, evicts, and
@@ -252,6 +309,14 @@ export const DEFAULTS = {
   // Step 5 (docs/ray-plan.md, decision 1): chunks at lod >= rayLod are
   // expanded as ray pages, the rest as records. Infinity is step 4.
   rayLod: Infinity,
+  // The path by density (§2b, docs/ray-depth-plan.md): below rayLod, a
+  // chunk with more than rayDensity records per pixel of its footprint is
+  // traced. Infinity: never. band is the hysteresis factor either side.
+  // pxPerRadian and screenPixels describe the viewport (the viewer sets
+  // them from its canvas; these are 1920 × 1080 at the viewer's 0.9 rad
+  // vertical field of view). kindRule(chunk), when set, decides alone.
+  rayDensity: Infinity, densityBand: 1.5, pxPerRadian: 1080 / (2 * Math.tan(0.45)), screenPixels: 1920 * 1080,
+  kindRule: null,
   lodRuleOf: lod => lod === 0 ? 'any' : 'adaptive',   // Q6, decided in step 3b
   installMs: 1.0, uploadBytes: 8 * 1048576, resultBytes: 96 * 1048576,
   cacheBytes: 256 * 1048576, cacheMax: 4096, resultLimit: 64, maxInstalls: 32,
@@ -268,9 +333,9 @@ export function createStreamer(options = {}){
   const S = {
     cfg, world: null, revision: 0, serial: 0,
     cache: new Map(), cacheBytes: 0, pending: new Map(), results: [], failures: new Map(),
-    sel: null, frame: coverOf({ root: null }, () => false), queue: [], tick: 0, pinned: null,
+    sel: null, frame: coverOf({ root: null }, () => false), queue: [], tick: 0, pinned: null, kinds: new Map(),
     stats: { installs: 0, evictions: 0, discarded: 0, failed: 0, uploaded: 0, lastUpload: 0, lastInstalls: 0,
-             selectMs: 0, coverMs: 0 },
+             selectMs: 0, coverMs: 0, switches: 0 },
   };
   const has = key => S.cache.has(key);
 
@@ -288,18 +353,21 @@ export function createStreamer(options = {}){
     S.pending.clear(); S.results.length = 0; S.failures.clear();
     S.frame = coverOf({ root: null }, has);
   }
-  // A new rayLod changes what kind of entry a chunk is, so everything goes.
-  function setOptions(o){
-    const flush = 'rayLod' in o && o.rayLod !== cfg.rayLod;
-    Object.assign(cfg, o);
-    if (flush) reset();
-  }
-  const kindOf = lod => lod >= cfg.rayLod ? 'page' : 'records';
+  /* Options take effect at the next update(). A new rayLod or rayDensity
+     used to flush the cache (step 5), so the view went blank and reloaded;
+     now it only changes which kind each chunk wants, and a chunk of the
+     old kind is drawn until its replacement is admitted (§2b). */
+  function setOptions(o){ Object.assign(cfg, o); }
+  // The kind chunk `key` wants: decided in recover(), for the cut's chunks.
+  const kindOf = key => S.kinds.get(key) || 'records';
+  // Resident, but not in the kind its chunk wants now.
+  const stale = key => { const e = S.cache.get(key); return !!e && e.kind !== kindOf(key); };
 
   function recover(){
     const t0 = now();
     S.frame = coverOf(S.sel, has);
     S.stats.coverMs = now() - t0;
+    S.kinds = chooseKinds(S.sel, key => S.cache.get(key), cfg);
     S.tick++;
     for (const leaf of S.sel.leaves){ const e = S.cache.get(leaf.key); if (e) e.seen = S.tick; }
     for (const d of S.frame.draw){ const e = S.cache.get(d.key); if (e) e.seen = S.tick; }
@@ -309,13 +377,19 @@ export function createStreamer(options = {}){
     // A split chunk ranks below `detail` and most leaves at or above it, so
     // this loads coarse to fine, and a chunk's parent is normally in before
     // it is (docs/stream-log.md §3 has the flight that forced this).
+    // Last come chunks resident in the wrong kind (§2b): they already draw
+    // correctly, so a switch only makes them cheaper.
     const holeKeys = new Set(S.frame.holes.map(h => h.key)), q = [];
     if (S.pinned && !has(S.pinned)) q.push(S.sel.root);
     for (const leaf of S.sel.leaves) if (!has(leaf.key) && holeKeys.has(leaf.key)) q.push(leaf);
-    const rest = [], wanted = cfg.splitsResident ? S.sel.nodes.values() : S.sel.leaves;
-    for (const c of wanted) if (!has(c.key) && !holeKeys.has(c.key) && c.key !== S.pinned) rest.push(c);
-    rest.sort((a, b) => a.dist / a.size - b.dist / b.size || b.lod - a.lod);
-    S.queue = q.concat(rest);
+    const rest = [], switches = [], wanted = cfg.splitsResident ? S.sel.nodes.values() : S.sel.leaves;
+    for (const c of wanted){
+      if (!has(c.key) && !holeKeys.has(c.key) && c.key !== S.pinned) rest.push(c);
+      else if (stale(c.key)) switches.push(c);
+    }
+    const byRank = (a, b) => a.dist / a.size - b.dist / b.size || b.lod - a.lod;
+    rest.sort(byRank); switches.sort(byRank);
+    S.queue = q.concat(rest, switches);
     evict();
   }
   function update(eye){
@@ -361,9 +435,9 @@ export function createStreamer(options = {}){
     if (inFlight + S.results.length >= cfg.resultLimit) return null;
     const r = reserved();
     for (const c of S.queue){
-      if (has(c.key) || S.pending.has(c.key) || (S.failures.get(c.key) || 0) >= 2) continue;
+      if ((has(c.key) && !stale(c.key)) || S.pending.has(c.key) || (S.failures.get(c.key) || 0) >= 2) continue;
       if (r && r + cfg.estimate > cfg.resultBytes) return null;
-      const job = { key: c.key, lod: c.lod, cx: c.x, cy: c.y, cz: c.z, lodRule: cfg.lodRuleOf(c.lod), kind: kindOf(c.lod),
+      const job = { key: c.key, lod: c.lod, cx: c.x, cy: c.y, cz: c.z, lodRule: cfg.lodRuleOf(c.lod), kind: kindOf(c.key),
                     revision: S.revision, jobId: ++S.serial, estimate: cfg.estimate, done: false };
       S.pending.set(c.key, job);
       return job;
@@ -389,9 +463,14 @@ export function createStreamer(options = {}){
     S.stats.lastUpload = 0; S.stats.lastInstalls = 0;
     if (!S.results.length || !S.sel) return false;
     const started = now();
+    // A result nobody wants any more goes, and so does one of the wrong
+    // kind for a chunk already resident in the right one (the kind flipped
+    // back while it was out). One of the wrong kind for a chunk that isn't
+    // resident is still taken: it fills the region until the right one comes.
     S.results = S.results.filter(item => {
-      if (demanded(item.job.key)) return true;
-      S.pending.delete(item.job.key); S.stats.discarded++; return false;
+      const k = item.job.key;
+      if (demanded(k) && !(has(k) && !stale(k) && item.job.kind !== kindOf(k))) return true;
+      S.pending.delete(k); S.stats.discarded++; return false;
     });
     const holeKeys = new Set(S.frame.holes.map(h => h.key));
     const rank = item => {
@@ -405,9 +484,11 @@ export function createStreamer(options = {}){
       if (accepted && (now() - started >= cfg.installMs || bytes + item.bytes > cfg.uploadBytes)) break;
       S.results.shift(); S.pending.delete(job.key); S.failures.delete(job.key);
       const size = CHUNK_SIDE * 2 ** job.lod;
+      // recordCount: the records this chunk draws as cubes, whichever kind
+      // it is, for its density (§2b); null when the job couldn't say.
       const entry = { key: job.key, kind: job.kind, lod: job.lod, x: job.cx, y: job.cy, z: job.cz,
                       origin: [job.cx * size, job.cy * size, job.cz * size], cellSize: 2 ** job.lod,
-                      bytes: item.bytes, seen: S.tick, gpu: null };
+                      bytes: item.bytes, seen: S.tick, gpu: null, recordCount: result.recordCount ?? null };
       if (job.kind === 'page'){
         // A page keeps its grid of node ids: the brick pool releases by it.
         // words / shown: attribute words and shown cells (step 6), equal
@@ -422,6 +503,9 @@ export function createStreamer(options = {}){
       }
       entry.gpu = install(entry);
       if (!cfg.keepRecords){ entry.records = null; entry.attrs = null; if (entry.page) entry.page = { grid: entry.page.grid, count: entry.page.count }; }
+      // A switch of kind: the old entry was drawn until this moment.
+      const old = S.cache.get(job.key);
+      if (old){ dispose(old); S.cacheBytes -= old.bytes; S.stats.switches++; }
       S.cache.set(job.key, entry); S.cacheBytes += entry.bytes;
       accepted++; bytes += item.bytes;
     }
@@ -434,7 +518,7 @@ export function createStreamer(options = {}){
   return {
     S, setWorld, setOptions, update, nextJob, complete, fail, service, evict,
     get frame(){ return S.frame; }, get sel(){ return S.sel; }, get revision(){ return S.revision; },
-    entry: key => S.cache.get(key),
+    entry: key => S.cache.get(key), kindOf, stale,
     protectedKeys,
   };
 }
@@ -542,10 +626,10 @@ export function createJobRunner(snap, colourOf = null, { meanDepth = MEAN_DEPTH 
     }
     if (buried())
       return { records: new Uint32Array(0), attrs: colour ? new Uint32Array(0) : null, count: 0, borderStart: 0, quads: 0,
-               occupied: CHUNK_SIDE ** 3, buriedChunk: true, ms: performance.now() - t0 };
+               occupied: CHUNK_SIDE ** 3, recordCount: 0, buriedChunk: true, ms: performance.now() - t0 };
     const c = expandChunk(store, snap.root, snap.D, { lod, cx, cy, cz },
                           { classes, counts, lodRule: job.lodRule, seams: true, colour, meanDepth });
     return { records: c.records, attrs: c.attrs || null, count: c.count, borderStart: c.borderStart, quads: c.quads,
-             occupied: c.occupied, ms: performance.now() - t0 };
+             occupied: c.occupied, recordCount: c.records.length, ms: performance.now() - t0 };
   };
 }
