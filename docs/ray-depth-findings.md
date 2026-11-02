@@ -38,7 +38,19 @@ The reading of what [ray-depth-plan.md](ray-depth-plan.md) built: each ray stops
 - **Ray only scales with pixels** (9.3 × 1.27 ≈ 11.8 against 11.2): the per-pixel cost is unchanged.
 - **Hybrids still lose to raster on this view** (4.86 against 1.83 ms), because the ray pass still covers every pixel (question 2).
 
-Still to run: the seed row and the graph row (question 1), which test §2's other two predictions (seed row unchanged at ~2 ms; graph row ~1.5–2.5 ms by density).
+**The graph row ·FEV/OFEV**, same machine and canvas (2560 × 1107). The raster mode drew 69 of the cut's 532 chunks, against all 532 in the first graph bench, so the view differs (most of the cut is outside the frustum; probably another yaw or pitch). So compare within this run, not against the old 47 ms.
+
+| mode | total | breakdown |
+|---|---|---|
+| raster | 3.55 ms | 1.17M cubes, 69 draws |
+| **density > 0.2** | **1.21 ms** | raster 0.88 (291K cubes, 22 draws) + ray ≈ 0.33; 428 of 532 chunks traced |
+| ray ≥ lod 3, ≥ lod 1, ray only | 0.84–0.86 ms | 532 traced |
+
+- **By density is ~3× faster than raster and within 1.4× of ray only.** §2 predicted 1.5–2.5 ms and 4× off the best.
+- **The bound is what makes this hybrid pay.** In density mode, the ray pass alone (no raster depth) costs 1.56 ms, *more* than tracing everything (0.86): the 104 chunks kept as cubes are empty to the ray, so unbounded rays fly through them to farther content. Bounded, it costs ~0.33 ms. Before the fix this mode would have cost ~2.4 ms.
+- **The bigger canvas keeps more chunks as cubes**: 104 here against the 20 predicted for 871 rows of pixels. The rule is doing what it should (more pixels make the ray dearer against cubes), but these are the full near chunks of §2, which an occupancy term (question 3) would trace, closing most of the 0.35 ms gap.
+
+Still to run: the seed row (question 1), where by density should trace nothing and match raster at ~2 ms.
 
 ## 1. The bound
 
