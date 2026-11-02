@@ -46,7 +46,7 @@
 shift: ×4   wheel: speed   F: freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?quiet draws once converged   ?selftest runs streamSelftest()
-?ray=density|off|0..6   ?density=0.26,0.015   ?bench   raySelftest()</div>
+?ray=density|off|0..6   ?density=0.26,0.015   ?stencil=0   ?bench   raySelftest()</div>
 </div>
 <div id="hud"></div>
 
@@ -93,7 +93,12 @@ shift: ×4   wheel: speed   F: freeze cut
    dense for its size on screen, and draws it as cubes otherwise
    (stream-core §2b), switching a chunk's kind without a blank frame. A
    full chunk needs fewer cubes a pixel to be traced than a sparse one,
-   since its rays stop sooner (docs/path-occupancy.md). */
+   since its rays stop sooner (docs/path-occupancy.md).
+
+   The stencil (docs/stencil-pass.md): the ray pass runs only on the
+   pixels of the traced chunks. Their boxes are drawn into a stencil
+   first (markTraced), and the full-screen pass is stencil-tested, so a
+   pixel whose ray meets no traced chunk never runs the march. */
 import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
 import { mortonXYZ } from './chunk-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
@@ -248,8 +253,9 @@ vec3 rayDirAt(vec2 frag){
    viewProj's projection, over d · forward. z = 1 is the clear, nothing
    drawn: no bound. Written as f(1 − z) + z·n so that float32 keeps the far
    end (f − z·f cancels). boundProbe holds it to the raster's own distances
-   and to ray-core's traceCPU with the same bound. */
-const GLSL_RAY_BOUND = `
+   and to ray-core's traceCPU with the same bound. markTraced's box shader
+   reads it too (GLSL_RASTER_TMAX alone, without the march). */
+const GLSL_RASTER_TMAX = `
 uniform highp sampler2D uRasterDepth;
 uniform vec2 uNearFar;     // the raster's near and far planes, voxels
 float rasterTMax(vec2 frag, vec3 d){
@@ -258,6 +264,8 @@ float rasterTMax(vec2 frag, vec3 d){
   float n = uNearFar.x, f = uNearFar.y;
   return n * f / (f * (1.0 - z) + z * n) / dot(d, uFwd);
 }
+`;
+const GLSL_RAY_BOUND = GLSL_RASTER_TMAX + `
 // The ray pass's march for pixel frag, from the near plane (both paths
 // clip the same) to the raster's surface. PROBE_BOUND_FS runs this too.
 bool traceBounded(vec2 frag, out vec3 d, out float t, out ivec3 cell, out int axis){
@@ -278,6 +286,8 @@ uniform vec3 uLodColors[24];
 ${GLSL_SHADE}
 ${GLSL_ATTR}
 void main(){
+  // Colour mode 10: white wherever the pass runs, no march (maskProbe).
+  if (uColorMode == 10){ outColor = vec4(1.0); return; }
   vec3 d; float t; ivec3 cell; int axis;
   if (!traceBounded(gl_FragCoord.xy, d, t, cell, axis)) discard;
   vec3 rel = t * d, n = vec3(0.0);
@@ -331,7 +341,16 @@ const emptyVAO = gl.createVertexArray();
    the near one at a silhouette, the ray would stop short of what shows
    through the pixel's other samples, a dark fringe around raster edges in
    front of ray content. Both paths now sample the pixel centre and nothing
-   else, which is also what raySelftest has always compared. */
+   else, which is also what raySelftest has always compared.
+
+   The ray pass draws into a second framebuffer, `rayFb`: the same colour
+   renderbuffer, and a stencil of its own (markTraced, below). It can't
+   be the raster's framebuffer with a stencil added. WebGL2 wants depth
+   and stencil in one image when both are attached, and that image is
+   the depth texture the ray pass samples: sampling a texture attached to
+   the framebuffer being drawn is a feedback loop, an INVALID_OPERATION
+   whatever the depth mask says. So rayFb has no depth at all, and the
+   colour is blitted out after the ray pass, not before it. */
 const RASTER_TARGETS = new Map();
 function rasterTarget(w, h){
   const key = w + 'x' + h;
@@ -339,12 +358,16 @@ function rasterTarget(w, h){
   if (T) return T;
   if (RASTER_TARGETS.size >= 3){         // a resize: drop the oldest
     const [k0, T0] = RASTER_TARGETS.entries().next().value;
-    gl.deleteFramebuffer(T0.fb); gl.deleteRenderbuffer(T0.color); gl.deleteTexture(T0.depth);
+    gl.deleteFramebuffer(T0.fb); gl.deleteFramebuffer(T0.rayFb);
+    gl.deleteRenderbuffer(T0.color); gl.deleteRenderbuffer(T0.stencil); gl.deleteTexture(T0.depth);
     RASTER_TARGETS.delete(k0);
   }
-  T = { fb: gl.createFramebuffer(), color: gl.createRenderbuffer(), depth: gl.createTexture(), w, h };
+  T = { fb: gl.createFramebuffer(), rayFb: gl.createFramebuffer(), color: gl.createRenderbuffer(), stencil: gl.createRenderbuffer(),
+        depth: gl.createTexture(), w, h };
   gl.bindRenderbuffer(gl.RENDERBUFFER, T.color);
   gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, T.stencil);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.STENCIL_INDEX8, w, h);
   gl.bindTexture(gl.TEXTURE_2D, T.depth);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -354,10 +377,119 @@ function rasterTarget(w, h){
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, T.depth, 0);
   const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`raster target ${key} incomplete (0x${status.toString(16)})`);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.rayFb);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, T.color);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.STENCIL_ATTACHMENT, gl.RENDERBUFFER, T.stencil);
+  const rayStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if (rayStatus !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`ray target ${key} incomplete (0x${rayStatus.toString(16)})`);
   RASTER_TARGETS.set(key, T);
   return T;
 }
 const RASTER_DEPTH_UNIT = 5;              // bindRayTextures uses 0–4
+
+/* The stencil (ray-depth-findings.md question 2, docs/stencil-pass.md).
+   Before it, the ray pass ran on every pixel of the screen, and a pixel
+   whose ray went nowhere near a traced chunk still marched the cover tree
+   to the raster's surface or out of the world. On your terrain bench
+   that was ~2.8 ms of march for 27 traced chunks (path-occupancy.md §3).
+
+   Now each traced chunk's box is drawn into rayFb's stencil first, every
+   face and no culling, so a pixel is marked when its ray, from the near
+   plane on, meets the box. Faces only, no caps: where the near plane
+   cuts a box, a ray through the cut enters the box there and leaves
+   through a face beyond the near plane, which is drawn. So the eye
+   inside a box needs no case of its own (its back faces mark it). The
+   ray pass then runs with the stencil test, which rejects the other
+   pixels before their shader runs.
+
+   Nothing but a traced chunk can stop a ray (raster chunks and undrawn
+   regions are empty to it), so the mask loses no hit. Each box is grown
+   by one of its cells (size / 64) all round, so a ray grazing a box's
+   edge, where float32 and the rasterizer's snapping can disagree about
+   which side of it the pixel centre is, is still marked.
+
+   And a box is depth-tested against the raster, by hand: the fragment
+   finds where the pixel's ray enters the box (a slab test, the eye at
+   the origin) and is discarded if the raster's surface (rasterTMax, the
+   ray pass's own bound) comes first. rayFb has no depth buffer to do it
+   (see above). The first version marked every box whole: on the
+   checkerboard 99.5% of the pixels were marked, since a box behind a
+   raster chunk still covers the screen, and the march saved 1% of its
+   steps. A ray that reaches the raster first can't hit anything the
+   ray pass draws, so such a pixel has nothing to march for.
+   maskProbe holds the mask to the boxes and the raster's depth in
+   float64, both ways.
+
+   ?stencil=0 turns it off (the whole screen marked), for the bench's
+   comparison row. */
+const BOX_CORNERS = [];
+for (let f = 0; f < 6; f++) for (const i of [0, 1, 2, 0, 2, 3]) BOX_CORNERS.push(FACE_OFF[4 * f + i].map(v => v + 0.5));
+const BOX_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aBox;   // per box: eye-relative low corner and side, voxels
+uniform mat4 uViewProj;
+flat out vec4 vBox;
+const vec3 CORNER[36] = vec3[36](
+  ${glslVec3s(BOX_CORNERS)});
+void main(){
+  vBox = aBox;
+  gl_Position = uViewProj * vec4(aBox.xyz + CORNER[gl_VertexID] * aBox.w, 1.0);
+}`;
+const BOX_FS = `#version 300 es
+precision highp float;
+${GLSL_RAY_CAMERA}
+${GLSL_RASTER_TMAX}
+flat in vec4 vBox;
+out vec4 outColor;
+void main(){
+  vec3 d = rayDirAt(gl_FragCoord.xy), a = vBox.xyz / d, b = (vBox.xyz + vBox.w) / d;
+  float tIn = max(max(min(a.x, b.x), min(a.y, b.y)), min(a.z, b.z));
+  if (max(tIn, uNearFar.x / dot(d, uFwd)) >= rasterTMax(gl_FragCoord.xy, d)) discard;
+  outColor = vec4(1.0);
+}`;
+const boxProg = link(BOX_VS, BOX_FS);
+const BU = uniformsOf(boxProg, ['uViewProj', 'uFwd', 'uRightT', 'uUpT', 'uViewport', 'uRasterDepth', 'uNearFar', 'uEye']);
+const boxVAO = gl.createVertexArray(), boxBuf = gl.createBuffer();
+gl.bindVertexArray(boxVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, boxBuf);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+gl.vertexAttribDivisor(0, 1);
+gl.bindVertexArray(null);
+let boxData = new Float32Array(4 * 256);
+// The traced chunks of `list` (renderView's, eye-relative), grown and
+// culled, into the stencil of T.rayFb (bound) as 1 where the raster's
+// depth in T doesn't hide them. Returns how many boxes were drawn.
+function markTraced(M, planes, list, T){
+  let n = 0;
+  for (const { d, rel, e } of list){
+    if (e.kind !== 'page') continue;
+    const pad = d.size / 64, lo = rel.map(v => v - pad), size = d.size + 2 * pad;
+    if (!boxVisible(planes, lo, size)) continue;
+    if (4 * (n + 1) > boxData.length){ const b = new Float32Array(2 * boxData.length); b.set(boxData); boxData = b; }
+    boxData.set([lo[0], lo[1], lo[2], size], 4 * n++);
+  }
+  gl.clearStencil(0); gl.stencilMask(0xff);
+  gl.clear(gl.STENCIL_BUFFER_BIT);
+  if (!n) return 0;
+  gl.useProgram(boxProg);
+  gl.uniformMatrix4fv(BU.uViewProj, false, M);
+  setRayCamera(BU, T.w, T.h);
+  bindRasterDepth(BU, T);
+  gl.bindBuffer(gl.ARRAY_BUFFER, boxBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, boxData.subarray(0, 4 * n), gl.DYNAMIC_DRAW);
+  gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
+  gl.enable(gl.STENCIL_TEST);
+  gl.stencilFunc(gl.ALWAYS, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+  gl.colorMask(false, false, false, false);
+  gl.bindVertexArray(boxVAO);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, n);
+  gl.bindVertexArray(null);
+  gl.colorMask(true, true, true, true);
+  // Leave the test on for the pass that follows: only where marked.
+  gl.stencilFunc(gl.EQUAL, 1, 0xff); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+  return n;
+}
 
 /* The ray path's three textures, with CPU mirrors laid out word for word
    as the textures are, so ray-core's classifyPagesCPU and traceCPU read
@@ -531,6 +663,9 @@ const state = {
   // (stream-core §2b), fitted to your three benches (docs/path-occupancy.md).
   // One number is the first version's constant rule (?density=0.2).
   density: (params.get('density') || '0.26,0.015').split(',').map(Number),
+  // The ray pass only on the traced chunks' pixels (markTraced); off, the
+  // whole screen, as before docs/stencil-pass.md.
+  stencil: params.get('stencil') !== '0',
   freeze: false,
 };
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
@@ -821,13 +956,17 @@ function pollTimers(){
 }
 
 /* Into framebuffer `out` (null: the canvas), w × h: the raster pass into
-   rasterTarget(w, h), its colour blitted to `out`, then the ray pass into
-   `out`, bounded by the target's depth. The blit is timed with the raster
-   pass. `passes` ('both', 'raster', 'ray' or 'none') leaves one out, for
-   the bench's wall-clock fallback, which can't time the passes apart; the
-   ray alone then sees a cleared depth, i.e. no bound. */
+   rasterTarget(w, h), then the traced chunks marked in its stencil and
+   the ray pass on the marked pixels, bounded by the target's depth, then
+   the colour blitted to `out`. The blit is timed with the last pass.
+   `passes` ('both', 'raster', 'ray' or 'none') leaves one out, for the
+   bench's wall-clock fallback, which can't time the passes apart; the ray
+   alone then sees a cleared depth, i.e. no bound. 'mask' is the ray
+   pass itself, stencil and all, in colour mode 10 (white wherever it
+   runs, no march) over a clear: the raster pass runs for its depth, and
+   its colour is cleared away (maskProbe). */
 function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1], passes = 'both', out = null){
-  const doRaster = passes === 'both' || passes === 'raster', doRay = passes === 'both' || passes === 'ray';
+  const doRaster = passes === 'both' || passes === 'raster' || passes === 'mask', doRay = passes === 'both' || passes === 'ray' || passes === 'mask';
   const T = rasterTarget(w, h);
   const blit = () => {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, out);
@@ -852,17 +991,20 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   gl.uniform1i(U.uColorMode, colorMode);
   gl.uniform1f(U.uFog, 1 / (1.5 * W.side));
   gl.uniform1f(U.uDepthScale, 1 / (8 * W.side));
-  const list = streamer.frame.draw.map(d => {
+  const list = [];
+  for (const d of streamer.frame.draw){
+    const e = streamer.entry(d.key);
+    if (!e || !e.gpu) continue;
     const rel = [d.lo[0] - cam.eye[0], d.lo[1] - cam.eye[1], d.lo[2] - cam.eye[2]];
-    return { d, rel, dist: Math.hypot(rel[0] + d.size / 2, rel[1] + d.size / 2, rel[2] + d.size / 2) };
-  }).sort((a, b) => a.dist - b.dist);
-  view.culled = 0; view.instances = 0; view.drawn = 0; view.rayChunks = 0; view.drawList = [];
+    list.push({ d, e, rel, dist: Math.hypot(rel[0] + d.size / 2, rel[1] + d.size / 2, rel[2] + d.size / 2) });
+  }
+  list.sort((a, b) => a.dist - b.dist);
+  view.culled = 0; view.instances = 0; view.drawn = 0; view.drawList = [];
+  view.rayChunks = list.filter(q => q.e.kind === 'page').length;
+  const rayPass = view.rayChunks > 0 && doRay;
   run('raster', () => {
-    for (const { d, rel } of list){
-      const e = streamer.entry(d.key);
-      if (!e || !e.gpu) continue;
-      if (e.kind === 'page'){ view.rayChunks++; continue; }
-      if (!doRaster) continue;
+    for (const { d, e, rel } of list){
+      if (e.kind === 'page' || !doRaster) continue;
       if (!boxVisible(planes, rel, d.size)){ view.culled++; continue; }
       const open = state.seams ? d.open : 0, n = open ? e.total : e.count;
       if (!n) continue;
@@ -878,14 +1020,18 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
       view.drawn++; view.instances += n;
     }
     gl.bindVertexArray(null);
-    blit();
+    if (!rayPass) blit();
   });
-  if (!view.rayChunks || !doRay){
+  view.marked = 0;
+  if (!rayPass){
     // No ray pass this frame: don't let the HUD show the last one's time.
     if (timeIt) timers.ray = NaN;
     return;
   }
   run('ray', () => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.rayFb);
+    if (passes === 'mask'){ gl.clearColor(...clear); gl.clear(gl.COLOR_BUFFER_BIT); }
+    if (state.stencil && !(view.marked = markTraced(M, planes, list, T))){ blit(); return; }
     gl.useProgram(rayProg);
     bindRayTextures(RU);
     bindRasterDepth(RU, T);
@@ -893,13 +1039,15 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     gl.uniform3f(RU.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
     gl.uniform1f(RU.uInvSide, 1 / W.side);
     gl.uniform3fv(RU.uLodColors, LOD_COLORS.flat());
-    gl.uniform1i(RU.uColorMode, colorMode);
+    gl.uniform1i(RU.uColorMode, passes === 'mask' ? 10 : colorMode);
     gl.uniform1f(RU.uFog, 1 / (1.5 * W.side));
     gl.uniform1f(RU.uDepthScale, 1 / (8 * W.side));
     gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(emptyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
+    gl.disable(gl.STENCIL_TEST);
+    blit();
   });
 }
 function bindRayTextures(u){
@@ -947,7 +1095,8 @@ function hud(){
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
     `<span class="sec">fallback</span> ${fr.up} coarser, ${fr.down} finer${fr.holes.length ? `  <span class="warn">${fr.holes.length} holes</span>` : ''}${fr.maxUp > 1 ? `  up to ${fr.maxUp} lods` : ''}\n` +
     `<span class="sec">jobs</span> ${pool.mode} ${pool.busy}/${pool.liveWorkers || workerCount}  pending ${S.pending.size}  waiting ${S.results.length}  done ${k(pool.completed)}  discarded ${S.stats.discarded}\n` +
-    `<span class="sec">path</span> ${pathLabel(state.path)}: <b>${view.rayChunks}</b> chunks traced, ${view.drawn} as cubes  switching ${switching}, switched ${S.stats.switches}\n` +
+    `<span class="sec">path</span> ${pathLabel(state.path)}: <b>${view.rayChunks}</b> chunks traced, ${view.drawn} as cubes  switching ${switching}, switched ${S.stats.switches}` +
+      (view.rayChunks ? state.stencil ? `  stencil ${view.marked} boxes` : '  <span class="warn">full-screen ray pass</span>' : '') + '\n' +
     (ray.pageCount ? `<span class="sec">ray</span> ${ray.pageCount} pages, ${ray.brickPool.size.toLocaleString()} bricks (${ray.uploads.toLocaleString()} uploaded), tree ${ray.treeNodes}\n` : '') +
     `<span class="sec">words</span> ${mb(4 * [...S.cache.values()].reduce((a, e) => a + (e.words || 0), 0))} of the cache${ray.pageCount ? `, heap ${mb(4 * ray.heapAlloc.used)} of ${mb(4 * ray.heapAlloc.capacity)}` : ''}${ray.heapFull ? `  <span class="warn">heap full: ${ray.heapFull} pages without words</span>` : ''}\n` +
     `<span class="sec">gpu</span> ${timerExt ? `raster ${Number.isFinite(timers.raster) ? timers.raster.toFixed(2) : '–'} ms  ray ${Number.isFinite(timers.ray) ? timers.ray.toFixed(2) : '–'} ms` : 'no timer extension'}\n` +
@@ -1350,6 +1499,56 @@ function boundProbe(w = 160, h = 120){
   return rep;
 }
 
+/* The stencil, end to end (docs/stencil-pass.md). renderView's 'mask'
+   pass draws white wherever the ray pass would run; it is held, pixel by
+   pixel and in float64, to the traced chunks' boxes and the raster's
+   depth (read back as boundProbe reads it, GLSL_RAY_BOUND's formula
+   again). A pixel should be marked when its ray, past the near plane,
+   enters a traced box before it reaches the raster's surface. Two
+   counts, both must be 0:
+     missed  it should be (by more than GRAZE inside the box, and 0.1%
+             before the raster) but isn't: the ray pass never runs there,
+             and a hit could be lost;
+     extra   it is, but even against every box grown by twice
+             markTraced's pad, and the raster 0.1% further, it
+             shouldn't be: the stencil isn't limiting the pass.
+   And what it saves: the bounded march's steps (the ray pass's own, as
+   boundProbe reads them) summed over the marked pixels, against all of
+   them, each over the whole view. */
+function maskProbe(w = 160, h = 120){
+  const px = renderPixels(w, h, 0, 'mask'), boxesMarked = view.marked;
+  const T = rasterTarget(w, h), withDepth = u => { setRayCamera(u, w, h); bindRasterDepth(u, T); };
+  const depth = probeRun('depth', w, h, withDepth), got = probeRun('bound', w, h, withDepth);
+  const B = rayBasis(w / h), eye = cam.eye.slice(), GRAZE = 1e-3 + 4e-7 * Math.max(W.side, ...eye.map(Math.abs));
+  const n = view.near, f = view.far, bits = new Int32Array(1), asFloat = new Float32Array(bits.buffer);
+  const boxes = streamer.frame.draw.filter(d => streamer.entry(d.key)?.kind === 'page');
+  const rep = { pixels: w * h, boxes: boxes.length, boxesMarked, marked: 0, inside: 0, hidden: 0, missed: 0, extra: 0, first: [],
+                steps: { all: 0, marked: 0 } };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const i = y * w + x, marked = px[4 * i + 3] > 0, steps = got[4 * i] >>> 2;
+    const d = probeDir(B, x, y, w, h), along = d[0] * B.fwd[0] + d[1] * B.fwd[1] + d[2] * B.fwd[2], tMin = n / along;
+    bits[0] = depth[4 * i];
+    const z = asFloat[0], tMax = z >= 1 ? Infinity : n * f / (f * (1 - z) + z * n) / along;
+    // Some box, grown by grow(q), that the ray is in past `after` and enters before `before`.
+    const meets = (grow, after, before) => boxes.some(q => {
+      const g = grow(q), r = rayBox(eye, d, q.lo.map(v => v - g), q.lo.map(v => v + q.size + g));
+      return r && r[1] > after && Math.max(r[0], tMin) < before;
+    });
+    const inside = meets(() => -GRAZE, tMin + GRAZE, tMax * (1 - 1e-3) - GRAZE);
+    if (!inside && meets(() => -GRAZE, tMin + GRAZE, Infinity)) rep.hidden++;
+    rep.steps.all += steps;
+    if (marked){ rep.marked++; rep.steps.marked += steps; }
+    if (inside) rep.inside++;
+    let bad = null;
+    if (inside && !marked){ rep.missed++; bad = 'missed'; }
+    else if (marked && !meets(q => 2 * q.size / 64 + GRAZE, tMin * 0.999 - GRAZE, tMax * (1 + 1e-3) + GRAZE)){ rep.extra++; bad = 'extra'; }
+    if (bad && rep.first.length < 8) rep.first.push({ px: [x, y], bad });
+  }
+  rep.share = rep.marked / rep.pixels;
+  rep.steps.all /= rep.pixels; rep.steps.marked /= rep.pixels;
+  return rep;
+}
+
 /* Raster against ray: the same converged view rendered both ways into an
    offscreen, non-multisampled target, with colour mode 5 (distance to the
    eye as 24 bits). Both sample at pixel centres, so they should agree
@@ -1429,6 +1628,8 @@ function compareDistances(a, b){
      trace     GPU traceRay against traceCPU, grazes excused;
      bound     the depth bound: the raster's depth read back as distances,
                and the bounded march against traceCPU with the same tMax;
+     mask      the stencil: the pixels the ray pass runs on against the
+               traced boxes, both ways (docs/stencil-pass.md);
      raster against ray  the same converged view both ways, by distance.
    Worlds: a porous seed row traced from lod 0, a smooth sphere traced
    from lod 0, and a hybrid terrain (raster at lod 0, ray above), whose
@@ -1478,6 +1679,19 @@ window.raySelftest = async function raySelftest(opts = {}){
     r.trace = traceProbe(96, 72);
     r.attr = attrProbe(96, 72);
     r.bound = boundProbe(160, 120);
+    r.mask = maskProbe(160, 120);
+    // The eye inside a traced chunk, which only its back faces can mark
+    // (markTraced): from outside, a box's front faces alone cover what
+    // its back faces do, so a planted bug that culled back faces passed
+    // the four views above. The smallest traced chunk, the eye at its
+    // centre for one probe, with a near plane well inside the box.
+    const inner = streamer.frame.draw.filter(d => streamer.entry(d.key)?.kind === 'page').sort((a, b) => a.size - b.size)[0];
+    if (inner){
+      const savedEye = cam.eye.slice(), savedClear = view.clear;
+      cam.eye = inner.lo.map(v => v + inner.size / 2 + 0.25); view.clear = 1;
+      r.maskInside = { ...maskProbe(160, 120), chunk: inner.key };
+      cam.eye = savedEye; view.clear = savedClear;
+    }
     const rays = renderDistances(160, 120);
     r.rasterVsRay = gradeRasterVsRay(raster, rays, who, 160, 120);
     r.words = compareWords(raster, rays, rasterWords, renderWords(160, 120), who, 160, 120);
@@ -1565,8 +1779,9 @@ function gradeRasterVsRay(A, B, who, w, h){
 
 /* streamBench(): GPU time per pass on this machine, for the current world
    and eye (docs/ray-plan.md, decision 9). For each mode (raster only, by
-   density, ray from lod 3, from lod 1, ray only) it converges without
-   drawing, then
+   density, by density with the full-screen ray pass of before the stencil
+   (docs/stencil-pass.md), ray from lod 3, from lod 1, ray only) it
+   converges without drawing, then
    draws `frames` frames and reports the median GPU time of each pass from
    the timer queries. ?bench runs it once the page has loaded.
 
@@ -1621,23 +1836,28 @@ function rendererName(){
    loop paused with nothing said at all (you, 2026-11-01: "it never
    produced a report"). */
 const benchHud = { status: '', text: '' };
-const benchLabel = mode => mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${densityText()}` : `ray ≥ lod ${mode}`;
+const benchLabel = mode => mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${densityText()}`
+                        : mode === 'density/full' ? `density > ${densityText()}, full-screen ray pass` : `ray ≥ lod ${mode}`;
 function benchText(r){
   return `<b>bench</b> ${r.world} ${r.size.join('×')}, ${r.clock} clock\n` + r.rows.map(x =>
     `  ${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}` +
     (Number.isFinite(x.submitMs) ? `, submit ${x.submitMs.toFixed(2)}` : '') + `, ${k(x.cubes)} cubes, ${x.draws} draws, ${x.rayChunks} traced)` +
     (x.converged ? '' : ' <span class="warn">not converged</span>')).join('\n');
 }
-window.streamBench = async function streamBench({ frames = 120, modes = ['off', 'density', '3', '1', '0'], clock } = {}){
+window.streamBench = async function streamBench({ frames = 120, modes = ['off', 'density', 'density/full', '3', '1', '0'], clock } = {}){
   if (clock === 'timer' && !timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
   const useTimer = clock ? clock === 'timer' : !!timerExt;
-  const saved = { auto, path: state.path }, rows = [];
+  const saved = { auto, path: state.path, stencil: state.stencil }, rows = [];
   auto = false;
   const median = a => { const s2 = [...a].sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : NaN; };
   const status = text => { benchHud.status = text; hud(); };
   try {
     for (const [i, mode] of modes.entries()){
-      setPath(mode);
+      // 'density/full' is the same cut and kinds as 'density' (it follows
+      // it, so nothing reconverges), with the stencil off.
+      const [path, pass] = mode.split('/');
+      setPath(path);
+      state.stencil = pass === 'full' ? false : saved.stencil;
       const start = performance.now(), end = start + 120000;
       let shown = 0;
       for (let f = 0; performance.now() < end; f++){
@@ -1673,13 +1893,13 @@ window.streamBench = async function streamBench({ frames = 120, modes = ['off', 
         await new Promise(r2 => requestAnimationFrame(r2));
       }
       rows.push({ mode: benchLabel(mode), converged: isConverged(), rasterMs: raster, rayMs, totalMs, submitMs, baseMs,
-                  cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks,
+                  cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks, marked: view.marked,
                   MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
     }
   } finally {
     // Whatever happened, the page goes back to flying.
     benchHud.status = '';
-    setPath(saved.path); auto = saved.auto;
+    setPath(saved.path); state.stencil = saved.stencil; auto = saved.auto;
   }
   const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), size: [canvas.width, canvas.height],
                    clock: useTimer ? 'timer' : 'wall', renderer: rendererName(), agent: navigator.userAgent, rows };
@@ -1692,7 +1912,7 @@ window.__streamer = streamer;
 // The CPU twin's view of the ray textures, for the console.
 window.__ray = {
   R: () => rayState(),
-  classifyPagesCPU, traceCPU, classifyProbe, traceProbe, attrProbe, boundProbe, hitAttrCPU,
+  classifyPagesCPU, traceCPU, classifyProbe, traceProbe, attrProbe, boundProbe, maskProbe, hitAttrCPU,
 };
 
 /* ---- boot ------------------------------------------------------------------ */
