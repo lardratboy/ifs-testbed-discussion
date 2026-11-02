@@ -174,8 +174,35 @@ What else it says:
 - **The *ray* column is not the ray pass's share of the frame.** It is ray alone, with no raster depth to stop the march (the bench's comment says so), so it can exceed the total. The pass's share is the total less the raster part.
 - **The fit doesn't move.** The rebench replaces the scatter view's times in `VIEWS` (raster 2.95 → 2.98, ray only 14.49 → 14.37). c_px(o) = 0.917 − 0.832·o, c_cube 3.41 ns, so the threshold stays **0.269 → 0.025** and the viewer's default stays 0.27…0.025.
 
+## 8. The terrain rebench (2026-11-02): the hybrid pays
+
+Your bench of the terrain from low down (`stream-viewer.html?world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&bench`, Safari, Apple GPU, wall clock), now on a **2560 × 1357** canvas (2026-11-01's was 2560 × 1107):
+
+| row | total | raster part | ray alone (unbounded) | cubes | traced | ray pass on | §4 predicted the mask |
+|---|---|---|---|---|---|---|---|
+| raster only | **1.74 ms** | 1.78 | | 474K | 0 | | |
+| by density, 0.27…0.025 | **1.53** | 1.38 | 5.79 | 354K | 82 | **0%** | 1% |
+| by density, misses discarded (old pass) | **5.50** | 1.40 | 8.56 | 354K | 82 | 0% | |
+| by density, full-screen ray pass | **5.32** | 1.40 | 8.30 | 354K | 82 | 100% | |
+| ray ≥ lod 3 | 4.14 | 1.48 | 8.94 | 373K | 14 | 25% | 28% |
+| ray ≥ lod 1 | 9.72 | 0.55 | 12.21 | 142K | 394 | 41% | 40% |
+| ray only | 16.75 | | 16.90 | 0 | 705 | 100% | 100% |
+
+- **By density beats raster only by 0.21 ms (12%).** That's the first time on the terrain. On 2026-11-01 the rule traced nothing there, and without the stencil the 82 chunks it traces now would have cost 5.32 ms. The saving is the 120K cubes those chunks take off the raster; the pass that draws them costs **0.15 ms** (1.53 total against its 1.38 raster part), marking 82 boxes included. All of them are hidden under the raster surface: the mask rounds to 0% of the canvas.
+- **The `discard` result repeats.** On the same cut, the discarding pass (5.50) costs what the full-screen one does (5.32), as on the scatter view (§7). Two views, two cuts, the same finding.
+- **The CPU twin's masks hold**: 25% / 41% / 100% against the 28% / 40% / 100% §4 predicted at 160 × 120. The ray ≥ lod 3 row is §4's "raster's share plus ~2.1 ms" scaled to this canvas (×1.23): ~2.6 ms predicted, 2.66 measured (4.14 − 1.48).
+- **The default's frame came in above §4's 1.2–1.3 ms**, partly because of the taller canvas. At this canvas `path-cost.mjs` says **1.41**, against 1.53 measured, and it traces exactly your 82 chunks. Its error is in the raster, not the rays: it charges the mean c_cube (3.44 ns), and this frame's raster ran at 3.90 ns a cube (1.38 ms over 354K). The model's ray term (0.23 ms) was above the measured 0.15.
+- **Ray only costs 0.396 ns a footprint pixel**, against 0.359 on 2026-11-01 (10% more). That bench had no marking pass, and with every chunk traced the boxes are marked whole and overlap. That's a guess; I haven't measured the marking alone.
+
+### The fit, with the terrain rebench
+
+The terrain view in `path-cost.mjs`'s `VIEWS` now has this bench's times and canvas (raster 1.74, 473.6K cubes, ray only 16.75, 2560 × 1357). The re-fit: c_px(o) = 0.928 − 0.830·o ns a footprint pixel, c_cube 3.44 ns, so the threshold runs **0.270 → 0.029** (it was 0.269 → 0.025).
+
+**The viewer's default stays 0.27…0.025.** At 0.03 the model traces fewer chunks (55 instead of 82 on the terrain, 47 instead of 67 on the scatter view), and no view gets faster: the terrain goes from 1.41 to 1.45 ms, the scatter view from 2.90 to 2.91, and the seed and graph rows don't change. Your bench also found the traced chunks cheaper than the model does, which favours tracing more, not fewer. The difference between 0.025 and 0.029 is smaller than the fit's own scatter: the views lie from 12% below the line (the graph row) to 15% above it (the scatter view).
+
 ## Questions
 
 1. ~~**Re-run `?bench` on the scatter world**~~ Done 2026-11-02 (§7): *density* 2.86 ms, the old pass 6.07. Metal ran the march before the stencil test.
-2. **Re-run `?bench` on the terrain** (your third view, `stream-viewer.html?world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&bench`). This is now the bench with the most to gain. The rows to compare are *density*, *density, misses discarded* and *full-screen*. §4 predicts the first near 1.2–1.3 ms (below raster only, 1.83) and `path-cost.mjs` gives 1.36; the discarding row should sit near the full-screen one, as on the scatter view. If *density* is still above raster only, the per-pixel cost of the marking or of a rejected fragment is higher on your GPU than the model assumes, and the bench says by how much.
-3. **The graph row and seed row** should be unchanged (their traced chunks cover the screen, or there are none). A bench there checks that the marking pass costs nothing noticeable.
+2. ~~**Re-run `?bench` on the terrain**~~ Done 2026-11-02 (§8): *density* 1.53 ms against raster only 1.74, the old pass 5.50. The hybrid pays on the terrain.
+3. **The graph row and seed row** should be unchanged (their traced chunks cover the screen, or there are none). A bench there, on the 2560 × 1357 canvas the last two used, checks that the marking pass costs nothing noticeable, and would put all four views of the fit on one canvas and one pass. The graph row is the one to watch: every chunk is traced, so if marking overlapping boxes costs something (the 10% in §8), it shows there.
+4. **Measure the marking alone?** A bench row that marks the boxes and skips the march would settle the 10% in §8. It's a few lines in `streamBench`, if the graph row's bench suggests it matters.
