@@ -21,6 +21,7 @@ import { colourOf } from '../colours.js';
 import { createSim, line, still, after as waitThen, TEST_COST } from '../experiments/stream-sim.mjs';
 import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
+import { buildScatter, scatterDesc, groundOf } from '../scatter-core.js';
 
 /* ---- worlds --------------------------------------------------------------- */
 const tb = loadTestbed(), ROWS = rowsOf(tb);
@@ -686,5 +687,28 @@ test('the path: switching kinds mid-flight never opens a hole, and converges eac
     if (name === 'checkerboard') assert.ok(last.rayDrawn > 10 && last.drawn - last.rayDrawn > 10, `${name}: ${last.rayDrawn} of ${last.drawn} traced`);
     if (i) assert.ok(log.some(r => r.switches > 0), `${name}: no chunk switched`);
   }
+  assert.equal(st.S.stats.failed, 0);
+});
+
+/* The scatter world (docs/scatter-plan.md): one DAG of ground and 64
+   specimens, so the streamer takes it unchanged (decision 12). A flight
+   low over the field by density, holding every frame invariant, must
+   converge before and after, and end with both kinds on screen: specimens
+   and ground mixed in chunks the rule splits between raster and ray. */
+test('the scatter world: a flight low over the field, by density, keeps every invariant', () => {
+  const desc = scatterDesc({ D: 10 }), b = buildScatter(desc), s = 2 ** desc.D, top = groundOf(desc).top;
+  const w = { label: 'scatter D=10', store: b.store, root: b.root, D: desc.D, colour: { kind: 'scatter', ...desc, table: b.table } };
+  const { world, snap } = prep(w), sim = createSim({ world, snap, memo: prep(w).memo });
+  const at = (x, z) => [x * s, top(x * s, z * s) + 160, z * s], from = at(0.2, 0.1), to = at(0.75, 0.6);
+  const wait = 8000, speed = 0.25 * s, stopAt = wait + Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) / speed * 1000;
+  const st = sim.makeStreamer();
+  st.setOptions(DENSITY);
+  const { log } = sim.fly({ cost: TEST_COST, streamer: st, path: waitThen(wait, from, to, speed), frames: Math.ceil(stopAt / 16.7) + 900,
+                            check: frameChecker(w.label, { noHolesAfterTop: true }) });
+  const first = converged(log), after = log.findIndex(r => r.t > stopAt);
+  assert.ok(first >= 0 && log[first].t < wait, 'didn\'t converge before the flight');
+  assert.ok(converged(log.slice(after)) >= 0, 'no recovery after stopping');
+  const kinds = st.frame.draw.map(d => st.entry(d.key).kind);
+  assert.ok(kinds.includes('page') && kinds.includes('records'), `one kind only: ${kinds.filter(k => k === 'page').length} of ${kinds.length} traced`);
   assert.equal(st.S.stats.failed, 0);
 });

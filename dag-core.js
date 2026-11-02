@@ -263,7 +263,73 @@ export function createStore(){
     return out;
   }
 
-  return { intern, levelOf, child, fromDense, fromRadix4, fromField, solid, snapshot, query, expand, transform,
+  /* ---- composing DAGs (docs/scatter-plan.md, decision 7) -----------------
+     The scatter world is a terrain with a thousand specimens grafted in,
+     each at an offset of its own. These three build it in one store.
+
+     union(a, b): the voxels of either, two nodes of the same level.
+     Memoized per pair and hash-consed, so a union with nothing new in it
+     costs nothing: EMPTY ∪ x = x, x ∪ x = x, and a solid node absorbs the
+     other side without walking it (without that shortcut, a specimen
+     block unioned into buried terrain would be walked to its voxels just
+     to come out solid). */
+  // solid(k) rather than solids[k]: a full block from fromDense has
+  // solid(k)'s id, but only if solid(k) exists to compare with. Making it
+  // costs at most one node a level.
+  const isSolid = id => id === FULL || (id >= FIRST_NODE && solid(levelOf(id)) === id);
+  const umemo = new Map();
+  function union(a, b){
+    if (a === b || b === EMPTY) return a;
+    if (a === EMPTY) return b;
+    if (isSolid(a)) return a;
+    if (isSolid(b)) return b;
+    const key = a < b ? a * 67108864 + b : b * 67108864 + a;   // ids < 2^26
+    const hit = umemo.get(key);
+    if (hit !== undefined) return hit;
+    const ch = new Uint32Array(8);
+    for (let o = 0; o < 8; o++) ch[o] = union(child(a, o), child(b, o));
+    const out = intern(levelOf(a), ch);
+    umemo.set(key, out);
+    return out;
+  }
+
+  /* graft(root, D, k, blocks): `root` (level D) with each block's node
+     (level k, at node coordinates x, y, z) unioned in. Only the paths
+     down to the blocks are rebuilt; everything beside them keeps its id.
+     Several blocks at one position are all unioned in. An EMPTY or solid
+     node on the way down is split into its (implicit) children, so a
+     block can land in empty air or inside the ground. */
+  function graft(root, D, k, blocks){
+    const kid = (id, lev, o) => id === EMPTY ? EMPTY : isSolid(id) ? solid(lev - 1) : child(id, o);
+    const rec = (id, lev, list) => {
+      if (!list.length) return id;
+      if (lev === k){ let r = id; for (const b of list) r = union(r, b.node); return r; }
+      const s = lev - 1 - k, parts = [[], [], [], [], [], [], [], []];
+      for (const b of list) parts[((b.x >> s) & 1) | ((b.y >> s) & 1) << 1 | ((b.z >> s) & 1) << 2].push(b);
+      const ch = new Uint32Array(8);
+      for (let o = 0; o < 8; o++) ch[o] = rec(kid(id, lev, o), lev - 1, parts[o]);
+      return intern(lev, ch);
+    };
+    return rec(root, D, blocks);
+  }
+
+  /* importKeys(keys): another store's nodes (a snapshot's `keys`, 9 words
+     a node in id order) interned here, children first, so this store's
+     ids stay children-first too. Returns the map from the other store's
+     ids to this one's. The scatter world's workers each build their
+     specimens' blocks in a store of their own; the main thread imports
+     them, and hash-consing merges whatever they share. */
+  function importKeys(keys){
+    const n = keys.length / 9, map = new Uint32Array(n + FIRST_NODE), ch = new Uint32Array(8);
+    map[EMPTY] = EMPTY; map[FULL] = FULL;
+    for (let i = 0; i < n; i++){
+      for (let o = 0; o < 8; o++) ch[o] = map[keys[9 * i + 1 + o]];
+      map[i + FIRST_NODE] = intern(keys[9 * i], ch);
+    }
+    return map;
+  }
+
+  return { intern, levelOf, child, fromDense, fromRadix4, fromField, solid, snapshot, query, expand, transform, union, graft, importKeys,
            get size(){ return nodes.size; }, get maxId(){ return nodes.size + FIRST_NODE - 1; } };
 }
 

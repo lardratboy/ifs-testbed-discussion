@@ -53,7 +53,7 @@ after(async () => {
 
 test('raySelftest: classify exact, trace without bad rays, raster and ray draw the same voxels and words', { skip, timeout: 900000 }, async t => {
   const r = await browser.session.evaluate('raySelftest()');
-  assert.equal(r.cases.length, 4);
+  assert.equal(r.cases.length, 5);
   for (const c of r.cases){
     const v = c.rasterVsRay;
     t.diagnostic(`${c.world} D=${c.depth} path ${c.path}: ${c.rayChunks} ray chunks, ${c.rasterChunks} raster, ${c.pages} pages on ${c.bricks} bricks; ` +

@@ -19,6 +19,8 @@
      the 5-octave fbm has ≤ Σ 0.5^(o+1)·2^o·1.5 = 3.75; times 1.5 (the
      input scale) and 0.6 (the height) that's 3.375 along x and along z,
      and |∇f| ≤ √(1 + 2·3.375²) = 4.88;
+   - hills: the terrain's fbm at 0.24 of the height, so 0.24·1.5·3.75 =
+     1.35 along x and z, and |∇f| ≤ √(1 + 2·1.35²) = 2.17;
    - gyroid: each partial is 2π·(cos a cos b − sin a sin c), at most 2π√2
      in size by Cauchy–Schwarz, so |∇f| ≤ 2π√6 = 15.39.
    A bound that is too small builds a wrong DAG, and dag-core.test.js
@@ -81,6 +83,8 @@ const STRATA = [[0, 120, 86, 62], [0.2, 176, 132, 88], [0.35, 214, 186, 140], [0
                 [0.7, 196, 160, 118], [0.85, 110, 84, 70], [1, 120, 86, 62]];
 const BIOMES = [[-0.32, 196, 182, 132], [-0.2, 92, 140, 66], [0.0, 64, 112, 52], [0.08, 120, 108, 92],
                 [0.16, 150, 142, 134], [0.2, 236, 238, 242]];
+const HILLS = [[-0.25, 196, 182, 132], [-0.22, 104, 150, 70], [-0.17, 72, 124, 56], [-0.13, 62, 104, 50],
+               [-0.11, 128, 118, 102], [-0.09, 150, 142, 134]];
 const BALLS = [[0.3, 0.1, -0.2, 0.45, [222, 96, 72]], [-0.35, -0.25, 0.1, 0.35, [72, 156, 222]],
                [-0.1, 0.45, 0.3, 0.3, [242, 196, 72]], [0.05, -0.5, -0.45, 0.25, [128, 200, 110]]];
 
@@ -137,6 +141,17 @@ export const SHAPES = [
     colour: (x, y, z) => { let best = Infinity, c = BALLS[0][4];
       for (const [bx, by, bz, r, col] of BALLS){ const d = len(x - bx, y - by, z - bz) - r; if (d < best){ best = d; c = col; } }
       return rgb8(c[0], c[1], c[2]); } },
+  /* The scatter world's ground (docs/scatter-plan.md, decision 6): the
+     terrain's noise at 0.4 of its height, low in the world. The terrain's
+     median slope is 0.46 voxels a voxel; this one's is ~0.18, so a
+     64-voxel specimen resting on it overhangs its downhill edge by ~12
+     voxels, not ~30. Last in the list, so the experiments' tables keep
+     their order. */
+  { name: 'hills',     note: 'y ≤ heightfield, the terrain\'s noise at 0.4 of its height',
+    inside: (x, y, z) => y <= 0.24 * fbm(1.5 * x + 4, 1.5 * z + 4) - 0.3,
+    f: (x, y, z) => y - (0.24 * fbm(1.5 * x + 4, 1.5 * z + 4) - 0.3), lip: 2.2,
+    // meadow greens over sand, rock on the highest ground
+    colour: (x, y, z) => ramp(y + 0.02 * (noise2(9 * x + 1, 9 * z + 2) - 0.5), HILLS) },
 ];
 
 export function denseShape(shape, R){

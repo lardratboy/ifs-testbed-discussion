@@ -1,0 +1,95 @@
+# The scatter world: findings
+
+The reading of [scatter-results.md](scatter-results.md) and the scatter rows of [ray-results.md](ray-results.md). The decisions are in [scatter-plan.md](scatter-plan.md), and what happened on the way is in [scatter-log.md](scatter-log.md).
+
+## The short version
+
+- **It's built and it streams.** `stream-viewer.html?world=scatter:1&depth=12` holds **1,024 block-showroom specimens on `hills`**. Every one is a different shape however it's turned (4 recipes skipped as repeats), each is turned by one of the 24 rotations of the cube, and each rests on the ground's voxels: none buried, at least one standing on it. It is one DAG, so the streamer, both paths, the attribute words and the stencil take it unchanged. `stream-core.js` didn't change.
+- **Building it costs ~35 s of work, ~11 s on the page.** On one thread, 21.7 s goes to building and fingerprinting the specimens, 8.3 s to turning, resting and cutting them, and 5.2 s to the ground. The page spreads that over workers: **10.8 s** at D = 12 on 3 threads under SwiftShader.
+- **Holding it costs ~62 KB per specimen.** That's 1,437 DAG nodes per placed specimen, and 1.70M nodes or **71 MB of snapshot** at D = 12, copied to each chunk worker. Unique content is the DAG's worst case: a raw 64³ bitmask would be 32 KB.
+- **The stencil does what it was built for here.** On the default view, the rule by occupancy traces 134 of 607 chunks and leaves 1.28M cubes of 2.02M. Their traced pixels are **6%** of the screen, and the march falls from 8.8 steps a pixel to **0.8**. The CPU twin predicts ~4.6 ms on your GPU, against ~7 ms raster only and ~7 ms with the full-screen pass. That's a prediction; your bench decides (question 1).
+
+## 1. Building it
+
+One thread, Node 22, idle machine ([scatter-results.md](scatter-results.md) §1):
+
+| D | specimens | ground | pass A (build + fingerprint) | pass B (turn, rest, cut) | graft + counts | total |
+|---|---|---|---|---|---|---|
+| 10 | 64 | 0.3 s | 1.8 s | 0.5 s | 12 ms | 2.7 s |
+| 11 | 256 | 1.3 s | 5.6 s | 2.0 s | 35 ms | 9.0 s |
+| 12 | 1,024 | 5.2 s | 21.7 s | 8.3 s | 135 ms | 35.3 s |
+
+- **Pass A is two builds per specimen**: block-showroom's own (9.7 ms median at R = 64) and the fingerprint (8.8 ms). The fingerprint is the price of "unique up to rotation". The cheap version, one pass over each voxel's orbit, merged two pairs of different shapes ([log](scatter-log.md) §3).
+- **Pass B is mostly `fromDense`.** A specimen at a random offset straddles 6.6 of the world's 64³ blocks on average, and each is interned from a dense grid.
+- **The graft is nothing**: 29 ms for 6,713 blocks at D = 12.
+- **On the page** (headless Chrome, SwiftShader, 3 build threads), D = 12 builds in 10.8 s (pass A 7.9, pass B 2.9, the ground in parallel) and converges 7 s later. Your machine should do better with 4 threads and no SwiftShader in the way of the main thread.
+
+## 2. Holding it
+
+| D | nodes | ground | per specimen | snapshot | per specimen |
+|---|---|---|---|---|---|
+| 10 | 116,858 | 22,543 | 1,474 | 4.9 MB | 63 KB |
+| 11 | 447,498 | 73,613 | 1,460 | 18.8 MB | 63 KB |
+| 12 | 1,699,608 | 228,490 | 1,437 | 71.3 MB | 62 KB |
+
+- **The world is the sum of its specimens.** The ground is 13% of the nodes at D = 12. Specimens share almost nothing: they are unique, and at random offsets even their small subtrees land on different alignments.
+- **The DAG costs about twice a bitmask here.** A placed specimen is ~62 KB of snapshot (44 bytes a node: 9 key words and a count); its 64³ box as raw bits is 32 KB. This is [hashcons-findings.md](hashcons-findings.md)'s result seen from the other side: specimens are porous, 14% full, and noise-like below 8³. The DAG pays where content doesn't repeat, and gets it back on ground, sky and anything that does.
+- **Five copies.** The main thread and each chunk worker hold one, so ~360 MB at D = 12 with 4 workers. That's fine for 1,024 specimens. D = 13 (4,096 specimens, ~285 MB a copy) would want the shared snapshot that the plan parks.
+
+## 3. Resting on the ground
+
+A specimen rests on contact: the lowest offset at which no voxel is in the ground. How far its footprint's lowest ground lies below it ([scatter-results.md](scatter-results.md) §3):
+
+| D | median | p90 | max |
+|---|---|---|---|
+| 12 | 8 voxels | 19 | 46 |
+
+The median overhang is 8 voxels on a 64-voxel specimen, which reads as standing on a gentle slope. The worst tenth hang 19 or more over a dip, and one hangs 46. `hills` did its job: on the old terrain (2.5× steeper) the median would have been about 20. If the worst cases look wrong in the viewer, bedding (sinking each one to its footprint's mean ground) is a small change in `restingY` and its test.
+
+## 4. Unique, and how
+
+- **4 repeats in the first 1,028 recipes, all exact copies.** The `p:` and `t:` fields ignore the 64-bit seed, so the same traits and density give the same specimen. One pair even differed in its lift. No pair was a rotation or mirror of another, but the fingerprint would have caught one.
+- **The fingerprint is checked against dag-core's classes**: over 1,040 recipes, 1,036 distinct fingerprints against 1,036 distinct classes, both ways.
+- **Every placed pair is checked distinct** on the 64-specimen test world by `createClasses`.
+
+## 5. The views
+
+The CPU twin over the viewer's default view at D = 12, 160 × 120 (`node experiments/rays.mjs`, [ray-results.md](ray-results.md) §1 and §3). *cubes* are the drawn chunks' records, not culled to the frustum, so they overstate what raster draws on screen.
+
+| split | raster / ray chunks | cubes | MB | pixels the ray pass runs on | steps a pixel, full screen → stencilled |
+|---|---|---|---|---|---|
+| raster only | 607 / 0 | 2.02M | 9.8 | – | – |
+| density > 0.2 (the first rule) | 606 / 1 | 2.00M | 9.8 | 0% | 8.4 → 0.0 |
+| **density by occupancy (the default)** | **473 / 134** | **1.28M** | 7.2 | **6%** | **8.8 → 0.8** |
+| ray ≥ lod 3 | 475 / 132 | 1.43M | 7.2 | 29% | 16.0 → 10.9 |
+| ray only | 0 / 607 | 0 | 2.9 | 84% | 34.4 → 33.2 |
+
+- **The rule by occupancy traces the full chunks under the field**: ground below the surface, buried under raster chunks that hold the surface and the specimens. Their cubes leave the raster (−37%), and the stencil sees almost nothing of them.
+- **Predicted on your GPU** (c_cube 3.44 ns, ~0.29 ms a mean step at 2560 × 1107, both from your benches):
+
+  | | raster | ray pass | frame |
+  |---|---|---|---|
+  | raster only | ~6.9 ms | – | ~6.9 ms |
+  | by occupancy, full-screen pass | ~4.4 ms | ~2.6 ms | ~7.0 ms |
+  | **by occupancy, stencilled** | ~4.4 ms | ~0.2 ms | **~4.6 ms** |
+
+  Without the stencil the rule would have bought nothing on this view; with it, about a third off. The cube counts aren't frustum-culled, so all three raster figures are high by the same factor.
+- **On SwiftShader at D = 10** (`raySelftest`'s fifth case, a 160 × 120 view): 136 chunks traced and 132 raster; the stencil marked 46.8% of the pixels, and the march fell from 12.0 to 9.8 steps a pixel. The D = 10 view is closer to the specimens than the D = 12 one, so they fill more of it.
+
+## 6. What's verified
+
+- **The port** equals block-showroom's `buildBlock` byte for byte on 216 builds, held by 16 goldens without the sibling.
+- **`union`, `graft`, `importKeys`** against dense OR, stamping and import, canonical ids, children-first.
+- **The world** equals a dense ground with every specimen rebuilt, turned by `applyG` and stamped, voxel for voxel at D = 8 (4 and 9 specimens).
+- **The placement's promises** on 64 specimens: nothing buried, everything standing, no boxes meeting, proper rotations, all different classes.
+- **The page's world** at D = 9 holds exactly Node's voxels (55,656,241), built in its own workers. At D = 12 it held exactly Node's node count.
+- **The colour**: the field against `applyG` on specimen voxels and on the ground, and every `expandChunk` word against the dense oracle.
+- **The streamer**: a simulated flight over a scatter world through `frameChecker`, and a `streamSelftest` phase in the browser.
+- **Both paths**: `raySelftest`'s scatter case through every probe (classify, trace, attributes, bound, mask with the eye outside and inside a traced box, raster against ray, words), with no failures.
+- **Planted bugs**: 4 in the DAG operations, 9 in `scatter-core`, 2 in the colour, 1 in the port. Every one that changes the result was caught. The rest change nothing: the solid shortcut (only slower) and a guard against float rounding in the ground's height that never fires.
+
+## Questions
+
+1. **Bench the scatter world**: `stream-viewer.html?world=scatter:1&depth=12&bench` (from the default view, once it has built). §5 predicts raster only ~7 ms, density ~4.6 ms, and density with the full-screen pass ~7 ms. New times can go in `experiments/path-cost.mjs`'s `VIEWS` as a fourth view: it is the first with many small sparse objects over solid ground, the case the cost model has no point for yet.
+2. **How does it look and feel?** In particular the overhangs (§3: median 8 voxels, the worst 46), the gamut colours in the field, and the ~11 s build.
+3. **Poses** (decision 9) are off, so the "pose" colour mode is grey here. Worth computing in a worker after the first frame?
