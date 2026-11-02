@@ -10,8 +10,8 @@
                graze excuses (bad must be 0);
      raster against ray  the same converged view drawn both ways, by
                distance: every disagreement must be a sub-pixel graze.
-   streamBench() runs too, to check it reports without throwing; its
-   numbers are SwiftShader's and mean nothing.
+   streamBench() runs too, on both clocks, to check it reports without
+   throwing; its numbers are SwiftShader's and mean nothing.
 
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
@@ -77,13 +77,23 @@ test('raySelftest: classify exact, trace without bad rays, raster and ray draw t
   assert.deepEqual(consoleErrors, []);
 });
 
-test('streamBench runs and reports every mode', { skip, timeout: 900000 }, async t => {
-  const r = await browser.session.evaluate('streamBench({ frames: 8 })');
-  if (r.error){ t.diagnostic(r.error); return; }
-  t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms (SwiftShader)`).join('; '));
-  assert.equal(r.rows.length, 4);
-  for (const x of r.rows) assert.ok(x.converged && Number.isFinite(x.totalMs), JSON.stringify(x));
-  assert.ok(r.rows[3].rayChunks > 0 && r.rows[3].cubes === 0, 'ray only should draw no cubes');
-  assert.ok(r.rows[0].rayChunks === 0 && r.rows[0].cubes > 0, 'raster only should trace nothing');
-  assert.deepEqual(consoleErrors, []);
-});
+/* Both clocks: the timer queries where this Chrome has them (SwiftShader
+   usually doesn't, and the test used to stop there), and always the
+   wall-clock fallback, which is what a browser without the extension
+   gets. The fallback also reports submitMs. */
+for (const clock of ['timer', 'wall']){
+  test(`streamBench (${clock} clock) runs and reports every mode`, { skip, timeout: 900000 }, async t => {
+    const r = await browser.session.evaluate(`streamBench({ frames: 8, clock: '${clock}' })`);
+    if (r.error){ assert.equal(clock, 'timer', r.error); t.diagnostic(r.error); return; }
+    t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms` +
+      (Number.isFinite(x.submitMs) ? ` (submit ${x.submitMs.toFixed(2)})` : '') + ' (SwiftShader)').join('; '));
+    assert.equal(r.clock, clock);
+    assert.equal(r.rows.length, 4);
+    for (const x of r.rows) assert.ok(x.converged && Number.isFinite(x.totalMs) && x.totalMs >= 0, JSON.stringify(x));
+    if (clock === 'wall') for (const x of r.rows) assert.ok(Number.isFinite(x.submitMs) && x.submitMs > 0, JSON.stringify(x));
+    assert.ok(r.rows[3].rayChunks > 0 && r.rows[3].cubes === 0, 'ray only should draw no cubes');
+    assert.ok(r.rows[0].rayChunks === 0 && r.rows[0].cubes > 0, 'raster only should trace nothing');
+    assert.ok(r.rows[0].rasterMs > 0 && r.rows[3].rayMs > 0, 'each pass should cost something');
+    assert.deepEqual(consoleErrors, []);
+  });
+}
