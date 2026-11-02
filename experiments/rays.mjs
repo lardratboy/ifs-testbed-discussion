@@ -27,6 +27,11 @@
    - steps with the bound: each pixel's tMax is the distance to the first
      cell it hits in a chunk the split rasterizes (found by tracing the
      view with every chunk as a page), so a covered pixel stops there.
+   And since the stencil (docs/stencil-pass.md):
+   - the pixels the ray pass runs on, those whose ray enters a traced
+     chunk's box (grown by one of its cells) before the raster's surface,
+     as the viewer's markTraced marks them, and the bounded steps summed
+     over them alone, per pixel of the view.
    Nothing here touches a GPU. */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createStore, createCounts, createClasses, OH48 } from '../dag-core.js';
@@ -83,6 +88,17 @@ function basis(yaw, pitch){
   const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
   const x = n(cross([0, 1, 0], z)), y = cross(z, x), t = Math.tan(0.45);
   return { fwd: f, rightT: x.map(v => v * t * W / H), upT: y.map(v => v * t) };
+}
+
+// Where the ray from `o` along d enters the box lo..lo+size grown by pad
+// (0 if o is inside it), or Infinity if it never does.
+function boxEntry(o, d, lo, size, pad){
+  let t0 = -Infinity, t1 = Infinity;
+  for (let a = 0; a < 3; a++){
+    const ta = (lo[a] - pad - o[a]) / d[a], tb = (lo[a] + size + pad - o[a]) / d[a];
+    t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb));
+  }
+  return t0 <= t1 && t1 > 0 ? Math.max(t0, 0) : Infinity;
 }
 
 const out = { quick: QUICK, worlds: [], views: [] };
@@ -156,9 +172,11 @@ for (const make of WORLDS){
     const brickBytes = pool.size * BRICK_WORDS * 4, gridBytes = pageGrids * PAGE_WORDS * 4;
     // March steps for every pixel, over the arrays exactly as uploaded:
     // unbounded (step 5's ray pass), and bounded by the raster's depth.
-    let steps = null, bounded = null, hits = 0, covered = 0;
+    // And over the stencil's pixels only: those whose ray enters a traced
+    // box, grown by a cell as markTraced grows it, before the raster.
+    let steps = null, bounded = null, hits = 0, covered = 0, marked = 0, stencilled = 0;
     if (rayDrawn){
-      const R = arraysOf(isRay);
+      const R = arraysOf(isRay), boxes = fr.draw.filter(isRay);
       steps = []; bounded = [];
       dirs.forEach((d, i) => {
         const f = firstHits[i], tMax = f && f.chunk && !isRay(f.chunk) ? f.t : Infinity;
@@ -166,6 +184,7 @@ for (const make of WORLDS){
         steps.push(t.steps); bounded.push(b.steps);
         if (t.hit) hits++;
         if (tMax < Infinity) covered++;
+        if (boxes.some(q => boxEntry(eye, d, q.lo, q.size, q.size / 64) < tMax)){ marked++; stencilled += b.steps; }
       });
     }
     const stats = a => ({ median: med(a), p95: pct(a, 0.95), max: Math.max(...a), mean: a.reduce((x, y) => x + y, 0) / a.length });
@@ -175,6 +194,7 @@ for (const make of WORLDS){
       recMs: med(recMs), pageMs: med(pageMs), pageMsP95: pct(pageMs, 0.95),
       steps: steps ? stats(steps) : null, bounded: bounded ? stats(bounded) : null,
       hitShare: steps ? hits / steps.length : null, coveredShare: steps ? covered / steps.length : null,
+      markedShare: steps ? marked / steps.length : null, stencilledMean: steps ? stencilled / steps.length : null,
     });
   }
   console.log(`${w.name} (D=${w.D}): ${((performance.now() - t0) / 1000).toFixed(0)} s, ${memo.size} jobs`);
@@ -219,12 +239,15 @@ const text = [
   `*density > ${OCCUPANCY.rayDensity}…${OCCUPANCY.rayDensityFull}* is the same with the threshold linear in the chunk's occupancy, from ` +
   `${OCCUPANCY.rayDensity} empty to ${OCCUPANCY.rayDensityFull} full ([path-occupancy.md](path-occupancy.md)). ` +
   '*covered* is the share of pixels whose nearest surface is rasterized: there the bounded march stops at the raster\'s depth. ' +
-  '*steps* are the mean per pixel over the whole view, unbounded (step 5) and bounded.',
+  '*steps* are the mean per pixel over the whole view, unbounded (step 5) and bounded. ' +
+  '*marked* is the share of pixels the stencil lets the ray pass run on ([stencil-pass.md](stencil-pass.md)): those whose ray enters a traced chunk\'s box, grown by one of its cells, before the raster\'s surface. ' +
+  '*stencilled* is the bounded steps summed over the marked pixels only, still per pixel of the whole view: the ray pass\'s work, up to a constant per step.',
   '',
-  table(['world', 'split', 'raster / ray chunks', 'cubes', 'MB', 'covered', 'mean steps unbounded → bounded', 'p95', 'max'],
+  table(['world', 'split', 'raster / ray chunks', 'cubes', 'MB', 'covered', 'mean steps unbounded → bounded', 'p95', 'max', 'marked', 'stencilled'],
     out.views.filter(v => v.steps).map(v => [v.world, lodName(v.rayLod), `${v.rasterDrawn} / ${v.rayDrawn}`, v.cubes.toLocaleString('en'),
       mb(v.recordBytes + v.gridBytes + v.brickBytes), (100 * v.coveredShare).toFixed(0) + '%',
-      `${v.steps.mean.toFixed(1)} → **${v.bounded.mean.toFixed(1)}**`, `${v.steps.p95} → ${v.bounded.p95}`, `${v.steps.max} → ${v.bounded.max}`])),
+      `${v.steps.mean.toFixed(1)} → **${v.bounded.mean.toFixed(1)}**`, `${v.steps.p95} → ${v.bounded.p95}`, `${v.steps.max} → ${v.bounded.max}`,
+      (100 * v.markedShare).toFixed(0) + '%', `**${v.stencilledMean.toFixed(1)}**`])),
   '',
 ].join('\n');
 
