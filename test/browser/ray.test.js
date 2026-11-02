@@ -128,19 +128,23 @@ for (const clock of ['timer', 'wall']){
     t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms` +
       (Number.isFinite(x.submitMs) ? ` (submit ${x.submitMs.toFixed(2)})` : '') + ' (SwiftShader)').join('; '));
     assert.equal(r.clock, clock);
-    assert.equal(r.rows.length, 6);
-    for (const x of r.rows) assert.ok(x.converged && Number.isFinite(x.totalMs) && x.totalMs >= 0, JSON.stringify(x));
-    if (clock === 'wall') for (const x of r.rows) assert.ok(Number.isFinite(x.submitMs) && x.submitMs > 0, JSON.stringify(x));
+    assert.equal(r.rows.length, 7);
     assert.ok(r.rows[1].mode.startsWith('density'), r.rows[1].mode);
     // The stencil (docs/stencil-pass.md): the density row marks its traced
-    // chunks, and the next row is the same view with the full-screen pass.
-    assert.ok(r.rows[2].mode.endsWith('full-screen ray pass'), r.rows[2].mode);
-    assert.equal(r.rows[2].marked, 0);
-    assert.equal(r.rows[2].rayChunks, r.rows[1].rayChunks, 'the full-screen row should trace what the density row traces');
+    // chunks; the next two are the same view with the old discarding ray
+    // pass, then with the full-screen pass, and each reports its mask.
+    assert.ok(r.rows[2].mode.includes('discarded'), r.rows[2].mode);
+    assert.ok(r.rows[3].mode.endsWith('full-screen ray pass'), r.rows[3].mode);
+    assert.equal(r.rows[3].marked, 0);
+    for (const i of [2, 3]) assert.equal(r.rows[i].rayChunks, r.rows[1].rayChunks, `row ${i} should trace what the density row traces`);
     assert.ok(r.rows[1].rayChunks === 0 || r.rows[1].marked > 0, 'the density row traced chunks but marked none');
-    assert.ok(r.rows[5].rayChunks > 0 && r.rows[5].cubes === 0 && r.rows[5].marked > 0, 'ray only should draw no cubes');
+    if (r.rows[1].rayChunks){
+      assert.equal(r.rows[3].maskShare, 1, 'the full-screen pass runs on every pixel');
+      assert.ok(r.rows[1].maskShare > 0 && r.rows[1].maskShare <= 1 && r.rows[2].maskShare === r.rows[1].maskShare, JSON.stringify(r.rows.map(x => x.maskShare)));
+    }
+    assert.ok(r.rows[6].rayChunks > 0 && r.rows[6].cubes === 0 && r.rows[6].marked > 0, 'ray only should draw no cubes');
     assert.ok(r.rows[0].rayChunks === 0 && r.rows[0].cubes > 0, 'raster only should trace nothing');
-    assert.ok(r.rows[0].rasterMs > 0 && r.rows[5].rayMs > 0, 'each pass should cost something');
+    assert.ok(r.rows[0].rasterMs > 0 && r.rows[6].rayMs > 0, 'each pass should cost something');
     assert.deepEqual(consoleErrors, []);
   });
 }

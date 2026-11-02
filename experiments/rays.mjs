@@ -22,8 +22,9 @@
      when every chunk is resident as records (the bench's order: raster
      first), for your canvas (2560 × 1107, the second bench's);
    - and a sixth, `occupancy` (docs/path-occupancy.md): the same, with the
-     threshold falling from 0.26 for an empty chunk to 0.015 for a full
-     one, the viewer's default since;
+     threshold falling from 0.27 for an empty chunk to 0.025 for a full
+     one, the viewer's default since (0.26 → 0.015 until the scatter
+     world's bench joined the fit);
    - steps with the bound: each pixel's tMax is the distance to the first
      cell it hits in a chunk the split rasterizes (found by tracing the
      view with every chunk as a page), so a covered pixel stops there.
@@ -87,7 +88,7 @@ const W = 160, H = 120;
 // occupancy (docs/path-occupancy.md).
 const CANVAS = [2560, 1107];
 const DENSITY = { ...DEFAULTS, rayDensity: 0.2, densityBand: 1.5, pxPerRadian: CANVAS[1] / (2 * Math.tan(0.45)), screenPixels: CANVAS[0] * CANVAS[1] };
-const OCCUPANCY = { ...DENSITY, rayDensity: 0.26, rayDensityFull: 0.015 };
+const OCCUPANCY = { ...DENSITY, rayDensity: 0.27, rayDensityFull: 0.025 };
 
 const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : NaN; };

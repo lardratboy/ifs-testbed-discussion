@@ -46,7 +46,7 @@
 shift: ×4   wheel: speed   F: freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?quiet draws once converged   ?selftest runs streamSelftest()
-?ray=density|off|0..6   ?density=0.26,0.015   ?stencil=0   ?bench   raySelftest()</div>
+?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()</div>
 </div>
 <div id="hud"></div>
 
@@ -275,7 +275,7 @@ bool traceBounded(vec2 frag, out vec3 d, out float t, out ivec3 cell, out int ax
   return traceRay(uEye, d, uNearFar.x / dot(d, uFwd), rasterTMax(frag, d), t, cell, axis);
 }
 `;
-const RAY_FS = `#version 300 es
+const rayFS = missDiscard => `#version 300 es
 precision highp float;
 precision highp int;
 ${GLSL_RAY}
@@ -291,7 +291,7 @@ void main(){
   // Colour mode 10: white wherever the pass runs, no march (maskProbe).
   if (uColorMode == 10){ outColor = vec4(1.0); return; }
   vec3 d; float t; ivec3 cell; int axis;
-  if (!traceBounded(gl_FragCoord.xy, d, t, cell, axis)) discard;
+  if (!traceBounded(gl_FragCoord.xy, d, t, cell, axis)) ${missDiscard ? 'discard;' : '{ outColor = vec4(0.0); return; }'}
   vec3 rel = t * d, n = vec3(0.0);
   if (axis >= 0) n[axis] = d[axis] > 0.0 ? -1.0 : 1.0;
   // A hit with no word (the ray started inside a solid, or looked through
@@ -323,10 +323,21 @@ const prog = link(VS, FS);
 const uniformsOf = (p, names) => Object.fromEntries(names.map(n => [n, gl.getUniformLocation(p, n)]));
 const U = uniformsOf(prog, ['uViewProj', 'uEyeN', 'uInvSide', 'uOrigin', 'uCellSize', 'uOpenSides',
   'uColorMode', 'uChunkColor', 'uLodColor', 'uFog', 'uDepthScale', 'uDrawIndex']);
-const rayProg = link(RAY_VS, RAY_FS);
+/* A miss writes transparent black, and the pass blends over the raster
+   (ONE, ONE_MINUS_SRC_ALPHA): a hit's alpha is exactly 1, so it replaces
+   the pixel, and a miss leaves it. The first ray pass discarded a miss,
+   and on your Mac that made the stencil useless (docs/stencil-pass.md
+   §6): Safari draws through Metal, where a fragment function that can
+   discard runs *before* the depth and stencil tests unless it is marked
+   for early tests, which WebGL2 has no way to ask for. So every pixel ran
+   the march and the stencil rejected it afterwards: 5.98 ms with the
+   stencil, 5.88 without, on the scatter world. ?raymiss=discard (and the
+   bench's `density/discard` row) keeps the old pass, for the comparison. */
+const rayProg = link(RAY_VS, rayFS(false)), rayProgDiscard = link(RAY_VS, rayFS(true));
 const RAY_UNIFORMS = ['uTree', 'uPages', 'uBricks', 'uPageAttr', 'uAttrHeap', 'uTop', 'uD', 'uSteps', 'uEye', 'uFwd', 'uRightT', 'uUpT', 'uViewport',
                       'uRasterDepth', 'uNearFar'];
-const RU = uniformsOf(rayProg, [...RAY_UNIFORMS, 'uEyeN', 'uInvSide', 'uLodColors', 'uColorMode', 'uFog', 'uDepthScale']);
+const RAY_PASS_UNIFORMS = [...RAY_UNIFORMS, 'uEyeN', 'uInvSide', 'uLodColors', 'uColorMode', 'uFog', 'uDepthScale'];
+const RU = uniformsOf(rayProg, RAY_PASS_UNIFORMS), RUD = uniformsOf(rayProgDiscard, RAY_PASS_UNIFORMS);
 const emptyVAO = gl.createVertexArray();
 
 /* The raster target (docs/ray-depth-plan.md, decision 2): a colour
@@ -662,12 +673,19 @@ const state = {
   path: params.get('ray') || 'density',
   // Records per footprint pixel above which a chunk is traced: for an
   // empty chunk, then for a full one, linear in occupancy between them
-  // (stream-core §2b), fitted to your three benches (docs/path-occupancy.md).
+  // (stream-core §2b), fitted to your benches (docs/path-occupancy.md):
+  // 0.26…0.015 on three views, 0.27…0.025 since the scatter world joined
+  // them (docs/stencil-pass.md §6; on the four views it traces the same
+  // except 42 fewer full chunks under the scatter field).
   // One number is the first version's constant rule (?density=0.2).
-  density: (params.get('density') || '0.26,0.015').split(',').map(Number),
+  density: (params.get('density') || '0.27,0.025').split(',').map(Number),
   // The ray pass only on the traced chunks' pixels (markTraced); off, the
   // whole screen, as before docs/stencil-pass.md.
   stencil: params.get('stencil') !== '0',
+  // A ray that hits nothing: 'blend' writes transparent black over the
+  // raster; 'discard' is the first pass's, which kept Safari's stencil
+  // from rejecting anything (rayProg, above).
+  rayMiss: params.get('raymiss') === 'discard' ? 'discard' : 'blend',
   freeze: false,
 };
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
@@ -1058,20 +1076,23 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.rayFb);
     if (passes === 'mask'){ gl.clearColor(...clear); gl.clear(gl.COLOR_BUFFER_BIT); }
     if (state.stencil && !(view.marked = markTraced(M, planes, list, T))){ blit(); return; }
-    gl.useProgram(rayProg);
-    bindRayTextures(RU);
-    bindRasterDepth(RU, T);
-    setRayCamera(RU, w, h);
-    gl.uniform3f(RU.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
-    gl.uniform1f(RU.uInvSide, 1 / W.side);
-    gl.uniform3fv(RU.uLodColors, LOD_COLORS.flat());
-    gl.uniform1i(RU.uColorMode, passes === 'mask' ? 10 : colorMode);
-    gl.uniform1f(RU.uFog, 1 / (1.5 * W.side));
-    gl.uniform1f(RU.uDepthScale, 1 / (8 * W.side));
+    const discardMiss = state.rayMiss === 'discard', RP = discardMiss ? RUD : RU;
+    gl.useProgram(discardMiss ? rayProgDiscard : rayProg);
+    bindRayTextures(RP);
+    bindRasterDepth(RP, T);
+    setRayCamera(RP, w, h);
+    gl.uniform3f(RP.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
+    gl.uniform1f(RP.uInvSide, 1 / W.side);
+    gl.uniform3fv(RP.uLodColors, LOD_COLORS.flat());
+    gl.uniform1i(RP.uColorMode, passes === 'mask' ? 10 : colorMode);
+    gl.uniform1f(RP.uFog, 1 / (1.5 * W.side));
+    gl.uniform1f(RP.uDepthScale, 1 / (8 * W.side));
     gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
+    if (!discardMiss){ gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
     gl.bindVertexArray(emptyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
     gl.disable(gl.STENCIL_TEST);
     blit();
   });
@@ -1882,27 +1903,32 @@ function rendererName(){
    produced a report"). */
 const benchHud = { status: '', text: '' };
 const benchLabel = mode => mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${densityText()}`
-                        : mode === 'density/full' ? `density > ${densityText()}, full-screen ray pass` : `ray ≥ lod ${mode}`;
+                        : mode === 'density/discard' ? `density, misses discarded (the old pass)`
+                        : mode === 'density/full' ? `density, full-screen ray pass` : `ray ≥ lod ${mode}`;
 function benchText(r){
-  return `<b>bench</b> ${r.world} ${r.size.join('×')}, ${r.clock} clock\n` + r.rows.map(x =>
+  return `<b>bench</b> ${r.world} ${r.size.join('×')}, ${r.clock} clock, eye ${r.eye.join(',')} yaw ${r.yaw} pitch ${r.pitch}\n` + r.rows.map(x =>
     `  ${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}` +
-    (Number.isFinite(x.submitMs) ? `, submit ${x.submitMs.toFixed(2)}` : '') + `, ${k(x.cubes)} cubes, ${x.draws} draws, ${x.rayChunks} traced)` +
+    (Number.isFinite(x.submitMs) ? `, submit ${x.submitMs.toFixed(2)}` : '') + `, ${k(x.cubes)} cubes, ${x.draws} draws, ${x.rayChunks} traced` +
+    (x.rayChunks ? `, ray pass on ${(100 * x.maskShare).toFixed(0)}% of pixels` : '') + ')' +
     (x.converged ? '' : ' <span class="warn">not converged</span>')).join('\n');
 }
-window.streamBench = async function streamBench({ frames = 120, modes = ['off', 'density', 'density/full', '3', '1', '0'], clock } = {}){
+window.streamBench = async function streamBench({ frames = 120, modes = ['off', 'density', 'density/discard', 'density/full', '3', '1', '0'], clock } = {}){
   if (clock === 'timer' && !timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
   const useTimer = clock ? clock === 'timer' : !!timerExt;
-  const saved = { auto, path: state.path, stencil: state.stencil }, rows = [];
+  const saved = { auto, path: state.path, stencil: state.stencil, rayMiss: state.rayMiss }, rows = [];
   auto = false;
   const median = a => { const s2 = [...a].sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : NaN; };
   const status = text => { benchHud.status = text; hud(); };
   try {
     for (const [i, mode] of modes.entries()){
-      // 'density/full' is the same cut and kinds as 'density' (it follows
-      // it, so nothing reconverges), with the stencil off.
+      // 'density/discard' and 'density/full' are the same cut and kinds as
+      // 'density' (they follow it, so nothing reconverges): the old ray
+      // pass that discards its misses, and no stencil at all
+      // (docs/stencil-pass.md §6).
       const [path, pass] = mode.split('/');
       setPath(path);
       state.stencil = pass === 'full' ? false : saved.stencil;
+      state.rayMiss = pass === 'discard' ? 'discard' : saved.rayMiss;
       const start = performance.now(), end = start + 120000;
       let shown = 0;
       for (let f = 0; performance.now() < end; f++){
@@ -1937,16 +1963,24 @@ window.streamBench = async function streamBench({ frames = 120, modes = ['off', 
         submitMs = all.submitMs; baseMs = base.ms;
         await new Promise(r2 => requestAnimationFrame(r2));
       }
-      rows.push({ mode: benchLabel(mode), converged: isConverged(), rasterMs: raster, rayMs, totalMs, submitMs, baseMs,
+      // The share of the canvas the ray pass runs on: its own mask, read back.
+      let maskShare = 0;
+      if (view.rayChunks){
+        const px = renderPixels(canvas.width, canvas.height, 0, 'mask');
+        let on = 0;
+        for (let p = 3; p < px.length; p += 4) if (px[p]) on++;
+        maskShare = on / (canvas.width * canvas.height);
+      }
+      rows.push({ mode: benchLabel(mode), converged: isConverged(), rasterMs: raster, rayMs, totalMs, submitMs, baseMs, maskShare,
                   cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks, marked: view.marked,
                   MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
     }
   } finally {
     // Whatever happened, the page goes back to flying.
     benchHud.status = '';
-    setPath(saved.path); state.stencil = saved.stencil; auto = saved.auto;
+    setPath(saved.path); state.stencil = saved.stencil; state.rayMiss = saved.rayMiss; auto = saved.auto;
   }
-  const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), size: [canvas.width, canvas.height],
+  const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), yaw: +cam.yaw.toFixed(3), pitch: +cam.pitch.toFixed(3), size: [canvas.width, canvas.height],
                    clock: useTimer ? 'timer' : 'wall', renderer: rendererName(), agent: navigator.userAgent, rows };
   window.__bench = report;
   return report;

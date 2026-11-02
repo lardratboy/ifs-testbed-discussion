@@ -15,7 +15,7 @@
      their footprints and their occupancy (kept cells over 64³);
    - c_cube from the bench's raster row (ms over cubes drawn), and c_px
      from its ray-only row (ms over the visible leaves' summed footprints);
-   then fits c_px(o) = a + b·o by least squares over the three views, and
+   then fits c_px(o) = a + b·o by least squares over the views, and
    turns it into the rule's two thresholds: c_px(0) / c_cube for an empty
    chunk and c_px(1) / c_cube for a full one.
 
@@ -27,19 +27,22 @@
    times were taken before it, with a full-screen pass.
 
    The bench numbers are wall clock (Safari 27, Apple GPU, 2026-11-01,
-   ray-depth-findings.md), clear and blit included. Nothing here touches
+   ray-depth-findings.md; the scatter view 2026-11-02, stencil-pass.md
+   §6), clear and blit included. Nothing here touches
    a GPU. */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createStore, createCounts, createClasses, OH48 } from '../dag-core.js';
 import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, chunkFootprint, DEFAULTS } from '../stream-core.js';
 import { SHAPES, fieldOf } from './shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from './testbed-corpus.mjs';
+import { buildScatter, scatterDesc } from '../scatter-core.js';
 
 const PRINT = process.argv.includes('--print');
 const started = performance.now();
 const tb = loadTestbed(), ROWS = rowsOf(tb);
+// Your second bench's canvas; a view benched on another says so (`canvas`).
 const CANVAS = [2560, 1107], CELLS = 64 ** 3;
-const VIEWPORT = { ...DEFAULTS, pxPerRadian: CANVAS[1] / (2 * Math.tan(0.45)), screenPixels: CANVAS[0] * CANVAS[1] };
+const viewportOf = ([w, h]) => ({ ...DEFAULTS, pxPerRadian: h / (2 * Math.tan(0.45)), screenPixels: w * h });
 
 function rowWorld(index, L){
   const row = ROWS[index], s = createStore(), a = automatonOf(tb, row.cfgFor(L));
@@ -55,6 +58,11 @@ const VIEWS = [
   { name: 'seed row #42.0, inside', make: () => rowWorld(146, 8), eye: [32768, 40632, 32768], yaw: 2.4, pitch: -0.3, raster: 1.35, cubes: 364e3, ray: 10.2 },
   { name: 'graph row ·FEV/OFEV, inside', make: () => rowWorld(100, 8), eye: [32768, 40632, 32768], yaw: 2.4, pitch: -0.3, raster: 3.55, cubes: 1.17e6, ray: 0.86 },
   { name: 'terrain D = 11, low', make: () => shapeWorld('terrain', 11), eye: [1024, 1090, 300], yaw: 0, pitch: -0.25, raster: 1.83, cubes: 511e3, ray: 11.2 },
+  // 2026-11-02, the scatter world's default view (docs/stencil-pass.md §6),
+  // on a taller canvas. Its ray row ran the old discarding pass, but ray
+  // only marks nearly the whole screen, so the stencil didn't matter there.
+  { name: 'scatter D = 12, default view', make: () => { const b = buildScatter(scatterDesc({ D: 12 })); return { store: b.store, root: b.root, D: 12 }; },
+    eye: [2048, 1863, 122.88], yaw: 0, pitch: -0.16, canvas: [2560, 1357], raster: 2.95, cubes: 895e3, ray: 14.49 },
 ];
 
 // The viewer's frustum (viewProj's 0.9 rad vertical field of view at the
@@ -62,9 +70,9 @@ const VIEWS = [
 // one; boxVisible's test.
 const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
-function planesOf(yaw, pitch){
+function planesOf(yaw, pitch, canvas){
   const f = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)];
-  const z = f.map(v => -v), x = norm(cross([0, 1, 0], z)), y = cross(z, x), t = Math.tan(0.45), aspect = CANVAS[0] / CANVAS[1];
+  const z = f.map(v => -v), x = norm(cross([0, 1, 0], z)), y = cross(z, x), t = Math.tan(0.45), aspect = canvas[0] / canvas[1];
   const planes = [f];
   for (const [axis, tan] of [[x, t * aspect], [y, t]]) for (const s of [1, -1]) planes.push(norm(f.map((v, i) => v * tan - s * axis[i])));
   return planes;
@@ -77,14 +85,14 @@ const views = [];
 for (const v of VIEWS){
   const w = v.make(), counts = createCounts(w.store), classes = createClasses(w.store, OH48);
   const world = createWorld(w.store, w.root, w.D), run = createJobRunner(worldSnapshot(w.store, w.root, w.D, { counts, classes }));
-  const sel = selectChunks(world, v.eye, { detail: 2 }), drawn = new Set(coverOf(sel, () => true).draw.map(d => d.key)), planes = planesOf(v.yaw, v.pitch);
+  const sel = selectChunks(world, v.eye, { detail: 2 }), drawn = new Set(coverOf(sel, () => true).draw.map(d => d.key)), canvas = v.canvas || CANVAS, planes = planesOf(v.yaw, v.pitch, canvas);
   const leaves = [];
   for (const c of sel.nodes.values()){
     if (!drawn.has(c.key)) continue;
     const r = run({ lod: c.lod, cx: c.x, cy: c.y, cz: c.z, lodRule: c.lod ? 'adaptive' : 'any', kind: 'records' });
     const rel = [0, 1, 2].map(a => [c.x, c.y, c.z][a] * c.size - v.eye[a]);
     leaves.push({ key: c.key, cubes: r.recordCount, withTail: r.records.length, occupancy: r.occupied / CELLS,
-                  footprint: chunkFootprint(c, VIEWPORT), visible: visible(planes, rel, c.size) });
+                  footprint: chunkFootprint(c, viewportOf(canvas)), visible: visible(planes, rel, c.size) });
   }
   const seen = leaves.filter(l => l.visible), fp = sum(seen, l => l.footprint);
   views.push({ ...v, make: undefined, leaves, visibleLeaves: seen.length, visibleCubes: sum(seen, l => l.cubes), visibleWithTail: sum(seen, l => l.withTail),
@@ -93,7 +101,7 @@ for (const v of VIEWS){
   console.log(`${v.name}: ${leaves.length} leaves, ${seen.length} visible, ${((performance.now() - started) / 1000).toFixed(0)} s`);
 }
 
-// c_px(o) = a + b·o, least squares; c_cube, the mean of the three.
+// c_px(o) = a + b·o, least squares; c_cube, the mean of the raster rows.
 const mo = sum(views, v => v.occupancy) / views.length, mp = sum(views, v => v.nsPerPixel) / views.length;
 const b = sum(views, v => (v.occupancy - mo) * (v.nsPerPixel - mp)) / sum(views, v => (v.occupancy - mo) ** 2), a = mp - b * mo;
 const cCube = sum(views, v => v.nsPerCube) / views.length, cPx = o => a + b * o;
@@ -105,7 +113,8 @@ const BAND = 1.5;
 const RULES = [
   { name: 'constant 0.2, seam tail counted (the bench\'s)', th: () => 0.2, n: l => l.withTail },
   { name: 'constant 0.2', th: () => 0.2, n: l => l.cubes },
-  { name: 'by occupancy, 0.26 → 0.015 (the default)', th: o => 0.26 + (0.015 - 0.26) * o, n: l => l.cubes },
+  { name: 'by occupancy, 0.26 → 0.015 (fitted to three views)', th: o => 0.26 + (0.015 - 0.26) * o, n: l => l.cubes },
+  { name: 'by occupancy, 0.27 → 0.025 (refitted to four, the default)', th: o => 0.27 + (0.025 - 0.27) * o, n: l => l.cubes },
 ];
 const outcomes = [];
 for (const v of views) for (const r of RULES){
@@ -124,7 +133,7 @@ const text = [
   '',
   `Generated by \`node experiments/path-cost.mjs\` on ${new Date().toISOString().slice(0, 10)} in ${seconds.toFixed(0)} s. ` +
   'The reading is in [path-occupancy.md](path-occupancy.md). Your three bench views, rebuilt on a 2560 × 1107 canvas; the bench times are yours ' +
-  '(Safari 27, Apple GPU, wall clock, 2026-11-01). Nothing here touches a GPU.',
+  '(Safari 27, Apple GPU, wall clock, 2026-11-01; the scatter view 2026-11-02 on a 2560 × 1357 canvas). Nothing here touches a GPU.',
   '',
   '## 1. The views',
   '',
@@ -139,8 +148,8 @@ const text = [
   '## 2. The fit',
   '',
   `- c_px(o) = **${a.toFixed(3)} ${b < 0 ? '−' : '+'} ${Math.abs(b).toFixed(3)}·o** ns a footprint pixel: ${cPx(0).toFixed(3)} for an empty chunk, ${cPx(1).toFixed(3)} for a full one.`,
-  `- c_cube = **${cCube.toFixed(2)} ns** (the mean of the three raster rows).`,
-  `- So the threshold runs from **${fit.empty.toFixed(3)}** records a pixel (empty) to **${fit.full.toFixed(3)}** (full). The viewer uses 0.26 and 0.015.`,
+  `- c_cube = **${cCube.toFixed(2)} ns** (the mean of the raster rows).`,
+  `- So the threshold runs from **${fit.empty.toFixed(3)}** records a pixel (empty) to **${fit.full.toFixed(3)}** (full). The viewer uses 0.27 and 0.025 (0.26 and 0.015 before the scatter bench).`,
   '',
   '## 3. What each rule traces, and the model\'s frame',
   '',
