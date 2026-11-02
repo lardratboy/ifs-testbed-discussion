@@ -22,8 +22,9 @@
    Last, which leaves each rule traces, raster first as the bench switches
    them, and what the model says the frame costs: cubes left × c_cube
    plus the traced footprints × c_px. That ray term assumes the pass
-   covers only the traced chunks' pixels (ray-depth-findings question 2);
-   today's pass covers the whole screen, which this can't see.
+   covers only the traced chunks' pixels, which the stencil now makes
+   true (ray-depth-findings question 2, docs/stencil-pass.md). The bench
+   times were taken before it, with a full-screen pass.
 
    The bench numbers are wall clock (Safari 27, Apple GPU, 2026-11-01,
    ray-depth-findings.md), clear and blit included. Nothing here touches
@@ -144,7 +145,7 @@ const text = [
   '## 3. What each rule traces, and the model\'s frame',
   '',
   'Raster first, as the bench switches: a leaf is traced above threshold × 1.5. *model ms* is cubes left × c_cube + traced footprints × c_px, ' +
-  'which assumes the ray pass covers only the traced chunks\' pixels. Today it covers the whole screen (ray-depth-findings question 2).',
+  'which assumes the ray pass covers only the traced chunks\' pixels, as the stencil now makes it ([stencil-pass.md](stencil-pass.md)). Your bench times were taken with the full-screen pass.',
   '',
   table(['view', 'rule', 'traced (all leaves)', 'traced (visible)', 'cubes left', 'model ms: raster + ray = total'],
     outcomes.map(o => [o.view, o.rule, `${o.traced} / ${o.leaves}`, `${o.visibleTraced} / ${o.visible}`, K(o.cubesLeft),

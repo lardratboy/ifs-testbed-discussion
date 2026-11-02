@@ -247,8 +247,9 @@ From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the 
 | [ray-results.md](ray-results.md) §3 | Generated: the density split and bounded steps |
 | [path-occupancy.md](path-occupancy.md) | **The follow-up (question 3)**: the threshold by occupancy, fitted to your benches; the seam tail left out of the count; why the terrain needs question 2 first |
 | [path-cost-results.md](path-cost-results.md) | Generated (`node experiments/path-cost.mjs`): the fit, and what each rule traces on your three views |
+| [stencil-pass.md](stencil-pass.md) | **Question 2**: the ray pass only on the traced chunks' pixels (a stencil of their boxes, depth-tested by hand), the mask probe, the planted bugs, and the terrain predicted |
 
-Code: `traceCPU` / `traceRay`'s `tMax` ([../ray-core.js](../ray-core.js), [../ray-glsl.js](../ray-glsl.js)); §2b `chooseKinds` in [../stream-core.js](../stream-core.js); `rasterTarget`, `GLSL_RAY_BOUND`, `boundProbe` and the path control in [../stream-viewer.html](../stream-viewer.html).
+Code: `traceCPU` / `traceRay`'s `tMax` ([../ray-core.js](../ray-core.js), [../ray-glsl.js](../ray-glsl.js)); §2b `chooseKinds` in [../stream-core.js](../stream-core.js); `rasterTarget`, `GLSL_RAY_BOUND`, `boundProbe`, `markTraced`, `maskProbe` and the path control in [../stream-viewer.html](../stream-viewer.html).
 
 ```
 npm test                                  # includes the bounded trace and the path flights

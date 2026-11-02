@@ -11,6 +11,10 @@
      bound     the depth bound: the raster's depth, read back, must be its
                own distance, and the bounded march must equal traceCPU's
                with the same tMax (docs/ray-depth-plan.md);
+     mask      the stencil (docs/stencil-pass.md): the pixels the ray
+               pass runs on must be those whose ray enters a traced box
+               before the raster's surface, none missed and none far
+               outside;
      raster against ray  the same converged view drawn both ways, by
                distance: every disagreement must be a sub-pixel graze.
    streamBench() runs too, on both clocks, to check it reports without
@@ -85,7 +89,25 @@ test('raySelftest: classify exact, trace without bad rays, raster and ray draw t
     assert.equal(b.depthBad, 0, `${c.world}: depth doesn't read back as the raster's distance: ${JSON.stringify(b.first)}`);
     assert.equal(b.bad, 0, `${c.world}: bounded march: ${JSON.stringify(b.first)}`);
     assert.equal(b.truncated, 0, `${c.world}: bounded rays truncated`);
+    // The stencil: the ray pass runs wherever a traced box is, and only there.
+    const m = c.mask;
+    t.diagnostic(`  mask: ${m.boxesMarked} of ${m.boxes} traced boxes drawn, ${m.marked} of ${m.pixels} pixels marked (${(100 * m.share).toFixed(1)}%), ` +
+      `${m.inside} into a box before the raster, ${m.hidden} only behind it; ${m.missed} missed, ${m.extra} extra; ` +
+      `steps a pixel ${m.steps.all.toFixed(1)} → ${m.steps.marked.toFixed(1)}`);
+    assert.equal(m.missed, 0, `${c.world}: the stencil missed pixels of traced chunks: ${JSON.stringify(m.first)}`);
+    assert.equal(m.extra, 0, `${c.world}: the stencil marked pixels far from every traced chunk: ${JSON.stringify(m.first)}`);
+    assert.ok(m.inside > 1000 && m.boxesMarked > 0, `${c.world}: the mask saw too little`);
+    // The eye inside a traced chunk: its own box marks the screen from within.
+    const mi = c.maskInside;
+    t.diagnostic(`  mask, eye inside ${mi.chunk}: ${mi.marked} marked (${(100 * mi.share).toFixed(1)}%), ${mi.inside} into a box before the raster; ` +
+      `${mi.missed} missed, ${mi.extra} extra`);
+    assert.equal(mi.missed, 0, `${c.world}: eye inside ${mi.chunk}, the stencil missed pixels: ${JSON.stringify(mi.first)}`);
+    assert.equal(mi.extra, 0, `${c.world}: eye inside ${mi.chunk}, extra pixels: ${JSON.stringify(mi.first)}`);
+    assert.ok(mi.inside > 1000, `${c.world}: eye inside ${mi.chunk}, the probe saw too little`);
     if (c.path !== '0'){
+      // A hybrid: some pixels see traced boxes only behind the raster, and
+      // those must be left unmarked (the depth test).
+      assert.ok(m.hidden > 0 && m.share < 0.99, `${c.world} ${c.path}: the stencil limited nothing (${m.hidden} hidden, ${(100 * m.share).toFixed(1)}% marked)`);
       assert.ok(c.rasterChunks > 0, `${c.world} ${c.path}: nothing was rasterized`);
       assert.ok(b.covered > 1000 && b.cut > 0, `${c.world}: the bound was never exercised (${b.covered} covered, ${b.cut} cut)`);
       assert.ok(b.steps.bounded.mean < b.steps.unbounded.mean, `${c.world}: the bound saved no steps`);
@@ -106,13 +128,19 @@ for (const clock of ['timer', 'wall']){
     t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms` +
       (Number.isFinite(x.submitMs) ? ` (submit ${x.submitMs.toFixed(2)})` : '') + ' (SwiftShader)').join('; '));
     assert.equal(r.clock, clock);
-    assert.equal(r.rows.length, 5);
+    assert.equal(r.rows.length, 6);
     for (const x of r.rows) assert.ok(x.converged && Number.isFinite(x.totalMs) && x.totalMs >= 0, JSON.stringify(x));
     if (clock === 'wall') for (const x of r.rows) assert.ok(Number.isFinite(x.submitMs) && x.submitMs > 0, JSON.stringify(x));
     assert.ok(r.rows[1].mode.startsWith('density'), r.rows[1].mode);
-    assert.ok(r.rows[4].rayChunks > 0 && r.rows[4].cubes === 0, 'ray only should draw no cubes');
+    // The stencil (docs/stencil-pass.md): the density row marks its traced
+    // chunks, and the next row is the same view with the full-screen pass.
+    assert.ok(r.rows[2].mode.endsWith('full-screen ray pass'), r.rows[2].mode);
+    assert.equal(r.rows[2].marked, 0);
+    assert.equal(r.rows[2].rayChunks, r.rows[1].rayChunks, 'the full-screen row should trace what the density row traces');
+    assert.ok(r.rows[1].rayChunks === 0 || r.rows[1].marked > 0, 'the density row traced chunks but marked none');
+    assert.ok(r.rows[5].rayChunks > 0 && r.rows[5].cubes === 0 && r.rows[5].marked > 0, 'ray only should draw no cubes');
     assert.ok(r.rows[0].rayChunks === 0 && r.rows[0].cubes > 0, 'raster only should trace nothing');
-    assert.ok(r.rows[0].rasterMs > 0 && r.rows[4].rayMs > 0, 'each pass should cost something');
+    assert.ok(r.rows[0].rasterMs > 0 && r.rows[5].rayMs > 0, 'each pass should cost something');
     assert.deepEqual(consoleErrors, []);
   });
 }
