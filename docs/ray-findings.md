@@ -9,6 +9,19 @@ The numbers are bytes, chunks and march steps, from the same code the viewer run
 - The default view traced (the Oh row from outside): **62 ms** for the ray pass, against well under 1 ms for raster's ~21K cubes. A sparse far view is the ray path's worst case: most rays cross dust without hitting it.
 - A terrain view, raster only: **263K cubes in 1.43 ms**, about 5 ns a cube. At that rate the densest row's 15.4M cubes would be ~80 ms, which is where the ray (1.2 MB, 2–3 steps a pixel) should win.
 - Since then the march skips empty 2³ and 4³ blocks and remembers its chunk ([ray-log.md](ray-log.md) §8): ~124 texture reads a ray on that view instead of ~450. **The viewer now defaults to raster only** until `?bench` says where tracing pays.
+- **First `?bench` (2026-11-01)**: Safari 27, "Apple GPU", wall clock (no timer extension; [ray-log.md](ray-log.md) §9), canvas 2560 × 871 (2.2M pixels). Seed row #42.0 from inside (`eye=32768,40632,32768`):
+
+  | mode | ms | cubes / draws | submit ms | MB |
+  |---|---|---|---|---|
+  | raster | **2.1–2.6** | 397K / 98 | 0.22 | 15.8 |
+  | ray ≥ lod 3, ≥ lod 1, ray only | **8.5–8.8** | 0 / 0 (428 ray chunks, 36 bricks) | 0.11–0.17 | 14.5 |
+
+  - **Raster is about 4× faster than ray on this view**, at ~6 ns a cube (the same rate as the terrain reading) against ~4 ns a pixel. Both fit a 60 Hz frame easily.
+  - The three ray modes are the same view: from inside a row every leaf is lod 3 or coarser, as §2 predicted.
+  - With words, the two paths hold about the same memory (15.8 against 14.5 MB), so on this row the ray buys nothing.
+  - Issuing the 98 draws takes 0.22 ms of JS, ~2 µs a draw.
+  - The raster pass timed alone (2.57 ms) and with the ray (2.14 ms) differ by ~0.4 ms when they should be equal, so treat differences under ~0.5 ms as noise.
+  - Still to read: the dense graph row (15.4M cubes, ~90 ms of raster at this rate, where the ray should win by ~10×), the terrain, and the Oh row from outside (the 62 ms view).
 
 ## The short version
 
