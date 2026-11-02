@@ -96,7 +96,8 @@ import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
-const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+// No MSAA: the frame is drawn offscreen and blitted here (rasterTarget).
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
 if (!gl) throw new Error('WebGL2 is required');
 const params = new URLSearchParams(location.search);
 
@@ -203,9 +204,18 @@ void main(){
 /* ---- the ray pass (step 5, docs/ray-plan.md) ------------------------------
    One full-screen triangle after the raster pass. Each pixel marches the
    cover tree through GLSL_RAY (ray-glsl.js) from the eye, in absolute
-   voxels, and writes the hit's depth through the same view-projection the
-   raster uses, so the depth test keeps whichever path is nearer. Raster
-   chunks and undrawn regions are empty to the ray. */
+   voxels. Raster chunks and undrawn regions are empty to the ray.
+
+   The march is bounded by the raster's depth (docs/ray-depth-plan.md).
+   The raster pass draws into an offscreen target whose depth is a
+   texture (rasterTarget, below), and rasterTMax turns this pixel's depth
+   back into a distance along its ray. A ray stops there, so a pixel the
+   raster covers marches only up to that surface, and any hit the ray
+   does find is nearer than the raster's, so it simply overwrites it: no
+   depth test and no gl_FragDepth. The first version wrote gl_FragDepth
+   and let the depth test pick the nearer path, so every pixel marched its
+   whole ray, covered or not (ray-findings.md, the third bench: 14 far
+   chunks of a terrain cost 5.4 ms, more than half of tracing all 705). */
 const RAY_VS = `#version 300 es
 void main(){
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
@@ -221,27 +231,45 @@ vec3 rayDirAt(vec2 frag){
   return mix(vec3(-1.0), vec3(1.0), greaterThanEqual(d, vec3(0.0))) * max(abs(d), vec3(1e-6));
 }
 `;
+/* The raster's depth at this pixel as a distance along the pixel's ray d:
+   the window depth z back to the forward distance n·f / (f − z(f − n)) of
+   viewProj's projection, over d · forward. z = 1 is the clear, nothing
+   drawn: no bound. Written as f(1 − z) + z·n so that float32 keeps the far
+   end (f − z·f cancels). boundProbe holds it to the raster's own distances
+   and to ray-core's traceCPU with the same bound. */
+const GLSL_RAY_BOUND = `
+uniform highp sampler2D uRasterDepth;
+uniform vec2 uNearFar;     // the raster's near and far planes, voxels
+float rasterTMax(vec2 frag, vec3 d){
+  float z = texelFetch(uRasterDepth, ivec2(frag), 0).r;
+  if (z >= 1.0) return 3.0e38;
+  float n = uNearFar.x, f = uNearFar.y;
+  return n * f / (f * (1.0 - z) + z * n) / dot(d, uFwd);
+}
+// The ray pass's march for pixel frag, from the near plane (both paths
+// clip the same) to the raster's surface. PROBE_BOUND_FS runs this too.
+bool traceBounded(vec2 frag, out vec3 d, out float t, out ivec3 cell, out int axis){
+  d = rayDirAt(frag);
+  return traceRay(uEye, d, uNearFar.x / dot(d, uFwd), rasterTMax(frag, d), t, cell, axis);
+}
+`;
 const RAY_FS = `#version 300 es
 precision highp float;
 precision highp int;
 ${GLSL_RAY}
 ${GLSL_RAY_ATTR}
 ${GLSL_RAY_CAMERA}
-uniform mat4 uViewProj;
+${GLSL_RAY_BOUND}
 uniform vec3 uEyeN;
 uniform float uInvSide;
 uniform vec3 uLodColors[24];
-uniform float uNear;       // the raster's near plane: the ray starts there too
 ${GLSL_SHADE}
 ${GLSL_ATTR}
 void main(){
-  vec3 d = rayDirAt(gl_FragCoord.xy);
-  float t; ivec3 cell; int axis;
-  if (!traceRay(uEye, d, uNear / dot(d, uFwd), t, cell, axis)) discard;
+  vec3 d; float t; ivec3 cell; int axis;
+  if (!traceBounded(gl_FragCoord.xy, d, t, cell, axis)) discard;
   vec3 rel = t * d, n = vec3(0.0);
   if (axis >= 0) n[axis] = d[axis] > 0.0 ? -1.0 : 1.0;
-  vec4 clip = uViewProj * vec4(rel, 1.0);
-  gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
   // A hit with no word (the ray started inside a solid, or looked through
   // a hole in the cover) is drawn mid grey.
   uint word = uColorMode >= 8 ? rayHitAttr(cell) : ATTR_NONE;
@@ -272,9 +300,52 @@ const uniformsOf = (p, names) => Object.fromEntries(names.map(n => [n, gl.getUni
 const U = uniformsOf(prog, ['uViewProj', 'uEyeN', 'uInvSide', 'uOrigin', 'uCellSize', 'uOpenSides',
   'uColorMode', 'uChunkColor', 'uLodColor', 'uFog', 'uDepthScale', 'uDrawIndex']);
 const rayProg = link(RAY_VS, RAY_FS);
-const RAY_UNIFORMS = ['uTree', 'uPages', 'uBricks', 'uPageAttr', 'uAttrHeap', 'uTop', 'uD', 'uSteps', 'uEye', 'uFwd', 'uRightT', 'uUpT', 'uViewport'];
-const RU = uniformsOf(rayProg, [...RAY_UNIFORMS, 'uViewProj', 'uEyeN', 'uInvSide', 'uLodColors', 'uColorMode', 'uFog', 'uDepthScale', 'uNear']);
+const RAY_UNIFORMS = ['uTree', 'uPages', 'uBricks', 'uPageAttr', 'uAttrHeap', 'uTop', 'uD', 'uSteps', 'uEye', 'uFwd', 'uRightT', 'uUpT', 'uViewport',
+                      'uRasterDepth', 'uNearFar'];
+const RU = uniformsOf(rayProg, [...RAY_UNIFORMS, 'uEyeN', 'uInvSide', 'uLodColors', 'uColorMode', 'uFog', 'uDepthScale']);
 const emptyVAO = gl.createVertexArray();
+
+/* The raster target (docs/ray-depth-plan.md, decision 2): a colour
+   renderbuffer and a depth *texture*, one pair per size (the screen, and
+   the self-tests' 160 × 120). renderView draws the raster pass here, blits
+   the colour to wherever the frame is going, and the ray pass reads the
+   depth from the texture: a framebuffer's own depth can't be sampled, and
+   the default framebuffer's can't be read at all.
+
+   It is single-sampled, and so is the canvas now (antialias: false; a blit
+   can't write into a multisampled framebuffer). Keeping MSAA would mean
+   resolving its depth for the bound, and a depth resolve picks an
+   implementation-defined value between a pixel's samples. Where it picks
+   the near one at a silhouette, the ray would stop short of what shows
+   through the pixel's other samples, a dark fringe around raster edges in
+   front of ray content. Both paths now sample the pixel centre and nothing
+   else, which is also what raySelftest has always compared. */
+const RASTER_TARGETS = new Map();
+function rasterTarget(w, h){
+  const key = w + 'x' + h;
+  let T = RASTER_TARGETS.get(key);
+  if (T) return T;
+  if (RASTER_TARGETS.size >= 3){         // a resize: drop the oldest
+    const [k0, T0] = RASTER_TARGETS.entries().next().value;
+    gl.deleteFramebuffer(T0.fb); gl.deleteRenderbuffer(T0.color); gl.deleteTexture(T0.depth);
+    RASTER_TARGETS.delete(k0);
+  }
+  T = { fb: gl.createFramebuffer(), color: gl.createRenderbuffer(), depth: gl.createTexture(), w, h };
+  gl.bindRenderbuffer(gl.RENDERBUFFER, T.color);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+  gl.bindTexture(gl.TEXTURE_2D, T.depth);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, T.color);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, T.depth, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`raster target ${key} incomplete (0x${status.toString(16)})`);
+  RASTER_TARGETS.set(key, T);
+  return T;
+}
+const RASTER_DEPTH_UNIT = 5;              // bindRayTextures uses 0–4
 
 /* The ray path's three textures, with CPU mirrors laid out word for word
    as the textures are, so ray-core's classifyPagesCPU and traceCPU read
@@ -677,7 +748,6 @@ function draw(){
   const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
   canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   renderView(w, h, state.color, true);
 }
 
@@ -711,19 +781,29 @@ function pollTimers(){
   }
 }
 
-// Into the bound framebuffer, w × h: the raster pass, then the ray pass.
-// `passes` ('both', 'raster', 'ray' or 'none') leaves one out, for the
-// bench's wall-clock fallback, which can't time the passes apart.
-function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1], passes = 'both'){
+/* Into framebuffer `out` (null: the canvas), w × h: the raster pass into
+   rasterTarget(w, h), its colour blitted to `out`, then the ray pass into
+   `out`, bounded by the target's depth. The blit is timed with the raster
+   pass. `passes` ('both', 'raster', 'ray' or 'none') leaves one out, for
+   the bench's wall-clock fallback, which can't time the passes apart; the
+   ray alone then sees a cleared depth, i.e. no bound. */
+function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1], passes = 'both', out = null){
   const doRaster = passes === 'both' || passes === 'raster', doRay = passes === 'both' || passes === 'ray';
+  const T = rasterTarget(w, h);
+  const blit = () => {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, out);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, out);
+  };
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
   gl.viewport(0, 0, w, h);
   gl.clearColor(...clear);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  if (!W) return;
+  if (!W){ blit(); return; }
   syncCoverTree();
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
   view.near = Math.max(0.05, Math.min(64, 0.5 * (view.clear || clearance())));
-  const far = 4 * W.side + Math.hypot(...cam.eye);
+  const far = view.far = 4 * W.side + Math.hypot(...cam.eye);
   const M = viewProj(w / h, view.near, far), planes = frustumPlanes(M);
   const run = timeIt ? timed : (_, fn) => fn();
   gl.useProgram(prog);
@@ -759,6 +839,7 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
       view.drawn++; view.instances += n;
     }
     gl.bindVertexArray(null);
+    blit();
   });
   if (!view.rayChunks || !doRay){
     // No ray pass this frame: don't let the HUD show the last one's time.
@@ -768,16 +849,15 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   run('ray', () => {
     gl.useProgram(rayProg);
     bindRayTextures(RU);
+    bindRasterDepth(RU, T);
     setRayCamera(RU, w, h);
-    gl.uniformMatrix4fv(RU.uViewProj, false, M);
     gl.uniform3f(RU.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
     gl.uniform1f(RU.uInvSide, 1 / W.side);
     gl.uniform3fv(RU.uLodColors, LOD_COLORS.flat());
     gl.uniform1i(RU.uColorMode, colorMode);
     gl.uniform1f(RU.uFog, 1 / (1.5 * W.side));
     gl.uniform1f(RU.uDepthScale, 1 / (8 * W.side));
-    gl.uniform1f(RU.uNear, view.near);
-    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(emptyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
@@ -789,6 +869,13 @@ function bindRayTextures(u){
   gl.uniform1i(u.uTree, 0); gl.uniform1i(u.uPages, 1); gl.uniform1i(u.uBricks, 2);
   gl.uniform1i(u.uPageAttr, 3); gl.uniform1i(u.uAttrHeap, 4);
   gl.uniform1i(u.uTop, W.top); gl.uniform1i(u.uD, W.D); gl.uniform1i(u.uSteps, 1024);
+}
+// The raster target's depth for GLSL_RAY_BOUND, with the planes it was drawn with.
+function bindRasterDepth(u, T){
+  gl.activeTexture(gl.TEXTURE0 + RASTER_DEPTH_UNIT); gl.bindTexture(gl.TEXTURE_2D, T.depth);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1i(u.uRasterDepth, RASTER_DEPTH_UNIT);
+  gl.uniform2f(u.uNearFar, view.near, view.far);
 }
 // The camera basis viewProj uses, with right and up scaled by the half-fov
 // tangent, so a pixel's ray is fwd + ndc.x · rightT + ndc.y · upT.
@@ -975,6 +1062,7 @@ precision highp int;
 ${GLSL_RAY}
 ${GLSL_RAY_ATTR}
 ${GLSL_RAY_CAMERA}
+${GLSL_RAY_BOUND}
 uniform int uSeed;
 uniform int uProbeW;
 out ivec4 outProbe;
@@ -992,8 +1080,20 @@ const PROBE_TRACE_FS = PROBE_HEAD + `
 void main(){
   vec3 d = rayDirAt(gl_FragCoord.xy);
   float t; ivec3 cell; int axis;
-  bool hit = traceRay(uEye, d, 0.0, t, cell, axis);
+  bool hit = traceRay(uEye, d, 0.0, 3.0e38, t, cell, axis);
   outProbe = ivec4((hit ? 1 : 0) | (rayTruncated ? 2 : 0) | (raySteps << 2), cell);
+}`;
+// The ray pass's own march, near plane to raster depth (boundProbe).
+const PROBE_BOUND_FS = PROBE_HEAD + `
+void main(){
+  vec3 d; float t; ivec3 cell; int axis;
+  bool hit = traceBounded(gl_FragCoord.xy, d, t, cell, axis);
+  outProbe = ivec4((hit ? 1 : 0) | (rayTruncated ? 2 : 0) | (raySteps << 2), cell);
+}`;
+// The raster target's depth as the ray pass reads it, as float bits.
+const PROBE_DEPTH_FS = PROBE_HEAD + `
+void main(){
+  outProbe = ivec4(floatBitsToInt(texelFetch(uRasterDepth, ivec2(gl_FragCoord.xy), 0).r), 0, 0, 0);
 }`;
 // Words never use bit 31 (the A byte is reserved and written 0), so as an
 // int a word is >= 0, ATTR_NONE is -1, and -2 marks a miss.
@@ -1001,7 +1101,7 @@ const PROBE_ATTR_FS = PROBE_HEAD + `
 void main(){
   vec3 d = rayDirAt(gl_FragCoord.xy);
   float t; ivec3 cell; int axis;
-  bool hit = traceRay(uEye, d, 0.0, t, cell, axis);
+  bool hit = traceRay(uEye, d, 0.0, 3.0e38, t, cell, axis);
   outProbe = ivec4(hit ? int(rayHitAttr(cell)) : -2, cell);
 }`;
 const hash32 = x => { x >>>= 0; x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0; x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0; x ^= x >>> 16; return x >>> 0; };
@@ -1009,7 +1109,8 @@ let probes = null;
 function probeRun(fs, w, h, setup){
   if (!probes){
     const mk = f => { const p = link(RAY_VS, f); return { p, u: uniformsOf(p, [...RAY_UNIFORMS, 'uSeed', 'uProbeW']) }; };
-    probes = { classify: mk(PROBE_CLASSIFY_FS), trace: mk(PROBE_TRACE_FS), attr: mk(PROBE_ATTR_FS) };
+    probes = { classify: mk(PROBE_CLASSIFY_FS), trace: mk(PROBE_TRACE_FS), attr: mk(PROBE_ATTR_FS),
+               bound: mk(PROBE_BOUND_FS), depth: mk(PROBE_DEPTH_FS) };
   }
   const P = probes[fs], tex = gl.createTexture(), fb = gl.createFramebuffer();
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1072,49 +1173,111 @@ function rayBox(o, d, lo, hi){
   for (let a = 0; a < 3; a++){ const ta = (lo[a] - o[a]) / d[a], tb = (hi[a] - o[a]) / d[a]; t0 = Math.max(t0, Math.min(ta, tb)); t1 = Math.min(t1, Math.max(ta, tb)); }
   return t0 <= t1 && t1 >= 0 ? [t0, t1] : null;
 }
+// One ray, the GPU's answer (gHit, gc) against traceCPU's (cpu): 'same',
+// 'sameCoarse', 'graze' or 'bad', by the excuses above.
+function gradeRay(R, eye, d, gHit, gc, cpu, GRAZE){
+  const coarse = (c, l) => c.map(v => v >> l);
+  const occupied = c => c && classifyPagesCPU(R, c[0], c[1], c[2]) === 0;
+  if (gHit === cpu.hit && (!gHit || gc.every((v, a) => v === cpu.cell[a]))) return 'same';
+  if (gHit && cpu.hit && occupied(gc)){
+    // Same coarse cell: find the lod by the page's cell size around gc.
+    let same = false;
+    for (let l = 0; l <= W.D && !same; l++){
+      const a = coarse(gc, l), b = coarse(cpu.cell, l);
+      if (a.every((v, k) => v === b[k])){
+        // Every voxel of that 2^l block occupied means one coarse cell.
+        const lo = a.map(v => v << l);
+        same = classifyPagesCPU(R, lo[0], lo[1], lo[2]) === 0 && classifyPagesCPU(R, lo[0] + (1 << l) - 1, lo[1] + (1 << l) - 1, lo[2] + (1 << l) - 1) === 0 && l <= 12;
+      }
+    }
+    if (same) return 'sameCoarse';
+  }
+  const near = gHit && occupied(gc) && !!rayBox(eye, d, gc.map(v => v - GRAZE), gc.map(v => v + 1 + GRAZE));
+  const clip = cpu.hit && !rayBox(eye, d, cpu.cell.map(v => v + GRAZE), cpu.cell.map(v => v + 1 - GRAZE));
+  let ok;
+  if (gHit && cpu.hit){ const rb = near && rayBox(eye, d, gc.map(v => v - GRAZE), gc.map(v => v + 1 + GRAZE)); ok = near && (clip || rb[0] <= cpu.t + 2 * GRAZE); }
+  else ok = gHit ? near : clip;
+  return ok ? 'graze' : 'bad';
+}
+// Pixel (x, y)'s ray as the shader makes it (rayDirAt), in float64.
+function probeDir(B, x, y, w, h){
+  const nx = (x + 0.5) / w * 2 - 1, ny = (y + 0.5) / h * 2 - 1;
+  const d = B.fwd.map((f, a) => f + nx * B.rightT[a] + ny * B.upT[a]), n = Math.hypot(...d);
+  return d.map(v => { v /= n; return (v >= 0 ? 1 : -1) * Math.max(Math.abs(v), 1e-6); });
+}
+const stepStats = s => { s.sort((a, b) => a - b); return { median: s[s.length >> 1], p99: s[Math.floor(s.length * 0.99)], max: s[s.length - 1],
+                                                          mean: s.reduce((a, b) => a + b, 0) / s.length }; };
 function traceProbe(w = 128, h = 96){
   const got = probeRun('trace', w, h, u => setRayCamera(u, w, h));
   const R = rayState(), B = rayBasis(w / h), eye = cam.eye.slice();
   const GRAZE = 1e-3 + 4e-7 * Math.max(W.side, ...eye.map(Math.abs));
-  const lodAt = c => { // lod of the ray page holding voxel c (classify again, at its cell)
-    for (let l = 0; l <= 24; l++){ const sz = classifyPagesCPU(R, c[0], c[1], c[2]); return sz === 0 ? l : -1; } };
-  const coarse = (c, l) => c.map(v => v >> l);
-  const occupied = c => c && classifyPagesCPU(R, c[0], c[1], c[2]) === 0;
-  const rep = { rays: 0, same: 0, sameCoarse: 0, graze: 0, bad: 0, truncated: 0, steps: [], first: [] };
+  const rep = { rays: 0, same: 0, sameCoarse: 0, graze: 0, bad: 0, truncated: 0, first: [] }, steps = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
     const i = 4 * (y * w + x), flags = got[i], gHit = (flags & 1) === 1, gc = [got[i + 1], got[i + 2], got[i + 3]];
-    rep.rays++; rep.steps.push(flags >>> 2);
+    rep.rays++; steps.push(flags >>> 2);
     if (flags & 2){ rep.truncated++; continue; }
-    const nx = (x + 0.5) / w * 2 - 1, ny = (y + 0.5) / h * 2 - 1;
-    let d = B.fwd.map((f, a) => f + nx * B.rightT[a] + ny * B.upT[a]);
-    const n = Math.hypot(...d);
-    d = d.map(v => { v /= n; return (v >= 0 ? 1 : -1) * Math.max(Math.abs(v), 1e-6); });
-    const cpu = traceCPU(R, eye, d);
-    if (gHit === cpu.hit && (!gHit || gc.every((v, a) => v === cpu.cell[a]))){ rep.same++; continue; }
-    if (gHit && cpu.hit && occupied(gc)){
-      // Same coarse cell: find the lod by the page's cell size around gc.
-      const R2 = R; let same = false;
-      for (let l = 0; l <= W.D && !same; l++){
-        const a = coarse(gc, l), b = coarse(cpu.cell, l);
-        if (a.every((v, k) => v === b[k])){
-          // Every voxel of that 2^l block occupied means one coarse cell.
-          const lo = a.map(v => v << l);
-          same = classifyPagesCPU(R2, lo[0], lo[1], lo[2]) === 0 && classifyPagesCPU(R2, lo[0] + (1 << l) - 1, lo[1] + (1 << l) - 1, lo[2] + (1 << l) - 1) === 0 && l <= 12;
-        }
-      }
-      if (same){ rep.sameCoarse++; continue; }
-    }
-    const near = gHit && occupied(gc) && !!rayBox(eye, d, gc.map(v => v - GRAZE), gc.map(v => v + 1 + GRAZE));
-    const clip = cpu.hit && !rayBox(eye, d, cpu.cell.map(v => v + GRAZE), cpu.cell.map(v => v + 1 - GRAZE));
-    let ok;
-    if (gHit && cpu.hit){ const rb = near && rayBox(eye, d, gc.map(v => v - GRAZE), gc.map(v => v + 1 + GRAZE)); ok = near && (clip || rb[0] <= cpu.t + 2 * GRAZE); }
-    else ok = gHit ? near : clip;
-    if (ok) rep.graze++;
-    else { rep.bad++; if (rep.first.length < 8) rep.first.push({ px: [x, y], gpu: { hit: gHit, cell: gc, steps: flags >>> 2 }, cpu: { hit: cpu.hit, cell: cpu.cell, t: cpu.t } }); }
+    const d = probeDir(B, x, y, w, h), cpu = traceCPU(R, eye, d), g = gradeRay(R, eye, d, gHit, gc, cpu, GRAZE);
+    rep[g]++;
+    if (g === 'bad' && rep.first.length < 8) rep.first.push({ px: [x, y], gpu: { hit: gHit, cell: gc, steps: flags >>> 2 }, cpu: { hit: cpu.hit, cell: cpu.cell, t: cpu.t } });
   }
-  rep.steps.sort((a, b) => a - b);
-  rep.stepStats = { median: rep.steps[rep.steps.length >> 1], p99: rep.steps[Math.floor(rep.steps.length * 0.99)], max: rep.steps[rep.steps.length - 1] };
-  delete rep.steps;
+  rep.stepStats = stepStats(steps);
+  return rep;
+}
+
+/* The depth bound, end to end (docs/ray-depth-plan.md, decision 3). The
+   view's raster pass alone, w × h, leaves its depth in rasterTarget(w, h);
+   then three readings of the same pixels:
+     depth   the depth texture as the ray pass reads it (float bits);
+     bound   the ray pass's own march, near plane to rasterTMax;
+     trace   the unbounded march, for the steps it saves.
+   Two checks. GLSL_RAY_BOUND's formula, written again here in float64,
+   must turn each covered pixel's depth into the raster's own distance
+   (colour mode 5) within `tol`, and every uncovered pixel must read the
+   clear (1). And the bounded march must equal traceCPU with that tMax,
+   ray for ray, with the trace probe's excuses plus one more: a hit within
+   float32 of the bound ("atBound"), which either side may keep. */
+function boundProbe(w = 160, h = 120){
+  const rasterDist = renderDistances(w, h, 'raster'), T = rasterTarget(w, h);
+  const withDepth = u => { setRayCamera(u, w, h); bindRasterDepth(u, T); };
+  const depth = probeRun('depth', w, h, withDepth), got = probeRun('bound', w, h, withDepth);
+  const free = probeRun('trace', w, h, u => setRayCamera(u, w, h));
+  const R = rayState(), B = rayBasis(w / h), eye = cam.eye.slice(), n = view.near, f = view.far;
+  const GRAZE = 1e-3 + 4e-7 * Math.max(W.side, ...eye.map(Math.abs));
+  const bits = new Int32Array(1), asFloat = new Float32Array(bits.buffer);
+  const rep = { rays: 0, covered: 0, depthMaxRel: 0, depthBad: 0, same: 0, sameCoarse: 0, graze: 0, atBound: 0, bad: 0, truncated: 0,
+                cut: 0, first: [] };
+  const bounded = [], unbounded = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){
+    const p = y * w + x, i = 4 * p;
+    bits[0] = depth[i];
+    const z = asFloat[0], d = probeDir(B, x, y, w, h), along = d[0] * B.fwd[0] + d[1] * B.fwd[1] + d[2] * B.fwd[2];
+    const tMin = n / along, tMax = z >= 1 ? Infinity : n * f / (f * (1 - z) + z * n) / along;
+    rep.rays++;
+    if (rasterDist[p] >= 0){
+      rep.covered++;
+      const rel = z >= 1 ? Infinity : Math.abs(tMax - rasterDist[p]) / rasterDist[p];
+      rep.depthMaxRel = Math.max(rep.depthMaxRel, rel);
+      if (!(rel <= 0.01)){ rep.depthBad++; if (rep.first.length < 8) rep.first.push({ px: [x, y], z, tMax, raster: rasterDist[p] }); }
+    } else if (z !== 1){ rep.depthBad++; if (rep.first.length < 8) rep.first.push({ px: [x, y], z, raster: 'none' }); }
+    const flags = got[i], gHit = (flags & 1) === 1, gc = [got[i + 1], got[i + 2], got[i + 3]];
+    bounded.push(flags >>> 2); unbounded.push(free[i] >>> 2);
+    if (flags & 2){ rep.truncated++; continue; }
+    const cpu = traceCPU(R, eye, d, 4096, tMin, tMax), all = traceCPU(R, eye, d, 4096, tMin);
+    const onBound = all.hit && Math.abs(all.t - tMax) <= 1e-4 * tMax + 2 * GRAZE;
+    let g;
+    // The GPU kept a hit the bound cuts: only "on the bound" excuses it.
+    // gradeRay's "near" would pass it, since that hit is really on the ray
+    // (a planted bug that ignored the bound in the loop got through that way).
+    if (gHit && !cpu.hit && all.hit) g = onBound ? 'atBound' : 'bad';
+    else {
+      g = gradeRay(R, eye, d, gHit, gc, cpu, GRAZE);
+      if (g === 'bad' && cpu.hit && !gHit && onBound) g = 'atBound';
+    }
+    rep[g]++;
+    if (all.hit && !cpu.hit) rep.cut++;           // a ray hit the raster hides
+    if (g === 'bad' && rep.first.length < 8) rep.first.push({ px: [x, y], tMax, gpu: { hit: gHit, cell: gc }, cpu: { hit: cpu.hit, cell: cpu.cell, t: cpu.t } });
+  }
+  rep.steps = { bounded: stepStats(bounded), unbounded: stepStats(unbounded) };
   return rep;
 }
 
@@ -1122,39 +1285,29 @@ function traceProbe(w = 128, h = 96){
    offscreen, non-multisampled target, with colour mode 5 (distance to the
    eye as 24 bits). Both sample at pixel centres, so they should agree
    everywhere but at silhouettes and float32 ties. */
-function renderDistances(w, h){
-  const fb = gl.createFramebuffer(), col = gl.createRenderbuffer(), dep = gl.createRenderbuffer();
+// The view in colour mode `mode`, into an offscreen RGBA8 target, read back.
+// Clear alpha 0 marks "nothing hit". rasterTarget(w, h) keeps the depth.
+function renderPixels(w, h, mode, passes = 'both'){
+  const fb = gl.createFramebuffer(), col = gl.createRenderbuffer();
   gl.bindRenderbuffer(gl.RENDERBUFFER, col); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
-  gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
-  renderView(w, h, 5, false, [0, 0, 0, 0]);     // alpha 0 marks "nothing hit"
+  renderView(w, h, mode, false, [0, 0, 0, 0], passes, fb);
   const px = new Uint8Array(4 * w * h);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col); gl.deleteRenderbuffer(dep);
-  const scale = 8 * W.side, out = new Float64Array(w * h);
+  gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col);
+  return px;
+}
+function renderDistances(w, h, passes = 'both'){
+  const px = renderPixels(w, h, 5, passes), scale = 8 * W.side, out = new Float64Array(w * h);
   for (let i = 0; i < w * h; i++)
     out[i] = px[4 * i + 3] ? (px[4 * i] * 65536 + px[4 * i + 1] * 256 + px[4 * i + 2]) / 16777215 * scale : -1;
   return out;
 }
 /* The same, in colour mode 9: each pixel's word, as its three 6-bit
    channels times 4 (255 in red: a ray hit with no word). */
-function renderWords(w, h){
-  const fb = gl.createFramebuffer(), col = gl.createRenderbuffer(), dep = gl.createRenderbuffer();
-  gl.bindRenderbuffer(gl.RENDERBUFFER, col); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
-  gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
-  renderView(w, h, 9, false, [0, 0, 0, 0]);
-  const px = new Uint8Array(4 * w * h);
-  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col); gl.deleteRenderbuffer(dep);
-  return px;
-}
+function renderWords(w, h){ return renderPixels(w, h, 9); }
 /* Raster against ray on the words (step 6). Where both paths hit at the
    same distance, find the cell each one hit: the raster's from the record
    that drew the pixel (whoDrew), the ray's by tracing the pixel's ray on
@@ -1205,6 +1358,8 @@ function compareDistances(a, b){
 /* raySelftest(): the ray path's three-way check on real worlds.
      classify  GPU classifyPages against classifyPagesCPU, exact;
      trace     GPU traceRay against traceCPU, grazes excused;
+     bound     the depth bound: the raster's depth read back as distances,
+               and the bounded march against traceCPU with the same tMax;
      raster against ray  the same converged view both ways, by distance.
    Worlds: a porous seed row traced from lod 0, a smooth sphere traced
    from lod 0, and a hybrid terrain (raster at lod 0, ray above), whose
@@ -1244,6 +1399,7 @@ window.raySelftest = async function raySelftest(opts = {}){
       .reduce((a, b) => ({ cells: a.cells + b.cells, hits: a.hits + b.hits, mismatches: a.mismatches + b.mismatches, first: a.first.concat(b.first).slice(0, 4) }));
     r.trace = traceProbe(96, 72);
     r.attr = attrProbe(96, 72);
+    r.bound = boundProbe(160, 120);
     const rays = renderDistances(160, 120);
     r.rasterVsRay = gradeRasterVsRay(raster, rays, who, 160, 120);
     r.words = compareWords(raster, rays, rasterWords, renderWords(160, 120), who, 160, 120);
@@ -1262,18 +1418,7 @@ window.raySelftest = async function raySelftest(opts = {}){
    instance), with the record itself, so raster against ray can measure how
    close each disagreement is to a cube edge. Needs keepRecords. */
 function whoDrew(w, h){
-  const fb = gl.createFramebuffer(), col = gl.createRenderbuffer(), dep = gl.createRenderbuffer();
-  gl.bindRenderbuffer(gl.RENDERBUFFER, col); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
-  gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
-  renderView(w, h, 7, false, [0, 0, 0, 0]);
-  const px = new Uint8Array(4 * w * h);
-  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col); gl.deleteRenderbuffer(dep);
-  const out = [];
+  const px = renderPixels(w, h, 7, 'raster'), out = [];
   for (let i = 0; i < w * h; i++){
     if (!px[4 * i + 3]){ out.push(null); continue; }
     const v = px[4 * i] << 16 | px[4 * i + 1] << 8 | px[4 * i + 2];
@@ -1289,9 +1434,21 @@ function whoDrew(w, h){
    hundredths of a pixel of the centre can go either way. Porous content
    is nearly all edges: on the seed row 3% of pixels differed, and every
    one was within 0.025 px (docs/ray-log.md §6). A disagreement is excused
-   only if the raster's cube is within GRAZE_PX of the pixel's ray and the
-   ray's own hit (when it is the nearer one) only clips its cell within
-   GRAZE_PX; anything else is "bad". */
+   only by a graze of whichever path shows the nearer surface: when the
+   ray's hit is nearer, it must only clip its cell within GRAZE_PX (the
+   rasterizer snapped past that cell); when the raster's is nearer, or the
+   ray shows nothing, the pixel's ray must pass within GRAZE_PX of the
+   raster cube's edge (the ray missed a cube the rasterizer caught).
+   Anything else is "bad".
+
+   "Within GRAZE_PX of the edge" means through the cube grown by the pad
+   but not through it shrunk by the pad. The first version only asked for
+   the grown cube, which a ray hitting the cube squarely passes too, and
+   asked it of every disagreement. The depth test hid that: a ray hit
+   behind the raster could never win a pixel. With the depth bound,
+   nothing but the bound stops one, and a planted bug that ignored it
+   changed 60% of the terrain's pixels, all "excused"
+   (docs/ray-depth-log.md §2). */
 const GRAZE_PX = 0.05;
 function gradeRasterVsRay(A, B, who, w, h){
   const R = rayState(), basis = rayBasis(w / h), eye = cam.eye.slice(), pxAngle = 2 * Math.tan(0.45) / h;
@@ -1304,16 +1461,8 @@ function gradeRasterVsRay(A, B, who, w, h){
     const x = i % w, y = (i / w) | 0, nx = (x + 0.5) / w * 2 - 1, ny = (y + 0.5) / h * 2 - 1;
     let d = basis.fwd.map((f, a) => f + nx * basis.rightT[a] + ny * basis.upT[a]);
     const n = Math.hypot(...d); d = d.map(v => v / n);
-    let ok = true;
-    if (A[i] >= 0){                                     // the raster's cube must be a near miss
-      const q = who[i];
-      if (!q || q.record == null) ok = false;
-      else {
-        const pad = GRAZE_PX * A[i] * pxAngle, lo = mortonXYZ(q.record & 262143).map((c, a) => q.lo[a] + c * q.cellSize);
-        ok = box(lo.map(v => v - pad), lo.map(v => v + q.cellSize + pad), d);
-      }
-    }
-    if (ok && B[i] >= 0 && (A[i] < 0 || B[i] < A[i])){   // a nearer ray hit must only clip its cell
+    let ok;
+    if (B[i] >= 0 && (A[i] < 0 || B[i] < A[i])){       // the ray is nearer: it must only clip its cell
       const tMin = view.near / (d[0] * basis.fwd[0] + d[1] * basis.fwd[1] + d[2] * basis.fwd[2]);
       const c = traceCPU(R, eye, d, 4096, tMin);
       const ch = c.hit && streamer.frame.draw.find(q => [0, 1, 2].every(a => c.cell[a] >= q.lo[a] && c.cell[a] < q.lo[a] + q.size));
@@ -1321,6 +1470,13 @@ function gradeRasterVsRay(A, B, who, w, h){
       else {
         const size = 2 ** ch.lod, lo = c.cell.map((v, a) => v - (v - ch.lo[a]) % size), pad = GRAZE_PX * B[i] * pxAngle;
         ok = !box(lo.map(v => v + pad), lo.map(v => v + size - pad), d);
+      }
+    } else {                                            // the raster is nearer: its cube must be grazed
+      const q = who[i];
+      if (!q || q.record == null) ok = false;
+      else {
+        const pad = GRAZE_PX * A[i] * pxAngle, lo = mortonXYZ(q.record & 262143).map((c, a) => q.lo[a] + c * q.cellSize);
+        ok = box(lo.map(v => v - pad), lo.map(v => v + q.cellSize + pad), d) && !box(lo.map(v => v + pad), lo.map(v => v + q.cellSize - pad), d);
       }
     }
     if (ok) rep.graze++;
@@ -1418,7 +1574,7 @@ window.streamBench = async function streamBench({ frames = 120, modes = [Infinit
 // The CPU twin's view of the ray textures, for the console.
 window.__ray = {
   R: () => rayState(),
-  classifyPagesCPU, traceCPU, classifyProbe, traceProbe, attrProbe, hitAttrCPU,
+  classifyPagesCPU, traceCPU, classifyProbe, traceProbe, attrProbe, boundProbe, hitAttrCPU,
 };
 
 /* ---- boot ------------------------------------------------------------------ */

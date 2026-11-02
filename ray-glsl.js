@@ -109,9 +109,11 @@ int classifyPages(ivec3 v){
    through (-1: it started inside). false when it leaves the world or the
    budget runs out (rayTruncated). The march starts at tMin: the ray pass
    passes the near plane's distance along this ray, so it clips exactly
-   what the raster pass clips (docs/ray-log.md §5). */
+   what the raster pass clips (docs/ray-log.md §5). It stops at tMax, the
+   raster's depth along this ray, so a covered pixel only marches up to
+   the surface that covers it (traceCPU, docs/ray-depth-plan.md). */
 bool rayTruncated = false;
-bool traceRay(vec3 o, vec3 d, float tMin, out float tHit, out ivec3 cell, out int axis){
+bool traceRay(vec3 o, vec3 d, float tMin, float tMax, out float tHit, out ivec3 cell, out int axis){
   tHit = 0.0; cell = ivec3(0); axis = -1; raySteps = 0; rayTruncated = false; rayLeafNode = -1;
   float S = float(1 << uD);
   int Si = 1 << uD;
@@ -119,8 +121,9 @@ bool traceRay(vec3 o, vec3 d, float tMin, out float tHit, out ivec3 cell, out in
   vec3 ta = (vec3(0.0) - o) * inv, tb = (vec3(S) - o) * inv;
   vec3 tn = min(ta, tb), tf = max(ta, tb);
   float tEnter = max(max(tn.x, tn.y), tn.z), tExit = min(min(tf.x, tf.y), tf.z);
+  float tEnd = min(tExit, tMax);
   float t = max(tEnter, tMin);
-  if (t >= tExit) return false;
+  if (t >= tEnd) return false;
   axis = tEnter < tMin ? -1 : (tn.x >= tn.y && tn.x >= tn.z) ? 0 : (tn.y >= tn.z ? 1 : 2);
   ivec3 c;
   for (int a = 0; a < 3; a++){
@@ -132,7 +135,7 @@ bool traceRay(vec3 o, vec3 d, float tMin, out float tHit, out ivec3 cell, out in
   for (int it = 1; it <= 4096; it++){      // not "step": that would hide step()
     if (it > uSteps){ rayTruncated = true; return false; }
     raySteps = it;
-    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(Si))) || t >= tExit) return false;
+    if (any(lessThan(c, ivec3(0))) || any(greaterThanEqual(c, ivec3(Si))) || t >= tEnd) return false;
     int size;
     if (rayLeafNode >= 0 && all(greaterThanEqual(c, rayLeafLo)) && all(lessThan(c, rayLeafLo + rayLeafSize)))
       size = pageCell(rayLeafNode, rayLeafLo, c);

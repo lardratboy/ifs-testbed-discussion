@@ -8,6 +8,9 @@
                classifier is integer-only, so one difference is a bug);
      trace     GLSL traceRay against traceCPU in float64, with sol-v4's
                graze excuses (bad must be 0);
+     bound     the depth bound: the raster's depth, read back, must be its
+               own distance, and the bounded march must equal traceCPU's
+               with the same tMax (docs/ray-depth-plan.md);
      raster against ray  the same converged view drawn both ways, by
                distance: every disagreement must be a sub-pixel graze.
    streamBench() runs too, on both clocks, to check it reports without
@@ -72,6 +75,19 @@ test('raySelftest: classify exact, trace without bad rays, raster and ray draw t
     assert.ok(c.words.compared > 1000, `${c.world}: the word comparison saw too little`);
     assert.equal(c.words.differ, 0, `${c.world}: raster and ray words differ on one cell: ${JSON.stringify(c.words.first)}`);
     assert.equal(c.words.rayNone, 0, `${c.world}: ray hits without a word`);
+    // The depth bound (docs/ray-depth-plan.md): the raster's depth read back
+    // as its own distances, and the bounded march equal to traceCPU's.
+    const b = c.bound;
+    t.diagnostic(`  bound: ${b.covered} of ${b.rays} pixels covered by raster, depth max rel ${b.depthMaxRel.toExponential(1)}; ` +
+      `${b.same} same, ${b.sameCoarse} same coarse, ${b.graze} graze, ${b.atBound} at the bound, ${b.bad} bad; ${b.cut} hits hidden; ` +
+      `steps mean ${b.steps.unbounded.mean.toFixed(1)} → ${b.steps.bounded.mean.toFixed(1)}, max ${b.steps.unbounded.max} → ${b.steps.bounded.max}`);
+    assert.equal(b.depthBad, 0, `${c.world}: depth doesn't read back as the raster's distance: ${JSON.stringify(b.first)}`);
+    assert.equal(b.bad, 0, `${c.world}: bounded march: ${JSON.stringify(b.first)}`);
+    assert.equal(b.truncated, 0, `${c.world}: bounded rays truncated`);
+    if (c.rayLod > 0){
+      assert.ok(b.covered > 1000 && b.cut > 0, `${c.world}: the bound was never exercised (${b.covered} covered, ${b.cut} cut)`);
+      assert.ok(b.steps.bounded.mean < b.steps.unbounded.mean, `${c.world}: the bound saved no steps`);
+    }
   }
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);
