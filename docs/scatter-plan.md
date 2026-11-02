@@ -1,6 +1,6 @@
 # The scatter world: block-showroom specimens on a terrain
 
-*Proposed 2026-11-01; **approved 2026-11-02**, with every question answered ([below](#questions)): 1,024 specimens at D = 12, the 24 rotations, resting on contact, on `hills`. Building in the phases below; progress in [scatter-log.md](scatter-log.md). The numbers come from a throwaway prototype (the sibling's `buildBlock`, this repo's `dag-core.js`), noted in [§ The prototype](#the-prototype).*
+*Proposed 2026-11-01; **approved 2026-11-02**, with every question answered ([below](#questions)): 1,024 specimens at D = 12, the 24 rotations, resting on contact, on `hills`. **Built 2026-11-02**, all six phases: the answers are in [scatter-findings.md](scatter-findings.md), the story in [scatter-log.md](scatter-log.md). Two departures, both logged: the fingerprint's cheap version had to go (log §3), and the page builds in workers of its own, not the chunk pool's (log §5). The plan's numbers come from a throwaway prototype (the sibling's `buildBlock`, this repo's `dag-core.js`), noted in [§ The prototype](#the-prototype).*
 
 You asked for: **block-showroom specimens on a terrain, thousands of them, every one unique, each turned by a random rotation, sitting at true ground height.** This plan builds that as **one more world for `stream-viewer.html`**: a single DAG holding the terrain and every specimen, streamed, rastered and traced by the engine as it stands.
 

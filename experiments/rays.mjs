@@ -27,6 +27,9 @@
    - steps with the bound: each pixel's tMax is the distance to the first
      cell it hits in a chunk the split rasterizes (found by tracing the
      view with every chunk as a page), so a covered pixel stops there.
+   A seventh world, the scatter world (docs/scatter-plan.md: 1,024
+   block-showroom specimens on hills, D = 12), from the viewer's default
+   view.
    And since the stencil (docs/stencil-pass.md):
    - the pixels the ray pass runs on, those whose ray enters a traced
      chunk's box (grown by one of its cells) before the raster's surface,
@@ -39,6 +42,7 @@ import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, res
 import { PAGE_WORDS, BRICK_WORDS, KIND_RAY, KIND_RASTER, createBrickPool, installPage, buildCoverTree, traceCPU } from '../ray-core.js';
 import { SHAPES, fieldOf } from './shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf, AXIS_NAMES } from './testbed-corpus.mjs';
+import { buildScatter, scatterDesc, groundOf } from '../scatter-core.js';
 
 const QUICK = process.argv.includes('--quick');
 const started = performance.now();
@@ -52,6 +56,13 @@ function shapeWorld(name, D, view){
   const s = createStore(), { root } = s.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
   return { name, kind: 'shape', store: s, root, D, ...view };
 }
+// The scatter world (docs/scatter-plan.md) from the viewer's default
+// view: 160 voxels over the ground near one edge, looking across the field.
+function scatterWorld(D){
+  const desc = scatterDesc({ D }), b = buildScatter(desc), side = 2 ** D, x = 0.5 * side, z = 0.03 * side;
+  return { name: `scatter (${b.layout.cells.length} specimens)`, kind: 'scatter', store: b.store, root: b.root, D,
+           eyeAbs: [x, groundOf(desc).top(x, z) + 160, z], yaw: 0, pitch: -0.16 };
+}
 // Eyes as fractions of the side, with a view direction (yaw, pitch), as in
 // the viewer: inside the rows looking across them, above the terrain
 // looking along it, off the sphere looking at it, above the half-space.
@@ -59,6 +70,7 @@ const INSIDE = { eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3 };
 const WORLDS = QUICK ? [
   () => rowWorld(146, 6, INSIDE),
   () => shapeWorld('terrain', 9, { eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3 }),
+  () => scatterWorld(10),
 ] : [
   () => rowWorld(146, 8, INSIDE),
   () => rowWorld(142, 8, INSIDE),
@@ -66,6 +78,7 @@ const WORLDS = QUICK ? [
   () => shapeWorld('terrain', 11, { eye: [0.5, 0.53, 0.15], yaw: 0, pitch: -0.25 }),
   () => shapeWorld('sphere', 12, { eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08 }),
   () => shapeWorld('half-space', 12, { eye: [0.5, 0.75, 0.75], yaw: 3.6, pitch: -0.4 }),
+  () => scatterWorld(12),
 ];
 const RAY_LODS = [Infinity, 'density', 'occupancy', 3, 1, 0];
 const W = 160, H = 120;
@@ -106,7 +119,7 @@ for (const make of WORLDS){
   const w = make(), t0 = performance.now();
   const counts = createCounts(w.store), classes = createClasses(w.store, OH48);
   const world = createWorld(w.store, w.root, w.D), run = createJobRunner(worldSnapshot(w.store, w.root, w.D, { counts, classes }));
-  const side = world.side, eye = w.eye.map(v => v * side);
+  const side = world.side, eye = w.eyeAbs || w.eye.map(v => v * side);
   const sel = selectChunks(world, eye, { detail: 2 });
   const fr = coverOf(sel, () => true);                     // converged: every leaf drawn
   const memo = new Map();

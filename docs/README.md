@@ -12,7 +12,7 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 8. **Step 6, attributes** (the word on screen, both paths), in [Step 6](#step-6-attributes).
 9. **The ray fix** (each ray stops at the raster's depth; raster or ray per chunk, by density), in [The ray fix](#the-ray-fix) at the end.
 
-Planned (2026-11-01), not started: **the scatter world**, a thousand unique block-showroom specimens on a terrain, each turned and resting on the ground, as one more world for the stream viewer ([scatter-plan.md](scatter-plan.md)).
+**The scatter world** (2026-11-02): 1,024 unique block-showroom specimens on a terrain, each turned and resting on the ground, as one more world for the stream viewer. See [The scatter world](#the-scatter-world) at the end.
 
 Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's endless lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)).
 
@@ -259,3 +259,24 @@ node --test test/browser/ray.test.js      # four cases, the bound probe and the 
 npm run serve                             # then http://localhost:8000/stream-viewer.html?bench
 ```
 
+
+# The scatter world
+
+Block-showroom specimens on a terrain: 1,024 of them at D = 12, every one a different shape however it's turned, each turned by one of the 24 rotations of the cube and resting on the ground's voxels. They are all grafted into one DAG, so the streamer, both paths and the stencil take it unchanged. In the viewer it's "specimens on hills".
+
+| File | What it's for |
+|---|---|
+| [scatter-plan.md](scatter-plan.md) | The decisions, your answers to its four questions, the phases |
+| [scatter-findings.md](scatter-findings.md) | **Start here for the answers**: what it costs to build and hold, and what the path and the stencil do with it |
+| [scatter-log.md](scatter-log.md) | What happened, phase by phase: the port, the DAG operations, the fingerprint that had to be redone, the page's workers, the planted bugs |
+| [scatter-results.md](scatter-results.md) | Generated (`node experiments/scatter.mjs`): the build, the world, the specimens |
+| [ray-results.md](ray-results.md) | Generated: the scatter world is one of its worlds (raster against ray, the stencil) |
+
+Code: [../specimen-core.js](../specimen-core.js) (the port), `union` / `graft` / `importKeys` in [../dag-core.js](../dag-core.js), `hills` in [../experiments/shapes.mjs](../experiments/shapes.mjs), [../scatter-core.js](../scatter-core.js), [../scatter-build.js](../scatter-build.js) + [../scatter-worker.js](../scatter-worker.js), the `'scatter'` kind in [../colours.js](../colours.js), and the world in [../stream-viewer.html](../stream-viewer.html).
+
+```
+npm test                                  # includes specimen-core, scatter-core and the scatter colour
+node --test test/browser/ray.test.js      # five cases, the fifth the scatter world (~8 min)
+node experiments/scatter.mjs              # rewrites scatter-results.md (~2 min)
+npm run serve                             # then http://localhost:8000/stream-viewer.html?world=scatter:1&depth=12
+```
