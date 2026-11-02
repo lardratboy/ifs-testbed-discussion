@@ -1441,8 +1441,10 @@ window.raySelftest = async function raySelftest(opts = {}){
   const CASES = opts.cases || [
     { world: 'row:146', depth: 6, eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3, path: '0' },
     { world: 'shape:sphere', depth: 9, eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08, path: '0' },
-    { world: 'shape:terrain', depth: 9, eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3, path: '1' },
     { world: 'row:146', depth: 6, eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3, path: 'checker' },
+    // Last, because ray.test.js's streamBench then measures this view: on
+    // SwiftShader the seed row's 2M cubes take ~10 s a frame.
+    { world: 'shape:terrain', depth: 9, eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3, path: '1' },
   ];
   for (const c of CASES){
     state.world = c.world; state.depth = c.depth; fillWorlds(); fillDepth();

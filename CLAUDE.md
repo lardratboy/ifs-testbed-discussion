@@ -27,7 +27,7 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 - `npm test` also runs `test/chunk-core.test.js` (~10 s): block-showroom's own `instanceArrays` / `expandInstances` are the oracle, and expanded meshes must match byte for byte. It skips the showroom parts without `../block-showroom`. The seam tail has its own dense oracle.
 - `npm test` also runs `test/ray-core.test.js` (~25 s): pages against `expandChunk`, brick dedup as a property, classify and trace against a dense oracle and a plain DDA.
 - `npm test` also runs `test/attrs.test.js` (~3 s): the word's layout, the colour fields, and every word `expandChunk` emits against a dense oracle (lod 0–3, meanDepth 0–3).
-- `npm test` also runs `test/stream-core.test.js` (~85 s; colour made the flights slower): the cut against a brute force, the cover over random residency, and simulated flights checked frame by frame. **Simulated tests pass `cost: TEST_COST`**, never measured job times, or the schedule changes from run to run.
+- `npm test` also runs `test/stream-core.test.js` (~150 s; colour and the path flights made it slower): the cut against a brute force, the cover over random residency, and simulated flights checked frame by frame. **Simulated tests pass `cost: TEST_COST`**, never measured job times, or the schedule changes from run to run.
 - `node experiments/records.mjs` (~1 min) regenerates `docs/records-results.md`; `--quick` (R=128, ~5 s) prints only.
 - `node experiments/coverage.mjs` (~2 min, ~0.8 GB) regenerates `docs/coverage-results.md` and `docs/data/coverage.json`; `--quick` (R=128, ~5 s) prints only.
 - `node experiments/coverage-far.mjs` (~20 s) prints slab coverage to lod 5 for three shapes (coverage-findings §3, "Far lods").
@@ -40,7 +40,7 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
   - `ui.test.js` covers permalinks, exports and keys;
   - `chunk.test.js` drives `chunk-viewer.html`'s `chunkSelftest()`: the vertex shader's record decode must equal chunk-core's **exactly**, open sides included, and so must `GLSL_ATTR`'s decode of every attribute word (~45 s);
   - `stream.test.js` drives `stream-viewer.html`'s `streamSelftest()`: real workers, scripted flights, the tiny cache and a world switch, every frame held to the streamer's invariants (~50 s);
-  - `ray.test.js` drives `raySelftest()`: the ray classify probe (exact), the trace probe (no bad rays), the attribute probe (`GLSL_RAY_ATTR` against `hitAttrCPU`, exact), the bound probe (the raster's depth read back as its own distance; the bounded march against `traceCPU` with the same `tMax`), raster against ray (only sub-pixel grazes), and the two paths' words on the same cell (exact), on four cases, the last a checkerboard of kinds so ray content lies in front of raster content (~5 min).
+  - `ray.test.js` drives `raySelftest()`: the ray classify probe (exact), the trace probe (no bad rays), the attribute probe (`GLSL_RAY_ATTR` against `hitAttrCPU`, exact), the bound probe (the raster's depth read back as its own distance; the bounded march against `traceCPU` with the same `tMax`), raster against ray (only sub-pixel grazes), and the two paths' words on the same cell (exact), on four cases, one a checkerboard of kinds so ray content lies in front of raster content (~6 min).
 
   Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 - `TESTBED_PAGE=<file>` points either suite at another copy of the page (used for mutation checks).

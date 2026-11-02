@@ -1,0 +1,85 @@
+# The ray fix: findings
+
+The reading of what [ray-depth-plan.md](ray-depth-plan.md) built: each ray stops at the raster's depth, and the streamer picks raster or ray per chunk by density. What happened along the way is in [ray-depth-log.md](ray-depth-log.md). The CPU numbers are in [ray-results.md](ray-results.md) §3 (`node experiments/rays.mjs`). The GPU numbers need your machine: `?bench` now runs a `density` row next to the other four.
+
+## The short version
+
+- **Both parts work and are verified.**
+  - On the GPU, `boundProbe` checks that the raster's depth reads back as its own distance (to 1.6e-4) and that the bounded march equals `traceCPU`'s with the same `tMax`: 0 bad rays in 76,800 over four cases.
+  - The new checkerboard case puts ray chunks in front of raster ones, which no lod split does. A bound only 2% short is caught there.
+  - In Node, every simulated frame is held to the path rule written again, and a kind switch never shows a hole.
+  - 12 planted bugs, all caught: 2 in `traceCPU`, 4 in the viewer's bound, 6 in the streamer. Four of them needed a check made stronger first: two old excuses, a by-hand test, and the checkerboard case.
+- **The bound removes most of the march where raster covers the screen.** Mean steps per pixel, unbounded → bounded (CPU twin, 160 × 120):
+  - terrain ray ≥ lod 3: 19.6 → 12.3;
+  - terrain by density: 17.7 → 9.5;
+  - half-space ray ≥ lod 3: 7.7 → 5.6;
+  - the GPU probe's terrain: 12.5 → 9.1.
+- **The path by density does what it should on two of your three views.** The seed row stays all raster (0 of 428 chunks traced: your 2.1 ms). The graph row goes 512 of 532 traced, from 47 ms of raster toward the ray's < 0.5 ms.
+- **Two things are still in the way**, and both need a decision from you (questions 2 and 3):
+  - **The ray pass still covers the whole screen.** With only 2 terrain chunks traced, every pixel still marches up to its raster surface or out of the world. My estimate puts the terrain view at ~5 ms by density against 2.6 ms raster only.
+  - **Records per pixel can't separate the two rows on its own.** The graph row's nearest chunks (0.26) are less dense on screen than the seed row's densest (0.28). A chunk's occupancy separates them by 60×.
+- **One visible cost: no MSAA.** Raster edges are now aliased, as ray edges always were (plan, decision 3).
+
+## 1. The bound
+
+From [ray-results.md](ray-results.md) §3, with *covered* the share of pixels whose nearest surface is rasterized:
+
+| world | split | covered | mean steps unbounded → bounded | p95 |
+|---|---|---|---|---|
+| terrain D = 11 | ray ≥ lod 3 | 72% | 19.6 → 12.3 | 30 → 30 |
+| terrain D = 11 | ray ≥ lod 1 | 60% | 25.9 → 23.2 | 69 → 69 |
+| terrain D = 11 | by density | 76% | 17.7 → 9.5 | 22 → 17 |
+| sphere D = 12 | ray ≥ lod 3 | 74% | 6.0 → 5.2 | 12 → 12 |
+| half-space D = 12 | ray ≥ lod 3 | 100% | 7.7 → 5.6 | 12 → 8 |
+
+- **Where raster covers a pixel, its march now ends at the raster's surface**, but it still crosses the empty space up to it, one step per raster chunk or empty octant. That is why the savings are about 40%, not 90%. Low over the terrain the rays graze, so they cross many chunks before reaching the ground.
+- **Uncovered pixels (sky) still march out of the world.** With 24% sky on the terrain, they set the p95.
+- **Your third bench, re-predicted.** Its ray pass cost about 0.28 ms per mean step on your GPU (ray ≥ lod 3: 5.4 ms at 19.6 steps; ray only: 9.3 ms at 37.5). At 12.3 steps, ray ≥ lod 3 should cost ~3.4 ms instead of 5.4, so ~5.8 ms in all against 7.4. That is still worse than raster only (2.6). The bound was necessary, but on this view it isn't enough (question 2).
+
+## 2. The path by density
+
+Converged, with every chunk switched from raster first, as `?bench` does it (0.2 records per footprint pixel, band 1.5, your 2560 × 871 canvas):
+
+| view | raster / ray chunks | cubes left | bench before (raster / ray only) | expected by density |
+|---|---|---|---|---|
+| seed row #42.0, inside | 428 / 0 | 1.78M | 2.1 / 8.5 ms | **2.1 ms** (no ray pass at all) |
+| graph row ·FEV/OFEV, inside | 20 / 512 | 351K | 47 / < 0.5 ms | **~1.5–2.5 ms** (351K cubes at 3–6 ns, plus the ray) |
+| terrain D = 11, low | 717 / 2 | 1.33M | 2.6 / 9.3 ms | **~5 ms** (the full-screen ray pass for 2 chunks) |
+
+These are estimates from your benches' per-cube and per-step costs, not measurements.
+
+- **The seed row: right.** No chunk crosses 0.3 records a pixel, so nothing is traced and the frame has no ray pass.
+- **The graph row: ~20× better than raster, ~4× worse than ray only.** The 20 chunks it keeps as cubes are its nearest ones, exactly 2 chunk sides from the eye. Their footprints are large, so their density is 0.26, inside the band. They arrived as records (raster first), so they stay records. They hold 351K cubes and 14.8 MB of the view's records and words.
+- **The terrain: 2 chunks traced, and the full-screen ray pass that comes with them.** That is where the remaining cost lives (question 2).
+
+### Records per pixel isn't enough on its own
+
+The measured spread, per leaf, in records per footprint pixel:
+
+| view | median | max | mean occupancy (kept cells / 64³) |
+|---|---|---|---|
+| seed row | 0.066 | **0.277** | **0.016** |
+| graph row | 0.698 | 2.75 (its near chunks: **0.26**) | **0.97** |
+
+On screen, a near graph-row chunk looks *less* dense than the seed row's densest chunk, so no single threshold traces one and not the other. The quantity that differs is how full the chunk is. Records predict raster's cost, but how quickly a ray hits depends on occupancy: in a 97%-full chunk a ray stops in 2–3 steps, and in a 1.6% one it crosses dust (your benches: 0.2 against 4 ns a pixel). The cost comparison per chunk is then:
+
+    trace  ⇔  footprint · c_px(occupancy)  <  records · c_cube
+
+and `rayDensity` becomes `c_px(occupancy) / c_cube` rather than a constant: about 0.05 for full chunks and about 1 for dust. Every job already reports `occupied`, so this is a change to `kindFor` and its two copies. It needs `c_px` at a few occupancies, which is what a `?bench` per view gives (question 3).
+
+## 3. What this changes in ifsandwhats.md
+
+- **Q9 (raster or ray first)**: both paths stay, chosen per chunk. Revision 13 records it.
+- **§8.5 step 5's "composited by depth"**: now "the ray stops at the raster's depth". The depth test and `gl_FragDepth` are gone, and so is MSAA.
+
+## Questions
+
+1. **Run `?bench` on the three views again?** It now has five rows, including `density > 0.2`, and reports `baseMs` (clear and blit). Same links as before:
+   - the seed row from inside: `?world=row:146&depth=8&eye=32768,40632,32768&yaw=2.4&pitch=-0.3&bench`;
+   - the graph row: `?world=row:100&depth=8&eye=32768,40632,32768&yaw=2.4&pitch=-0.3&bench`;
+   - the terrain from low down: `?world=shape:terrain&depth=11&eye=1024,1090,300&pitch=-0.25&bench`.
+
+   That tests §2's estimates, and gives question 3 its numbers.
+2. **Limit the ray pass to the pixels of traced chunks?** Draw the traced chunks' boxes into the stencil, then run the full-screen pass with a stencil test, so other pixels are rejected before the shader runs. The march could also start at the box's entry. With 2 traced chunks the pass would cost their screen area, not the screen. It's plain WebGL2, and the step after this one if you want hybrids to pay on the terrain.
+3. **Make the threshold depend on occupancy** (§2's cost comparison)? It's small in code. It needs your bench's per-pixel cost at two or three occupancies, which question 1's views give: dust (seed row), full (graph row) and a surface (terrain).
+4. **Is losing MSAA acceptable?** The alternative is a depth resolve that cuts rays short at silhouettes, or tracing at sample rate. I'd keep it off unless the aliasing bothers you on your screen.

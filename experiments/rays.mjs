@@ -16,10 +16,18 @@
      over the same arrays the shader reads: the GPU's work, up to a
      constant per step (the GPU's own time needs your machine:
      stream-viewer.html?bench).
+   And since the depth bound and the path by density (docs/ray-depth-plan.md):
+   - a fifth split, `density`: each chunk traced when its records per
+     footprint pixel exceed rayDensity · band, as the streamer decides it
+     when every chunk is resident as records (the bench's order: raster
+     first), for your canvas (2560 × 871);
+   - steps with the bound: each pixel's tMax is the distance to the first
+     cell it hits in a chunk the split rasterizes (found by tracing the
+     view with every chunk as a page), so a covered pixel stops there.
    Nothing here touches a GPU. */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createStore, createCounts, createClasses, OH48 } from '../dag-core.js';
-import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, resultBytes } from '../stream-core.js';
+import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, resultBytes, chooseKinds, DEFAULTS } from '../stream-core.js';
 import { PAGE_WORDS, BRICK_WORDS, KIND_RAY, KIND_RASTER, createBrickPool, installPage, buildCoverTree, traceCPU } from '../ray-core.js';
 import { SHAPES, fieldOf } from './shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf, AXIS_NAMES } from './testbed-corpus.mjs';
@@ -51,8 +59,10 @@ const WORLDS = QUICK ? [
   () => shapeWorld('sphere', 12, { eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08 }),
   () => shapeWorld('half-space', 12, { eye: [0.5, 0.75, 0.75], yaw: 3.6, pitch: -0.4 }),
 ];
-const RAY_LODS = [Infinity, 3, 1, 0];
+const RAY_LODS = [Infinity, 'density', 3, 1, 0];
 const W = 160, H = 120;
+// The density rule as the viewer runs it, on your canvas (the first bench's).
+const DENSITY = { ...DEFAULTS, rayDensity: 0.2, densityBand: 1.5, pxPerRadian: 871 / (2 * Math.tan(0.45)), screenPixels: 2560 * 871 };
 
 const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : NaN; };
@@ -84,13 +94,43 @@ for (const make of WORLDS){
   };
   out.worlds.push({ name: w.name, kind: w.kind, D: w.D, nodes: w.store.size, leaves: sel.leaves.length, split: sel.nodes.size - sel.leaves.length });
   const B = basis(w.yaw, w.pitch);
+  // Each pixel's ray, and its first hit with every drawn chunk a page: the
+  // nearest surface of either path, and so the raster depth of any split
+  // that rasterizes the chunk it falls in.
+  const dirs = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
+    const nx = (x + 0.5) / W * 2 - 1, ny = (y + 0.5) / H * 2 - 1;
+    const d = B.fwd.map((f, a) => f + nx * B.rightT[a] + ny * B.upT[a]), n = Math.hypot(...d);
+    dirs.push(d.map(v => v / n));
+  }
+  const arraysOf = isRay => {
+    const pool = createBrickPool(1 << 22), slotOf = new Map(), list = [];
+    for (const c of sel.nodes.values()) if (isRay(c)) list.push(c);
+    const pages = new Uint32Array(PAGE_WORDS * (list.length + 1));
+    let bricks = new Uint32Array(BRICK_WORDS * 4096);
+    list.forEach((c, i) => {
+      pages.set(installPage(pool, c.lod, job(c, 'page'), (slot, bits) => {
+        if (BRICK_WORDS * (slot + 1) > bricks.length){ const b2 = new Uint32Array(2 * bricks.length); b2.set(bricks); bricks = b2; }
+        bricks.set(bits, BRICK_WORDS * slot);
+      }), PAGE_WORDS * (i + 1));
+      slotOf.set(c.key, i + 1);
+    });
+    const tree = buildCoverTree(world.top, fr.draw, d => isRay(d) ? { kind: KIND_RAY, page: slotOf.get(d.key) } : { kind: KIND_RASTER });
+    return { tree, pages, bricks, top: world.top, D: w.D };
+  };
+  const allRay = arraysOf(() => true);
+  const chunkOf = cell => fr.draw.find(q => [0, 1, 2].every(a => cell[a] >= q.lo[a] && cell[a] < q.lo[a] + q.size));
+  const firstHits = dirs.map(d => { const t = traceCPU(allRay, eye, d); return t.hit ? { t: t.t, chunk: chunkOf(t.cell) } : null; });
+  // The density split's kinds, from every chunk resident as records.
+  const densityKinds = chooseKinds(sel, key => ({ kind: 'records', recordCount: job(sel.nodes.get(key), 'records').recordCount }), DENSITY);
   for (const rayLod of RAY_LODS){
+    const isRay = c => rayLod === 'density' ? densityKinds.get(c.key) === 'page' : c.lod >= rayLod;
     // Resident: the whole cut (leaves and split chunks), as the streamer keeps it.
     let recordBytes = 0, pageGrids = 0, brickRefs = 0, cubes = 0, rayDrawn = 0;
     const pool = createBrickPool(1 << 22), pagesArr = [], slotOf = new Map();
     const recMs = [], pageMs = [];
     for (const c of sel.nodes.values()){
-      if (c.lod >= rayLod){
+      if (isRay(c)){
         const p = job(c, 'page');
         pageMs.push(p.ms); pageGrids++;
         for (let b = 0; b < PAGE_WORDS; b++) if (p.grid[b]) brickRefs++;
@@ -102,51 +142,38 @@ for (const make of WORLDS){
       }
     }
     for (const d of fr.draw){
-      if (d.lod >= rayLod) rayDrawn++;
+      if (isRay(d)) rayDrawn++;
       else { const r = job(d, 'records'); cubes += d.open ? r.records.length : r.count; }
     }
     const brickBytes = pool.size * BRICK_WORDS * 4, gridBytes = pageGrids * PAGE_WORDS * 4;
-    // March steps for every pixel, over the arrays exactly as uploaded.
-    let steps = null, hits = 0;
+    // March steps for every pixel, over the arrays exactly as uploaded:
+    // unbounded (step 5's ray pass), and bounded by the raster's depth.
+    let steps = null, bounded = null, hits = 0, covered = 0;
     if (rayDrawn){
-      const pages = new Uint32Array(PAGE_WORDS * (pagesArr.length + 1)), bricks = new Uint32Array(BRICK_WORDS * (pool.size + 64));
-      // Bit contents don't change step counts' meaning, but traceCPU needs
-      // real bricks: refill them from the jobs.
-      const pool2 = createBrickPool(1 << 22);
-      let i = 1;
-      for (const c of sel.nodes.values()){
-        if (c.lod < rayLod) continue;
-        const p = job(c, 'page');
-        pages.set(installPage(pool2, c.lod, p, (slot, bits) => {
-          if (BRICK_WORDS * (slot + 1) > bricks.length) throw new Error('brick array too small');
-          bricks.set(bits, BRICK_WORDS * slot);
-        }), PAGE_WORDS * i);
-        slotOf.set(c.key, i++);
-      }
-      const tree = buildCoverTree(world.top, fr.draw, d => d.lod >= rayLod ? { kind: KIND_RAY, page: slotOf.get(d.key) } : { kind: KIND_RASTER });
-      const R = { tree, pages, bricks, top: world.top, D: w.D };
-      steps = [];
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
-        const nx = (x + 0.5) / W * 2 - 1, ny = (y + 0.5) / H * 2 - 1;
-        let d = B.fwd.map((f, a) => f + nx * B.rightT[a] + ny * B.upT[a]);
-        const n = Math.hypot(...d); d = d.map(v => v / n);
-        const t = traceCPU(R, eye, d);
-        steps.push(t.steps); if (t.hit) hits++;
-      }
+      const R = arraysOf(isRay);
+      steps = []; bounded = [];
+      dirs.forEach((d, i) => {
+        const f = firstHits[i], tMax = f && f.chunk && !isRay(f.chunk) ? f.t : Infinity;
+        const t = traceCPU(R, eye, d), b = traceCPU(R, eye, d, 4096, 0, tMax);
+        steps.push(t.steps); bounded.push(b.steps);
+        if (t.hit) hits++;
+        if (tMax < Infinity) covered++;
+      });
     }
+    const stats = a => ({ median: med(a), p95: pct(a, 0.95), max: Math.max(...a), mean: a.reduce((x, y) => x + y, 0) / a.length });
     out.views.push({
       world: w.name, rayLod, recordBytes, gridBytes, brickBytes, brickBytesNoDedup: brickRefs * BRICK_WORDS * 4,
       distinctBricks: pool.size, brickRefs, cubes, rayDrawn, rasterDrawn: fr.draw.length - rayDrawn,
       recMs: med(recMs), pageMs: med(pageMs), pageMsP95: pct(pageMs, 0.95),
-      steps: steps ? { median: med(steps), p95: pct(steps, 0.95), max: Math.max(...steps), mean: steps.reduce((a, b) => a + b, 0) / steps.length } : null,
-      hitShare: steps ? hits / steps.length : null,
+      steps: steps ? stats(steps) : null, bounded: bounded ? stats(bounded) : null,
+      hitShare: steps ? hits / steps.length : null, coveredShare: steps ? covered / steps.length : null,
     });
   }
   console.log(`${w.name} (D=${w.D}): ${((performance.now() - t0) / 1000).toFixed(0)} s, ${memo.size} jobs`);
 }
 const seconds = (performance.now() - started) / 1000;
 
-const lodName = l => l === Infinity ? 'raster only' : l === 0 ? 'ray only' : `ray ≥ lod ${l}`;
+const lodName = l => l === Infinity ? 'raster only' : l === 0 ? 'ray only' : l === 'density' ? `density > ${DENSITY.rayDensity}` : `ray ≥ lod ${l}`;
 const text = [
   '# Step 5 results: the ray path',
   '',
@@ -175,6 +202,18 @@ const text = [
   table(['world', 'split', 'records job ms', 'page job ms (p95)', 'steps median', 'p95', 'max', 'mean', 'pixels hit'],
     out.views.filter(v => v.steps).map(v => [v.world, lodName(v.rayLod), Number.isFinite(v.recMs) ? v.recMs.toFixed(1) : '–',
       `${v.pageMs.toFixed(1)} (${v.pageMsP95.toFixed(1)})`, v.steps.median, v.steps.p95, v.steps.max, v.steps.mean.toFixed(1), (100 * v.hitShare).toFixed(0) + '%'])),
+  '',
+  '## 3. The depth bound and the path by density',
+  '',
+  'Added with [ray-depth-plan.md](ray-depth-plan.md). *density* traces a chunk when its records per pixel of its footprint exceed ' +
+  `${DENSITY.rayDensity} · ${DENSITY.densityBand} (the streamer's rule for a chunk resident as records, on a 2560 × 871 canvas). ` +
+  '*covered* is the share of pixels whose nearest surface is rasterized: there the bounded march stops at the raster\'s depth. ' +
+  '*steps* are the mean per pixel over the whole view, unbounded (step 5) and bounded.',
+  '',
+  table(['world', 'split', 'raster / ray chunks', 'cubes', 'MB', 'covered', 'mean steps unbounded → bounded', 'p95', 'max'],
+    out.views.filter(v => v.steps).map(v => [v.world, lodName(v.rayLod), `${v.rasterDrawn} / ${v.rayDrawn}`, v.cubes.toLocaleString('en'),
+      mb(v.recordBytes + v.gridBytes + v.brickBytes), (100 * v.coveredShare).toFixed(0) + '%',
+      `${v.steps.mean.toFixed(1)} → **${v.bounded.mean.toFixed(1)}**`, `${v.steps.p95} → ${v.bounded.p95}`, `${v.steps.max} → ${v.bounded.max}`])),
   '',
 ].join('\n');
 
