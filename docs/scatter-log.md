@@ -92,3 +92,14 @@ Planted bugs:
 | 12 | 1,024 | 1,699,608 | 228,490 | 1,437 | 71.3 MB | 6,713 | 4 | 5.2 s | 22.2 s | 8.2 s | 28 ms | 107 ms |
 
 No poses (decision 9), so 44 bytes a node: keys and counts. `hills` is a smaller ground than the prototype's terrain (228K nodes against 371K), so D = 12 is 1.70M nodes against the prototype's 1.83M. On four workers, with the ground built on the main thread meanwhile, passes A and B (~30 s of work) should take ~8 s.
+
+## 4. Colour
+
+`colourOf({ kind: 'scatter', …desc, table })` resolves to `scatterColour` (scatter-core.js). A point finds its cell, so its specimen, by two divisions. Inside that specimen's box and not in the ground, the colour is block-showroom's gamut colour of the point turned back into the specimen's own frame; anywhere else it is `hills`' colour. The table (6 words a cell, 24 KB at 1,024) travels in the descriptor, as decision 10 has it.
+
+Two new tests in `test/attrs.test.js` (~1 s together):
+
+- **the field**, on a D = 8 world of 9 specimens: a seventh of every specimen's own voxels v, turned by `applyG` to where they stand, must read (v + ½)/R as RGB; 2,000 ground-surface voxels, some inside specimens' boxes, must read the ground's colour;
+- **every word** `expandChunk` emits over a D = 8 world of 4 specimens, at lod 0, 2, 3 (meanDepth 1) and 2 (meanDepth 0), against the existing dense oracle.
+
+Planted bugs: the colour turned forward instead of back, and no ground test inside a box. Both are caught by the field test.

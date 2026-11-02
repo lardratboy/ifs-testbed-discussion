@@ -5,6 +5,9 @@
    worker can't receive a function:
      { kind: 'shape', name, D }   the shape's own colour (shapes.mjs)
      { kind: 'row', D }           the testbed rows' shared colour, below
+     { kind: 'scatter', …, table } the scatter world's: the ground's colour,
+                                  and each specimen's gamut colour in its
+                                  own frame (scatter-core.js, scatterColour)
      null                         no colour: jobs emit no words
    colourOf(desc) turns it into a field on whichever side asks: the
    worker, the pool's main-thread fallback, Node's simulator and the tests.
@@ -20,6 +23,7 @@
    palette alone from lod 2 up, so a mean that is wrong shows. */
 import { rgb8 } from './attr-core.js';
 import { SHAPES, colourFieldOf } from './experiments/shapes.mjs';
+import { scatterColour } from './scatter-core.js';
 
 const TAU = 2 * Math.PI;
 function hash3(i, j, k){
@@ -53,5 +57,6 @@ export function colourOf(desc){
     if (!shape) throw new Error(`colourOf: no shape '${desc.name}'`);
     return colourFieldOf(shape, desc.D);
   }
+  if (desc.kind === 'scatter') return scatterColour(desc, rgb8);
   throw new Error(`colourOf: unknown kind '${desc.kind}'`);
 }

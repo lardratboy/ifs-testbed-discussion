@@ -145,3 +145,56 @@ test('expandChunk: a coarse colour without counts is refused', () => {
   assert.throws(() => expandChunk(s, root, D, { lod: 1 }, { colour: checker }), /needs opts.counts/);
   assert.equal(expandChunk(s, root, D, { lod: 0 }, { colour: checker }).attrs.length > 0, true);
 });
+
+/* ---- the scatter world's colour (docs/scatter-plan.md, decision 10) ------
+   The field against an independent recomputation: each placed specimen's
+   own voxels v, turned by applyG to where they stand, must read
+   block-showroom's gamut colour of v, (v + ½)/R as RGB; the ground's
+   voxels the ground's colour. Then every word expandChunk emits over the
+   world, against the dense oracle above. */
+test('scatter colour: each specimen in its own frame, the ground its own colour', async () => {
+  const { buildScatter, scatterDesc, TABLE_WORDS } = await import('../scatter-core.js');
+  const { createSpecimenCore, sampleRecipe, binaryLevels } = await import('../specimen-core.js');
+  const { applyG } = await import('../dag-core.js');
+  const desc = scatterDesc({ D: 8, pitch: 80, seed: 7 }), w = buildScatter(desc), R = desc.R, side = 2 ** desc.D;
+  const colour = colourOf({ kind: 'scatter', ...desc, table: w.table }), core = createSpecimenCore();
+  const hills = SHAPES.find(s => s.name === desc.ground), groundColour = colourFieldOf(hills, desc.D);
+  let checked = 0;
+  for (let c = 0; c < w.layout.cells.length; c++){
+    const [n, rot, x0, y0, z0] = w.table.subarray(TABLE_WORDS * c, TABLE_WORDS * c + 5);
+    const r = sampleRecipe(core, n, binaryLevels(6)), occ = core.buildBlock(r.P, r.levels).occ;
+    for (let z = 0, i = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++, i++){
+      if (!occ[i] || (i % 7)) continue;                            // a seventh of the voxels
+      const t = applyG([2 * x - R + 1, 2 * y - R + 1, 2 * z - R + 1], rot).map(v => (v + R - 1) / 2);
+      const want = rgb8(255 * (x + 0.5) / R, 255 * (y + 0.5) / R, 255 * (z + 0.5) / R);
+      assert.equal(colour(x0 + t[0] + 0.5, y0 + t[1] + 0.5, z0 + t[2] + 0.5), want, `cell ${c}, voxel ${x},${y},${z}`);
+      checked++;
+    }
+  }
+  // Ground voxels, including under the specimens' boxes.
+  for (let k = 0; k < 2000; k++){
+    const X = (k * 37) % side, Z = (k * 91) % side, p = i => (2 * i + 1) / side - 1;
+    let Y = 0; while (Y + 1 < side && hills.inside(p(X), p(Y + 1), p(Z))) Y++;
+    assert.equal(colour(X + 0.5, Y + 0.5, Z + 0.5), groundColour(X + 0.5, Y + 0.5, Z + 0.5));
+  }
+  assert.ok(checked > 10000, `${checked} specimen voxels checked`);
+});
+
+test('expandChunk on the scatter world: every word equals the dense oracle', async () => {
+  const { buildScatter, scatterDesc } = await import('../scatter-core.js');
+  const desc = scatterDesc({ D: 8, pitch: 128, seed: 3 }), w = buildScatter(desc), R = 2 ** desc.D;
+  const colour = colourOf({ kind: 'scatter', ...desc, table: w.table }), occ = w.store.expand(w.root, desc.D), counts = createCounts(w.store);
+  let words = 0;
+  for (const [l, m] of [[0, 1], [2, 1], [3, 1], [2, 0]]){
+    const N = R >> l, want = denseWords(occ, R, l, m, colour);
+    for (const c of expandWorld(w.store, w.root, desc.D, l, { lodRule: l ? 'adaptive' : 'any', counts, seams: true, colour, meanDepth: m })){
+      const o = c.origin.map(v => v / c.cellSize);
+      c.records.forEach((r, j) => {
+        const [x, y, z] = mortonXYZ(cellOf(r)), k = (o[0] + x) + N * ((o[1] + y) + N * (o[2] + z));
+        if (c.attrs[j] !== want.get(k)) assert.fail(`scatter lod ${l} meanDepth ${m}: cell ${k} has ${c.attrs[j].toString(16)}, oracle ${want.get(k)?.toString(16)}`);
+        words++;
+      });
+    }
+  }
+  assert.ok(words > 100000, `${words} words`);
+});
