@@ -20,7 +20,10 @@
    - a fifth split, `density`: each chunk traced when its records per
      footprint pixel exceed rayDensity · band, as the streamer decides it
      when every chunk is resident as records (the bench's order: raster
-     first), for your canvas (2560 × 871);
+     first), for your canvas (2560 × 1107, the second bench's);
+   - and a sixth, `occupancy` (docs/path-occupancy.md): the same, with the
+     threshold falling from 0.26 for an empty chunk to 0.015 for a full
+     one, the viewer's default since;
    - steps with the bound: each pixel's tMax is the distance to the first
      cell it hits in a chunk the split rasterizes (found by tracing the
      view with every chunk as a page), so a covered pixel stops there.
@@ -59,10 +62,14 @@ const WORLDS = QUICK ? [
   () => shapeWorld('sphere', 12, { eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08 }),
   () => shapeWorld('half-space', 12, { eye: [0.5, 0.75, 0.75], yaw: 3.6, pitch: -0.4 }),
 ];
-const RAY_LODS = [Infinity, 'density', 3, 1, 0];
+const RAY_LODS = [Infinity, 'density', 'occupancy', 3, 1, 0];
 const W = 160, H = 120;
-// The density rule as the viewer runs it, on your canvas (the first bench's).
-const DENSITY = { ...DEFAULTS, rayDensity: 0.2, densityBand: 1.5, pxPerRadian: 871 / (2 * Math.tan(0.45)), screenPixels: 2560 * 871 };
+// The density rules on your canvas (the second bench's, 2026-11-01): the
+// first version's constant threshold, and the viewer's default since, by
+// occupancy (docs/path-occupancy.md).
+const CANVAS = [2560, 1107];
+const DENSITY = { ...DEFAULTS, rayDensity: 0.2, densityBand: 1.5, pxPerRadian: CANVAS[1] / (2 * Math.tan(0.45)), screenPixels: CANVAS[0] * CANVAS[1] };
+const OCCUPANCY = { ...DENSITY, rayDensity: 0.26, rayDensityFull: 0.015 };
 
 const med = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : NaN; };
@@ -121,10 +128,11 @@ for (const make of WORLDS){
   const allRay = arraysOf(() => true);
   const chunkOf = cell => fr.draw.find(q => [0, 1, 2].every(a => cell[a] >= q.lo[a] && cell[a] < q.lo[a] + q.size));
   const firstHits = dirs.map(d => { const t = traceCPU(allRay, eye, d); return t.hit ? { t: t.t, chunk: chunkOf(t.cell) } : null; });
-  // The density split's kinds, from every chunk resident as records.
-  const densityKinds = chooseKinds(sel, key => ({ kind: 'records', recordCount: job(sel.nodes.get(key), 'records').recordCount }), DENSITY);
+  // The density splits' kinds, from every chunk resident as records.
+  const asRecords = key => { const r = job(sel.nodes.get(key), 'records'); return { kind: 'records', recordCount: r.recordCount, occupancy: r.occupied / 64 ** 3 }; };
+  const ruled = { density: chooseKinds(sel, asRecords, DENSITY), occupancy: chooseKinds(sel, asRecords, OCCUPANCY) };
   for (const rayLod of RAY_LODS){
-    const isRay = c => rayLod === 'density' ? densityKinds.get(c.key) === 'page' : c.lod >= rayLod;
+    const isRay = c => ruled[rayLod] ? ruled[rayLod].get(c.key) === 'page' : c.lod >= rayLod;
     // Resident: the whole cut (leaves and split chunks), as the streamer keeps it.
     let recordBytes = 0, pageGrids = 0, brickRefs = 0, cubes = 0, rayDrawn = 0;
     const pool = createBrickPool(1 << 22), pagesArr = [], slotOf = new Map();
@@ -173,7 +181,8 @@ for (const make of WORLDS){
 }
 const seconds = (performance.now() - started) / 1000;
 
-const lodName = l => l === Infinity ? 'raster only' : l === 0 ? 'ray only' : l === 'density' ? `density > ${DENSITY.rayDensity}` : `ray ≥ lod ${l}`;
+const lodName = l => l === Infinity ? 'raster only' : l === 0 ? 'ray only' : l === 'density' ? `density > ${DENSITY.rayDensity}`
+                    : l === 'occupancy' ? `density > ${OCCUPANCY.rayDensity}…${OCCUPANCY.rayDensityFull}` : `ray ≥ lod ${l}`;
 const text = [
   '# Step 5 results: the ray path',
   '',
@@ -206,7 +215,9 @@ const text = [
   '## 3. The depth bound and the path by density',
   '',
   'Added with [ray-depth-plan.md](ray-depth-plan.md). *density* traces a chunk when its records per pixel of its footprint exceed ' +
-  `${DENSITY.rayDensity} · ${DENSITY.densityBand} (the streamer's rule for a chunk resident as records, on a 2560 × 871 canvas). ` +
+  `${DENSITY.rayDensity} · ${DENSITY.densityBand} (the streamer's rule for a chunk resident as records, on a ${CANVAS.join(' × ')} canvas). ` +
+  `*density > ${OCCUPANCY.rayDensity}…${OCCUPANCY.rayDensityFull}* is the same with the threshold linear in the chunk's occupancy, from ` +
+  `${OCCUPANCY.rayDensity} empty to ${OCCUPANCY.rayDensityFull} full ([path-occupancy.md](path-occupancy.md)). ` +
   '*covered* is the share of pixels whose nearest surface is rasterized: there the bounded march stops at the raster\'s depth. ' +
   '*steps* are the mean per pixel over the whole view, unbounded (step 5) and bounded.',
   '',
