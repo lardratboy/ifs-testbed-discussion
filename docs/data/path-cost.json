@@ -1,10 +1,10 @@
 {
  "fit": {
-  "a": 0.917235439264923,
-  "b": -0.8308714430136093,
-  "cCube": 3.4050704839237023,
-  "empty": 0.26937340756834555,
-  "full": 0.025363350526534625
+  "a": 0.9277321282555747,
+  "b": -0.8295137437054523,
+  "cCube": 3.436643667003304,
+  "empty": 0.26995295938392755,
+  "full": 0.028579740603647524
  },
  "views": [
   {
@@ -56,16 +56,20 @@
    ],
    "yaw": 0,
    "pitch": -0.25,
-   "raster": 1.83,
-   "cubes": 511000,
-   "ray": 11.2,
-   "visibleLeaves": 247,
-   "visibleCubes": 496711,
-   "visibleWithTail": 518407,
-   "footprint": 31167204.600331083,
-   "occupancy": 0.5768672486157996,
-   "nsPerCube": 3.5812133072407044,
-   "nsPerPixel": 0.3593520863876584
+   "canvas": [
+    2560,
+    1357
+   ],
+   "raster": 1.74,
+   "cubes": 473600,
+   "ray": 16.75,
+   "visibleLeaves": 230,
+   "visibleCubes": 461328,
+   "visibleWithTail": 480244,
+   "footprint": 42263697.58388957,
+   "occupancy": 0.591254476020147,
+   "nsPerCube": 3.6739864864864864,
+   "nsPerPixel": 0.39632121554799565
   },
   {
    "name": "scatter D = 12, default view",
@@ -80,16 +84,16 @@
     2560,
     1357
    ],
-   "raster": 2.95,
+   "raster": 2.98,
    "cubes": 895000,
-   "ray": 14.49,
+   "ray": 14.37,
    "visibleLeaves": 215,
    "visibleCubes": 880204,
    "visibleWithTail": 898649,
    "footprint": 30351627.380355224,
    "occupancy": 0.6231145266020227,
-   "nsPerCube": 3.2960893854748603,
-   "nsPerPixel": 0.4774043848923403
+   "nsPerCube": 3.329608938547486,
+   "nsPerPixel": 0.47345072539012634
   }
  ],
  "outcomes": [
@@ -101,9 +105,9 @@
    "visibleTraced": 0,
    "visible": 92,
    "cubesLeft": 363860,
-   "rasterMs": 1.2389689462804783,
+   "rasterMs": 1.250457164675822,
    "rayMs": 0,
-   "totalMs": 1.2389689462804783
+   "totalMs": 1.250457164675822
   },
   {
    "view": "seed row #42.0, inside",
@@ -113,9 +117,9 @@
    "visibleTraced": 0,
    "visible": 92,
    "cubesLeft": 363860,
-   "rasterMs": 1.2389689462804783,
+   "rasterMs": 1.250457164675822,
    "rayMs": 0,
-   "totalMs": 1.2389689462804783
+   "totalMs": 1.250457164675822
   },
   {
    "view": "seed row #42.0, inside",
@@ -125,9 +129,9 @@
    "visibleTraced": 0,
    "visible": 92,
    "cubesLeft": 363860,
-   "rasterMs": 1.2389689462804783,
+   "rasterMs": 1.250457164675822,
    "rayMs": 0,
-   "totalMs": 1.2389689462804783
+   "totalMs": 1.250457164675822
   },
   {
    "view": "seed row #42.0, inside",
@@ -137,9 +141,9 @@
    "visibleTraced": 0,
    "visible": 92,
    "cubesLeft": 363860,
-   "rasterMs": 1.2389689462804783,
+   "rasterMs": 1.250457164675822,
    "rayMs": 0,
-   "totalMs": 1.2389689462804783
+   "totalMs": 1.250457164675822
   },
   {
    "view": "graph row ·FEV/OFEV, inside",
@@ -149,9 +153,9 @@
    "visibleTraced": 47,
    "visible": 69,
    "cubesLeft": 290656,
-   "rasterMs": 0.9897041665753277,
-   "rayMs": 0.45849340992428606,
-   "totalMs": 1.4481975764996138
+   "rasterMs": 0.9988811016765122,
+   "rayMs": 0.5059321232538535,
+   "totalMs": 1.5048132249303658
   },
   {
    "view": "graph row ·FEV/OFEV, inside",
@@ -161,9 +165,9 @@
    "visibleTraced": 6,
    "visible": 69,
    "cubesLeft": 831216,
-   "rasterMs": 2.8303490673651237,
-   "rayMs": 0.05720397999922021,
-   "totalMs": 2.887553047364344
+   "rasterMs": 2.856593202311818,
+   "rayMs": 0.06270458582115428,
+   "totalMs": 2.9192977881329725
   },
   {
    "view": "graph row ·FEV/OFEV, inside",
@@ -174,8 +178,8 @@
    "visible": 69,
    "cubesLeft": 0,
    "rasterMs": 0,
-   "rayMs": 0.8863813636088451,
-   "totalMs": 0.8863813636088451
+   "rayMs": 0.9785379530264906,
+   "totalMs": 0.9785379530264906
   },
   {
    "view": "graph row ·FEV/OFEV, inside",
@@ -186,8 +190,8 @@
    "visible": 69,
    "cubesLeft": 0,
    "rasterMs": 0,
-   "rayMs": 0.8863813636088451,
-   "totalMs": 0.8863813636088451
+   "rayMs": 0.9785379530264906,
+   "totalMs": 0.9785379530264906
   },
   {
    "view": "terrain D = 11, low",
@@ -195,11 +199,11 @@
    "traced": 0,
    "leaves": 705,
    "visibleTraced": 0,
-   "visible": 247,
-   "cubesLeft": 496711,
-   "rasterMs": 1.691335965140226,
+   "visible": 230,
+   "cubesLeft": 461328,
+   "rasterMs": 1.5854199496113002,
    "rayMs": 0,
-   "totalMs": 1.691335965140226
+   "totalMs": 1.5854199496113002
   },
   {
    "view": "terrain D = 11, low",
@@ -207,35 +211,35 @@
    "traced": 0,
    "leaves": 705,
    "visibleTraced": 0,
-   "visible": 247,
-   "cubesLeft": 496711,
-   "rasterMs": 1.691335965140226,
+   "visible": 230,
+   "cubesLeft": 461328,
+   "rasterMs": 1.5854199496113002,
    "rayMs": 0,
-   "totalMs": 1.691335965140226
+   "totalMs": 1.5854199496113002
   },
   {
    "view": "terrain D = 11, low",
    "rule": "by occupancy, 0.26 → 0.015 (fitted to three views)",
-   "traced": 130,
+   "traced": 117,
    "leaves": 705,
-   "visibleTraced": 27,
-   "visible": 247,
-   "cubesLeft": 339744,
-   "rasterMs": 1.1568522664901741,
-   "rayMs": 0.20520182470823561,
-   "totalMs": 1.3620540911984098
+   "visibleTraced": 25,
+   "visible": 230,
+   "cubesLeft": 315435,
+   "rasterMs": 1.0840376951011872,
+   "rayMs": 0.3189850697056443,
+   "totalMs": 1.4030227648068314
   },
   {
    "view": "terrain D = 11, low",
    "rule": "by occupancy, 0.27 → 0.025 (refitted to four, the default)",
-   "traced": 115,
+   "traced": 82,
    "leaves": 705,
-   "visibleTraced": 27,
-   "visible": 247,
-   "cubesLeft": 339744,
-   "rasterMs": 1.1568522664901741,
-   "rayMs": 0.20520182470823561,
-   "totalMs": 1.3620540911984098
+   "visibleTraced": 20,
+   "visible": 230,
+   "cubesLeft": 342839,
+   "rasterMs": 1.1782154781517455,
+   "rayMs": 0.22891582140043598,
+   "totalMs": 1.4071312995521814
   },
   {
    "view": "scatter D = 12, default view",
@@ -245,9 +249,9 @@
    "visibleTraced": 0,
    "visible": 215,
    "cubesLeft": 880204,
-   "rasterMs": 2.9971566602315787,
+   "rasterMs": 3.024947502270976,
    "rayMs": 0,
-   "totalMs": 2.9971566602315787
+   "totalMs": 3.024947502270976
   },
   {
    "view": "scatter D = 12, default view",
@@ -257,9 +261,9 @@
    "visibleTraced": 0,
    "visible": 215,
    "cubesLeft": 880204,
-   "rasterMs": 2.9971566602315787,
+   "rasterMs": 3.024947502270976,
    "rayMs": 0,
-   "totalMs": 2.9971566602315787
+   "totalMs": 3.024947502270976
   },
   {
    "view": "scatter D = 12, default view",
@@ -269,9 +273,9 @@
    "visibleTraced": 15,
    "visible": 215,
    "cubesLeft": 761159,
-   "rasterMs": 2.591800044472881,
-   "rayMs": 0.2348240574820344,
-   "totalMs": 2.8266241019549154
+   "rasterMs": 2.615832256932568,
+   "rayMs": 0.25749236458702884,
+   "totalMs": 2.873324621519597
   },
   {
    "view": "scatter D = 12, default view",
@@ -281,9 +285,9 @@
    "visibleTraced": 9,
    "visible": 215,
    "cubesLeft": 803898,
-   "rasterMs": 2.7373293518852964,
-   "rayMs": 0.12456245726171881,
-   "totalMs": 2.861891809147015
+   "rasterMs": 2.762710970616622,
+   "rayMs": 0.13680906356321976,
+   "totalMs": 2.899520034179842
   }
  ]
 }
