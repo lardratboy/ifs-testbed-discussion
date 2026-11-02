@@ -82,3 +82,23 @@ On the checkerboard, the bug that had passed in §2 (the formula without `/ d·f
 
 - **On the terrain, density traces 2 chunks**, and the full-screen ray pass that comes with them still averages 9.5 steps a pixel (from 17.7). The bound helps, but the pass still covers every pixel.
 - **The graph row keeps its 20 nearest chunks as cubes** (351K cubes). Their density is 0.26, inside the band, so they stay raster after a raster-first start. That is less dense on screen than the seed row's densest chunk (0.277), while their occupancy is 0.97 against the seed row's 0.016. So records per footprint pixel alone can't separate the two rows; occupancy can ([ray-depth-findings.md](ray-depth-findings.md) §2).
+
+## 6. "It never produced a report"
+
+You tried several `?bench` links (2026-11-01) and none gave a report. Two things in the page could each do that, and the first one dates from step 5:
+
+- **The report was on screen for about 100 ms.** `boot()` appended it to the HUD once. The bench then handed the frame loop back, and the loop rewrites the HUD from scratch every 6 frames, so the next refresh wiped it. Only the console's `streamBench {…}` line kept it.
+- **An error inside the bench was silent.** The bench pauses the loop's HUD while it runs. If anything threw, the promise rejected with no message and the HUD stayed paused.
+
+What I ruled out:
+- **The new lazy switching.** I replayed the bench's mode changes (density, off, density, ≥ 3, ≥ 1, ray) on your three views at 2560 × 871 in the Node sim, and every mode converged, in 0–12 s of simulated time.
+- **A hang in headless Chrome.** Its bench was only slow: Chrome has the GPU timer, so it draws 130 frames per mode, at seconds a frame under SwiftShader.
+
+What changed:
+- While the bench runs, the HUD shows a progress line: the mode, how long it has waited to converge, and how many chunks are missing or still switching.
+- The report stays in the HUD afterwards, selectable for copying, and marks any mode that didn't converge.
+- An error goes to the HUD with the loop restored (`try` / `finally`).
+- `?bench=wall` forces the wall clock, the path Safari takes, so it can be tried in Chrome too.
+- `window.__streamer` exposes the streamer to the console.
+
+What actually stopped your runs isn't known yet. If it happens again, the HUD now says where (a mode stuck converging) or why (the error).

@@ -14,6 +14,7 @@
   #hud b{ color:#a0a0b2; font-weight:normal; }
   #hud .sec{ color:#3e3e4c; }
   #hud .warn{ color:#d08a5a; }
+  #hud .bench{ color:#c8c8d8; pointer-events:auto; user-select:text; -webkit-user-select:text; cursor:text; }
   #ctl{ position:fixed; left:10px; top:8px; background:rgba(0,0,0,.55); padding:8px 12px;
         border-radius:6px; border:1px solid rgba(255,255,255,.07); max-width:330px; }
   #ctl label{ display:block; margin:3px 0; color:#8a8a9e; }
@@ -944,7 +945,8 @@ function hud(){
     (ray.pageCount ? `<span class="sec">ray</span> ${ray.pageCount} pages, ${ray.brickPool.size.toLocaleString()} bricks (${ray.uploads.toLocaleString()} uploaded), tree ${ray.treeNodes}\n` : '') +
     `<span class="sec">words</span> ${mb(4 * [...S.cache.values()].reduce((a, e) => a + (e.words || 0), 0))} of the cache${ray.pageCount ? `, heap ${mb(4 * ray.heapAlloc.used)} of ${mb(4 * ray.heapAlloc.capacity)}` : ''}${ray.heapFull ? `  <span class="warn">heap full: ${ray.heapFull} pages without words</span>` : ''}\n` +
     `<span class="sec">gpu</span> ${timerExt ? `raster ${Number.isFinite(timers.raster) ? timers.raster.toFixed(2) : '–'} ms  ray ${Number.isFinite(timers.ray) ? timers.ray.toFixed(2) : '–'} ms` : 'no timer extension'}\n` +
-    `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms rAF interval  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB`;
+    `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms rAF interval  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB` +
+    (benchHud.status || benchHud.text ? `\n<span class="bench">${benchHud.status || benchHud.text}</span>` : '');
   window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes },
     eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
@@ -1601,48 +1603,83 @@ function rendererName(){
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
   return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
 }
+/* The bench in the HUD. While it runs, the frame loop's HUD is paused
+   (auto is off), so the bench writes its own progress line: the mode, and
+   how long it has waited for that mode to converge. Its report then stays
+   in the HUD, selectable for copying. The first version appended the
+   report to the HUD once, and the next HUD refresh (6 frames later) wiped
+   it, so on screen it lasted ~100 ms; an error inside the bench left the
+   loop paused with nothing said at all (you, 2026-11-01: "it never
+   produced a report"). */
+const benchHud = { status: '', text: '' };
+const benchLabel = mode => mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${state.density}` : `ray ≥ lod ${mode}`;
+function benchText(r){
+  return `<b>bench</b> ${r.world} ${r.size.join('×')}, ${r.clock} clock\n` + r.rows.map(x =>
+    `  ${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}` +
+    (Number.isFinite(x.submitMs) ? `, submit ${x.submitMs.toFixed(2)}` : '') + `, ${k(x.cubes)} cubes, ${x.draws} draws, ${x.rayChunks} traced)` +
+    (x.converged ? '' : ' <span class="warn">not converged</span>')).join('\n');
+}
 window.streamBench = async function streamBench({ frames = 120, modes = ['off', 'density', '3', '1', '0'], clock } = {}){
   if (clock === 'timer' && !timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
   const useTimer = clock ? clock === 'timer' : !!timerExt;
   const saved = { auto, path: state.path }, rows = [];
   auto = false;
   const median = a => { const s2 = [...a].sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : NaN; };
-  for (const mode of modes){
-    setPath(mode);
-    const end = performance.now() + 120000;
-    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) break; await sleep(8); }
-    let raster, rayMs, totalMs, submitMs = NaN, baseMs = NaN;
-    if (useTimer){
-      timers.samples.raster.length = 0; timers.samples.ray.length = 0;
-      for (let f = 0; f < frames + 10; f++){
-        draw(); pollTimers();
-        await new Promise(r => requestAnimationFrame(r));
+  const status = text => { benchHud.status = text; hud(); };
+  try {
+    for (const [i, mode] of modes.entries()){
+      setPath(mode);
+      const start = performance.now(), end = start + 120000;
+      let shown = 0;
+      for (let f = 0; performance.now() < end; f++){
+        frame({ draw: false });
+        if (f > 2 && isConverged()) break;
+        if (performance.now() - shown > 500){
+          shown = performance.now();
+          const S = streamer.S, keys = streamer.sel ? [...streamer.sel.nodes.keys()] : [];
+          status(`<b>bench</b> ${i + 1}/${modes.length} ${benchLabel(mode)}: converging ${((shown - start) / 1000).toFixed(0)} s ` +
+                 `(missing ${keys.filter(key => !S.cache.has(key)).length}, switching ${keys.filter(key => streamer.stale(key)).length}, jobs ${S.pending.size})`);
+        }
+        await sleep(8);
       }
-      for (let k = 0; k < 20 && timers.pending.length; k++){ pollTimers(); await sleep(16); }
-      raster = median(timers.samples.raster); rayMs = median(timers.samples.ray);
-      if (!Number.isFinite(rayMs)) rayMs = 0;
-      totalMs = raster + rayMs;
-    } else {
-      draw();   // size the canvas and count this mode's ray chunks
-      const base = wallTime('none'), r = wallTime('raster'), y = view.rayChunks ? wallTime('ray') : null, all = wallTime('both');
-      raster = Math.max(0, r.ms - base.ms);
-      rayMs = y ? Math.max(0, y.ms - base.ms) : 0;
-      totalMs = Math.max(0, all.ms - base.ms);
-      submitMs = all.submitMs; baseMs = base.ms;
-      await new Promise(r2 => requestAnimationFrame(r2));
+      status(`<b>bench</b> ${i + 1}/${modes.length} ${benchLabel(mode)}: timing`);
+      let raster, rayMs, totalMs, submitMs = NaN, baseMs = NaN;
+      if (useTimer){
+        timers.samples.raster.length = 0; timers.samples.ray.length = 0;
+        for (let f = 0; f < frames + 10; f++){
+          draw(); pollTimers();
+          await new Promise(r => requestAnimationFrame(r));
+        }
+        for (let k = 0; k < 20 && timers.pending.length; k++){ pollTimers(); await sleep(16); }
+        raster = median(timers.samples.raster); rayMs = median(timers.samples.ray);
+        if (!Number.isFinite(rayMs)) rayMs = 0;
+        totalMs = raster + rayMs;
+      } else {
+        draw();   // size the canvas and count this mode's ray chunks
+        const base = wallTime('none'), r = wallTime('raster'), y = view.rayChunks ? wallTime('ray') : null, all = wallTime('both');
+        raster = Math.max(0, r.ms - base.ms);
+        rayMs = y ? Math.max(0, y.ms - base.ms) : 0;
+        totalMs = Math.max(0, all.ms - base.ms);
+        submitMs = all.submitMs; baseMs = base.ms;
+        await new Promise(r2 => requestAnimationFrame(r2));
+      }
+      rows.push({ mode: benchLabel(mode), converged: isConverged(), rasterMs: raster, rayMs, totalMs, submitMs, baseMs,
+                  cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks,
+                  MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
     }
-    rows.push({ mode: mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${state.density}` : `ray ≥ lod ${mode}`,
-                converged: isConverged(), rasterMs: raster, rayMs, totalMs, submitMs, baseMs,
-                cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks,
-                MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
+  } finally {
+    // Whatever happened, the page goes back to flying.
+    benchHud.status = '';
+    setPath(saved.path); auto = saved.auto;
   }
-  setPath(saved.path); auto = saved.auto;
   const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), size: [canvas.width, canvas.height],
                    clock: useTimer ? 'timer' : 'wall', renderer: rendererName(), agent: navigator.userAgent, rows };
   window.__bench = report;
   return report;
 };
 
+// The streamer itself, for the console (its state while the bench runs).
+window.__streamer = streamer;
 // The CPU twin's view of the ray textures, for the console.
 window.__ray = {
   R: () => rayState(),
@@ -1666,12 +1703,15 @@ async function boot(){
   await loadWorld(!params.has('eye'));
   requestAnimationFrame(loop);
   if (params.has('bench')){
-    const r = await streamBench();
-    console.log('streamBench', JSON.stringify(r, null, 1));
-    $('hud').innerHTML += '\n<span class="sec">bench</span> ' + (r.error || r.rows.map(x =>
-      `${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}` +
-      (Number.isFinite(x.submitMs) ? `, submit ${x.submitMs.toFixed(2)}` : '') + `, ${k(x.cubes)} cubes, ${x.draws} draws)`).join('\n      ') +
-      (r.error ? '' : `\n      clock: ${r.clock}`));
+    try {
+      const r = await streamBench(params.get('bench') === 'wall' ? { clock: 'wall' } : {});
+      console.log('streamBench', JSON.stringify(r, null, 1));
+      benchHud.text = r.error ? `<b>bench</b> <span class="warn">${r.error}</span>` : benchText(r);
+    } catch (e){
+      console.error('streamBench failed', e);
+      benchHud.text = `<b>bench</b> <span class="warn">failed: ${e && e.message || e}</span> (the console has the stack)`;
+    }
+    hud();
   }
   if (params.has('raytest')){
     const r = await raySelftest();

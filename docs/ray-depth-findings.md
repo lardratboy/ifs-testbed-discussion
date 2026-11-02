@@ -79,7 +79,7 @@ and `rayDensity` becomes `c_px(occupancy) / c_cube` rather than a constant: abou
    - the graph row: `?world=row:100&depth=8&eye=32768,40632,32768&yaw=2.4&pitch=-0.3&bench`;
    - the terrain from low down: `?world=shape:terrain&depth=11&eye=1024,1090,300&pitch=-0.25&bench`.
 
-   That tests §2's estimates, and gives question 3 its numbers.
+   That tests §2's estimates, and gives question 3 its numbers. While it runs, the HUD's last line shows its progress (mode, seconds converging); the report then stays there, selectable, and in the console as `streamBench {…}` ([ray-depth-log.md](ray-depth-log.md) §6).
 2. **Limit the ray pass to the pixels of traced chunks?** Draw the traced chunks' boxes into the stencil, then run the full-screen pass with a stencil test, so other pixels are rejected before the shader runs. The march could also start at the box's entry. With 2 traced chunks the pass would cost their screen area, not the screen. It's plain WebGL2, and the step after this one if you want hybrids to pay on the terrain.
 3. **Make the threshold depend on occupancy** (§2's cost comparison)? It's small in code. It needs your bench's per-pixel cost at two or three occupancies, which question 1's views give: dust (seed row), full (graph row) and a surface (terrain).
 4. **Is losing MSAA acceptable?** The alternative is a depth resolve that cuts rays short at silhouettes, or tracing at sample rate. I'd keep it off unless the aliasing bothers you on your screen.
