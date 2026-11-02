@@ -1,0 +1,181 @@
+{
+ "fit": {
+  "a": 0.9004043816533995,
+  "b": -0.8484454450681627,
+  "cCube": 3.4413975167399826,
+  "empty": 0.26163916759792044,
+  "full": 0.015098208309994159
+ },
+ "views": [
+  {
+   "name": "seed row #42.0, inside",
+   "eye": [
+    32768,
+    40632,
+    32768
+   ],
+   "yaw": 2.4,
+   "pitch": -0.3,
+   "raster": 1.35,
+   "cubes": 364000,
+   "ray": 10.2,
+   "visibleLeaves": 92,
+   "visibleCubes": 363860,
+   "visibleWithTail": 363860,
+   "footprint": 11225603.546538323,
+   "occupancy": 0.015240534790589021,
+   "nsPerCube": 3.708791208791209,
+   "nsPerPixel": 0.9086371131595332
+  },
+  {
+   "name": "graph row ·FEV/OFEV, inside",
+   "eye": [
+    32768,
+    40632,
+    32768
+   ],
+   "yaw": 2.4,
+   "pitch": -0.3,
+   "raster": 3.55,
+   "cubes": 1170000,
+   "ray": 0.86,
+   "visibleLeaves": 69,
+   "visibleCubes": 981961,
+   "visibleWithTail": 2338352,
+   "footprint": 7803334.21405442,
+   "occupancy": 0.9672318928007746,
+   "nsPerCube": 3.034188034188034,
+   "nsPerPixel": 0.11020929982097553
+  },
+  {
+   "name": "terrain D = 11, low",
+   "eye": [
+    1024,
+    1090,
+    300
+   ],
+   "yaw": 0,
+   "pitch": -0.25,
+   "raster": 1.83,
+   "cubes": 511000,
+   "ray": 11.2,
+   "visibleLeaves": 247,
+   "visibleCubes": 496711,
+   "visibleWithTail": 518407,
+   "footprint": 31167204.600331083,
+   "occupancy": 0.5768672486157996,
+   "nsPerCube": 3.5812133072407044,
+   "nsPerPixel": 0.3593520863876584
+  }
+ ],
+ "outcomes": [
+  {
+   "view": "seed row #42.0, inside",
+   "rule": "constant 0.2, seam tail counted (the bench's)",
+   "traced": 0,
+   "leaves": 428,
+   "visibleTraced": 0,
+   "visible": 92,
+   "cubesLeft": 363860,
+   "rasterMs": 1.25218690044101,
+   "rayMs": 0,
+   "totalMs": 1.25218690044101
+  },
+  {
+   "view": "seed row #42.0, inside",
+   "rule": "constant 0.2",
+   "traced": 0,
+   "leaves": 428,
+   "visibleTraced": 0,
+   "visible": 92,
+   "cubesLeft": 363860,
+   "rasterMs": 1.25218690044101,
+   "rayMs": 0,
+   "totalMs": 1.25218690044101
+  },
+  {
+   "view": "seed row #42.0, inside",
+   "rule": "by occupancy, 0.26 → 0.015 (the default)",
+   "traced": 0,
+   "leaves": 428,
+   "visibleTraced": 0,
+   "visible": 92,
+   "cubesLeft": 363860,
+   "rasterMs": 1.25218690044101,
+   "rayMs": 0,
+   "totalMs": 1.25218690044101
+  },
+  {
+   "view": "graph row ·FEV/OFEV, inside",
+   "rule": "constant 0.2, seam tail counted (the bench's)",
+   "traced": 428,
+   "leaves": 532,
+   "visibleTraced": 47,
+   "visible": 69,
+   "cubesLeft": 290656,
+   "rasterMs": 1.0002628366255764,
+   "rayMs": 0.3226422373156919,
+   "totalMs": 1.3229050739412682
+  },
+  {
+   "view": "graph row ·FEV/OFEV, inside",
+   "rule": "constant 0.2",
+   "traced": 160,
+   "leaves": 532,
+   "visibleTraced": 6,
+   "visible": 69,
+   "cubesLeft": 831216,
+   "rasterMs": 2.860544678274541,
+   "rayMs": 0.041517312147452044,
+   "totalMs": 2.902061990421993
+  },
+  {
+   "view": "graph row ·FEV/OFEV, inside",
+   "rule": "by occupancy, 0.26 → 0.015 (the default)",
+   "traced": 532,
+   "leaves": 532,
+   "visibleTraced": 69,
+   "visible": 69,
+   "cubesLeft": 0,
+   "rasterMs": 0,
+   "rayMs": 0.6224008653523819,
+   "totalMs": 0.6224008653523819
+  },
+  {
+   "view": "terrain D = 11, low",
+   "rule": "constant 0.2, seam tail counted (the bench's)",
+   "traced": 0,
+   "leaves": 705,
+   "visibleTraced": 0,
+   "visible": 247,
+   "cubesLeft": 496711,
+   "rasterMs": 1.7093800019374337,
+   "rayMs": 0,
+   "totalMs": 1.7093800019374337
+  },
+  {
+   "view": "terrain D = 11, low",
+   "rule": "constant 0.2",
+   "traced": 0,
+   "leaves": 705,
+   "visibleTraced": 0,
+   "visible": 247,
+   "cubesLeft": 496711,
+   "rasterMs": 1.7093800019374337,
+   "rayMs": 0,
+   "totalMs": 1.7093800019374337
+  },
+  {
+   "view": "terrain D = 11, low",
+   "rule": "by occupancy, 0.26 → 0.015 (the default)",
+   "traced": 130,
+   "leaves": 705,
+   "visibleTraced": 27,
+   "visible": 247,
+   "cubesLeft": 339744,
+   "rasterMs": 1.1691941579273086,
+   "rayMs": 0.1288182323481252,
+   "totalMs": 1.298012390275434
+  }
+ ]
+}

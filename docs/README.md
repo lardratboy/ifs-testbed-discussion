@@ -237,7 +237,7 @@ npm run serve                             # then http://localhost:8000/stream-vi
 
 # The ray fix
 
-From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the raster draws offscreen into a depth texture, and the ray pass reads it as `tMax`, so a covered pixel no longer marches its whole ray. And the streamer picks **raster or ray per chunk, by density** (records per pixel of the chunk's footprint, 0.2 with hysteresis), switching a chunk without a blank frame. The viewer's default path is now "by density"; the canvas loses MSAA.
+From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the raster draws offscreen into a depth texture, and the ray pass reads it as `tMax`, so a covered pixel no longer marches its whole ray. And the streamer picks **raster or ray per chunk, by density** (records per pixel of the chunk's footprint, with hysteresis; the threshold now falls with occupancy, from 0.26 for an empty chunk to 0.015 for a full one), switching a chunk without a blank frame. The viewer's default path is now "by density"; the canvas loses MSAA.
 
 | File | What it's for |
 |---|---|
@@ -245,6 +245,8 @@ From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the 
 | [ray-depth-findings.md](ray-depth-findings.md) | **Start here for the answers**: what the bound saves, what density picks on your three views, and why occupancy should join the rule |
 | [ray-depth-log.md](ray-depth-log.md) | What happened: two holes in step 5's checks found by planted bugs, the checkerboard case, the streamer's mutants |
 | [ray-results.md](ray-results.md) §3 | Generated: the density split and bounded steps |
+| [path-occupancy.md](path-occupancy.md) | **The follow-up (question 3)**: the threshold by occupancy, fitted to your benches; the seam tail left out of the count; why the terrain needs question 2 first |
+| [path-cost-results.md](path-cost-results.md) | Generated (`node experiments/path-cost.mjs`): the fit, and what each rule traces on your three views |
 
 Code: `traceCPU` / `traceRay`'s `tMax` ([../ray-core.js](../ray-core.js), [../ray-glsl.js](../ray-glsl.js)); §2b `chooseKinds` in [../stream-core.js](../stream-core.js); `rasterTarget`, `GLSL_RAY_BOUND`, `boundProbe` and the path control in [../stream-viewer.html](../stream-viewer.html).
 

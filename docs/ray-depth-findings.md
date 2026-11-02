@@ -38,7 +38,7 @@ The reading of what [ray-depth-plan.md](ray-depth-plan.md) built: each ray stops
 - **Ray only scales with pixels** (9.3 × 1.27 ≈ 11.8 against 11.2): the per-pixel cost is unchanged.
 - **Hybrids still lose to raster on this view** (4.86 against 1.83 ms), because the ray pass still covers every pixel (question 2).
 
-**The graph row ·FEV/OFEV**, same machine and canvas (2560 × 1107). The raster mode drew 69 of the cut's 532 chunks, against all 532 in the first graph bench, so the view differs (most of the cut is outside the frustum; probably another yaw or pitch). So compare within this run, not against the old 47 ms.
+**The graph row ·FEV/OFEV**, same machine and canvas (2560 × 1107). The raster mode drew 69 of the cut's 532 chunks, against all 532 in the first graph bench. *(Later: it is the same view. The viewer's frustum leaves exactly 69 of the cut's leaves on screen here ([path-cost-results.md](path-cost-results.md)), so the first bench's 532 counted something else; I haven't found what.)* Compare within this run, not against the old 47 ms.
 
 | mode | total | breakdown |
 |---|---|---|
@@ -124,5 +124,5 @@ and `rayDensity` becomes `c_px(occupancy) / c_cube` rather than a constant: abou
 
    That tests §2's estimates, and gives question 3 its numbers. While it runs, the HUD's last line shows its progress (mode, seconds converging); the report then stays there, selectable, and in the console as `streamBench {…}` ([ray-depth-log.md](ray-depth-log.md) §6).
 2. **Limit the ray pass to the pixels of traced chunks?** Draw the traced chunks' boxes into the stencil, then run the full-screen pass with a stencil test, so other pixels are rejected before the shader runs. The march could also start at the box's entry. With 2 traced chunks the pass would cost their screen area, not the screen. It's plain WebGL2, and the step after this one if you want hybrids to pay on the terrain.
-3. **Make the threshold depend on occupancy** (§2's cost comparison)? It's small in code. It needs your bench's per-pixel cost at two or three occupancies, which question 1's views give: dust (seed row), full (graph row) and a surface (terrain).
+3. *(Done: [path-occupancy.md](path-occupancy.md). The threshold now runs from 0.26 empty to 0.015 full, fitted to the benches above; the graph row is fully traced, but on the terrain it needs question 2 first.)* **Make the threshold depend on occupancy** (§2's cost comparison)? It's small in code. It needs your bench's per-pixel cost at two or three occupancies, which question 1's views give: dust (seed row), full (graph row) and a surface (terrain).
 4. *(Answered by the benches above: raster is 30–36% faster without it.)* **Is losing MSAA acceptable?** The alternative is a depth resolve that cuts rays short at silhouettes, or tracing at sample rate. I'd keep it off unless the aliasing bothers you on your screen.
