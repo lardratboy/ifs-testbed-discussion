@@ -21,7 +21,18 @@ The numbers are bytes, chunks and march steps, from the same code the viewer run
   - With words, the two paths hold about the same memory (15.8 against 14.5 MB), so on this row the ray buys nothing.
   - Issuing the 98 draws takes 0.22 ms of JS, ~2 µs a draw.
   - The raster pass timed alone (2.57 ms) and with the ray (2.14 ms) differ by ~0.4 ms when they should be equal, so treat differences under ~0.5 ms as noise.
-  - Still to read: the dense graph row (15.4M cubes, ~90 ms of raster at this rate, where the ray should win by ~10×), the terrain, and the Oh row from outside (the 62 ms view).
+- **Second `?bench`, same machine and eye: the dense graph row ·FEV/OFEV.**
+
+  | mode | ms | cubes / draws | submit ms | MB |
+  |---|---|---|---|---|
+  | raster | **45–47** | 15.4M / 532 | 0.63 | 206 |
+  | ray (all three modes) | **0.40–0.43** | 0 / 0 (532 ray chunks, 44 bricks) | 0.16–0.18 | 122 |
+
+  - **The ray is about 100× faster than raster here.** Raster misses 60 Hz on its own. The ray reading sits at the wall clock's ~0.5 ms noise floor, so read it as "under half a millisecond", not as 0.40 exactly. It's plausible: from inside the dense row, rays hit within 2–3 steps (§3), and the whole view reads 44 bricks, which stay in cache.
+  - Raster ran at ~3 ns a cube, faster per cube than the seed row's ~6. Most of these cubes are sub-pixel, so they cost vertices and few fragments.
+  - Memory: 206 MB raster against 122 MB ray (the words dominate both; attrs-findings §3).
+- **What the two readings say together:** the right path depends on **content density, not lod**. On the sparse seed row, raster wins 4× (2.1 against 8.5 ms). On the dense graph row, ray wins ~100× (47 against 0.4 ms). A raster chunk costs per cube, and a ray costs per pixel times the empty space it crosses. A single `rayLod` can't pick both, because both rows put every leaf at lod ≥ 3. The choice wants to be made **per chunk, from its record count against its screen area** (question 5).
+  - Still to read: the terrain, where the split by lod does change the view, and the Oh row from outside (the 62 ms view, before §8's faster march).
 
 ## The short version
 
@@ -83,3 +94,4 @@ Moving the split down trades cubes for march steps, and bytes fall the whole way
 2. *(Done, [ray-log.md](ray-log.md) §8.)* **Start the march from the last node, not the root.** It now remembers its ray page, and also skips empty 2³ and 4³ blocks inside bricks.
 3. **Share bricks across rotations?** Key the atlas by Oh class and put the pose in the grid word (6 of its 32 bits are free). The shader would transform the cell coordinate into the brick's frame (the "running transform" of [labels-and-bricks.md](labels-and-bricks.md), one level deep). It should take the sphere's 10,976 bricks toward the rows' tens. It's the first real use of the Oh labels from step 2.
 4. **Coverage for coarse ray cells (§5.4)?** The ray now draws a coarse cell as solid. It has the voxel counts, so it could draw partial coverage (alpha or dithering by count) where it matters. Step 3b parked partial coverage because your content isn't dust; it stays parked unless you want it.
+5. **Choose the path per chunk, by density** (from the 2026-11-01 benches). Trace a chunk when its records are dense for its size on screen, e.g. cubes ÷ projected pixels above a threshold the bench sets; draw it as cubes otherwise. The streamer already knows each chunk's record count (`expandChunk` returns it) and its distance. It's a new streamer decision, so per CLAUDE.md it needs a frame invariant in `frameChecker` and in the page's `invariants()`. A chunk switching path would also need both kinds resident during the switch, as lods have today.
