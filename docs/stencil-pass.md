@@ -149,8 +149,33 @@ A miss now writes transparent black, and the ray pass blends over the raster (`O
 
 Your scatter bench joins `experiments/path-cost.mjs`'s `VIEWS` as a fourth view (with its own canvas size; the rest stay at 2560 × 1107). The re-fit: c_px(o) = 0.917 − 0.831·o ns a footprint pixel, c_cube 3.41 ns, so the threshold runs **0.269 → 0.025** (it was 0.262 → 0.015). The scatter view lies 19% above the line (0.477 against 0.400 ns a footprint pixel). The viewer's default is now **0.27…0.025**. On the four views it traces the same chunks, except 42 fewer full chunks under the scatter field (67 of 607 against 109), and the model's frames stay within 0.03 ms. The model reproduces your bench's 109 traced chunks exactly, and its cubes within 2% (761K against 773K).
 
+## 7. The rebench (2026-11-02): it was the `discard`
+
+Your rebench of the same view (`stream-viewer.html?world=scatter:1&depth=12&bench`, Safari, Apple GPU, 2560 × 1357, wall clock, eye 2048,1863,123 yaw 0 pitch −0.16):
+
+| row | total | raster part | ray alone (unbounded) | cubes | traced | ray pass on |
+|---|---|---|---|---|---|---|
+| raster only | **2.98 ms** | 3.03 | | 895K | 0 | |
+| by density, 0.27…0.025 | **2.86** | 2.77 | 3.93 | 819K | 67 | **1%** |
+| by density, misses discarded (old pass) | **6.07** | 2.81 | 6.81 | 819K | 67 | 1% |
+| by density, full-screen ray pass | **5.90** | 2.80 | 6.88 | 819K | 67 | 100% |
+| ray ≥ lod 3 | 6.33 | 2.15 | 9.10 | 644K | 132 | 32% |
+| ray ≥ lod 1 | 11.96 | 0.98 | 12.49 | 315K | 433 | 72% |
+| ray only | 14.37 | | 14.37 | 0 | 607 | 86% |
+
+**The hypothesis holds.** The same cut, the same 67 traced chunks and the same 1% mask cost 2.86 ms without `discard` and 6.07 with it. The discarding pass costs what the unstencilled one does (6.07 against 5.90), so with `discard` the stencil test ran after the march, and its result was thrown away. Without it, the pass runs on the 1% and costs about 0.1 ms (2.86 total against 2.77 for its raster part).
+
+What else it says:
+
+- **By density now beats raster only**, by 0.12 ms (4%). It's small because the scatter view has little to trace: 67 chunks, 9 of them inside the frustum, almost all hidden under the raster surface. It's the first bench where the rule's frame is below raster only on a view that has both kinds.
+- **The model was right this time.** `path-cost.mjs` predicted 2.83 ms for the stencilled frame before the fix (§6), and the refit gives **2.87** for the default rule against your **2.86**. Its cubes left are 804K against your 819K (2% under, as before).
+- **The stencil pays for the mixed rows too.** Ray ≥ lod 3 fell from 8.35 to 6.33 ms with a 32% mask, and ray only from 14.49 to 14.37 with 86%. Ray only marks 86%, not 100%: the sky above the hills meets no chunk.
+- **The mask shares match the CPU twin.** [scatter-findings.md](scatter-findings.md) §5 predicted 84% for ray only and 29% for ray ≥ lod 3 (at 160 × 120); your GPU's masks, read back at canvas size, are 86% and 32%.
+- **The *ray* column is not the ray pass's share of the frame.** It is ray alone, with no raster depth to stop the march (the bench's comment says so), so it can exceed the total. The pass's share is the total less the raster part.
+- **The fit doesn't move.** The rebench replaces the scatter view's times in `VIEWS` (raster 2.95 → 2.98, ray only 14.49 → 14.37). c_px(o) = 0.917 − 0.832·o, c_cube 3.41 ns, so the threshold stays **0.269 → 0.025** and the viewer's default stays 0.27…0.025.
+
 ## Questions
 
-1. **Re-run `?bench` on the scatter world** (§6), from the default view: `stream-viewer.html?world=scatter:1&depth=12&bench`. The rows to compare are *density* (now without `discard`), *density, misses discarded* and *full-screen*, with the share each one runs on. If *density* comes down to ~3 ms and the old pass stays at ~6, Metal was running the march before the stencil.
-2. **Re-run `?bench` on the terrain** (your third view, `stream-viewer.html?world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&bench`). The rows to compare are *density*, *density, misses discarded* and *full-screen*. §4 predicts the first near 1.2–1.3 ms (below raster only, 1.83) and the second near 4 ms. If the stencil row is still above raster only, the per-pixel cost of the marking or of a rejected fragment is higher on your GPU than the model assumes, and the bench says by how much.
+1. ~~**Re-run `?bench` on the scatter world**~~ Done 2026-11-02 (§7): *density* 2.86 ms, the old pass 6.07. Metal ran the march before the stencil test.
+2. **Re-run `?bench` on the terrain** (your third view, `stream-viewer.html?world=shape:terrain&depth=11&eye=1024,1090,300&yaw=0&pitch=-0.25&bench`). This is now the bench with the most to gain. The rows to compare are *density*, *density, misses discarded* and *full-screen*. §4 predicts the first near 1.2–1.3 ms (below raster only, 1.83) and `path-cost.mjs` gives 1.36; the discarding row should sit near the full-screen one, as on the scatter view. If *density* is still above raster only, the per-pixel cost of the marking or of a rejected fragment is higher on your GPU than the model assumes, and the bench says by how much.
 3. **The graph row and seed row** should be unchanged (their traced chunks cover the screen, or there are none). A bench there checks that the marking pass costs nothing noticeable.
