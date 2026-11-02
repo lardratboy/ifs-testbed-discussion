@@ -9,7 +9,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 5. **Step 4, the chunk virtualiser**, in [Step 4](#step-4-the-chunk-virtualiser).
 6. **Step 5, the ray path**, in [Step 5](#step-5-the-ray-path).
 7. **Q13, the attribute word** (the decision), in [Q13](#q13-the-attribute-word).
-8. **Step 6, attributes** (the word on screen, both paths), in [Step 6](#step-6-attributes) at the end.
+8. **Step 6, attributes** (the word on screen, both paths), in [Step 6](#step-6-attributes).
+9. **The ray fix** (each ray stops at the raster's depth; raster or ray per chunk, by density), in [The ray fix](#the-ray-fix) at the end.
 
 Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's endless lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)).
 
@@ -233,3 +234,23 @@ node --test test/browser/ray.test.js      # attribute probe, raster against ray 
 node experiments/attrs.mjs                # rewrites attrs-results.md (~5 min)
 npm run serve                             # then http://localhost:8000/stream-viewer.html (colour: attribute is the default)
 ```
+
+# The ray fix
+
+From your 2026-11-01 benches. Each ray now **stops at the raster's depth**: the raster draws offscreen into a depth texture, and the ray pass reads it as `tMax`, so a covered pixel no longer marches its whole ray. And the streamer picks **raster or ray per chunk, by density** (records per pixel of the chunk's footprint, 0.2 with hysteresis), switching a chunk without a blank frame. The viewer's default path is now "by density"; the canvas loses MSAA.
+
+| File | What it's for |
+|---|---|
+| [ray-depth-plan.md](ray-depth-plan.md) | The decisions (the bound, the offscreen target, no MSAA, the density rule and its threshold, lazy switches, the invariants) |
+| [ray-depth-findings.md](ray-depth-findings.md) | **Start here for the answers**: what the bound saves, what density picks on your three views, and why occupancy should join the rule |
+| [ray-depth-log.md](ray-depth-log.md) | What happened: two holes in step 5's checks found by planted bugs, the checkerboard case, the streamer's mutants |
+| [ray-results.md](ray-results.md) §3 | Generated: the density split and bounded steps |
+
+Code: `traceCPU` / `traceRay`'s `tMax` ([../ray-core.js](../ray-core.js), [../ray-glsl.js](../ray-glsl.js)); §2b `chooseKinds` in [../stream-core.js](../stream-core.js); `rasterTarget`, `GLSL_RAY_BOUND`, `boundProbe` and the path control in [../stream-viewer.html](../stream-viewer.html).
+
+```
+npm test                                  # includes the bounded trace and the path flights
+node --test test/browser/ray.test.js      # four cases, the bound probe and the checkerboard (~6 min)
+npm run serve                             # then http://localhost:8000/stream-viewer.html?bench
+```
+

@@ -63,11 +63,33 @@
    "cubes": 1777748,
    "rayDrawn": 0,
    "rasterDrawn": 428,
-   "recMs": 3.252291999999997,
+   "recMs": 2.9269580000000133,
    "pageMs": null,
    "pageMsP95": null,
    "steps": null,
-   "hitShare": null
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
+  },
+  {
+   "world": "#42.0 uniform",
+   "rayLod": "density",
+   "recordBytes": 8277696,
+   "gridBytes": 0,
+   "brickBytes": 0,
+   "brickBytesNoDedup": 0,
+   "distinctBricks": 0,
+   "brickRefs": 0,
+   "cubes": 1777748,
+   "rayDrawn": 0,
+   "rasterDrawn": 428,
+   "recMs": 2.9269580000000133,
+   "pageMs": null,
+   "pageMsP95": null,
+   "steps": null,
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
   },
   {
    "world": "#42.0 uniform",
@@ -82,15 +104,22 @@
    "rayDrawn": 428,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 3.1531660000000556,
-   "pageMsP95": 4.123833999999988,
+   "pageMs": 3.0208330000000103,
+   "pageMsP95": 3.847582999999986,
    "steps": {
     "median": 17,
     "p95": 57,
     "max": 107,
     "mean": 22.20703125
    },
-   "hitShare": 0.8989583333333333
+   "bounded": {
+    "median": 17,
+    "p95": 57,
+    "max": 107,
+    "mean": 22.20703125
+   },
+   "hitShare": 0.8989583333333333,
+   "coveredShare": 0
   },
   {
    "world": "#42.0 uniform",
@@ -105,15 +134,22 @@
    "rayDrawn": 428,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 3.1531660000000556,
-   "pageMsP95": 4.123833999999988,
+   "pageMs": 3.0208330000000103,
+   "pageMsP95": 3.847582999999986,
    "steps": {
     "median": 17,
     "p95": 57,
     "max": 107,
     "mean": 22.20703125
    },
-   "hitShare": 0.8989583333333333
+   "bounded": {
+    "median": 17,
+    "p95": 57,
+    "max": 107,
+    "mean": 22.20703125
+   },
+   "hitShare": 0.8989583333333333,
+   "coveredShare": 0
   },
   {
    "world": "#42.0 uniform",
@@ -128,15 +164,22 @@
    "rayDrawn": 428,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 3.1531660000000556,
-   "pageMsP95": 4.123833999999988,
+   "pageMs": 3.0208330000000103,
+   "pageMsP95": 3.847582999999986,
    "steps": {
     "median": 17,
     "p95": 57,
     "max": 107,
     "mean": 22.20703125
    },
-   "hitShare": 0.8989583333333333
+   "bounded": {
+    "median": 17,
+    "p95": 57,
+    "max": 107,
+    "mean": 22.20703125
+   },
+   "hitShare": 0.8989583333333333,
+   "coveredShare": 0
   },
   {
    "world": "Oh:octa-48 uniform",
@@ -150,11 +193,33 @@
    "cubes": 282240,
    "rayDrawn": 0,
    "rasterDrawn": 224,
-   "recMs": 1.8882919999996375,
+   "recMs": 1.760167000000365,
    "pageMs": null,
    "pageMsP95": null,
    "steps": null,
-   "hitShare": null
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
+  },
+  {
+   "world": "Oh:octa-48 uniform",
+   "rayLod": "density",
+   "recordBytes": 1310976,
+   "gridBytes": 0,
+   "brickBytes": 0,
+   "brickBytesNoDedup": 0,
+   "distinctBricks": 0,
+   "brickRefs": 0,
+   "cubes": 282240,
+   "rayDrawn": 0,
+   "rasterDrawn": 224,
+   "recMs": 1.760167000000365,
+   "pageMs": null,
+   "pageMsP95": null,
+   "steps": null,
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
   },
   {
    "world": "Oh:octa-48 uniform",
@@ -169,15 +234,22 @@
    "rayDrawn": 224,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 1.8964999999998327,
-   "pageMsP95": 2.0597080000006827,
+   "pageMs": 1.7957920000008016,
+   "pageMsP95": 1.9230840000000171,
    "steps": {
     "median": 19,
     "p95": 46,
     "max": 77,
     "mean": 22.390729166666667
    },
-   "hitShare": 0.42854166666666665
+   "bounded": {
+    "median": 19,
+    "p95": 46,
+    "max": 77,
+    "mean": 22.390729166666667
+   },
+   "hitShare": 0.42854166666666665,
+   "coveredShare": 0
   },
   {
    "world": "Oh:octa-48 uniform",
@@ -192,15 +264,22 @@
    "rayDrawn": 224,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 1.8964999999998327,
-   "pageMsP95": 2.0597080000006827,
+   "pageMs": 1.7957920000008016,
+   "pageMsP95": 1.9230840000000171,
    "steps": {
     "median": 19,
     "p95": 46,
     "max": 77,
     "mean": 22.390729166666667
    },
-   "hitShare": 0.42854166666666665
+   "bounded": {
+    "median": 19,
+    "p95": 46,
+    "max": 77,
+    "mean": 22.390729166666667
+   },
+   "hitShare": 0.42854166666666665,
+   "coveredShare": 0
   },
   {
    "world": "Oh:octa-48 uniform",
@@ -215,15 +294,22 @@
    "rayDrawn": 224,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 1.8964999999998327,
-   "pageMsP95": 2.0597080000006827,
+   "pageMs": 1.7957920000008016,
+   "pageMsP95": 1.9230840000000171,
    "steps": {
     "median": 19,
     "p95": 46,
     "max": 77,
     "mean": 22.390729166666667
    },
-   "hitShare": 0.42854166666666665
+   "bounded": {
+    "median": 19,
+    "p95": 46,
+    "max": 77,
+    "mean": 22.390729166666667
+   },
+   "hitShare": 0.42854166666666665,
+   "coveredShare": 0
   },
   {
    "world": "·FEV/OFEV",
@@ -237,11 +323,43 @@
    "cubes": 15403364,
    "rayDrawn": 0,
    "rasterDrawn": 532,
-   "recMs": 19.105208000000857,
+   "recMs": 17.928667000000132,
    "pageMs": null,
    "pageMsP95": null,
    "steps": null,
-   "hitShare": null
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
+  },
+  {
+   "world": "·FEV/OFEV",
+   "rayLod": "density",
+   "recordBytes": 14386144,
+   "gridBytes": 1097728,
+   "brickBytes": 2176,
+   "brickBytesNoDedup": 17303552,
+   "distinctBricks": 34,
+   "brickRefs": 270368,
+   "cubes": 350560,
+   "rayDrawn": 512,
+   "rasterDrawn": 20,
+   "recMs": 21.296667000002344,
+   "pageMs": 16.27887499999997,
+   "pageMsP95": 66.26520799999889,
+   "steps": {
+    "median": 3,
+    "p95": 3,
+    "max": 4,
+    "mean": 2.6966145833333335
+   },
+   "bounded": {
+    "median": 2,
+    "p95": 3,
+    "max": 3,
+    "mean": 2.3645833333333335
+   },
+   "hitShare": 1,
+   "coveredShare": 0.32979166666666665
   },
   {
    "world": "·FEV/OFEV",
@@ -256,15 +374,22 @@
    "rayDrawn": 532,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 16.871125000001484,
-   "pageMsP95": 63.6217089999991,
+   "pageMs": 16.276333000001614,
+   "pageMsP95": 66.21916699999929,
    "steps": {
     "median": 2,
     "p95": 3,
     "max": 3,
     "mean": 2.3645833333333335
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 2,
+    "p95": 3,
+    "max": 3,
+    "mean": 2.3645833333333335
+   },
+   "hitShare": 1,
+   "coveredShare": 0
   },
   {
    "world": "·FEV/OFEV",
@@ -279,15 +404,22 @@
    "rayDrawn": 532,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 16.871125000001484,
-   "pageMsP95": 63.6217089999991,
+   "pageMs": 16.276333000001614,
+   "pageMsP95": 66.21916699999929,
    "steps": {
     "median": 2,
     "p95": 3,
     "max": 3,
     "mean": 2.3645833333333335
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 2,
+    "p95": 3,
+    "max": 3,
+    "mean": 2.3645833333333335
+   },
+   "hitShare": 1,
+   "coveredShare": 0
   },
   {
    "world": "·FEV/OFEV",
@@ -302,15 +434,22 @@
    "rayDrawn": 532,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 16.871125000001484,
-   "pageMsP95": 63.6217089999991,
+   "pageMs": 16.276333000001614,
+   "pageMsP95": 66.21916699999929,
    "steps": {
     "median": 2,
     "p95": 3,
     "max": 3,
     "mean": 2.3645833333333335
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 2,
+    "p95": 3,
+    "max": 3,
+    "mean": 2.3645833333333335
+   },
+   "hitShare": 1,
+   "coveredShare": 0
   },
   {
    "world": "terrain",
@@ -324,11 +463,43 @@
    "cubes": 1356843,
    "rayDrawn": 0,
    "rasterDrawn": 719,
-   "recMs": 11.285125000002154,
+   "recMs": 11.592250000001513,
    "pageMs": null,
    "pageMsP95": null,
    "steps": null,
-   "hitShare": null
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
+  },
+  {
+   "world": "terrain",
+   "rayLod": "density",
+   "recordBytes": 7246760,
+   "gridBytes": 4096,
+   "brickBytes": 64,
+   "brickBytesNoDedup": 65536,
+   "distinctBricks": 1,
+   "brickRefs": 1024,
+   "cubes": 1332649,
+   "rayDrawn": 2,
+   "rasterDrawn": 717,
+   "recMs": 11.529791999993904,
+   "pageMs": 0.0022089999984018505,
+   "pageMsP95": 0.0022089999984018505,
+   "steps": {
+    "median": 18,
+    "p95": 22,
+    "max": 23,
+    "mean": 17.70510416666667
+   },
+   "bounded": {
+    "median": 7,
+    "p95": 17,
+    "max": 20,
+    "mean": 9.508177083333333
+   },
+   "hitShare": 0,
+   "coveredShare": 0.76390625
   },
   {
    "world": "terrain",
@@ -342,16 +513,23 @@
    "cubes": 1256469,
    "rayDrawn": 14,
    "rasterDrawn": 705,
-   "recMs": 10.664458999999624,
-   "pageMs": 3.365209000003233,
-   "pageMsP95": 16.476624999995693,
+   "recMs": 10.563416000004509,
+   "pageMs": 3.953750000000582,
+   "pageMsP95": 16.080207999999402,
    "steps": {
     "median": 18,
     "p95": 30,
     "max": 56,
     "mean": 19.57921875
    },
-   "hitShare": 0.7635416666666667
+   "bounded": {
+    "median": 7,
+    "p95": 30,
+    "max": 56,
+    "mean": 12.32328125
+   },
+   "hitShare": 0.7635416666666667,
+   "coveredShare": 0.7225
   },
   {
    "world": "terrain",
@@ -365,16 +543,23 @@
    "cubes": 414884,
    "rayDrawn": 392,
    "rasterDrawn": 327,
-   "recMs": 4.696875000001455,
-   "pageMs": 0.00450000000273576,
-   "pageMsP95": 16.96995799999422,
+   "recMs": 4.471166999996058,
+   "pageMs": 0.004790999999386258,
+   "pageMsP95": 15.710875000004307,
    "steps": {
     "median": 11,
     "p95": 69,
     "max": 134,
     "mean": 25.94828125
    },
-   "hitShare": 0.76390625
+   "bounded": {
+    "median": 7,
+    "p95": 69,
+    "max": 134,
+    "mean": 23.226666666666667
+   },
+   "hitShare": 0.76390625,
+   "coveredShare": 0.6005729166666667
   },
   {
    "world": "terrain",
@@ -389,15 +574,22 @@
    "rayDrawn": 719,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 0.0030000000042491592,
-   "pageMsP95": 16.476624999995693,
+   "pageMs": 0.004291000004741363,
+   "pageMsP95": 15.453125,
    "steps": {
     "median": 23,
     "p95": 86,
     "max": 175,
     "mean": 37.52135416666667
    },
-   "hitShare": 0.76390625
+   "bounded": {
+    "median": 23,
+    "p95": 86,
+    "max": 175,
+    "mean": 37.52135416666667
+   },
+   "hitShare": 0.76390625,
+   "coveredShare": 0
   },
   {
    "world": "sphere",
@@ -411,11 +603,33 @@
    "cubes": 341131,
    "rayDrawn": 0,
    "rasterDrawn": 192,
-   "recMs": 10.476957999999286,
+   "recMs": 9.753250000008848,
    "pageMs": null,
    "pageMsP95": null,
    "steps": null,
-   "hitShare": null
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
+  },
+  {
+   "world": "sphere",
+   "rayLod": "density",
+   "recordBytes": 1859720,
+   "gridBytes": 0,
+   "brickBytes": 0,
+   "brickBytesNoDedup": 0,
+   "distinctBricks": 0,
+   "brickRefs": 0,
+   "cubes": 341131,
+   "rayDrawn": 0,
+   "rasterDrawn": 192,
+   "recMs": 9.753250000008848,
+   "pageMs": null,
+   "pageMsP95": null,
+   "steps": null,
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
   },
   {
    "world": "sphere",
@@ -429,16 +643,23 @@
    "cubes": 68933,
    "rayDrawn": 152,
    "rasterDrawn": 40,
-   "recMs": 7.324542000002111,
-   "pageMs": 4.745540999996592,
-   "pageMsP95": 17.70808300000499,
+   "recMs": 6.661542000001646,
+   "pageMs": 4.220834000007017,
+   "pageMsP95": 15.439624999999069,
    "steps": {
     "median": 5,
     "p95": 12,
     "max": 24,
     "mean": 6.043385416666666
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 4,
+    "p95": 12,
+    "max": 24,
+    "mean": 5.239270833333333
+   },
+   "hitShare": 1,
+   "coveredShare": 0.7447916666666666
   },
   {
    "world": "sphere",
@@ -453,15 +674,22 @@
    "rayDrawn": 192,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 4.614167000007001,
-   "pageMsP95": 17.365292000002228,
+   "pageMs": 4.211999999999534,
+   "pageMsP95": 15.439624999999069,
    "steps": {
     "median": 15,
     "p95": 23,
     "max": 29,
     "mean": 15.478177083333334
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 15,
+    "p95": 23,
+    "max": 29,
+    "mean": 15.478177083333334
+   },
+   "hitShare": 1,
+   "coveredShare": 0
   },
   {
    "world": "sphere",
@@ -476,15 +704,22 @@
    "rayDrawn": 192,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 4.614167000007001,
-   "pageMsP95": 17.365292000002228,
+   "pageMs": 4.211999999999534,
+   "pageMsP95": 15.439624999999069,
    "steps": {
     "median": 15,
     "p95": 23,
     "max": 29,
     "mean": 15.478177083333334
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 15,
+    "p95": 23,
+    "max": 29,
+    "mean": 15.478177083333334
+   },
+   "hitShare": 1,
+   "coveredShare": 0
   },
   {
    "world": "half-space",
@@ -498,11 +733,33 @@
    "cubes": 713552,
    "rayDrawn": 0,
    "rasterDrawn": 284,
-   "recMs": 14.218999999997322,
+   "recMs": 13.89695799999754,
    "pageMs": null,
    "pageMsP95": null,
    "steps": null,
-   "hitShare": null
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
+  },
+  {
+   "world": "half-space",
+   "rayLod": "density",
+   "recordBytes": 3823028,
+   "gridBytes": 0,
+   "brickBytes": 0,
+   "brickBytesNoDedup": 0,
+   "distinctBricks": 0,
+   "brickRefs": 0,
+   "cubes": 713552,
+   "rayDrawn": 0,
+   "rasterDrawn": 284,
+   "recMs": 13.89695799999754,
+   "pageMs": null,
+   "pageMsP95": null,
+   "steps": null,
+   "bounded": null,
+   "hitShare": null,
+   "coveredShare": null
   },
   {
    "world": "half-space",
@@ -516,16 +773,23 @@
    "cubes": 160818,
    "rayDrawn": 192,
    "rasterDrawn": 92,
-   "recMs": 13.1086670000077,
-   "pageMs": 0.8265830000018468,
-   "pageMsP95": 15.469916999994894,
+   "recMs": 13.891499999997905,
+   "pageMs": 0.7216670000052545,
+   "pageMsP95": 15.100583000006736,
    "steps": {
     "median": 8,
     "p95": 12,
     "max": 14,
     "mean": 7.671145833333333
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 5,
+    "p95": 8,
+    "max": 10,
+    "mean": 5.5711458333333335
+   },
+   "hitShare": 1,
+   "coveredShare": 1
   },
   {
    "world": "half-space",
@@ -540,15 +804,22 @@
    "rayDrawn": 284,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 2.278959000002942,
-   "pageMsP95": 15.448083000010229,
+   "pageMs": 2.1469579999975394,
+   "pageMsP95": 15.1291249999922,
    "steps": {
     "median": 15,
     "p95": 22,
     "max": 31,
     "mean": 15.074375
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 15,
+    "p95": 22,
+    "max": 31,
+    "mean": 15.074375
+   },
+   "hitShare": 1,
+   "coveredShare": 0
   },
   {
    "world": "half-space",
@@ -563,15 +834,22 @@
    "rayDrawn": 284,
    "rasterDrawn": 0,
    "recMs": null,
-   "pageMs": 2.278959000002942,
-   "pageMsP95": 15.448083000010229,
+   "pageMs": 2.1469579999975394,
+   "pageMsP95": 15.1291249999922,
    "steps": {
     "median": 15,
     "p95": 22,
     "max": 31,
     "mean": 15.074375
    },
-   "hitShare": 1
+   "bounded": {
+    "median": 15,
+    "p95": 22,
+    "max": 31,
+    "mean": 15.074375
+   },
+   "hitShare": 1,
+   "coveredShare": 0
   }
  ]
 }

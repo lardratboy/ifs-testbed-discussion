@@ -330,8 +330,16 @@ export function classifyPagesCPU(R, x, y, z, leaf = null){
    Returns { hit, t, cell, axis, steps }: the voxel where the ray enters an
    occupied cell, and the axis of the face it came through (-1 when it
    starts inside one). The march starts at tMin (0 by default; the viewer
-   passes the near plane, so both paths clip the same). */
-export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0){
+   passes the near plane, so both paths clip the same).
+
+   It stops at tMax (docs/ray-depth-plan.md, decision 1): the viewer passes
+   the distance to the raster's nearest surface along this ray, so a pixel
+   the raster already covers marches only up to it. A cell entered at
+   t ≥ tMax is behind the raster and is never a hit. Before the bound,
+   every pixel marched its whole ray, and tracing 14 far chunks of a
+   terrain cost 5.4 ms on your GPU, more than half of tracing all 705
+   (ray-findings.md, the third bench). */
+export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0, tMax = Infinity){
   const S = 2 ** R.D, inv = [1 / d[0], 1 / d[1], 1 / d[2]];
   let tEnter = -Infinity, tExit = Infinity, axis = -1;
   for (let a = 0; a < 3; a++){
@@ -339,8 +347,9 @@ export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0){
     if (lo > tEnter){ tEnter = lo; axis = a; }
     tExit = Math.min(tExit, Math.max(ta, tb));
   }
+  const tEnd = Math.min(tExit, tMax);
   let t = Math.max(tEnter, tMin);
-  if (t >= tExit) return { hit: false, steps: 0 };
+  if (t >= tEnd) return { hit: false, steps: 0 };
   if (tEnter < tMin) axis = -1;
   const cellAt = (tt, lo, hi) => [0, 1, 2].map(a => {
     const g = o[a] + tt * d[a];
@@ -354,7 +363,7 @@ export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0){
   const leaf = { node: -1, lo: null, size: 0 };
   const inLeaf = () => leaf.node >= 0 && c.every((v, a) => v >= leaf.lo[a] && v < leaf.lo[a] + leaf.size);
   for (let step = 1; step <= maxSteps; step++){
-    if (c.some(v => v < 0 || v >= S) || t >= tExit) return { hit: false, steps: step };
+    if (c.some(v => v < 0 || v >= S) || t >= tEnd) return { hit: false, steps: step };
     let size;
     if (inLeaf()) size = pageCell(R, leaf.node, leaf.lo[0], leaf.lo[1], leaf.lo[2], c[0], c[1], c[2]);
     else { leaf.node = -1; size = classifyPagesCPU(R, c[0], c[1], c[2], leaf); }
@@ -376,14 +385,22 @@ export function traceCPU(R, o, d, maxSteps = 4096, tMin = 0){
    the colour). With `coloured`, the page also carries its attribute
    block. A full chunk still needs its shown cells for that, unless
    `buried()` says all six neighbours are full too, the records job's
-   shortcut: then nothing is shown, and the block is empty. */
+   shortcut: then nothing is shown, and the block is empty.
+
+   Every page also reports `recordCount`, the records the same chunk would
+   draw as cubes (expandChunk's, seam tail included when it expanded with
+   seams), so the streamer can judge its density whichever path it took
+   (stream-core's chooseKinds). A full chunk that wasn't walked reports 0
+   if it is buried and null (unknown) if not. `occupied` is its kept
+   cells, as a records job reports them. */
 export function pageJob(store, root, D, counts, chunk, expand, { coloured = false, buried = () => false } = {}){
   const { lod, cx, cy, cz } = chunk;
   const id = nodeAt(store, root, D, lod + CHUNK_LEVELS, cx, cy, cz);
   const withAttrs = (page, ex) => {
-    if (!coloured) return page;
+    const counted = { ...page, occupied: page.count, recordCount: ex ? ex.records.length : buried() ? 0 : null };
+    if (!coloured) return counted;
     const block = ex ? pageAttrBlock(ex.records, ex.attrs) : { attr: new Uint32Array(0), attrAt: new Uint32Array(PAGE_WORDS).fill(ATTR_NONE), shown: 0 };
-    return { ...page, ...block };
+    return { ...counted, ...block };
   };
   if (id >= FIRST_NODE && counts.of(id) === 8 ** (lod + CHUNK_LEVELS))
     return withAttrs({ ...fullPage(store, root, D, chunk), fullChunk: true }, coloured && !buried() ? expand() : null);

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { createStore, createCounts, createClasses, OH48, EMPTY, FIRST_NODE } from '../dag-core.js';
 import { expandChunk } from '../chunk-core.js';
 import { createWorld, selectChunks, coverOf, childrenOf, keyOf, createStreamer, worldSnapshot,
-         createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH } from '../stream-core.js';
+         createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH, chooseKinds, chunkFootprint } from '../stream-core.js';
 import { colourOf } from '../colours.js';
 import { createSim, line, still, after as waitThen, TEST_COST } from '../experiments/stream-sim.mjs';
 import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
@@ -339,13 +339,41 @@ test('a job on the snapshot is the same expandChunk as on the store, buried-chun
 });
 
 /* ---- the streamer, simulated ----------------------------------------------------
-   One checker for every simulated frame. `evicted` is everything disposed
+   The path rule (stream-core §2b), written again from its description so
+   that frameChecker holds chooseKinds to code it doesn't share: lod ≥
+   rayLod is a page; otherwise, with a density threshold, a chunk with a
+   count is a page when its records per footprint pixel clear the
+   threshold on the far side of the band from the kind it is resident in;
+   a chunk without one keeps its entry's kind, or takes its parent's. */
+function expectedKinds(sel, cache, cfg){
+  const want = new Map();
+  for (const c of sel.nodes.values()){
+    const e = cache.get(c.key), parent = c.parent ? want.get(c.parent.key) : 'records';
+    let k;
+    if (cfg.kindRule) k = cfg.kindRule(c);
+    else if (c.lod >= cfg.rayLod) k = 'page';
+    else if (cfg.rayDensity === Infinity) k = 'records';
+    else if (!e) k = parent;
+    else if (e.recordCount === null) k = e.kind;
+    else {
+      const angle = c.size / (c.dist + c.size / 2), pixels = Math.min(cfg.screenPixels, (cfg.pxPerRadian * angle) ** 2);
+      const perPixel = e.recordCount / pixels;
+      k = e.kind === 'page' ? (perPixel >= cfg.rayDensity / cfg.densityBand ? 'page' : 'records')
+                            : (perPixel > cfg.rayDensity * cfg.densityBand ? 'page' : 'records');
+    }
+    want.set(c.key, k);
+  }
+  return want;
+}
+/* One checker for every simulated frame. `evicted` is everything disposed
    during the frame; the cut's leaves are the same in update() and in
    service(), so a wanted leaf must never be among them. */
 function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, noHolesAfterTop = false, coloured = true } = {}){
-  let topSeen = false, frames = 0;
+  let topSeen = false, frames = 0, replaced = 0, switches0 = null;
   return (row, { st }) => {
     frames++;
+    // A streamer flown again (the path test) starts with switches counted.
+    switches0 ??= st.S.stats.switches - row.replaced.length;
     const S = st.S, fr = st.frame, sel = st.sel, at = `${label} frame ${frames}`;
     checkCover(sel, new Set(S.cache.keys()), fr, at);
     if (row.installs > 1) assert.ok(row.upload <= uploadBytes, `${at}: uploaded ${row.upload} > ${uploadBytes}`);
@@ -364,11 +392,26 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
     if (st.S.world && sel) for (const e of S.cache.values())
       if (coloured && (e.kind === 'records' ? e.words !== e.total : e.words !== e.shown))
         assert.fail(`${at}: ${e.key} has ${e.words} words for ${e.kind === 'records' ? e.total + ' records' : e.shown + ' shown cells'}`);
+    // The cache's byte count is its entries' (a replaced kind must give its
+    // bytes back), and every switch of kind disposed the entry it replaced.
+    let bytes = 0;
+    for (const e of S.cache.values()) bytes += e.bytes;
+    assert.equal(S.cacheBytes, bytes, `${at}: cacheBytes ${S.cacheBytes}, entries hold ${bytes}`);
+    replaced += row.replaced.length;
+    assert.equal(replaced, S.stats.switches - switches0, `${at}: ${S.stats.switches - switches0} switches, ${replaced} disposed`);
+    // The path: every chunk of the cut wants the kind the rule gives it,
+    // and every resident entry is one of the two kinds.
+    if (sel){
+      for (const [k, kind] of expectedKinds(sel, S.cache, S.cfg))
+        if (st.kindOf(k) !== kind) assert.fail(`${at}: ${k} wants ${st.kindOf(k)}, the rule says ${kind}`);
+      for (const e of S.cache.values()) assert.ok(e.kind === 'page' || e.kind === 'records', `${at}: ${e.key} is a ${e.kind}`);
+    }
     topSeen ||= S.cache.has(S.pinned);
     if (noHolesAfterTop && topSeen) assert.equal(fr.holes.length, 0, `${at}: a hole after the top chunk arrived`);
   };
 }
-const converged = log => log.findIndex(r => r.missingAll === 0 && r.holes === 0 && r.up === 0 && r.down === 0 && r.pending === 0);
+// Converged: the whole cut resident, each chunk in the kind it wants.
+const converged = log => log.findIndex(r => r.missingAll === 0 && r.holes === 0 && r.up === 0 && r.down === 0 && r.pending === 0 && r.stale === 0);
 
 test('streamer: a still eye converges to exactly the cut, holes-first, without breaking an invariant', () => {
   const w = rowWorld(SEED_ROW, 8), { world, snap } = prep(w), eye = EYES(w.D)[4];
@@ -512,4 +555,100 @@ test('streamer: admission keeps the per-frame upload budget, one oversize result
   const { log } = sim.fly({ cost: TEST_COST, path: still(eye), frames: 600, workers: 8, jobMs: 40,
                             options: { resultBytes: 3 * DEFAULTS.estimate }, check: frameChecker('resultBytes') });
   assert.ok(log.some(r => r.inFlight === 3), 'the byte reservation never bound');
+});
+
+/* ---- the path, per chunk (stream-core §2b, docs/ray-depth-plan.md) -------------
+   chooseKinds by hand, on a real cut with made-up entries: the band's
+   four sides, an unknown count, a child inheriting its parent's kind, and
+   the overrides (rayLod, kindRule, the rule off). The flights below only
+   rarely reach inheritance, since a parent becomes a page after its
+   children have loaded; a planted bug that dropped it got through them. */
+test('chooseKinds by hand: the band, unknown counts, inheritance from the parent, and the overrides', () => {
+  const w = rowWorld(SEED_ROW, 5), { world } = prep(w), s = 2 ** w.D;
+  const sel = selectChunks(world, [s / 2, s / 2, s / 2], { detail: 2 });
+  const root = sel.root, kid = root.kids[0], grandkid = kid.kids ? kid.kids[0] : null;
+  assert.ok(grandkid, 'the cut is too shallow for the test');
+  const cfg = { ...DEFAULTS, rayDensity: 0.2, densityBand: 1.5 };
+  // An entry of kind `kind` whose records give `density` per footprint pixel.
+  const entry = (c, kind, density) => ({ kind, recordCount: density === null ? null : density * chunkFootprint(c, cfg) });
+  const kinds = entries => chooseKinds(sel, key => entries.get(key), cfg);
+  const at = (c, e) => kinds(new Map([[c.key, e]])).get(c.key);
+  // The band: records turn into a page only above 0.3, pages into records only below 0.133.
+  assert.equal(at(kid, entry(kid, 'records', 0.29)), 'records');
+  assert.equal(at(kid, entry(kid, 'records', 0.31)), 'page');
+  assert.equal(at(kid, entry(kid, 'page', 0.14)), 'page');
+  assert.equal(at(kid, entry(kid, 'page', 0.13)), 'records');
+  assert.equal(at(kid, entry(kid, 'page', null)), 'page', 'an unknown count keeps the kind');
+  // Not resident: the parent's kind, all the way down.
+  const dense = kinds(new Map([[root.key, entry(root, 'page', 1)]]));
+  assert.equal(dense.get(root.key), 'page');
+  assert.equal(dense.get(kid.key), 'page', 'a child without a count takes its parent\'s kind');
+  assert.equal(dense.get(grandkid.key), 'page', 'and so does its child');
+  assert.equal(kinds(new Map()).get(kid.key), 'records', 'nothing known: records');
+  // The overrides.
+  const lodded = chooseKinds(sel, () => null, { ...cfg, rayDensity: Infinity, rayLod: kid.lod });
+  assert.equal(lodded.get(kid.key), 'page'); assert.equal(lodded.get(grandkid.key), 'records');
+  const off = chooseKinds(sel, key => key === kid.key ? entry(kid, 'records', 5) : null, { ...cfg, rayDensity: Infinity });
+  assert.equal(off.get(kid.key), 'records', 'the rule off ignores density');
+  const ruled = chooseKinds(sel, () => null, { ...cfg, kindRule: c => c.lod === kid.lod ? 'page' : 'records' });
+  assert.equal(ruled.get(kid.key), 'page'); assert.equal(ruled.get(root.key), 'records');
+});
+
+/* With a still eye inside each row: the dense graph row should end up
+   mostly traced and the sparse seed row mostly cubes, every frame held to
+   the rule (frameChecker), and once converged nothing more is asked for,
+   so the band holds and no chunk flips back and forth. Each chunk of the
+   cut switches kind at most once on the way. */
+const DENSITY = { rayDensity: 0.2, densityBand: 1.5 };
+test('the path by density: the dense row is traced, the sparse row drawn, and a still eye settles', () => {
+  const share = {};
+  for (const [w, label] of [[rowWorld(SEED_ROW, 6), 'seed'], [rowWorld(GRAPH_ROW, 6), 'graph']]){
+    const { world, snap } = prep(w), eye = EYES(w.D)[4];
+    const sim = createSim({ world, snap, memo: prep(w).memo });
+    const { log, st } = sim.fly({ cost: TEST_COST, path: still(eye), frames: 800, options: DENSITY, check: frameChecker(`${label} by density`) });
+    const c = converged(log);
+    assert.ok(c >= 0, `${label}: never converged`);
+    assert.ok(log.slice(c + 1).every(r => r.started === 0), `${label}: jobs after convergence (a kind flipping back and forth)`);
+    assert.ok(st.S.stats.switches <= st.sel.nodes.size, `${label}: ${st.S.stats.switches} switches for ${st.sel.nodes.size} chunks`);
+    const last = log[log.length - 1];
+    share[label] = last.rayDrawn / last.drawn;
+  }
+  // Measured at L = 6 (2026-11-01): the graph row 80% traced, the seed row
+  // 6%. Not 100 and 0: chunks whose density falls inside the band keep the
+  // kind they arrived in (a lod-3 band of the graph row came as records
+  // before their parents were pages), and a few lod-0 chunks of the seed
+  // row near the eye are as dense as the graph row's.
+  assert.ok(share.graph > 0.7, `the graph row: only ${(100 * share.graph).toFixed(0)}% traced`);
+  assert.ok(share.seed < 0.25, `the seed row: ${(100 * share.seed).toFixed(0)}% traced`);
+});
+
+/* A kind change used to flush the whole cache (step 5), so the view went
+   blank and reloaded. Now the old kind is drawn until the new one is
+   admitted: no frame may show a hole, through rayLod 0 (everything
+   traced), a checkerboard of kinds (raster and ray chunks side by side
+   everywhere), density, and back to cubes, and each must converge to the
+   kinds it asks for. */
+test('the path: switching kinds mid-flight never opens a hole, and converges each time', () => {
+  const w = rowWorld(SEED_ROW, 6), { world, snap } = prep(w), s = 2 ** w.D;
+  const sim = createSim({ world, snap, memo: prep(w).memo });
+  const checker = c => ((c.x + c.y + c.z + c.lod) & 1) ? 'page' : 'records';
+  const phases = [[{}, 'cubes'], [{ rayLod: 0 }, 'all traced'], [{ rayLod: Infinity, kindRule: checker }, 'checkerboard'],
+                  [{ kindRule: null, ...DENSITY }, 'density'], [{ rayDensity: Infinity }, 'cubes again']];
+  const from = [s * 0.5, s * 0.62, s * 0.5], to = [s * 0.3, s * 0.4, s * 0.7];
+  const st = sim.makeStreamer();
+  for (const [i, [opts, name]] of phases.entries()){
+    st.setOptions(opts);
+    // Each phase flies a little, then waits.
+    const a = i % 2 ? to : from, b = i % 2 ? from : to;
+    const { log } = sim.fly({ cost: TEST_COST, streamer: st, path: t => t < 2000 ? line(a, b, 0.25 * s)(t) : b, frames: 900,
+                              check: frameChecker(name, { noHolesAfterTop: true }) });
+    const c = converged(log);
+    assert.ok(c >= 0, `${name}: never converged`);
+    const last = log[log.length - 1], kinds = st.frame.draw.map(d => st.entry(d.key).kind);
+    if (name === 'all traced') assert.ok(kinds.every(k => k === 'page'), `${name}: a raster chunk left`);
+    if (/cubes/.test(name)) assert.ok(kinds.every(k => k === 'records'), `${name}: a page left`);
+    if (name === 'checkerboard') assert.ok(last.rayDrawn > 10 && last.drawn - last.rayDrawn > 10, `${name}: ${last.rayDrawn} of ${last.drawn} traced`);
+    if (i) assert.ok(log.some(r => r.switches > 0), `${name}: no chunk switched`);
+  }
+  assert.equal(st.S.stats.failed, 0);
 });

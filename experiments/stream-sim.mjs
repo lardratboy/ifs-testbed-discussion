@@ -39,16 +39,21 @@ export function createSim({ world, snap, memo = new Map() }){
     if (!r){ r = runner(job); memo.set(k, r); }
     return r;
   };
+  /* A streamer on the virtual clock whose disposals the frame log sees.
+     fly() makes one per flight; makeStreamer() makes one to fly several
+     times (the path test changes options between flights). */
+  const disposed = [];
+  const makeStreamer = (options = {}) => {
+    const st = createStreamer({ now: () => 0, keepRecords: false, ...options,
+                                dispose: e => { disposed.push(e.key); options.dispose?.(e); } });
+    st.setWorld(world);
+    return st;
+  };
   /* Fly `path(t)` (t in ms → eye) for `frames` frames. `check(frame, ctx)`
      is called after every frame; `options` go to createStreamer. */
   function fly({ path, frames, workers = 4, frameMs = 1000 / 60, jobMs = null, jobScale = 1, cost = null,
                  options = {}, check = null, streamer = null }){
-    const disposed = [];
-    const st = streamer || createStreamer({
-      now: () => 0, keepRecords: false, ...options,
-      dispose: e => { disposed.push(e.key); options.dispose?.(e); },
-    });
-    if (!streamer) st.setWorld(world);
+    const st = streamer || makeStreamer(options);
     const slots = Array.from({ length: workers }, () => ({ job: null, result: null, done: 0, free: 0 }));
     const log = [];
     let t = 0;
@@ -84,7 +89,13 @@ export function createSim({ world, snap, memo = new Map() }){
         busy: slots.filter(s => s.job).length, pending: S.pending.size, results: S.results.length,
         inFlight: [...S.pending.values()].filter(j => !j.done).length,
         open: fr.draw.filter(d => d.open).length,
-        evicted: disposed.slice(),
+        // The path (stream-core §2b): drawn pages, and chunks of the cut
+        // resident in the kind they no longer want.
+        rayDrawn: fr.draw.filter(d => S.cache.get(d.key)?.kind === 'page').length,
+        stale: st.sel ? [...st.sel.nodes.keys()].filter(k => st.stale(k)).length : 0, switches: S.stats.switches,
+        // Disposed and gone is an eviction; disposed and still resident is
+        // a chunk replaced by its other kind (stream-core §2b).
+        evicted: disposed.filter(k => !S.cache.has(k)), replaced: disposed.filter(k => S.cache.has(k)),
       };
       log.push(row);
       // A check that returns true ends the flight early.
@@ -92,7 +103,7 @@ export function createSim({ world, snap, memo = new Map() }){
     }
     return { st, log };
   }
-  return { run, fly, memo };
+  return { run, fly, memo, makeStreamer };
 }
 
 /* Paths. A straight line at `speed` voxels per second, and a stop. */

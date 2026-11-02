@@ -187,7 +187,8 @@ function scene(w, eye, { detail = 2, rayLod = 1, keep = 1, seed = 1 } = {}){
   return { R: { tree, pages, bricks, top: w.world.top, D: w.D, pageAttr, heap: heapWords }, dense, any, S, fr,
            rays: fr.draw.filter(d => d.lod >= rayLod).length };
 }
-// The plain voxel DDA: first voxel the ray enters that the dense grid marks.
+// The plain voxel DDA: first voxel the ray enters that the dense grid
+// marks, and the distance at which it enters it.
 function ddaDense(dense, S, o, d){
   let t0 = 0, t1 = Infinity;
   for (let a = 0; a < 3; a++){
@@ -197,11 +198,13 @@ function ddaDense(dense, S, o, d){
   if (t0 >= t1) return null;
   const c = [0, 1, 2].map(a => { const g = o[a] + t0 * d[a]; let v = Math.floor(g); if (d[a] < 0 && g === v) v--; return Math.max(0, Math.min(S - 1, v)); });
   const step = d.map(v => v > 0 ? 1 : -1), tMax = [0, 1, 2].map(a => (c[a] + (d[a] > 0 ? 1 : 0) - o[a]) / d[a]), tD = d.map(v => Math.abs(1 / v));
+  let t = t0;
   for (let i = 0; i < 4 * S; i++){
-    if (dense[c[0] + S * (c[1] + S * c[2])]) return c;
+    if (dense[c[0] + S * (c[1] + S * c[2])]) return { cell: c, t };
     const a = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : (tMax[1] < tMax[2] ? 1 : 2);
     c[a] += step[a];
     if (c[a] < 0 || c[a] >= S) return null;
+    t = tMax[a];
     tMax[a] += tD[a];
   }
   throw new Error('dda ran away');
@@ -248,13 +251,48 @@ test('traceCPU: the same first voxel as a plain DDA over the dense world, ray fo
         maxSteps = Math.max(maxSteps, got.steps);
         assert.ok(!got.truncated, `${label}: truncated`);
         if (!want){ assert.equal(got.hit, false, `${label}: ray ${i} hit ${got.cell}, the DDA missed`); misses++; continue; }
-        assert.ok(got.hit, `${label}: ray ${i} missed, the DDA hit ${want}`);
-        assert.deepEqual(got.cell, want, `${label}: ray ${i}`);
+        assert.ok(got.hit, `${label}: ray ${i} missed, the DDA hit ${want.cell}`);
+        assert.deepEqual(got.cell, want.cell, `${label}: ray ${i}`);
         hits++;
       }
     }
   }
   assert.ok(hits > 2000 && misses > 200, `${hits} hits, ${misses} misses`);
+});
+
+/* The depth bound (docs/ray-depth-plan.md, decision 1). With tMax, the
+   march must hit exactly what the DDA hits before tMax and nothing after
+   it, and never take more steps than the unbounded march. tMax is drawn
+   around the DDA's own hit distance, so about half the hits fall behind
+   it; a ray whose hit is within 1e-6 of the bound is skipped, since the
+   two compute t in different orders. */
+test('traceCPU with tMax: what the DDA hits before the bound, nothing behind it, and fewer steps', () => {
+  let rnd = 31337;
+  const r = () => (rnd = (rnd * 1103515245 + 12345) >>> 0) / 4294967296;
+  let kept = 0, cut = 0, misses = 0, saved = 0;
+  for (const w of WORLDS().map(prep)){
+    const S = 2 ** w.D;
+    for (const [eye, opts] of [[[0.45 * S, 0.62 * S, 0.37 * S], { rayLod: 0 }], [[-0.4 * S, 1.3 * S, 0.2 * S], { rayLod: 1, keep: 0.7 }]]){
+      const sc = scene(w, eye, opts), label = `${w.label} rayLod ${opts.rayLod}`;
+      for (let i = 0; i < 1000; i++){
+        const o = i % 3 ? eye : [r() * S, r() * S, r() * S];
+        const d = [r() - 0.5, r() - 0.5, r() - 0.5], n = Math.hypot(...d), dir = d.map(v => v / n);
+        const want = ddaDense(sc.dense, S, o, dir), full = traceCPU(sc.R, o, dir);
+        const tMax = want ? want.t * (0.5 + r()) : r() * 2 * S;
+        if (want && Math.abs(want.t - tMax) < 1e-6 * S) continue;
+        const got = traceCPU(sc.R, o, dir, 4096, 0, tMax);
+        assert.ok(got.steps <= full.steps, `${label}: ray ${i}: ${got.steps} steps bounded, ${full.steps} without`);
+        saved += full.steps - got.steps;
+        if (!want){ assert.equal(got.hit, false, `${label}: ray ${i} hit ${got.cell}, the DDA missed`); misses++; continue; }
+        if (want.t >= tMax){ assert.equal(got.hit, false, `${label}: ray ${i} hit ${got.cell} at ${got.t}, behind tMax ${tMax}`); cut++; continue; }
+        assert.ok(got.hit, `${label}: ray ${i} missed, the DDA hit ${want.cell} at ${want.t} < ${tMax}`);
+        assert.deepEqual(got.cell, want.cell, `${label}: ray ${i}`);
+        assert.equal(got.steps, full.steps, `${label}: ray ${i}: a hit before the bound takes the same march`);
+        kept++;
+      }
+    }
+  }
+  assert.ok(kept > 500 && cut > 500 && misses > 100 && saved > 0, `${kept} kept, ${cut} cut, ${misses} misses, ${saved} steps saved`);
 });
 
 /* ---- attributes (step 6, docs/attrs-plan.md decisions 7–9) -------------------- */
