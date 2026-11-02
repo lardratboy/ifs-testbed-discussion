@@ -35,15 +35,17 @@
   <label>colour <select id="color"><option value="8">attribute (step 6)</option><option value="0">lod</option><option value="1">pose (8³ brick)</option>
     <option value="2">chunk</option><option value="3">gamut</option><option value="4">plain</option><option value="6">path (raster / ray)</option></select></label>
   <label>cache <select id="cache"><option value="256">256 MB</option><option value="64">64 MB</option><option value="16">16 MB</option><option value="0">tiny (1 byte)</option></select></label>
-  <label>ray from lod <select id="ray"><option value="off">off (raster only)</option><option>0</option><option>1</option><option>2</option>
-    <option>3</option><option>4</option><option>5</option><option>6</option></select></label>
+  <label>path <select id="ray"><option value="density">by density (raster or ray per chunk)</option><option value="off">raster only</option>
+    <option value="0">ray only</option><option value="1">ray from lod 1</option><option value="2">ray from lod 2</option><option value="3">ray from lod 3</option>
+    <option value="4">ray from lod 4</option><option value="5">ray from lod 5</option><option value="6">ray from lod 6</option>
+    <option value="checker">checkerboard (self-test)</option></select></label>
   <label>seams <select id="seams"><option value="1">open sides + tail</option><option value="0">off (cracks)</option></select></label>
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×4   wheel: speed   F: freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?quiet draws once converged   ?selftest runs streamSelftest()
-?ray=off|0..6   ?bench times raster, hybrid, ray   raySelftest()</div>
+?ray=density|off|0..6   ?density=0.2   ?bench   raySelftest()</div>
 </div>
 <div id="hud"></div>
 
@@ -81,7 +83,14 @@ shift: ×4   wheel: speed   F: freeze cut
    colour mode "attribute" (the default) draws them. A records chunk's
    buffer holds its records and then its words, read as a second integer
    attribute; a ray page's words go into the attribute heap, found through
-   the pageAttr texture (ray-core.js's header). */
+   the pageAttr texture (ray-core.js's header).
+
+   The ray fix (docs/ray-depth-plan.md): the raster pass draws offscreen,
+   and each ray stops at the raster's depth (rasterTarget, GLSL_RAY_BOUND),
+   so a covered pixel no longer marches its whole ray. And the default
+   path is "by density": the streamer traces a chunk when its cubes are
+   dense for its size on screen, and draws it as cubes otherwise
+   (stream-core §2b), switching a chunk's kind without a blank frame. */
 import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
 import { mortonXYZ } from './chunk-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
@@ -506,18 +515,38 @@ const state = {
   color: +(params.get('color') ?? 8),
   cache: +(params.get('cache') ?? 256),
   seams: params.get('seams') !== '0',
-  // Chunks at lod >= rayLod are traced (docs/ray-plan.md, decision 1);
-  // Infinity is step 4's raster only, and the default until ?bench on a
-  // real GPU says where tracing pays: on the default view it cost 62 ms
-  // against well under 1 for raster (docs/ray-log.md §8).
-  rayLod: !params.has('ray') || params.get('ray') === 'off' ? Infinity : +params.get('ray'),
+  // Which chunks are traced (pathOptions): 'density', the default, each
+  // chunk by its records per pixel on screen (stream-core §2b,
+  // docs/ray-depth-plan.md); 'off', raster only (step 4); a lod n, every
+  // chunk at lod ≥ n (step 5's split); 'checker', a checkerboard of kinds
+  // for raySelftest, so raster and ray chunks meet everywhere. Step 5 left
+  // raster only as the default, since one rayLod couldn't suit both the
+  // sparse rows and the dense ones (ray-findings.md, the 2026-11-01 benches).
+  path: params.get('ray') || 'density',
+  // Records per footprint pixel above which a chunk is traced, measured
+  // against your benches (docs/ray-depth-plan.md, decision 5).
+  density: +(params.get('density') || 0.2),
   freeze: false,
 };
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
 const cacheBytes = mb => mb ? mb * 1048576 : 1;
+/* The streamer options of a path. The checkerboard alternates by chunk
+   and lod, so every chunk's face neighbours and parent are the other kind. */
+function pathOptions(path){
+  if (path === 'density') return { rayLod: Infinity, rayDensity: state.density, kindRule: null };
+  if (path === 'checker') return { rayLod: Infinity, rayDensity: Infinity, kindRule: c => ((c.x + c.y + c.z + c.lod) & 1) ? 'page' : 'records' };
+  return { rayLod: path === 'off' ? Infinity : +path, rayDensity: Infinity, kindRule: null };
+}
+const pathLabel = path => path === 'density' ? `by density > ${state.density}` : path === 'off' ? 'raster only' : path === '0' ? 'ray only'
+                        : path === 'checker' ? 'checkerboard' : `ray ≥ lod ${path}`;
+/* The viewport, for the density rule's footprints: pixels per radian at
+   the centre of viewProj's projection (half-height over tan of the half
+   field of view), and the pixel count, which caps a footprint. */
+const viewportOptions = (w, h) => ({ pxPerRadian: h / (2 * Math.tan(0.45)), screenPixels: w * h });
 const streamer = createStreamer({ install, dispose, detail: state.detail, maxChunks: state.max,
   cacheBytes: cacheBytes(state.cache), cacheMax: state.cache ? DEFAULTS.cacheMax : 1,
-  lodRuleOf: lod => lod === 0 || state.rule === 'any' ? 'any' : 'adaptive', rayLod: state.rayLod });
+  lodRuleOf: lod => lod === 0 || state.rule === 'any' ? 'any' : 'adaptive', ...pathOptions(state.path),
+  ...viewportOptions(Math.round(innerWidth * Math.min(devicePixelRatio || 1, 2)), Math.round(innerHeight * Math.min(devicePixelRatio || 1, 2))) });
 const pool = new StreamPool(streamer, { workerCount });
 pool.start();
 addEventListener('pagehide', () => pool.suspend());
@@ -664,8 +693,8 @@ function bindControls(){
   $('detail').value = state.detail; $('detailV').textContent = state.detail;
   $('max').value = String(state.max); $('rule').value = state.rule; $('color').value = String(state.color);
   $('cache').value = String(state.cache); $('seams').value = state.seams ? '1' : '0';
-  $('ray').value = state.rayLod === Infinity ? 'off' : String(state.rayLod);
-  $('ray').addEventListener('change', () => setRayLod($('ray').value === 'off' ? Infinity : +$('ray').value));
+  $('ray').value = state.path;
+  $('ray').addEventListener('change', () => setPath($('ray').value));
   $('world').addEventListener('change', () => { state.world = $('world').value; state.depth = null; fillDepth(); loadWorld(true); });
   $('depth').addEventListener('change', () => { state.depth = +$('depth').value; loadWorld(true); });
   $('detail').addEventListener('input', () => { state.detail = +$('detail').value; $('detailV').textContent = state.detail; streamer.setOptions({ detail: state.detail }); dirty = true; });
@@ -680,13 +709,16 @@ function bindControls(){
   $('seams').addEventListener('change', () => { state.seams = $('seams').value === '1'; });
   $('freeze').addEventListener('change', () => { state.freeze = $('freeze').value === '1'; dirty = true; });
 }
-// A new rayLod flushes the streamer: every chunk changes kind.
-function setRayLod(l){
-  state.rayLod = l;
-  streamer.setOptions({ rayLod: l });
+/* A new path only changes which kind each chunk wants: the chunks of the
+   old kind are drawn until their replacements arrive (stream-core §2b).
+   Step 5 flushed the cache here, so the view went blank and reloaded. */
+function setPath(path){
+  state.path = String(path);
+  streamer.setOptions(pathOptions(state.path));
   dirty = true; ray.frame = null;
+  $('ray').value = state.path;
   const q = new URLSearchParams(location.search);
-  q.set('ray', l === Infinity ? 'off' : l); history.replaceState(null, '', '?' + q);
+  q.set('ray', state.path); history.replaceState(null, '', '?' + q);
 }
 function loadWorld(resetView){
   $('hud').textContent = 'building ' + state.world + ' …';
@@ -746,7 +778,7 @@ function frame({ draw: doDraw = true } = {}){
 function draw(){
   const dpr = Math.min(devicePixelRatio || 1, 2);
   const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
-  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; streamer.setOptions(viewportOptions(w, h)); dirty = true; }
   canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
   renderView(w, h, state.color, true);
 }
@@ -899,6 +931,7 @@ function hud(){
   if (sel) for (const l of sel.leaves) byLod[l.lod] = (byLod[l.lod] || 0) + 1;
   const lods = Object.keys(byLod).sort((a, b) => a - b).map(l => `${l}:${byLod[l]}`).join(' ');
   const missing = sel ? [...sel.nodes.keys()].filter(key => !S.cache.has(key)).length : 0;
+  const switching = sel ? [...sel.nodes.keys()].filter(key => streamer.stale(key)).length : 0;
   $('hud').innerHTML =
     `<b>${W.label}</b>  D=${W.D} (${W.side.toLocaleString()}³)  ${k(W.nodes)} nodes, built ${W.buildMs.toFixed(0)} + ${W.prepMs.toFixed(0)} ms\n` +
     `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
@@ -907,8 +940,9 @@ function hud(){
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
     `<span class="sec">fallback</span> ${fr.up} coarser, ${fr.down} finer${fr.holes.length ? `  <span class="warn">${fr.holes.length} holes</span>` : ''}${fr.maxUp > 1 ? `  up to ${fr.maxUp} lods` : ''}\n` +
     `<span class="sec">jobs</span> ${pool.mode} ${pool.busy}/${pool.liveWorkers || workerCount}  pending ${S.pending.size}  waiting ${S.results.length}  done ${k(pool.completed)}  discarded ${S.stats.discarded}\n` +
-    `<span class="sec">ray</span> ${state.rayLod === Infinity ? 'off' : `lod ≥ ${state.rayLod}: ${view.rayChunks} chunks, ${ray.pageCount} pages, ${ray.brickPool.size.toLocaleString()} bricks (${ray.uploads.toLocaleString()} uploaded), tree ${ray.treeNodes}`}\n` +
-    `<span class="sec">words</span> ${mb(4 * [...S.cache.values()].reduce((a, e) => a + (e.words || 0), 0))} of the cache${state.rayLod === Infinity ? '' : `, heap ${mb(4 * ray.heapAlloc.used)} of ${mb(4 * ray.heapAlloc.capacity)}`}${ray.heapFull ? `  <span class="warn">heap full: ${ray.heapFull} pages without words</span>` : ''}\n` +
+    `<span class="sec">path</span> ${pathLabel(state.path)}: <b>${view.rayChunks}</b> chunks traced, ${view.drawn} as cubes  switching ${switching}, switched ${S.stats.switches}\n` +
+    (ray.pageCount ? `<span class="sec">ray</span> ${ray.pageCount} pages, ${ray.brickPool.size.toLocaleString()} bricks (${ray.uploads.toLocaleString()} uploaded), tree ${ray.treeNodes}\n` : '') +
+    `<span class="sec">words</span> ${mb(4 * [...S.cache.values()].reduce((a, e) => a + (e.words || 0), 0))} of the cache${ray.pageCount ? `, heap ${mb(4 * ray.heapAlloc.used)} of ${mb(4 * ray.heapAlloc.capacity)}` : ''}${ray.heapFull ? `  <span class="warn">heap full: ${ray.heapFull} pages without words</span>` : ''}\n` +
     `<span class="sec">gpu</span> ${timerExt ? `raster ${Number.isFinite(timers.raster) ? timers.raster.toFixed(2) : '–'} ms  ray ${Number.isFinite(timers.ray) ? timers.ray.toFixed(2) : '–'} ms` : 'no timer extension'}\n` +
     `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms rAF interval  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB`;
   window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes },
@@ -916,7 +950,7 @@ function hud(){
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
     resident: S.cache.size, cacheBytes: S.cacheBytes, missing, drawn: fr.draw.length, holes: fr.holes.length,
     pending: S.pending.size, mode: pool.mode, stats: { ...S.stats },
-    ray: { rayLod: state.rayLod, pages: ray.pageCount, bricks: ray.brickPool.size, uploads: ray.uploads, tree: ray.treeNodes,
+    ray: { path: state.path, density: state.density, switching, pages: ray.pageCount, bricks: ray.brickPool.size, uploads: ray.uploads, tree: ray.treeNodes,
            heapWords: ray.heapAlloc.used, heapFull: ray.heapFull },
     gpuMs: { raster: timers.raster, ray: timers.ray } };
 }
@@ -958,7 +992,7 @@ function invariants(phase, report, { noHoles }){
   for (const d of fr.draw){
     const e = S.cache.get(d.key);
     if (!e) bad(`${d.key} drawn, not resident`);
-    else if (e.total && !e.gpu) bad(`${d.key} drawn without a buffer`);
+    else if ((e.total || e.kind === 'page') && !e.gpu) bad(`${d.key} drawn without a buffer or page`);
     // Step 6, as in stream-core.test.js's frameChecker: one word per
     // record, or per shown cell of a page.
     else if (e.kind === 'records' ? e.words !== e.total : e.words !== e.shown) bad(`${d.key}: ${e.words} words for ${e.kind === 'records' ? e.total + ' records' : e.shown + ' shown cells'}`);
@@ -973,10 +1007,34 @@ function invariants(phase, report, { noHoles }){
     for (const key of S.cache.keys()) if (!keep.has(key)){ bad(`over budget with ${key} unprotected`); break; }
   }
   if (noHoles && S.cache.has(S.pinned) && fr.holes.length) bad(`${fr.holes.length} holes`);
+  // The path (stream-core §2b), as frameChecker holds it: the cache's bytes
+  // are its entries', and every chunk of the cut wants the kind the rule,
+  // written again here, gives it.
+  let bytes = 0;
+  for (const e of S.cache.values()) bytes += e.bytes;
+  if (bytes !== S.cacheBytes) bad(`cacheBytes ${S.cacheBytes}, entries hold ${bytes}`);
+  const sel = streamer.sel, cfg = S.cfg, want = new Map();
+  if (sel) for (const c of sel.nodes.values()){
+    const e = S.cache.get(c.key), parent = c.parent ? want.get(c.parent.key) : 'records';
+    let k;
+    if (cfg.kindRule) k = cfg.kindRule(c);
+    else if (c.lod >= cfg.rayLod) k = 'page';
+    else if (cfg.rayDensity === Infinity) k = 'records';
+    else if (!e) k = parent;
+    else if (e.recordCount === null) k = e.kind;
+    else {
+      const angle = c.size / (c.dist + c.size / 2), perPixel = e.recordCount / Math.min(cfg.screenPixels, (cfg.pxPerRadian * angle) ** 2);
+      k = e.kind === 'page' ? (perPixel >= cfg.rayDensity / cfg.densityBand ? 'page' : 'records')
+                            : (perPixel > cfg.rayDensity * cfg.densityBand ? 'page' : 'records');
+    }
+    want.set(c.key, k);
+    if (streamer.kindOf(c.key) !== k){ bad(`${c.key} wants ${streamer.kindOf(c.key)}, the rule says ${k}`); break; }
+  }
 }
+// Converged: the whole cut resident, each chunk in the kind it wants.
 const isConverged = () => {
   const S = streamer.S, sel = streamer.sel;
-  return sel && S.pending.size === 0 && S.results.length === 0 && [...sel.nodes.keys()].every(key => S.cache.has(key))
+  return sel && S.pending.size === 0 && S.results.length === 0 && [...sel.nodes.keys()].every(key => S.cache.has(key) && !streamer.stale(key))
       && streamer.frame.holes.length === 0;
 };
 function litPixels(){
@@ -1365,7 +1423,7 @@ function compareDistances(a, b){
    from lod 0, and a hybrid terrain (raster at lod 0, ray above), whose
    cover tree has raster leaves for the ray to skip. */
 window.raySelftest = async function raySelftest(opts = {}){
-  const t0 = performance.now(), savedAuto = auto, savedRay = state.rayLod;
+  const t0 = performance.now(), savedAuto = auto, savedPath = state.path;
   auto = false;
   const report = { cases: [], glError: 0 };
   // Until the whole cut is resident, or 120 s: SwiftShader's workers share
@@ -1375,26 +1433,33 @@ window.raySelftest = async function raySelftest(opts = {}){
     for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) return true; await sleep(opts.frameMs ?? 8); }
     return false;
   };
+  // The checkerboard (docs/ray-depth-plan.md) puts raster and ray chunks
+  // side by side at every lod, so ray content lies in front of raster
+  // content as often as behind it. The lod split never does that (far is
+  // traced, near is not), and a bound cut too short passed every other
+  // case: it only hides ray hits that are nearer than the raster.
   const CASES = opts.cases || [
-    { world: 'row:146', depth: 6, eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3, rayLod: 0 },
-    { world: 'shape:sphere', depth: 9, eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08, rayLod: 0 },
-    { world: 'shape:terrain', depth: 9, eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3, rayLod: 1 },
+    { world: 'row:146', depth: 6, eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3, path: '0' },
+    { world: 'shape:sphere', depth: 9, eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08, path: '0' },
+    { world: 'shape:terrain', depth: 9, eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3, path: '1' },
+    { world: 'row:146', depth: 6, eye: [0.5, 0.62, 0.5], yaw: 2.4, pitch: -0.3, path: 'checker' },
   ];
   for (const c of CASES){
     state.world = c.world; state.depth = c.depth; fillWorlds(); fillDepth();
     await loadWorld(true);
     cam.eye = c.eye.map(v => v * W.side); cam.yaw = c.yaw; cam.pitch = c.pitch; dirty = true;
-    const r = { world: c.world, depth: c.depth, rayLod: c.rayLod };
+    const r = { world: c.world, depth: c.depth, path: c.path };
     // Raster only first, for the comparison, keeping its records so each
     // pixel can be traced back to the cube that drew it.
     streamer.setOptions({ keepRecords: true });
-    setRayLod(Infinity);
+    setPath('off');
     r.convergedRaster = await settle();
     const raster = renderDistances(160, 120), who = whoDrew(160, 120), rasterWords = renderWords(160, 120);
     streamer.setOptions({ keepRecords: false });
-    setRayLod(c.rayLod);
+    setPath(c.path);
     r.converged = await settle();
     r.rayChunks = streamer.frame.draw.filter(d => streamer.entry(d.key)?.kind === 'page').length;
+    r.rasterChunks = streamer.frame.draw.length - r.rayChunks;
     r.classify = [11, 12345].map(seed => classifyProbe(seed, 128, 128))
       .reduce((a, b) => ({ cells: a.cells + b.cells, hits: a.hits + b.hits, mismatches: a.mismatches + b.mismatches, first: a.first.concat(b.first).slice(0, 4) }));
     r.trace = traceProbe(96, 72);
@@ -1409,7 +1474,7 @@ window.raySelftest = async function raySelftest(opts = {}){
   }
   report.glError = gl.getError();
   report.ms = Math.round(performance.now() - t0);
-  setRayLod(savedRay); auto = savedAuto;
+  setPath(savedPath); auto = savedAuto;
   window.__raySelftest = report;
   return report;
 };
@@ -1486,8 +1551,9 @@ function gradeRasterVsRay(A, B, who, w, h){
 }
 
 /* streamBench(): GPU time per pass on this machine, for the current world
-   and eye (docs/ray-plan.md, decision 9). For each mode (raster only, ray
-   from lod 3, from lod 1, ray only) it converges without drawing, then
+   and eye (docs/ray-plan.md, decision 9). For each mode (raster only, by
+   density, ray from lod 3, from lod 1, ray only) it converges without
+   drawing, then
    draws `frames` frames and reports the median GPU time of each pass from
    the timer queries. ?bench runs it once the page has loaded.
 
@@ -1498,7 +1564,10 @@ function gradeRasterVsRay(A, B, who, w, h){
    view back to back for ~300 ms, forcing the GPU to finish with a 1-pixel
    readPixels every 4 draws, and divides. That times each pass alone
    ('raster', 'ray') and both together, and a clear-only draw ('none') is
-   subtracted from each, so the sync and the clear drop out. It measures
+   subtracted from each, so the sync and the clear drop out (since the
+   depth bound, 'none' also blits the raster target to the canvas; its
+   time is reported as baseMs). 'ray' alone has no raster depth, so it is
+   the unbounded march; totalMs is the bounded one, what a frame costs. It measures
    whichever of CPU and GPU is slower, not the GPU alone, so `submitMs`
    (the JS time spent issuing one view's calls) comes with it: when the
    two are close, the frame is bound by submission, not by the GPU
@@ -1530,17 +1599,17 @@ function rendererName(){
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
   return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
 }
-window.streamBench = async function streamBench({ frames = 120, modes = [Infinity, 3, 1, 0], clock } = {}){
+window.streamBench = async function streamBench({ frames = 120, modes = ['off', 'density', '3', '1', '0'], clock } = {}){
   if (clock === 'timer' && !timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
   const useTimer = clock ? clock === 'timer' : !!timerExt;
-  const saved = { auto, rayLod: state.rayLod }, rows = [];
+  const saved = { auto, path: state.path }, rows = [];
   auto = false;
   const median = a => { const s2 = [...a].sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : NaN; };
   for (const mode of modes){
-    setRayLod(mode);
+    setPath(mode);
     const end = performance.now() + 120000;
     for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) break; await sleep(8); }
-    let raster, rayMs, totalMs, submitMs = NaN;
+    let raster, rayMs, totalMs, submitMs = NaN, baseMs = NaN;
     if (useTimer){
       timers.samples.raster.length = 0; timers.samples.ray.length = 0;
       for (let f = 0; f < frames + 10; f++){
@@ -1557,14 +1626,15 @@ window.streamBench = async function streamBench({ frames = 120, modes = [Infinit
       raster = Math.max(0, r.ms - base.ms);
       rayMs = y ? Math.max(0, y.ms - base.ms) : 0;
       totalMs = Math.max(0, all.ms - base.ms);
-      submitMs = all.submitMs;
+      submitMs = all.submitMs; baseMs = base.ms;
       await new Promise(r2 => requestAnimationFrame(r2));
     }
-    rows.push({ mode: mode === Infinity ? 'raster' : mode === 0 ? 'ray' : `ray ≥ lod ${mode}`, converged: isConverged(),
-                rasterMs: raster, rayMs, totalMs, submitMs, cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks,
+    rows.push({ mode: mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${state.density}` : `ray ≥ lod ${mode}`,
+                converged: isConverged(), rasterMs: raster, rayMs, totalMs, submitMs, baseMs,
+                cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks,
                 MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
   }
-  setRayLod(saved.rayLod); auto = saved.auto;
+  setPath(saved.path); auto = saved.auto;
   const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), size: [canvas.width, canvas.height],
                    clock: useTimer ? 'timer' : 'wall', renderer: rendererName(), agent: navigator.userAgent, rows };
   window.__bench = report;

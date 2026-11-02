@@ -49,9 +49,10 @@ after(async () => {
 
 test('raySelftest: classify exact, trace without bad rays, raster and ray draw the same voxels and words', { skip, timeout: 900000 }, async t => {
   const r = await browser.session.evaluate('raySelftest()');
+  assert.equal(r.cases.length, 4);
   for (const c of r.cases){
     const v = c.rasterVsRay;
-    t.diagnostic(`${c.world} D=${c.depth} ray ≥ lod ${c.rayLod}: ${c.rayChunks} ray chunks, ${c.pages} pages on ${c.bricks} bricks; ` +
+    t.diagnostic(`${c.world} D=${c.depth} path ${c.path}: ${c.rayChunks} ray chunks, ${c.rasterChunks} raster, ${c.pages} pages on ${c.bricks} bricks; ` +
       `classify ${c.classify.cells} cells, ${c.classify.mismatches} mismatches; trace ${c.trace.rays} rays, ${c.trace.same} same, ` +
       `${c.trace.sameCoarse} same coarse cell, ${c.trace.graze} graze, ${c.trace.bad} bad, steps median ${c.trace.stepStats.median} max ${c.trace.stepStats.max}; ` +
       `raster vs ray ${(100 * v.agree).toFixed(2)}% agree, ${v.graze} graze, ${v.bad} bad; ` +
@@ -84,7 +85,8 @@ test('raySelftest: classify exact, trace without bad rays, raster and ray draw t
     assert.equal(b.depthBad, 0, `${c.world}: depth doesn't read back as the raster's distance: ${JSON.stringify(b.first)}`);
     assert.equal(b.bad, 0, `${c.world}: bounded march: ${JSON.stringify(b.first)}`);
     assert.equal(b.truncated, 0, `${c.world}: bounded rays truncated`);
-    if (c.rayLod > 0){
+    if (c.path !== '0'){
+      assert.ok(c.rasterChunks > 0, `${c.world} ${c.path}: nothing was rasterized`);
       assert.ok(b.covered > 1000 && b.cut > 0, `${c.world}: the bound was never exercised (${b.covered} covered, ${b.cut} cut)`);
       assert.ok(b.steps.bounded.mean < b.steps.unbounded.mean, `${c.world}: the bound saved no steps`);
     }
@@ -104,12 +106,13 @@ for (const clock of ['timer', 'wall']){
     t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms` +
       (Number.isFinite(x.submitMs) ? ` (submit ${x.submitMs.toFixed(2)})` : '') + ' (SwiftShader)').join('; '));
     assert.equal(r.clock, clock);
-    assert.equal(r.rows.length, 4);
+    assert.equal(r.rows.length, 5);
     for (const x of r.rows) assert.ok(x.converged && Number.isFinite(x.totalMs) && x.totalMs >= 0, JSON.stringify(x));
     if (clock === 'wall') for (const x of r.rows) assert.ok(Number.isFinite(x.submitMs) && x.submitMs > 0, JSON.stringify(x));
-    assert.ok(r.rows[3].rayChunks > 0 && r.rows[3].cubes === 0, 'ray only should draw no cubes');
+    assert.ok(r.rows[1].mode.startsWith('density'), r.rows[1].mode);
+    assert.ok(r.rows[4].rayChunks > 0 && r.rows[4].cubes === 0, 'ray only should draw no cubes');
     assert.ok(r.rows[0].rayChunks === 0 && r.rows[0].cubes > 0, 'raster only should trace nothing');
-    assert.ok(r.rows[0].rasterMs > 0 && r.rows[3].rayMs > 0, 'each pass should cost something');
+    assert.ok(r.rows[0].rasterMs > 0 && r.rows[4].rayMs > 0, 'each pass should cost something');
     assert.deepEqual(consoleErrors, []);
   });
 }
