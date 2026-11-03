@@ -53,6 +53,43 @@ test('the viewer boots: rows load from sol-v4, workers start, the cut streams in
   assert.deepEqual(consoleErrors, []);
 });
 
+/* A fake pad in place of navigator.getGamepads (headless Chrome has none):
+   the page polls it once a frame, so swapping the function is a pad being
+   moved. pad-core.test.js holds the mapping; this is the check that the
+   page reads it, moves and turns the eye, takes RB's press once, and saves
+   the view when the pad comes to rest.
+
+   Waits count the page's polls, not milliseconds: under SwiftShader a frame
+   right after boot took 400 ms, and a 1.5 s sleep saw no frame read the
+   pad at all. __stream is refreshed with the HUD, every 6th frame. */
+test('a gamepad flies the camera', { skip, timeout: 120000 }, async () => {
+  const s = browser.session;
+  const setPad = (axes, on = {}) => s.evaluate(`(() => {
+    const on = ${JSON.stringify(on)}, p = { id: 'fake pad', mapping: 'standard', connected: true, axes: ${JSON.stringify(axes)},
+      buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: !!on[i], value: on[i] ? 1 : 0 })) };
+    window.__padPolls = 0; navigator.getGamepads = () => (window.__padPolls++, [p]); return true; })()`);
+  const polls = (n, label) => s.waitFor(`window.__padPolls >= ${n}`, { timeout: 30000, label });
+  const fresh = label => s.waitFor(`window.__stream.eye.map(Math.round).join(',') === new URLSearchParams(location.search).get('eye')`,
+                                   { timeout: 30000, label });
+  const url = async () => Object.fromEntries(new URLSearchParams(await s.evaluate('location.search')));
+  const e0 = await s.evaluate('window.__stream.eye');
+  await setPad([0, -1, 0, 0], { 5: 1 });                 // left stick pushed away, RB held
+  await polls(8, 'frames with the stick pushed');
+  await s.waitFor(`/pad fake pad/.test(document.getElementById('hud').textContent)`, { timeout: 30000, label: 'the HUD to show the pad' });
+  assert.match(await s.evaluate(`document.getElementById('hud').textContent`), /speed ×2\.0 +pad fake pad/);   // one press, not one a frame
+  await setPad([0, 0, 0, 0]); await polls(2, 'a frame at rest'); await fresh('__stream to catch up');
+  const a = await url(), e1 = await s.evaluate('window.__stream.eye');
+  assert.ok(Math.hypot(...e1.map((v, i) => v - e0[i])) > 1, `the eye moved: ${e0} → ${e1}`);
+  assert.equal(a.eye, e1.map(v => Math.round(v)).join(','), 'the view was saved at rest');
+  await setPad([0, 0, 1, 0]); await polls(4, 'frames with the right stick over');   // turn right, stay put
+  await setPad([0, 0, 0, 0]); await polls(2, 'a frame at rest');
+  const b = await url();
+  assert.ok(+b.yaw < +a.yaw, `turned right: yaw ${a.yaw} → ${b.yaw}`);
+  assert.equal(b.eye, a.eye);
+  await s.evaluate(`(() => { navigator.getGamepads = () => []; return true; })()`);
+  assert.deepEqual(consoleErrors, []);
+});
+
 test('streamSelftest: flights, the tiny cache and a world switch keep every invariant', { skip, timeout: 600000 }, async t => {
   const r = await browser.session.evaluate('streamSelftest()', { timeout: 600000 });
   for (const p of r.phases) t.diagnostic(`${p.phase}: ${p.frames} frames, converged ${p.converged}, resident ${p.resident}, ` +

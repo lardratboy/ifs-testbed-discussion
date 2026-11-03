@@ -16,6 +16,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **The lattice world** (2026-11-02; to 128³ on 2026-11-03): specimens of any R from 5 to 64 on an nx × ny × nz grid, rebuilt live from the viewer's controls. See [The lattice world](#the-lattice-world) at the end. Under discussion: [nodesastuples.md](nodesastuples.md), the node graph as data (a file, and DataPrism's view of it).
 
+**A gamepad** (2026-11-03): the stream viewer flies with a joypad too (left stick moves, right stick looks, triggers up/down). See [gamepad.md](gamepad.md).
+
 Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's *endless 2D* lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)). It isn't the lattice world above.
 
 # Step 1: the radix-4 port
