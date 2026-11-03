@@ -1,0 +1,1086 @@
+{
+ "quick": false,
+ "nodesPerR2": 0.4,
+ "limits": {
+  "R": [
+   5,
+   64
+  ],
+  "n": [
+   1,
+   64
+  ],
+  "gap": [
+   0,
+   64
+  ],
+  "nodes": 2000000,
+  "specimens": 32768
+ },
+ "sweep": [
+  {
+   "param": {
+    "R": 5,
+    "n": [
+     32,
+     32,
+     32
+    ],
+    "gap": 2,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 8,
+   "specimens": 32768,
+   "nodes": 197937,
+   "estimate": 327680,
+   "perSpecimen": 6.040557861328125,
+   "perR2": 0.241622314453125,
+   "snapshotBytes": 8709228,
+   "blocks": 84138,
+   "blocksPerSpecimen": 2.56768798828125,
+   "unique": 30286,
+   "repeats": 2482,
+   "recipes": 131132,
+   "skipped": 100846,
+   "voxels": 725477,
+   "fill": 0.177118408203125,
+   "ms": {
+    "passA": 10972.7125,
+    "passB": 317.54345900000044,
+    "graft": 54.85737500000141,
+    "total": 11351.917042000001,
+    "perSpecimen": 0.34643301519775394
+   }
+  },
+  {
+   "param": {
+    "R": 6,
+    "n": [
+     32,
+     32,
+     32
+    ],
+    "gap": 2,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 32768,
+   "nodes": 100340,
+   "estimate": 471860,
+   "perSpecimen": 3.0621337890625,
+   "perR2": 0.08505927191840278,
+   "snapshotBytes": 4414960,
+   "blocks": 32768,
+   "blocksPerSpecimen": 1,
+   "unique": 32768,
+   "repeats": 0,
+   "recipes": 70564,
+   "skipped": 37796,
+   "voxels": 1340677,
+   "fill": 0.18941766244393807,
+   "ms": {
+    "passA": 6451.331915999999,
+    "passB": 235.01833299999998,
+    "graft": 7.069541000000754,
+    "total": 6696.859458000003,
+    "perSpecimen": 0.20437193170166024
+   }
+  },
+  {
+   "param": {
+    "R": 7,
+    "n": [
+     32,
+     32,
+     32
+    ],
+    "gap": 2,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 32768,
+   "nodes": 318727,
+   "estimate": 642253,
+   "perSpecimen": 9.726776123046875,
+   "perR2": 0.19850563516422193,
+   "snapshotBytes": 14023988,
+   "blocks": 121182,
+   "blocksPerSpecimen": 3.69818115234375,
+   "unique": 32768,
+   "repeats": 0,
+   "recipes": 50277,
+   "skipped": 17509,
+   "voxels": 1743694,
+   "fill": 0.15514086842884475,
+   "ms": {
+    "passA": 5212.541167000003,
+    "passB": 532.1051249999982,
+    "graft": 70.91425000000163,
+    "total": 5819.515041999999,
+    "perSpecimen": 0.17759750494384763
+   }
+  },
+  {
+   "param": {
+    "R": 8,
+    "n": [
+     32,
+     32,
+     32
+    ],
+    "gap": 2,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 32768,
+   "nodes": 353487,
+   "estimate": 838861,
+   "perSpecimen": 10.787567138671875,
+   "perR2": 0.16855573654174805,
+   "snapshotBytes": 15553428,
+   "blocks": 138949,
+   "blocksPerSpecimen": 4.240386962890625,
+   "unique": 32768,
+   "repeats": 0,
+   "recipes": 44433,
+   "skipped": 11665,
+   "voxels": 2527014,
+   "fill": 0.15062177181243896,
+   "ms": {
+    "passA": 5044.288457999999,
+    "passB": 557.4699999999975,
+    "graft": 60.26650000000154,
+    "total": 5663.607416999999,
+    "perSpecimen": 0.17283958181762693
+   }
+  },
+  {
+   "param": {
+    "R": 9,
+    "n": [
+     32,
+     32,
+     32
+    ],
+    "gap": 2,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 32768,
+   "nodes": 647091,
+   "estimate": 1061684,
+   "perSpecimen": 19.747650146484375,
+   "perR2": 0.2437981499565972,
+   "snapshotBytes": 28472004,
+   "blocks": 89482,
+   "blocksPerSpecimen": 2.73077392578125,
+   "unique": 32768,
+   "repeats": 0,
+   "recipes": 39785,
+   "skipped": 7017,
+   "voxels": 3593649,
+   "fill": 0.1504382223749357,
+   "ms": {
+    "passA": 5264.064416999998,
+    "passB": 1794.640124999998,
+    "graft": 142.37558300000092,
+    "total": 7203.090333000004,
+    "perSpecimen": 0.21982087197875988
+   }
+  },
+  {
+   "param": {
+    "R": 12,
+    "n": [
+     32,
+     32,
+     32
+    ],
+    "gap": 3,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 32768,
+   "nodes": 998652,
+   "estimate": 1887437,
+   "perSpecimen": 30.4764404296875,
+   "perR2": 0.2116419474283854,
+   "snapshotBytes": 43940688,
+   "blocks": 122244,
+   "blocksPerSpecimen": 3.7305908203125,
+   "unique": 32768,
+   "repeats": 0,
+   "recipes": 38005,
+   "skipped": 5237,
+   "voxels": 8664554,
+   "fill": 0.15302152986879702,
+   "ms": {
+    "passA": 7792.879416000003,
+    "passB": 2809.201709000001,
+    "graft": 121.07879099999991,
+    "total": 10725.022624999998,
+    "perSpecimen": 0.32730171585083
+   }
+  },
+  {
+   "param": {
+    "R": 13,
+    "n": [
+     30,
+     30,
+     30
+    ],
+    "gap": 3,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 27000,
+   "nodes": 543103,
+   "estimate": 1825200,
+   "perSpecimen": 20.114925925925927,
+   "perR2": 0.11902323033092264,
+   "snapshotBytes": 23896532,
+   "blocks": 27000,
+   "blocksPerSpecimen": 1,
+   "unique": 27000,
+   "repeats": 0,
+   "recipes": 31975,
+   "skipped": 4975,
+   "voxels": 9098219,
+   "fill": 0.15337782160859084,
+   "ms": {
+    "passA": 7756.322249999997,
+    "passB": 1072.4213750000054,
+    "graft": 6.612542000002577,
+    "total": 8838.561875,
+    "perSpecimen": 0.3273541435185185
+   }
+  },
+  {
+   "param": {
+    "R": 16,
+    "n": [
+     26,
+     26,
+     26
+    ],
+    "gap": 4,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 17576,
+   "nodes": 743255,
+   "estimate": 1799783,
+   "perSpecimen": 42.288063268092856,
+   "perR2": 0.16518774714098772,
+   "snapshotBytes": 32703220,
+   "blocks": 85599,
+   "blocksPerSpecimen": 4.870220755575785,
+   "unique": 17576,
+   "repeats": 0,
+   "recipes": 18853,
+   "skipped": 1277,
+   "voxels": 11278580,
+   "fill": 0.15666588360904074,
+   "ms": {
+    "passA": 7385.973041999998,
+    "passB": 2104.400999999998,
+    "graft": 43.1203749999986,
+    "total": 9534.617415999994,
+    "perSpecimen": 0.5424793705052341
+   }
+  },
+  {
+   "param": {
+    "R": 17,
+    "n": [
+     25,
+     25,
+     25
+    ],
+    "gap": 4,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 15625,
+   "nodes": 993843,
+   "estimate": 1806250,
+   "perSpecimen": 63.605952,
+   "perR2": 0.2200897993079585,
+   "snapshotBytes": 43729092,
+   "blocks": 44330,
+   "blocksPerSpecimen": 2.83712,
+   "unique": 15625,
+   "repeats": 0,
+   "recipes": 17355,
+   "skipped": 1730,
+   "voxels": 12162219,
+   "fill": 0.15843313983309587,
+   "ms": {
+    "passA": 7771.146833999999,
+    "passB": 6057.868624999988,
+    "graft": 88.22087499999907,
+    "total": 13918.313708000001,
+    "perSpecimen": 0.8907720773120001
+   }
+  },
+  {
+   "param": {
+    "R": 24,
+    "n": [
+     20,
+     20,
+     20
+    ],
+    "gap": 6,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 8000,
+   "nodes": 1006726,
+   "estimate": 1843200,
+   "perSpecimen": 125.84075,
+   "perR2": 0.21847352430555556,
+   "snapshotBytes": 44295944,
+   "blocks": 25934,
+   "blocksPerSpecimen": 3.24175,
+   "unique": 8000,
+   "repeats": 0,
+   "recipes": 8234,
+   "skipped": 234,
+   "voxels": 17766068,
+   "fill": 0.16064514612268518,
+   "ms": {
+    "passA": 9375.212708000006,
+    "passB": 3970.7454169999983,
+    "graft": 27.59062499999709,
+    "total": 13374.29529200001,
+    "perSpecimen": 1.6717869115000012
+   }
+  },
+  {
+   "param": {
+    "R": 27,
+    "n": [
+     18,
+     18,
+     18
+    ],
+    "gap": 7,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 5832,
+   "nodes": 1000872,
+   "estimate": 1700612,
+   "perSpecimen": 171.6172839506173,
+   "perR2": 0.23541465562498942,
+   "snapshotBytes": 44038368,
+   "blocks": 27956,
+   "blocksPerSpecimen": 4.79355281207133,
+   "unique": 5832,
+   "repeats": 0,
+   "recipes": 5949,
+   "skipped": 117,
+   "voxels": 18348263,
+   "fill": 0.15984024950471837,
+   "ms": {
+    "passA": 9336.831582999992,
+    "passB": 4332.968666999994,
+    "graft": 31.04233299999032,
+    "total": 13701.443790999998,
+    "perSpecimen": 2.3493559312414263
+   }
+  },
+  {
+   "param": {
+    "R": 31,
+    "n": [
+     17,
+     17,
+     17
+    ],
+    "gap": 8,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 4913,
+   "nodes": 1032369,
+   "estimate": 1888558,
+   "perSpecimen": 210.13006309790353,
+   "perR2": 0.21865771394162697,
+   "snapshotBytes": 45424236,
+   "blocks": 28996,
+   "blocksPerSpecimen": 5.901892937105638,
+   "unique": 4913,
+   "repeats": 0,
+   "recipes": 5106,
+   "skipped": 193,
+   "voxels": 23381947,
+   "fill": 0.15975292775642902,
+   "ms": {
+    "passA": 11491.866292000006,
+    "passB": 4484.722332999998,
+    "graft": 23.529541999989306,
+    "total": 16000.635917000007,
+    "perSpecimen": 3.256795423773663
+   }
+  },
+  {
+   "param": {
+    "R": 32,
+    "n": [
+     16,
+     16,
+     16
+    ],
+    "gap": 8,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 4096,
+   "nodes": 813482,
+   "estimate": 1677722,
+   "perSpecimen": 198.60400390625,
+   "perR2": 0.19394922256469727,
+   "snapshotBytes": 35793208,
+   "blocks": 20100,
+   "blocksPerSpecimen": 4.9072265625,
+   "unique": 4096,
+   "repeats": 0,
+   "recipes": 4149,
+   "skipped": 53,
+   "voxels": 21580907,
+   "fill": 0.16079028695821762,
+   "ms": {
+    "passA": 10968.666582999998,
+    "passB": 3242.311833999993,
+    "graft": 10.861375000007683,
+    "total": 14222.245582999996,
+    "perSpecimen": 3.4722279255371085
+   }
+  },
+  {
+   "param": {
+    "R": 37,
+    "n": [
+     15,
+     15,
+     15
+    ],
+    "gap": 9,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 3375,
+   "nodes": 1017278,
+   "estimate": 1848150,
+   "perSpecimen": 301.4157037037037,
+   "perR2": 0.22017217217217216,
+   "snapshotBytes": 44760232,
+   "blocks": 10504,
+   "blocksPerSpecimen": 3.112296296296296,
+   "unique": 3375,
+   "repeats": 0,
+   "recipes": 3471,
+   "skipped": 96,
+   "voxels": 28132637,
+   "fill": 0.1645627336613458,
+   "ms": {
+    "passA": 13068.155750000005,
+    "passB": 10656.722791999986,
+    "graft": 17.43162499999744,
+    "total": 23742.768791999988,
+    "perSpecimen": 7.034894456888885
+   }
+  },
+  {
+   "param": {
+    "R": 48,
+    "n": [
+     12,
+     12,
+     12
+    ],
+    "gap": 12,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 1728,
+   "nodes": 974653,
+   "estimate": 1592525,
+   "perSpecimen": 564.035300925926,
+   "perR2": 0.24480698824909983,
+   "snapshotBytes": 42884732,
+   "blocks": 7287,
+   "blocksPerSpecimen": 4.217013888888889,
+   "unique": 1728,
+   "repeats": 0,
+   "recipes": 1740,
+   "skipped": 12,
+   "voxels": 30286040,
+   "fill": 0.15848021121345593,
+   "ms": {
+    "passA": 15038.970291000005,
+    "passB": 7816.879749999993,
+    "graft": 7.77462499999092,
+    "total": 22863.99558300001,
+    "perSpecimen": 13.23147892534723
+   }
+  },
+  {
+   "param": {
+    "R": 63,
+    "n": [
+     10,
+     10,
+     10
+    ],
+    "gap": 16,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 1000,
+   "nodes": 1341095,
+   "estimate": 1587600,
+   "perSpecimen": 1341.095,
+   "perR2": 0.33789241622574956,
+   "snapshotBytes": 59008180,
+   "blocks": 6455,
+   "blocksPerSpecimen": 6.455,
+   "unique": 1000,
+   "repeats": 0,
+   "recipes": 1004,
+   "skipped": 4,
+   "voxels": 40369913,
+   "fill": 0.16144929953168805,
+   "ms": {
+    "passA": 18880.004124999978,
+    "passB": 7353.840125000017,
+    "graft": 8.165875000006054,
+    "total": 26242.376500000013,
+    "perSpecimen": 26.242376500000013
+   }
+  },
+  {
+   "param": {
+    "R": 64,
+    "n": [
+     10,
+     10,
+     10
+    ],
+    "gap": 16,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 10,
+   "specimens": 1000,
+   "nodes": 1063088,
+   "estimate": 1638400,
+   "perSpecimen": 1063.088,
+   "perR2": 0.25954296875,
+   "snapshotBytes": 46775872,
+   "blocks": 5442,
+   "blocksPerSpecimen": 5.442,
+   "unique": 1000,
+   "repeats": 0,
+   "recipes": 1004,
+   "skipped": 4,
+   "voxels": 42673082,
+   "fill": 0.16278488922119141,
+   "ms": {
+    "passA": 21065.91541700001,
+    "passB": 6454.930458999996,
+    "graft": 4.209709000017028,
+    "total": 27525.40187500001,
+    "perSpecimen": 27.52540187500001
+   }
+  }
+ ],
+ "variants": [
+  {
+   "param": {
+    "R": 8,
+    "n": [
+     16,
+     16,
+     16
+    ],
+    "gap": 2,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 8,
+   "specimens": 4096,
+   "nodes": 50827,
+   "estimate": 104858,
+   "perSpecimen": 12.408935546875,
+   "perR2": 0.19388961791992188,
+   "snapshotBytes": 2236388,
+   "blocks": 17294,
+   "blocksPerSpecimen": 4.22216796875,
+   "unique": 4096,
+   "repeats": 0,
+   "recipes": 4508,
+   "skipped": 412,
+   "voxels": 311936,
+   "fill": 0.14874267578125,
+   "ms": {
+    "passA": 505.6429160000116,
+    "passB": 75.97995899998932,
+    "graft": 8.308332999993581,
+    "total": 590.3634580000071,
+    "perSpecimen": 0.14413170361328298
+   }
+  },
+  {
+   "param": {
+    "R": 8,
+    "n": [
+     16,
+     16,
+     16
+    ],
+    "gap": 2,
+    "rotate": true,
+    "axes": "random"
+   },
+   "D": 8,
+   "specimens": 4096,
+   "nodes": 51533,
+   "estimate": 104858,
+   "perSpecimen": 12.581298828125,
+   "perR2": 0.19658279418945312,
+   "snapshotBytes": 2267452,
+   "blocks": 17281,
+   "blocksPerSpecimen": 4.218994140625,
+   "unique": 4096,
+   "repeats": 0,
+   "recipes": 4508,
+   "skipped": 412,
+   "voxels": 311936,
+   "fill": 0.14874267578125,
+   "ms": {
+    "passA": 508.3825840000063,
+    "passB": 80.07666699998663,
+    "graft": 7.426999999996042,
+    "total": 596.6083750000107,
+    "perSpecimen": 0.145656341552737
+   }
+  },
+  {
+   "param": {
+    "R": 8,
+    "n": [
+     16,
+     16,
+     16
+    ],
+    "gap": 2,
+    "rotate": false,
+    "axes": "traits"
+   },
+   "D": 8,
+   "specimens": 4096,
+   "nodes": 46324,
+   "estimate": 104858,
+   "perSpecimen": 11.3095703125,
+   "perR2": 0.1767120361328125,
+   "snapshotBytes": 2038256,
+   "blocks": 16454,
+   "blocksPerSpecimen": 4.01708984375,
+   "unique": 4096,
+   "repeats": 0,
+   "recipes": 4096,
+   "skipped": 0,
+   "voxels": 257704,
+   "fill": 0.12288284301757812,
+   "ms": {
+    "passA": 0.1886250000097789,
+    "passB": 367.09895799998776,
+    "graft": 6.452458000014303,
+    "total": 374.243208000029,
+    "perSpecimen": 0.09136797070313207
+   }
+  },
+  {
+   "param": {
+    "R": 16,
+    "n": [
+     10,
+     10,
+     10
+    ],
+    "gap": 4,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 8,
+   "specimens": 1000,
+   "nodes": 51191,
+   "estimate": 102400,
+   "perSpecimen": 51.191,
+   "perR2": 0.19996484375,
+   "snapshotBytes": 2252404,
+   "blocks": 5147,
+   "blocksPerSpecimen": 5.147,
+   "unique": 1000,
+   "repeats": 0,
+   "recipes": 1004,
+   "skipped": 4,
+   "voxels": 627907,
+   "fill": 0.153297607421875,
+   "ms": {
+    "passA": 402.70374999998603,
+    "passB": 115.46929200002342,
+    "graft": 4.004917000012938,
+    "total": 522.3785830000124,
+    "perSpecimen": 0.5223785830000124
+   }
+  },
+  {
+   "param": {
+    "R": 16,
+    "n": [
+     10,
+     10,
+     10
+    ],
+    "gap": 4,
+    "rotate": true,
+    "axes": "random"
+   },
+   "D": 8,
+   "specimens": 1000,
+   "nodes": 51698,
+   "estimate": 102400,
+   "perSpecimen": 51.698,
+   "perR2": 0.2019453125,
+   "snapshotBytes": 2274712,
+   "blocks": 5113,
+   "blocksPerSpecimen": 5.113,
+   "unique": 1000,
+   "repeats": 0,
+   "recipes": 1004,
+   "skipped": 4,
+   "voxels": 627907,
+   "fill": 0.153297607421875,
+   "ms": {
+    "passA": 395.5132079999894,
+    "passB": 123.48454100001254,
+    "graft": 1.5508329999865964,
+    "total": 520.8671659999818,
+    "perSpecimen": 0.5208671659999818
+   }
+  },
+  {
+   "param": {
+    "R": 16,
+    "n": [
+     10,
+     10,
+     10
+    ],
+    "gap": 4,
+    "rotate": false,
+    "axes": "traits"
+   },
+   "D": 8,
+   "specimens": 1000,
+   "nodes": 46414,
+   "estimate": 102400,
+   "perSpecimen": 46.414,
+   "perR2": 0.1813046875,
+   "snapshotBytes": 2042216,
+   "blocks": 5003,
+   "blocksPerSpecimen": 5.003,
+   "unique": 1000,
+   "repeats": 0,
+   "recipes": 1000,
+   "skipped": 0,
+   "voxels": 549434,
+   "fill": 0.13413916015625,
+   "ms": {
+    "passA": 0.04058299999451265,
+    "passB": 334.4559580000059,
+    "graft": 1.5416669999831356,
+    "total": 336.18933399999514,
+    "perSpecimen": 0.3361893339999951
+   }
+  },
+  {
+   "param": {
+    "R": 32,
+    "n": [
+     8,
+     8,
+     8
+    ],
+    "gap": 8,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 512,
+   "nodes": 115664,
+   "estimate": 209716,
+   "perSpecimen": 225.90625,
+   "perR2": 0.220611572265625,
+   "snapshotBytes": 5089216,
+   "blocks": 2529,
+   "blocksPerSpecimen": 4.939453125,
+   "unique": 512,
+   "repeats": 0,
+   "recipes": 512,
+   "skipped": 0,
+   "voxels": 2605472,
+   "fill": 0.15529823303222656,
+   "ms": {
+    "passA": 1332.8113749999902,
+    "passB": 397.3747499999881,
+    "graft": 2.592207999987295,
+    "total": 1732.9125000000058,
+    "perSpecimen": 3.3845947265625114
+   }
+  },
+  {
+   "param": {
+    "R": 32,
+    "n": [
+     8,
+     8,
+     8
+    ],
+    "gap": 8,
+    "rotate": true,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 512,
+   "nodes": 118002,
+   "estimate": 209716,
+   "perSpecimen": 230.47265625,
+   "perR2": 0.22507095336914062,
+   "snapshotBytes": 5192088,
+   "blocks": 2539,
+   "blocksPerSpecimen": 4.958984375,
+   "unique": 512,
+   "repeats": 0,
+   "recipes": 512,
+   "skipped": 0,
+   "voxels": 2605472,
+   "fill": 0.15529823303222656,
+   "ms": {
+    "passA": 1332.063083999994,
+    "passB": 431.18229200001224,
+    "graft": 0.7922079999989364,
+    "total": 1764.1633750000037,
+    "perSpecimen": 3.4456315917968823
+   }
+  },
+  {
+   "param": {
+    "R": 32,
+    "n": [
+     8,
+     8,
+     8
+    ],
+    "gap": 8,
+    "rotate": false,
+    "axes": "traits"
+   },
+   "D": 9,
+   "specimens": 512,
+   "nodes": 96563,
+   "estimate": 209716,
+   "perSpecimen": 188.599609375,
+   "perR2": 0.18417930603027344,
+   "snapshotBytes": 4248772,
+   "blocks": 2408,
+   "blocksPerSpecimen": 4.703125,
+   "unique": 512,
+   "repeats": 0,
+   "recipes": 512,
+   "skipped": 0,
+   "voxels": 1851235,
+   "fill": 0.11034220457077026,
+   "ms": {
+    "passA": 0.024166999995941296,
+    "passB": 998.6535419999855,
+    "graft": 0.8592080000089481,
+    "total": 999.7744999999995,
+    "perSpecimen": 1.952684570312499
+   }
+  },
+  {
+   "param": {
+    "R": 64,
+    "n": [
+     6,
+     6,
+     6
+    ],
+    "gap": 16,
+    "rotate": false,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 216,
+   "nodes": 244720,
+   "estimate": 353895,
+   "perSpecimen": 1132.962962962963,
+   "perR2": 0.27660228587962965,
+   "snapshotBytes": 10767680,
+   "blocks": 1239,
+   "blocksPerSpecimen": 5.736111111111111,
+   "unique": 216,
+   "repeats": 0,
+   "recipes": 216,
+   "skipped": 0,
+   "voxels": 8943579,
+   "fill": 0.15794928868611655,
+   "ms": {
+    "passA": 4570.390249999997,
+    "passB": 1414.6846249999944,
+    "graft": 1.31908299998031,
+    "total": 5986.5904579999915,
+    "perSpecimen": 27.715696564814774
+   }
+  },
+  {
+   "param": {
+    "R": 64,
+    "n": [
+     6,
+     6,
+     6
+    ],
+    "gap": 16,
+    "rotate": true,
+    "axes": "random"
+   },
+   "D": 9,
+   "specimens": 216,
+   "nodes": 249396,
+   "estimate": 353895,
+   "perSpecimen": 1154.611111111111,
+   "perR2": 0.2818874782986111,
+   "snapshotBytes": 10973424,
+   "blocks": 1241,
+   "blocksPerSpecimen": 5.74537037037037,
+   "unique": 216,
+   "repeats": 0,
+   "recipes": 216,
+   "skipped": 0,
+   "voxels": 8943579,
+   "fill": 0.15794928868611655,
+   "ms": {
+    "passA": 4551.929708000011,
+    "passB": 1535.916916999995,
+    "graft": 1.4056669999845326,
+    "total": 6089.371291999996,
+    "perSpecimen": 28.19153375925924
+   }
+  },
+  {
+   "param": {
+    "R": 64,
+    "n": [
+     6,
+     6,
+     6
+    ],
+    "gap": 16,
+    "rotate": false,
+    "axes": "traits"
+   },
+   "D": 9,
+   "specimens": 216,
+   "nodes": 234015,
+   "estimate": 353895,
+   "perSpecimen": 1083.4027777777778,
+   "perR2": 0.2645026312934028,
+   "snapshotBytes": 10296660,
+   "blocks": 1209,
+   "blocksPerSpecimen": 5.597222222222222,
+   "unique": 216,
+   "repeats": 0,
+   "recipes": 216,
+   "skipped": 0,
+   "voxels": 5336496,
+   "fill": 0.09424591064453125,
+   "ms": {
+    "passA": 0.06037500000093132,
+    "passB": 3608.0665839999856,
+    "graft": 1.3259170000092126,
+    "total": 3609.5520829999878,
+    "perSpecimen": 16.71088927314809
+   }
+  }
+ ],
+ "yield": [
+  {
+   "R": 5,
+   "at": {
+    "1000": 705,
+    "4000": 2340,
+    "16000": 7028,
+    "32000": 11734
+   }
+  },
+  {
+   "R": 6,
+   "at": {
+    "1000": 826,
+    "4000": 2949,
+    "16000": 9881,
+    "32000": 17620
+   }
+  },
+  {
+   "R": 7,
+   "at": {
+    "1000": 952,
+    "4000": 3531,
+    "16000": 12384,
+    "32000": 22552
+   }
+  },
+  {
+   "R": 8,
+   "at": {
+    "1000": 960,
+    "4000": 3654,
+    "16000": 13382,
+    "32000": 24776
+   }
+  },
+  {
+   "R": 9,
+   "at": {
+    "1000": 991,
+    "4000": 3869,
+    "16000": 14388,
+    "32000": 27079
+   }
+  }
+ ]
+}

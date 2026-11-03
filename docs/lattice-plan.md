@@ -1,5 +1,7 @@
 # The lattice viewer: block-showroom's endless lattice on the engine
 
+*Not to be confused with the **lattice world** ([lattice3d-plan.md](lattice3d-plan.md), built 2026-11-02): a finite 3D grid of specimens, one more world for the stream viewer. It took the name `lattice-core.js`, so the modules this plan proposes would need another name (`endless-core.js`, say).*
+
 *Proposed 2026-10-10, then **parked** the same day: worth doing one day, not now. Nothing is built. The four [questions at the end](#questions-for-you) are still open, and the numbers it cites are from the code as of commit 4f37818.*
 
 block-showroom lays procedural bimoblock specimens on an endless 2D lattice. It builds one specimen per cell and draws each one as a single mesh. This plan rebuilds that lattice **inside this repository, on the engine steps 2–6 made**: the DAG (`dag-core.js`), chunk records (`chunk-core.js`), the streamer (`stream-core.js`), the ray path and the attribute word. block-showroom is used only for **parts and reference**. Its generator is ported into a pure module here, its recipe logic and its rig/floor/inspector ideas are copied, and its own code serves only as the oracle the port is checked against. Nothing here imports `../block-showroom` at run time.
