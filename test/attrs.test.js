@@ -198,3 +198,51 @@ test('expandChunk on the scatter world: every word equals the dense oracle', asy
   }
   assert.ok(words > 100000, `${words} words`);
 });
+
+/* ---- the lattice world's colour (docs/lattice3d-plan.md) -------------------
+   As the scatter world's: each specimen's own voxels v, turned by applyG
+   to where they stand, must read (v + ½)/R as RGB; the gaps read grey.
+   Then every word expandChunk emits, against the dense oracle, on a
+   lattice of R = 7 (blocks of 8, so boxes straddle them) with turns. */
+test('lattice colour: each specimen in its own frame, grey between', async () => {
+  const { buildLattice, latticeDesc, recipeOf, TABLE_WORDS } = await import('../lattice-core.js');
+  const { createSpecimenCore } = await import('../specimen-core.js');
+  const { applyG } = await import('../dag-core.js');
+  const desc = latticeDesc({ R: 13, n: [3, 2, 2], rotate: true, seed: 4 }), w = buildLattice(desc), R = desc.R;
+  const colour = colourOf({ ...desc, table: w.table }), core = createSpecimenCore();
+  let checked = 0;
+  for (let c = 0; c < w.layout.cells.length; c++){
+    const [n, rot, x0, y0, z0] = w.table.subarray(TABLE_WORDS * c, TABLE_WORDS * c + 5);
+    const r = recipeOf(core, desc, n), occ = core.buildBlock(r.P, r.levels).occ;
+    for (let z = 0, i = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++, i++){
+      if (!occ[i]) continue;
+      const t = applyG([2 * x - R + 1, 2 * y - R + 1, 2 * z - R + 1], rot).map(v => (v + R - 1) / 2);
+      const want = rgb8(255 * (x + 0.5) / R, 255 * (y + 0.5) / R, 255 * (z + 0.5) / R);
+      assert.equal(colour(x0 + t[0] + 0.5, y0 + t[1] + 0.5, z0 + t[2] + 0.5), want, `cell ${c}, voxel ${x},${y},${z}`);
+      checked++;
+    }
+  }
+  const grey = rgb8(128, 128, 128), g = desc.gap;
+  for (const p of [[0.5, 0.5, 0.5], [g + R + 0.5, g + 0.5, g + 0.5], [g + 0.5, g + R + 0.5, g + 0.5], [g + 0.5, g + 0.5, g + 2 * desc.pitch + 0.5]])
+    assert.equal(colour(...p), grey, `gap at ${p}`);
+  assert.ok(checked > 1000, `${checked} specimen voxels checked`);
+});
+
+test('expandChunk on the lattice world: every word equals the dense oracle', async () => {
+  const { buildLattice, latticeDesc } = await import('../lattice-core.js');
+  const desc = latticeDesc({ R: 7, n: [9, 6, 8], rotate: true, gap: 3 }), w = buildLattice(desc), R = 2 ** desc.D;
+  const colour = colourOf({ ...desc, table: w.table }), occ = w.store.expand(w.root, desc.D), counts = createCounts(w.store);
+  let words = 0;
+  for (const [l, m] of [[0, 1], [1, 1], [2, 1], [2, 0]]){
+    const N = R >> l, want = denseWords(occ, R, l, m, colour);
+    for (const c of expandWorld(w.store, w.root, desc.D, l, { lodRule: l ? 'adaptive' : 'any', counts, seams: true, colour, meanDepth: m })){
+      const o = c.origin.map(v => v / c.cellSize);
+      c.records.forEach((r, j) => {
+        const [x, y, z] = mortonXYZ(cellOf(r)), k = (o[0] + x) + N * ((o[1] + y) + N * (o[2] + z));
+        if (c.attrs[j] !== want.get(k)) assert.fail(`lattice lod ${l} meanDepth ${m}: cell ${k} has ${c.attrs[j].toString(16)}, oracle ${want.get(k)?.toString(16)}`);
+        words++;
+      });
+    }
+  }
+  assert.ok(words > 10000, `${words} words`);
+});

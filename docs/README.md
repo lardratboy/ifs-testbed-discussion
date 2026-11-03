@@ -14,7 +14,9 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **The scatter world** (2026-11-02): 1,024 unique block-showroom specimens on a terrain, each turned and resting on the ground, as one more world for the stream viewer. See [The scatter world](#the-scatter-world) at the end.
 
-Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's endless lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)).
+**The lattice world** (2026-11-02; to 128³ on 2026-11-03): specimens of any R from 5 to 64 on an nx × ny × nz grid, rebuilt live from the viewer's controls. See [The lattice world](#the-lattice-world) at the end. Under discussion: [nodesastuples.md](nodesastuples.md), the node graph as data (a file, and DataPrism's view of it).
+
+Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's *endless 2D* lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)). It isn't the lattice world above.
 
 # Step 1: the radix-4 port
 
@@ -279,4 +281,26 @@ npm test                                  # includes specimen-core, scatter-core
 node --test test/browser/ray.test.js      # five cases, the fifth the scatter world (~8 min)
 node experiments/scatter.mjs              # rewrites scatter-results.md (~2 min)
 npm run serve                             # then http://localhost:8000/stream-viewer.html?world=scatter:1&depth=12
+```
+
+# The lattice world
+
+Block-showroom specimens on a 3D grid: nx × ny × nz of them (to 128 an axis), each in an R³ box, R anywhere from 5 to 64. They're upright or turned, every one different (random axes) or laid out by trait (group × density × field), and the pitch can be rounded up to a power of two, which puts each specimen in a block of its own. As with the scatter world, they're grafted into one DAG, pruned to what the root reaches, so the streamer, both paths and the stencil take it unchanged. In the viewer it's "specimen lattice". Its controls rebuild the world on release; a newer request supersedes the build in flight, and a toast shows progress.
+
+| File | What it's for |
+|---|---|
+| [lattice3d-plan.md](lattice3d-plan.md) | The decisions (your defaults), what gets built, what's parked |
+| [lattice3d-findings.md](lattice3d-findings.md) | **Start here for the answers**: what each R costs, how far the budget lets a lattice grow, where uniqueness runs out; 128³ (§7), the garbage graft left (§8), the power-of-two pitch (§9) |
+| [lattice3d-log.md](lattice3d-log.md) | What happened, in order: the measurements before, the tests, the planted bugs, the page; to 128³ (§5) and pruning (§6) |
+| [nodesastuples.md](nodesastuples.md) | **Discussion**: the node graph as data, a file format, and what DataPrism would show of it; five questions for you |
+| [lattice3d-results.md](lattice3d-results.md) | Generated (`node experiments/lattice.mjs`) |
+| [images/](images/) | `stream-lattice-*.png` |
+
+Code: [../lattice-core.js](../lattice-core.js), `prune` in [../dag-core.js](../dag-core.js), `splitBlocks(…, B)` in [../scatter-core.js](../scatter-core.js), [../scatter-build.js](../scatter-build.js) + [../scatter-worker.js](../scatter-worker.js) (both worlds), the `'lattice'` kind in [../colours.js](../colours.js), and the world in [../stream-viewer.html](../stream-viewer.html).
+
+```
+npm test                                  # includes lattice-core and the lattice colour
+node --test test/browser/stream.test.js   # the superseded build, and the page's lattice against Node's
+node experiments/lattice.mjs              # rewrites lattice3d-results.md (~25 min, ~3 GB)
+npm run serve                             # then http://localhost:8000/stream-viewer.html?world=lattice:1
 ```

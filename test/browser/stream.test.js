@@ -72,6 +72,19 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.scatter.voxels, 55656241, 'not the voxels Node builds (buildScatter, D = 9, seed 1)');
   assert.ok(r.scatter.threads > 0 && !r.scatter.fellBack, `the scatter world was built on the main thread: ${r.scatter.fellBack}`);
   assert.ok(r.phases.some(p => p.phase === 'switch to scatter'), 'no scatter phase');
+  // The lattice world (docs/lattice3d-plan.md): a build at R = 64 asked
+  // for and superseded before it landed, then R = 11 built in workers and
+  // equal to Node's (lattice-core.test.js builds it the same way).
+  t.diagnostic(`lattice: ${JSON.stringify(r.lattice)}`);
+  assert.equal(r.lattice.firstLanded, false, 'the superseded lattice build installed');
+  assert.equal(r.lattice.secondLanded, true);
+  assert.equal(r.lattice.param, '11,6,5,4,3,1,random,0');
+  assert.equal(r.lattice.voxels, 24412, 'not the voxels Node builds (buildLattice, R = 11, 6×5×4, turned)');
+  // Pruned (dag-core's prune): only the nodes the root reaches, which the
+  // voxels decide, so it doesn't depend on how the build was split.
+  assert.equal(r.lattice.nodes, 3184);
+  assert.ok(r.lattice.threads > 0 && !r.lattice.fellBack, `the lattice was built on the main thread: ${r.lattice.fellBack}`);
+  assert.ok(r.lattice.toastHidden, 'the build toast stayed up');
   assert.equal(r.mode, 'workers');
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);

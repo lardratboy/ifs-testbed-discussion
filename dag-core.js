@@ -333,6 +333,41 @@ export function createStore(){
            get size(){ return nodes.size; }, get maxId(){ return nodes.size + FIRST_NODE - 1; } };
 }
 
+/* ---- pruning ----------------------------------------------------------------
+   A store keeps every node ever interned, and some builds intern a lot no
+   root reaches: graft() unions the blocks that share a position, and the
+   pieces it unioned stay behind. In the lattice at R = 5 (pitch 7, blocks
+   of 8, so up to 8 specimens' pieces share a block) that was 54% of the
+   store at gap 2 and 75% at gap 0; with a power-of-two pitch, none
+   (docs/lattice3d-log.md §6). Every chunk worker gets a copy of the store,
+   so they cost memory 5 times over.
+   prune(keys, roots) keeps the nodes the roots reach, in the same order,
+   renumbered from FIRST_NODE: the keys of a store holding only those, and
+   `map` from old ids to new (0 for dropped ones). Ids being children-first
+   makes it one sweep down the ids, no stack: by the time a node is
+   reached, everything above it that could keep it has been seen. The
+   result is still children-first, so importKeys takes it as it is. */
+export function prune(keys, roots){
+  const n = keys.length / 9, keep = new Uint8Array(n + FIRST_NODE);
+  for (const r of roots) keep[r] = 1;
+  for (let id = n + FIRST_NODE - 1; id >= FIRST_NODE; id--){
+    if (!keep[id]) continue;
+    for (let o = 1; o <= 8; o++) keep[keys[(id - FIRST_NODE) * 9 + o]] = 1;
+  }
+  const map = new Uint32Array(n + FIRST_NODE);
+  map[FULL] = FULL;
+  let m = 0;
+  for (let id = FIRST_NODE; id < n + FIRST_NODE; id++) if (keep[id]) map[id] = FIRST_NODE + m++;
+  const out = new Uint32Array(9 * m);
+  for (let id = FIRST_NODE, j = 0; id < n + FIRST_NODE; id++){
+    if (!keep[id]) continue;
+    const i = (id - FIRST_NODE) * 9;
+    out[j++] = keys[i];
+    for (let o = 1; o <= 8; o++) out[j++] = map[keys[i + o]];
+  }
+  return { keys: out, map };
+}
+
 /* ---- a read-only store ----------------------------------------------------
    The store as a chunk worker sees it (docs/stream-plan.md, decision 9):
    child, levelOf and query over a snapshot's keys, and nothing that

@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, createCounts, census, applyG, MUL, INV,
-         IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE, storeView } from '../dag-core.js';
+         IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE, storeView, prune } from '../dag-core.js';
 import { SHAPES, denseShape, fieldOf } from '../experiments/shapes.mjs';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 
@@ -400,4 +400,41 @@ test('importKeys brings another store\'s nodes over, children first and merged',
   const c = createStore(), m2 = c.importKeys(a.snapshot().keys);
   assert.ok(sameOcc(c.expand(m2[rootA], 5), occA));
   assert.equal(childrenFirst(c), null);
+});
+
+/* prune (docs/lattice3d-log.md §6) against a plain depth-first walk from
+   the roots, which shares nothing with prune's sweep down the ids: the
+   same nodes kept, in the same order, the same voxels under each root,
+   and the keys a store takes as they are. The store is a graft with
+   blocks meeting at one position, the garbage prune is for, plus a whole
+   unrelated specimen no root reaches. */
+test('prune keeps what the roots reach, in order, and the same voxels', () => {
+  const R = 64, D = 6, k = 3, side = 8, r = rng(11), s = createStore(), want = new Uint8Array(R ** 3), blocks = [];
+  s.fromDense(randomOcc(32, 0.3, 5), 32);                 // unreachable from every root below
+  for (let b = 0; b < 30; b++){
+    const x = b % 5, y = Math.floor(r() * 8), z = b % 3, occ = randomOcc(side, 0.3, 200 + b);
+    blocks.push({ x, y, z, node: s.fromDense(occ, side).root });
+    for (let w = 0; w < side; w++) for (let v = 0; v < side; v++) for (let u = 0; u < side; u++)
+      if (occ[u + side * (v + side * w)]) want[(x * side + u) + R * ((y * side + v) + R * (z * side + w))] = 1;
+  }
+  const root = s.graft(EMPTY, D, k, blocks), other = s.fromDense(slabOcc(16), 16).root, keys = s.snapshot().keys;
+  for (const roots of [[root], [root, other], [other], []]){
+    const seen = new Set(), stack = roots.filter(id => id >= FIRST_NODE);
+    for (const id of stack) seen.add(id);
+    while (stack.length){
+      const id = stack.pop();
+      for (let o = 0; o < 8; o++){ const c = s.child(id, o); if (c >= FIRST_NODE && !seen.has(c)){ seen.add(c); stack.push(c); } }
+    }
+    const { keys: kept, map } = prune(keys, roots), order = [...seen].sort((a, b) => a - b);
+    assert.equal(kept.length / 9, seen.size, `${roots}: kept ${kept.length / 9}, reachable ${seen.size}`);
+    order.forEach((id, i) => assert.equal(map[id], FIRST_NODE + i, `${roots}: node ${id} renumbered out of order`));
+    for (let id = FIRST_NODE; id <= s.maxId; id++) if (!seen.has(id)) assert.equal(map[id], 0, `node ${id} dropped but mapped`);
+    const t = createStore(), m2 = t.importKeys(kept);
+    assert.equal(t.size, seen.size, 'the pruned keys interned as they are');
+    for (let i = FIRST_NODE; i < FIRST_NODE + seen.size; i++) assert.equal(m2[i], i, 'a fresh store gives the pruned ids back');
+    assert.equal(childrenFirst(t), null);
+    if (roots.includes(root)) assert.ok(sameOcc(t.expand(map[root], D), want), 'the grafted world');
+    if (roots.includes(other)) assert.ok(sameOcc(t.expand(map[other], 4), slabOcc(16)), 'the slab');
+  }
+  assert.ok(prune(keys, [root]).keys.length < keys.length, 'the graft left garbage to prune');
 });

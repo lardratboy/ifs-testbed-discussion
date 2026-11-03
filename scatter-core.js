@@ -68,7 +68,7 @@ export function rotateOcc(occ, R, e){
 }
 /* The point u (box coordinates, 0…R) that e turned into w: the inverse,
    for the colour field, which asks about the turned specimen. */
-function unturn(w, R, e){
+export function unturn(w, R, e){
   const P = PERM[e >> 3], u = [0, 0, 0];
   for (let i = 0; i < 3; i++) u[P[i]] = (e >> i & 1) ? R - w[i] : w[i];
   return u;
@@ -168,30 +168,34 @@ export function restingY(rocc, R, x0, z0, top){
   return y0;
 }
 
-/* The turned specimen at (x0, y0, z0), cut along the world's R-aligned
-   grid into up to 8 blocks of side R, each interned in `store`:
-   [{ x, y, z, node }] at block coordinates, level log2(R). */
-export function splitBlocks(store, rocc, R, x0, y0, z0){
+/* The turned specimen at (x0, y0, z0), cut along the world's B-aligned
+   grid into up to 8 blocks of side B, each interned in `store`:
+   [{ x, y, z, node }] at block coordinates, level log2(B). B is a power
+   of two at least R, so a box still meets at most two blocks an axis:
+   the scatter world's R = 64 cuts at B = R, the lattice world's R = 5 … 64
+   at the next power of two up (lattice-core.js). */
+export function splitBlocks(store, rocc, R, x0, y0, z0, B = R){
   // Per axis, which of the (at most) two blocks a box coordinate falls in
   // and where in it: the first version keyed a Map by a string per voxel,
   // which was most of the placement's time (docs/scatter-log.md §3).
-  const b0 = [Math.floor(x0 / R), Math.floor(y0 / R), Math.floor(z0 / R)], o = [x0, y0, z0];
-  const half = [0, 1, 2].map(a => Uint8Array.from({ length: R }, (_, u) => (o[a] + u) >= (b0[a] + 1) * R ? 1 : 0));
-  const local = [0, 1, 2].map(a => Uint32Array.from({ length: R }, (_, u) => o[a] + u - (b0[a] + half[a][u]) * R));
-  const grids = new Array(8).fill(null), RR = R * R;
+  if (B < R || (B & (B - 1))) throw new Error(`splitBlocks: block side ${B} for R = ${R}`);
+  const b0 = [Math.floor(x0 / B), Math.floor(y0 / B), Math.floor(z0 / B)], o = [x0, y0, z0];
+  const half = [0, 1, 2].map(a => Uint8Array.from({ length: R }, (_, u) => (o[a] + u) >= (b0[a] + 1) * B ? 1 : 0));
+  const local = [0, 1, 2].map(a => Uint32Array.from({ length: R }, (_, u) => o[a] + u - (b0[a] + half[a][u]) * B));
+  const grids = new Array(8).fill(null), BB = B * B;
   for (let z = 0, i = 0; z < R; z++){
-    const hz = half[2][z] << 2, lz = local[2][z] * RR;
+    const hz = half[2][z] << 2, lz = local[2][z] * BB;
     for (let y = 0; y < R; y++){
-      const hy = hz | half[1][y] << 1, ly = lz + local[1][y] * R;
+      const hy = hz | half[1][y] << 1, ly = lz + local[1][y] * B;
       for (let x = 0; x < R; x++, i++){
         if (!rocc[i]) continue;
         const g = hy | half[0][x];
-        (grids[g] || (grids[g] = new Uint8Array(RR * R)))[ly + local[0][x]] = 1;
+        (grids[g] || (grids[g] = new Uint8Array(BB * B)))[ly + local[0][x]] = 1;
       }
     }
   }
   const out = [];
-  grids.forEach((occ, g) => { if (occ) out.push({ x: b0[0] + (g & 1), y: b0[1] + (g >> 1 & 1), z: b0[2] + (g >> 2), node: store.fromDense(occ, R).root }); });
+  grids.forEach((occ, g) => { if (occ) out.push({ x: b0[0] + (g & 1), y: b0[1] + (g >> 1 & 1), z: b0[2] + (g >> 2), node: store.fromDense(occ, B).root }); });
   return out;
 }
 
