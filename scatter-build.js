@@ -35,6 +35,7 @@ import * as lattice from './lattice-core.js';
 
 const abortError = () => new DOMException('the build was superseded', 'AbortError');
 export const isAbort = e => e && e.name === 'AbortError';
+export const PLACE_SLICE = 32768;
 
 function spawn(){
   const w = new Worker(new URL('./scatter-worker.js', import.meta.url), { type: 'module' });
@@ -130,22 +131,47 @@ async function latticeInWorkers(desc, pool, { t0, wait, onPhase }){
         for (let n = a; n < z; n++) owner[n] = k;
         return a < z ? b.ask({ type: 'prints', desc, n0: a, n1: z }) : { prints: [] };
       })));
-      for (const g of got) prints.push(...g.prints);
+      for (const g of got) for (const p of g.prints) prints.push(p);
       picked = lattice.pickCells(prints, N);
       onPhase(`${label}: fingerprinted ${prints.length.toLocaleString()} recipes, ${new Set(picked).size.toLocaleString()} of ${N.toLocaleString()} unique`,
               share * Math.min(1, picked.length / N));
     }
   }
-  const tA = performance.now(), jobs = assignCells(layout, picked);
-  let done = 0;
+  /* Pass B in slices of at most PLACE_SLICE cells, each worker's one after
+     another, so the toast moves during a 128³ build rather than sitting
+     at "placing", and each slice's job objects are made only when it's
+     sent. Slices are merged as they land, in a fixed order (round r of
+     every worker, then round r + 1), so the blocks reach graft() in the
+     same order every time; with one slice a worker that is the order one
+     message per worker gave. (The pruned world doesn't depend on the
+     order, but the store graft() leaves behind does.) Merging as they
+     land keeps the page's heap down: at 128³, holding every slice until
+     the end, the heap reached 3 GB (docs/lattice3d-log.md §5). */
+  const tA = performance.now(), mine = pool.map(() => []);
+  for (let c = 0; c < N; c++) mine[owner[picked[c]]].push(c);
+  const slices = mine.map(cs => Math.max(1, Math.ceil(cs.length / PLACE_SLICE))), total = slices.reduce((a, b) => a + b, 0);
+  const order = [];
+  for (let r = 0; r < Math.max(...slices); r++) for (let k = 0; k < pool.length; k++) if (r < slices[k]) order.push(k * 65536 + r);
+  const store = createStore(), blocks = [], table = new Int32Array(TABLE_WORDS * N), landed = new Map();
+  let done = 0, next = 0;
   onPhase(`${label}: placing`, share);
-  const parts = pool.map((b, k) => b.ask({ type: 'place', desc, jobs: jobs.filter(j => owner[j.n] === k) })
-    .then(part => { done++; onPhase(`${label}: placed ${done} of ${pool.length} parts`, share + (0.95 - share) * done / pool.length); return part; }));
-  const store = createStore(), blocks = [], table = new Int32Array(TABLE_WORDS * N);
-  for (const part of await wait(Promise.all(parts))) lattice.mergePart(store, layout, table, blocks, part);
+  const parts = pool.map(async (b, k) => {
+    for (let s = 0; s < slices[k]; s++){
+      const jobs = lattice.cellJobs(layout, picked, mine[k].slice(s * PLACE_SLICE, (s + 1) * PLACE_SLICE));
+      landed.set(k * 65536 + s, await b.ask({ type: 'place', desc, jobs, last: s === slices[k] - 1 }));
+      for (; next < order.length && landed.has(order[next]); next++){
+        lattice.mergePart(store, layout, table, blocks, landed.get(order[next]));
+        landed.delete(order[next]);
+      }
+      done++;
+      onPhase(`${label}: placed ${Math.min(N, done * PLACE_SLICE).toLocaleString()} of ${N.toLocaleString()}`, share + (0.95 - share) * done / total);
+    }
+  });
+  await wait(Promise.all(parts));
+  if (next !== order.length) throw new Error(`lattice: ${order.length - next} parts not merged`);
   const tB = performance.now();
-  onPhase(`${label}: grafting`, 0.95);
-  const root = store.graft(EMPTY, desc.D, Math.log2(desc.B), blocks);
-  return { store, root, D: desc.D, table, layout, picked, ...lattice.pickStats(picked), blocks: blocks.length,
-           nodes: store.size, threads: pool.length, ms: { passA: tA - t0, passB: tB - tA, total: performance.now() - t0 } };
+  onPhase(`${label}: grafting and pruning`, 0.95);
+  const tC = performance.now(), world = lattice.pruneWorld(store, store.graft(EMPTY, desc.D, Math.log2(desc.B), blocks));
+  return { store: world.store, root: world.root, D: desc.D, table, layout, picked, ...lattice.pickStats(picked), blocks: blocks.length, dropped: world.dropped,
+           nodes: world.store.size, threads: pool.length, ms: { passA: tA - t0, passB: tB - tA, graft: performance.now() - tC, total: performance.now() - t0 } };
 }

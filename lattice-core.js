@@ -6,12 +6,14 @@
    specimen-core.js and scatter-core.js (whose rotation, fingerprint,
    cutting and merge it reuses).
 
-   A world is a descriptor, latticeDesc({ seed, R, n, gap, rotate, axes }),
-   and everything follows from it:
+   A world is a descriptor, latticeDesc({ seed, R, n, gap, rotate, axes,
+   align }), and everything follows from it:
    - the LAYOUT (latticeLayout): cell (i, j, k) has its box's low corner
      at gap + (i, j, k)·pitch, pitch = R + gap, so boxes never meet and
-     the world starts and ends with a gap. i runs along x, j up y, k
-     along z; cell c = i + nx·(j + ny·k). Each box is upright (rotation
+     the world starts and ends with a gap. `align` raises the gap until
+     the pitch is a power of two, which puts every box inside one block
+     of B at the same offset (docs/lattice3d-findings.md §3, §9). i runs
+     along x, j up y, k along z; cell c = i + nx·(j + ny·k). Each box is upright (rotation
      0) unless `rotate`, then one of the 24 proper rotations, hashed;
    - the RECIPES (recipeOf). axes 'random': recipe n of specimen-core's
      sampler (shifted by the seed), and cell c gets the c-th whose Oh
@@ -51,15 +53,19 @@
    cells past the last unique one repeat the unique ones in order
    (pickCells). The build reports how many cells repeat.
    ===================================================================== */
-import { createStore, EMPTY } from './dag-core.js';
+import { createStore, prune, EMPTY } from './dag-core.js';
 import { createSpecimenCore, sampleRecipe, hash32 } from './specimen-core.js';
 import { rotateOcc, fingerprint, splitBlocks, pickUnique, moreUntil, assignCells, unturn, PROPER, TABLE_WORDS } from './scatter-core.js';
 
 export { TABLE_WORDS };
-export const LATTICE_LIMITS = { R: [5, 64], n: [1, 64], gap: [0, 64], nodes: 2000000, specimens: 32768 };
+/* n to 128 a side and 128³ specimens (asked for 2026-11-03: "allow up to
+   128^3"); the nodes and D are what stop a lattice before that at most R
+   (docs/lattice3d-log.md §5). D stops at 12, the deepest world the viewer
+   was tested with (the shapes, the scatter world). */
+export const LATTICE_LIMITS = { R: [5, 64], n: [1, 128], gap: [0, 128], nodes: 24e6, specimens: 128 ** 3, D: 12 };
 // The default gap between boxes: a quarter of a box, at least 2 voxels.
 export const gapOf = R => Math.max(2, Math.round(R / 4));
-export const LATTICE_DEFAULTS = { seed: 1, R: 32, n: [8, 8, 8], gap: null, rotate: false, axes: 'random' };
+export const LATTICE_DEFAULTS = { seed: 1, R: 32, n: [8, 8, 8], gap: null, rotate: false, axes: 'random', align: false };
 const int = (v, [lo, hi], what) => {
   if (!Number.isInteger(v) || v < lo || v > hi) throw new Error(`lattice: ${what} ${v} is not an integer in ${lo}…${hi}`);
   return v;
@@ -67,7 +73,12 @@ const int = (v, [lo, hi], what) => {
 const pow2At = R => 2 ** Math.ceil(Math.log2(R));
 
 /* The descriptor, filled and checked: the given fields, plus `kind`, the
-   resolved gap, pitch, block side B and world depth D. */
+   resolved gap, pitch, block side B and world depth D. With `align` the
+   resolved gap is the one that makes the pitch the next power of two
+   (it is idempotent, so a permalink of an aligned lattice holds the gap
+   it got, and reads back the same; the aligned gap is checked too, so
+   every descriptor accepted reads back). D past LATTICE_LIMITS.D isn't
+   refused here: budgetOf says so, as it does for nodes. */
 export function latticeDesc(over = {}){
   const d = { ...LATTICE_DEFAULTS, ...over, kind: 'lattice' };
   d.n = Array.isArray(d.n) ? d.n.slice(0, 3) : [d.n, d.n, d.n];
@@ -78,6 +89,8 @@ export function latticeDesc(over = {}){
   int(d.seed, [1, 0xffff], 'seed');
   if (d.axes !== 'random' && d.axes !== 'traits') throw new Error(`lattice: axes '${d.axes}'`);
   d.rotate = !!d.rotate;
+  d.align = !!d.align;
+  if (d.align) int(d.gap = pow2At(d.R + d.gap) - d.R, LATTICE_LIMITS.gap, 'aligned gap');
   d.pitch = d.R + d.gap;
   d.B = pow2At(d.R);
   d.D = Math.max(6, Math.ceil(Math.log2(Math.max(...d.n) * d.pitch + d.gap)));
@@ -97,20 +110,28 @@ export function stackOf(R){
    Nodes per placed specimen over R², measured over R = 5 … 64 with the
    boxes at the lattice's offsets (docs/lattice3d-log.md §2): 0.12 (R = 6,
    where 1,728 specimens share most of their small nodes) to 0.37 (R = 63),
-   0.28 at R = 64. 0.4 is above the worst, so the estimate errs high. */
-export const NODES_PER_R2 = 0.4;
+   0.28 at R = 64. 0.4 is above the worst, so the estimate errs high,
+   except on small lattices at R = 5 with gap 0: 10.03 a specimen at 8³,
+   falling to 8.1 at 64³ as more is shared (docs/lattice3d-log.md §5).
+   NODES_SHARED pays for what every lattice shares, once (the 255 level-1
+   nodes, the common 4³ patterns), so small lattices are covered too.
+   LATTICE_LIMITS.nodes is 24M so that R = 5 reaches 128³ (21M estimated;
+   3.0–4.2M real once pruned, depending on gap and turns). */
+export const NODES_PER_R2 = 0.4, NODES_SHARED = 65536;
 export const specimensOf = desc => desc.n[0] * desc.n[1] * desc.n[2];
-export const estimateNodes = desc => Math.ceil(specimensOf(desc) * NODES_PER_R2 * desc.R * desc.R);
+export const nodesPerSpecimen = R => NODES_PER_R2 * R * R;
+export const estimateNodes = desc => Math.ceil(specimensOf(desc) * nodesPerSpecimen(desc.R)) + NODES_SHARED;
 export function budgetOf(desc){
-  const specimens = specimensOf(desc), nodes = estimateNodes(desc);
+  const specimens = specimensOf(desc), nodes = estimateNodes(desc), span = Math.max(...desc.n) * desc.pitch + desc.gap;
   const reason = specimens > LATTICE_LIMITS.specimens ? `${specimens.toLocaleString()} specimens (at most ${LATTICE_LIMITS.specimens.toLocaleString()})`
-    : nodes > LATTICE_LIMITS.nodes ? `~${(nodes / 1e6).toFixed(1)}M nodes (at most ${LATTICE_LIMITS.nodes / 1e6}M)` : null;
+    : nodes > LATTICE_LIMITS.nodes ? `~${(nodes / 1e6).toFixed(1)}M nodes (at most ${LATTICE_LIMITS.nodes / 1e6}M)`
+    : desc.D > LATTICE_LIMITS.D ? `${span.toLocaleString()} voxels across (at most ${(2 ** LATTICE_LIMITS.D).toLocaleString()})` : null;
   return { ok: !reason, specimens, nodes, reason };
 }
-// The largest cube side within the budget at R.
-export function maxCube(R){
+// The largest cube side within the budget at R, with this gap (and align).
+export function maxCube(R, { gap = null, align = false } = {}){
   let n = 1;
-  while (n < LATTICE_LIMITS.n[1] && budgetOf(latticeDesc({ R, n: n + 1, gap: 0 })).ok) n++;
+  while (n < LATTICE_LIMITS.n[1] && budgetOf(latticeDesc({ R, n: n + 1, gap, align })).ok) n++;
   return n;
 }
 
@@ -144,20 +165,32 @@ export function buildRecipe(desc, n){
 }
 
 /* ---- the passes ------------------------------------------------------------- */
-// Pass A ('random' only): recipes [n0, n1), built and fingerprinted. `keep` (a Map) gets each occupancy.
+/* Pass A ('random' only): recipes [n0, n1), built and fingerprinted.
+   `keep` (a Map) gets each occupancy, so pass B needn't build it again,
+   up to KEEP_VOXELS voxels a keeper: at 128³ and R = 16 that would be
+   0.9 GB, and past it pass B builds the rest again (placeRange). */
+export const KEEP_VOXELS = 2 ** 26;
 export function printRange(desc, n0, n1, keep = null){
-  const out = [];
+  const out = [], room = Math.floor(KEEP_VOXELS / desc.R ** 3);
   for (let n = n0; n < n1; n++){
     const occ = buildRecipe(desc, n);
-    if (keep) keep.set(n, occ);
+    if (keep && keep.size < room) keep.set(n, occ);
     out.push(fingerprint(occ, desc.R));
   }
   return out;
 }
 /* How far pass A may go for N cells, and which recipe each cell gets:
    the first N unique ones, or, once the cap is reached, the unique ones
-   found, repeated in order. Fewer than N means "more recipes". */
-export const recipeCap = N => 4 * N + 64;
+   found, repeated in order. Fewer than N means "more recipes".
+   The cap is 4N + 64, and never more than RECIPE_CAP: at 128³ (2M cells)
+   4N would be 8M recipes, half an hour on one thread at R = 5 for a
+   yield near nothing (docs/lattice3d-log.md §5). 2^18 is above 4N + 64
+   for every lattice up to 40³, so the lattices before 128³ build as they
+   did. Past that it binds even at R = 16: its largest cube (61³, 226,981
+   cells) found 165,929 different specimens in 2^18 recipes, and 61,052
+   cells repeat (lattice3d-results.md §4). */
+export const RECIPE_CAP = 2 ** 18;
+export const recipeCap = N => Math.min(4 * N + 64, RECIPE_CAP);
 export function nextRange(have, N, picked){
   const n1 = Math.min(recipeCap(N), moreUntil(have, N, picked));
   // pickCells fills every cell once the cap is reached, so asking again
@@ -172,6 +205,9 @@ export function pickCells(prints, N){
 }
 // Every cell's recipe in 'traits': its own.
 export const traitPicks = N => Array.from({ length: N }, (_, c) => c);
+/* Pass B's jobs for some cells: scatter-core's assignCells for those
+   cells only, so the page makes 32K job objects at a time, not 2M. */
+export const cellJobs = (layout, picked, cells) => cells.map(cell => ({ n: picked[cell], cell, ...layout.cells[cell] }));
 
 /* Pass B: each { n, cell } placed in `store`: the specimen (from `occs`,
    or built again), turned by the cell's rotation, cut into blocks of side
@@ -193,16 +229,34 @@ export function placeRange(desc, jobs, store, occs = null){
    TABLE_WORDS per cell: recipe n, rotation, x0, y0, z0, voxels. */
 export function mergePart(store, layout, table, blocks, { keys, blocks: b, placed }){
   const map = keys ? store.importKeys(keys) : null;
-  for (const x of b) blocks.push(map ? { ...x, node: map[x.node] } : x);
+  // In place: the part's blocks are its own, and at 128³ a copy of each
+  // was 5M more objects on the page's heap (docs/lattice3d-log.md §5).
+  for (const x of b){ if (map) x.node = map[x.node]; blocks.push(x); }
   for (const { cell, n, count } of placed){
     const c = layout.cells[cell];
     table.set([n, c.rot, c.x0, c.y0, c.z0, count], TABLE_WORDS * cell);
   }
 }
 // What the build tells the HUD about its picks.
+// (No spreads over picked or prints: at 128³ they're 2M long, past the
+// engine's argument limit.)
 export function pickStats(picked){
   const unique = new Set(picked).size;
-  return { unique, repeats: picked.length - unique, skipped: Math.max(...picked) + 1 - unique };
+  let last = -1;
+  for (const n of picked) if (n > last) last = n;
+  return { unique, repeats: picked.length - unique, skipped: last + 1 - unique };
+}
+
+/* The world without the nodes its root doesn't reach (dag-core's prune):
+   at R = 5 that's half to three quarters of the store, the pieces graft()
+   unioned (docs/lattice3d-log.md §6). A fresh store takes the pruned keys
+   in order, so the root's new id is prune's map of the old. */
+export function pruneWorld(store, root){
+  const { keys, map } = prune(store.snapshot().keys, [root]), kept = keys.length / 9;
+  if (kept === store.size) return { store, root, dropped: 0 };
+  const fresh = createStore();
+  fresh.importKeys(keys);
+  return { store: fresh, root: map[root], dropped: store.size - kept };
 }
 
 /* ---- the whole build, on one thread -----------------------------------------
@@ -219,7 +273,7 @@ export function buildLattice(desc, { parts = 1, onPhase = () => {} } = {}){
     const prints = [];
     picked = [];
     while (picked.length < N){
-      prints.push(...printRange(desc, prints.length, nextRange(prints.length, N, picked.length), occs));
+      for (const p of printRange(desc, prints.length, nextRange(prints.length, N, picked.length), occs)) prints.push(p);
       picked = pickCells(prints, N);
     }
   }
@@ -236,9 +290,12 @@ export function buildLattice(desc, { parts = 1, onPhase = () => {} } = {}){
   mark('place', t0);
   t0 = performance.now();
   onPhase('grafting');
-  const root = store.graft(EMPTY, desc.D, Math.log2(desc.B), blocks);
+  const grafted = store.graft(EMPTY, desc.D, Math.log2(desc.B), blocks);
   mark('graft', t0);
-  return { store, root, D: desc.D, table, layout, picked, ...pickStats(picked), blocks: blocks.length, ms: t, nodes: store.size };
+  t0 = performance.now();
+  const { store: world, root, dropped } = pruneWorld(store, grafted);
+  mark('prune', t0);
+  return { store: world, root, D: desc.D, table, layout, picked, ...pickStats(picked), blocks: blocks.length, ms: t, nodes: world.size, dropped };
 }
 
 /* ---- colour -------------------------------------------------------------------
@@ -259,11 +316,12 @@ export function latticeColour(desc, rgb8){
 }
 
 /* ---- the permalink ------------------------------------------------------------
-   ?lattice=R,nx,ny,nz,gap,rotate,axes (the seed is the world id's,
-   lattice:<seed>). */
-export const latticeParam = d => [d.R, ...d.n, d.gap, d.rotate ? 1 : 0, d.axes].join(',');
+   ?lattice=R,nx,ny,nz,gap,rotate,axes,align (the seed is the world id's,
+   lattice:<seed>). Links from before align have 7 fields and read as
+   align 0. */
+export const latticeParam = d => [d.R, ...d.n, d.gap, d.rotate ? 1 : 0, d.axes, d.align ? 1 : 0].join(',');
 export function latticeFromParam(s, seed = 1){
-  const [R, nx, ny, nz, gap, rot, axes] = String(s).split(',');
+  const [R, nx, ny, nz, gap, rot, axes, align] = String(s).split(',');
   return latticeDesc({ seed, R: +R, n: [+nx, +ny, +nz], gap: gap === undefined || gap === '' ? null : +gap,
-                       rotate: rot === '1', axes: axes || 'random' });
+                       rotate: rot === '1', axes: axes || 'random', align: align === '1' });
 }

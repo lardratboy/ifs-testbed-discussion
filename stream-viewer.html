@@ -48,8 +48,9 @@
   <label id="depthL">depth <select id="depth"></select></label>
   <div id="latticeCtl" hidden>
     <label>R <input id="latR" type="range" min="5" max="64" step="1"> <span id="latRV"></span></label>
-    <label>size <input id="latX" type="number" min="1" max="64"> ×<input id="latY" class="n3" type="number" min="1" max="64"> ×<input id="latZ" class="n3" type="number" min="1" max="64"></label>
-    <label>gap <input id="latGap" type="number" min="0" max="64"> voxels</label>
+    <label>size <input id="latX" type="number" min="1" max="128"> ×<input id="latY" class="n3" type="number" min="1" max="128"> ×<input id="latZ" class="n3" type="number" min="1" max="128"></label>
+    <label>gap <input id="latGap" type="number" min="0" max="128"> voxels</label>
+    <label>pitch <select id="latAlign"><option value="0">R + gap</option><option value="1">a power of two (gap rounded up)</option></select></label>
     <label>turns <select id="latRot"><option value="0">upright</option><option value="1">one of 24 rotations</option></select></label>
     <label>axes <select id="latAxes"><option value="random">random, all unique</option><option value="traits">traits: group × density × field</option></select></label>
     <div id="latBudget"></div>
@@ -69,7 +70,7 @@
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×4   wheel: speed   F: freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
-?world=lattice:1&amp;lattice=R,nx,ny,nz,gap,turns,axes
+?world=lattice:1&amp;lattice=R,nx,ny,nz,gap,turns,axes,align
 ?quiet draws once converged   ?selftest runs streamSelftest()
 ?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()</div>
 </div>
@@ -715,7 +716,7 @@ const state = {
   rayMiss: params.get('raymiss') === 'discard' ? 'discard' : 'blend',
   freeze: false,
   // The lattice world's descriptor (docs/lattice3d-plan.md): ?lattice=
-  // R,nx,ny,nz,gap,turns,axes, the seed from the world id (lattice:<seed>).
+  // R,nx,ny,nz,gap,turns,axes,align, the seed from the world id (lattice:<seed>).
   lattice: null,
 };
 state.lattice = (() => {
@@ -724,6 +725,9 @@ state.lattice = (() => {
   catch (e){ console.warn('?lattice refused:', e.message); return latticeDesc({ seed }); }
 })();
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
+// The lattice's build threads: short-lived, so up to 8 (a 128³ lattice is
+// ~3 min of work on one thread; docs/lattice3d-log.md §5). ?workers sets both.
+const buildThreads = params.has('workers') ? workerCount : Math.min(8, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
 const cacheBytes = mb => mb ? mb * 1048576 : 1;
 /* The streamer options of a path. The checkerboard alternates by chunk
    and lod, so every chunk's face neighbours and parent are the other kind. */
@@ -801,21 +805,21 @@ const LATTICE_DEBOUNCE = 300;
 let latticeTimer = 0;
 function showBudget(extra = ''){
   const d = state.lattice, b = budgetOf(d), stack = stackOf(d.R).map(l => l.radix).join('·');
-  $('latBudget').innerHTML = `${b.specimens.toLocaleString()} specimens, stack ${stack}, D=${d.D}, ~${(b.nodes / 1e6).toFixed(2)}M nodes est.` +
-    `  (largest cube at R=${d.R}: ${maxCube(d.R)}³)` + (b.ok ? '' : `\n<span class="warn">over budget: ${b.reason}</span>`) + (extra ? '\n' + extra : '');
+  $('latBudget').innerHTML = `${b.specimens.toLocaleString()} specimens, stack ${stack}, pitch ${d.pitch}${d.pitch === 2 ** Math.round(Math.log2(d.pitch)) ? ' (one block each)' : ''}, ` +
+    `D=${d.D}, ~${(b.nodes / 1e6).toFixed(2)}M nodes est.  (largest cube at R=${d.R}: ${maxCube(d.R, d)}³)` + (b.ok ? '' : `\n<span class="warn">over budget: ${b.reason}</span>`) + (extra ? '\n' + extra : '');
 }
 function fillLattice(){
   const d = state.lattice;
   $('latR').value = d.R; $('latRV').textContent = d.R;
   $('latX').value = d.n[0]; $('latY').value = d.n[1]; $('latZ').value = d.n[2];
-  $('latGap').value = d.gap; $('latRot').value = d.rotate ? '1' : '0'; $('latAxes').value = d.axes;
+  $('latGap').value = d.gap; $('latRot').value = d.rotate ? '1' : '0'; $('latAxes').value = d.axes; $('latAlign').value = d.align ? '1' : '0';
   showBudget();
 }
 // The descriptor the controls show, or null (with the reason shown) if they don't make one.
 function latticeFromControls(){
   try {
     return latticeDesc({ seed: state.lattice.seed, R: +$('latR').value, n: [+$('latX').value, +$('latY').value, +$('latZ').value],
-                         gap: +$('latGap').value, rotate: $('latRot').value === '1', axes: $('latAxes').value });
+                         gap: +$('latGap').value, rotate: $('latRot').value === '1', axes: $('latAxes').value, align: $('latAlign').value === '1' });
   } catch (e){ showBudget(`<span class="warn">${e.message.replace(/^lattice: /, '')}</span>`); return null; }
 }
 function scheduleLattice({ newR = false } = {}){
@@ -824,7 +828,7 @@ function scheduleLattice({ newR = false } = {}){
   let d = latticeFromControls(), note = '';
   if (!d) return;
   if (newR && !budgetOf(d).ok){
-    const m = maxCube(d.R);
+    const m = maxCube(d.R, d);
     d = latticeDesc({ ...d, n: d.n.map(v => Math.min(v, m)) });
     note = `size clamped to ${m} an axis to fit the budget`;
   }
@@ -835,7 +839,7 @@ function scheduleLattice({ newR = false } = {}){
 function bindLattice(){
   $('latR').addEventListener('input', () => { $('latRV').textContent = $('latR').value; });
   $('latR').addEventListener('change', () => scheduleLattice({ newR: true }));
-  for (const id of ['latX', 'latY', 'latZ', 'latGap', 'latRot', 'latAxes']) $(id).addEventListener('change', () => scheduleLattice());
+  for (const id of ['latX', 'latY', 'latZ', 'latGap', 'latRot', 'latAxes', 'latAlign']) $(id).addEventListener('change', () => scheduleLattice());
 }
 
 let worldEpoch = 0;              // which world the workers hold (stream-pool.js)
@@ -861,7 +865,7 @@ async function buildWorld(signal, gen){
     // No poses either, as the scatter world (the lattice reaches 2M nodes).
     const desc = state.lattice, budget = budgetOf(desc);
     if (!budget.ok) throw new Error(`lattice over budget: ${budget.reason}`);
-    lattice = await buildScatterInWorkers(desc, { workers: workerCount, signal,
+    lattice = await buildScatterInWorkers(desc, { workers: buildThreads, signal,
       onPhase: (t, f) => setBuilding(`building the lattice, R=${desc.R}, ${desc.n.join('×')} … ${t}`, f) });
     ({ store, root, D } = lattice);
     lattice.desc = desc;
@@ -1279,11 +1283,11 @@ function hud(){
     `<b>${W.label}</b>  D=${W.D} (${W.side.toLocaleString()}³)  ${k(W.nodes)} nodes, built ${W.buildMs.toFixed(0)} + ${W.prepMs.toFixed(0)} ms\n` +
     (W.scatter ? `<span class="sec">scatter</span> ${W.scatter.layout.cells.length.toLocaleString()} unique specimens (${W.scatter.skipped} recipes skipped as repeats), ` +
       `${W.scatter.blocks.toLocaleString()} blocks, ${W.scatter.threads ? `${W.scatter.threads} threads` : '<span class="warn">main thread</span>'}\n` : '') +
-    (W.lattice ? `<span class="sec">lattice</span> R=${W.lattice.desc.R} (${stackOf(W.lattice.desc.R).map(l => l.radix).join('·')}), ${W.lattice.desc.n.join('×')}, gap ${W.lattice.desc.gap}, ` +
+    (W.lattice ? `<span class="sec">lattice</span> R=${W.lattice.desc.R} (${stackOf(W.lattice.desc.R).map(l => l.radix).join('·')}), ${W.lattice.desc.n.join('×')}, gap ${W.lattice.desc.gap}${W.lattice.desc.align ? ' (pitch aligned)' : ''}, ` +
       `${W.lattice.desc.axes}${W.lattice.desc.rotate ? ', turned' : ''}: ` +
       (W.lattice.desc.axes === 'traits' ? `${W.lattice.layout.cells.length.toLocaleString()} trait cells (not fingerprinted)` :
         `${W.lattice.unique.toLocaleString()} unique` + (W.lattice.repeats ? ` <span class="warn">${W.lattice.repeats.toLocaleString()} cells repeat</span>` : '') +
-        `, ${W.lattice.skipped.toLocaleString()} recipes skipped`) + `, ${W.lattice.blocks.toLocaleString()} blocks, ` +
+        `, ${W.lattice.skipped.toLocaleString()} recipes skipped`) + `, ${W.lattice.blocks.toLocaleString()} blocks, ${k(W.lattice.dropped || 0)} nodes pruned, ` +
       `${W.lattice.threads ? `${W.lattice.threads} threads` : '<span class="warn">main thread</span>'} ${(W.buildMs / 1000).toFixed(1)} s\n` : '') +
     `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
     `<span class="sec">cut</span> ${sel ? sel.leaves.length : 0} leaves + ${sel ? sel.nodes.size - sel.leaves.length : 0} split  (lod ${lods})${sel && sel.capped ? `  <span class="warn">capped ${sel.capped}</span>` : ''}\n` +
@@ -1302,7 +1306,7 @@ function hud(){
       scatter: W.scatter ? { specimens: W.scatter.layout.cells.length, skipped: W.scatter.skipped, blocks: W.scatter.blocks,
                              threads: W.scatter.threads, fellBack: W.scatter.fellBack || null, ms: W.scatter.ms } : null,
       lattice: W.lattice ? { param: latticeParam(W.lattice.desc), specimens: W.lattice.layout.cells.length, unique: W.lattice.unique, repeats: W.lattice.repeats,
-                             skipped: W.lattice.skipped, blocks: W.lattice.blocks, threads: W.lattice.threads, fellBack: W.lattice.fellBack || null, ms: W.lattice.ms } : null },
+                             skipped: W.lattice.skipped, blocks: W.lattice.blocks, dropped: W.lattice.dropped, threads: W.lattice.threads, fellBack: W.lattice.fellBack || null, ms: W.lattice.ms } : null },
     eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
     resident: S.cache.size, cacheBytes: S.cacheBytes, missing, drawn: fr.draw.length, holes: fr.holes.length,

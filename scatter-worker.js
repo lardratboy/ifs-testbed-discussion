@@ -12,6 +12,8 @@
      place   { desc, jobs }    those recipes placed in their cells
                                (pass B), in a store of this worker's own:
                                its keys, the blocks and the placements.
+                               A lattice's comes in slices; the occupancies
+                               are dropped after the one marked `last`.
    Keys go back as transferable buffers. Everything this does is
    scatter-core.js's or lattice-core.js's, which Node tests; this file
    only moves messages. */
@@ -31,7 +33,8 @@ self.onmessage = ({ data }) => {
       self.postMessage({ id: data.id, prints });
     } else if (data.type === 'place'){
       const store = createStore(), { blocks, placed } = (isLattice ? placeLattice : placeRange)(desc, data.jobs, store, occs), { keys } = store.snapshot();
-      occs.clear();
+      // A lattice's pass B comes in slices; the last one says so.
+      if (!isLattice || data.last) occs.clear();
       self.postMessage({ id: data.id, keys, blocks, placed }, [keys.buffer]);
     } else throw new Error('unknown message ' + data.type);
   } catch (error){

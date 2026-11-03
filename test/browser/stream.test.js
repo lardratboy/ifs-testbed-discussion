@@ -78,9 +78,11 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   t.diagnostic(`lattice: ${JSON.stringify(r.lattice)}`);
   assert.equal(r.lattice.firstLanded, false, 'the superseded lattice build installed');
   assert.equal(r.lattice.secondLanded, true);
-  assert.equal(r.lattice.param, '11,6,5,4,3,1,random');
+  assert.equal(r.lattice.param, '11,6,5,4,3,1,random,0');
   assert.equal(r.lattice.voxels, 24412, 'not the voxels Node builds (buildLattice, R = 11, 6×5×4, turned)');
-  assert.equal(r.lattice.nodes, 4113);
+  // Pruned (dag-core's prune): only the nodes the root reaches, which the
+  // voxels decide, so it doesn't depend on how the build was split.
+  assert.equal(r.lattice.nodes, 3184);
   assert.ok(r.lattice.threads > 0 && !r.lattice.fellBack, `the lattice was built on the main thread: ${r.lattice.fellBack}`);
   assert.ok(r.lattice.toastHidden, 'the build toast stayed up');
   assert.equal(r.mode, 'workers');

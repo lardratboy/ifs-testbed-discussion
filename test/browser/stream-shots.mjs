@@ -39,6 +39,10 @@ export const SHOTS = {
   'lattice-r5':        'world=lattice:1&lattice=5,32,32,32,2,0,random',
   'lattice-r64-turned':'world=lattice:1&lattice=64,6,6,6,16,1,random',
   'lattice-traits':    'world=lattice:1&lattice=16,10,12,16,4,0,traits',
+  // 2026-11-03 (lattice3d-findings §7, §9): R = 5 at 128³, 2M specimens;
+  // R = 12 at 16³ with the pitch rounded up to 16.
+  'lattice-r5-128':    'world=lattice:1&lattice=5,128,128,128,2,0,random,0',
+  'lattice-aligned':   'world=lattice:1&lattice=12,16,16,16,3,0,random,1',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
