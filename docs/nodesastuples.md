@@ -170,3 +170,123 @@ The previews are flat projections, not DataPrism's renders. DataPrism will orbit
 1. **Bigger worlds?** R = 5 at 128³ (3.0M nodes) gives D 3M points and A about 9M; DataPrism keeps one per bin. A 64³ lattice sits in between.
 2. **6-tuple versions** (XYZRGB, coloured by level or in-degree), to tell levels apart in D?
 3. **The `.vdag` file** (§4) is the same bytes as A plus a header. Do you want it now, or after you've looked at these?
+
+## 7. Other spatial structures (2026-11-03)
+
+Your answers to §6's questions:
+- the worlds are big enough for now;
+- the colouring stays as it is;
+- the `.vdag` file waits.
+
+You also wondered whether a wider gamut would be needed to capture more at higher resolution, and whether there's some other spatial structure we should look at. This section is that discussion. Mark it up as before.
+
+### The "wider gamut" is DataPrism's binning
+
+What runs out first is DataPrism's deduplication, not the colour. At 8 bits an axis a 128³ R = 5 lattice (1,024 voxels across) puts about 4 voxels in a bin, so even view D starts merging. DataPrism stops at 10 bits because the deduplication is a **dense bitset**, 2^(3q) bits: 10 bits is 128 MB, and 11 would be 1 GB. A dense bitset is exactly what this project's DAG replaces. A sparse set (a hash set, or a small DAG of occupied bins) would cost memory in proportion to the points kept, not the bins, and could go to 16 bits an axis. That's DataPrism's code, not ours, so it's a question (Q4 below).
+
+### What repeats, and where
+
+All four ideas below are about **where the world repeats itself**, which is what the DAG knows and a voxel grid doesn't. So, first, how much repeats. A node's *uses* are the places in the world it appears: the paths from the root to it, counted down the ids in one pass.
+
+| level | default lattice (R = 32, 8³): nodes, used more than once, uses, most uses | R = 5, 32³ |
+|---|---|---|
+| 1 | 255, all 255, 632,035 uses, max 105,038 | 255, all, 366,413, max 23,877 |
+| 2 | 82,457, 7,943, 122,716, max 3,471 | 65,660, 10,672, 143,175, max 919 |
+| 3 | 22,045, 517, 24,066, max 55 | 21,952, **none** |
+| 4 | 6,690, 65, 6,798, max 8 | 2,744, none |
+| ≥ 5 | none | none |
+
+**In a random lattice, nothing above level 4 repeats**, because every specimen is different. At R = 5 nothing above level 2 repeats, though 2,482 cells hold repeated specimens. A repeated specimen lands at a different offset in its blocks (pitch 7, blocks of 8), so its nodes differ. With the pitch aligned, a repeated specimen would be one shared node. So **whole-world repetition shows only in lattices with repeats and an aligned pitch** (or in the testbed's IFS rows, which repeat at every level by construction).
+
+### 1. Repeat offsets: the world's autocorrelation, read off the DAG *(my pick)*
+
+For every node used more than once, take pairs of its uses and plot the offset between them, (dx, dy, dz), one point a pair. Every pair of places where the world has the same 2^k-cube contributes a point.
+
+- **What it should show.** At level 1–2 the cloud is the alphabet's spread: where small patterns recur, near and far. In an aligned lattice with repeats, or a traits lattice, peaks at multiples of the pitch (whole specimens, or their quarters, repeating). In the IFS rows, the fractal's self-similarity directly: the offsets are the maps' translations, at every level.
+- **A catch: level-k offsets are multiples of 2^k**, because nodes sit on their level's grid. So each level's cloud lies on a lattice of spacing 2^k, and the picture is how densely that lattice is filled, not a free cloud. Plotting one level a file keeps that honest.
+- **Size.** The pairs grow as a node's uses squared. Level 1 in the default lattice is 6.9 billion pairs; level 2, 7.9M; level 3, 20K; level 4, 186. So level 1 needs sampling (or is skipped: it's the 255 patterns everywhere), level 2 fits as it is (95 MB as uint32 triples, or sampled to a few million), and levels 3–4 are tiny. Offsets are signed: int16 or int32 triples, which DataPrism reads.
+- **Why first.** It's new information rather than a re-plot of the store, it's spatial, it doesn't collapse the way ids did (offsets are coordinates), and it carries straight over to the IFS rows.
+
+### 2. The DAG in space: nodes at their first place, lines to their children
+
+View D, with each node joined to its children's first places. Unique structure is short local strokes. A shared node pulls lines in from every specimen that uses it. In the default lattice, 7,943 level-2 nodes would each pull in up to 3,471 lines, so reuse shows up as long lines between specimens. DataPrism's path mode joins *consecutive* points, so it can't draw separate edges. This one needs our own viewer (a line pass over the D points) or a PLY with edges.
+
+### 3. "How unique is this place": a colour mode in the stream viewer
+
+Colour each drawn cell by how many places its node is used, on a log scale. Cells from the common alphabet glow one way and a specimen's own structure another. It's the in-world twin of 1: the same uses, seen where they are. The uses are one pass over the store (the table above). They'd ride along as a word a node, like `createCounts`, so a record's colour is a lookup, the way the pose mode works. At lod > 0 the coarse cell's node is the one coloured, which is the honest answer at that lod.
+
+### 4. Shape space: classes placed by what they look like
+
+Each class placed at a point from its own measures: fill, how spread out it is (second moment), surface over volume, and its stabilizer order as colour. Similar 4³ and 8³ patterns would sit together, and the hash-cons experiment's classes would get a map. This one is the least spatial (the axes are statistics, not places), and the most arbitrary, since the measures are a choice.
+
+### Questions
+
+New:
+1. **Which of 1–4 first?** I'd do 1 (repeat offsets) on the default lattice, an aligned lattice with repeats (R = 6 at 64³: the default pitch is already 8, and 262,144 cells is more than R = 6's unique supply, so many specimens repeat as whole shared nodes) and one IFS row, one file per level, with level 1 sampled.
+
+[BPT: 1 repeat offsets your pick ]
+
+2. **For 1, which IFS row?** One with obvious self-similarity, say a Sierpinski-like row, to check that the picture shows the maps. Or let me pick one from the contact sheet.
+
+[BPT: you pick ]
+
+3. **Is 3 (the uniqueness colour mode) worth adding to the viewer** whatever 1 shows? It's small, and it's the one you'd see while flying.
+
+[BPT: not sure about this one, revist later ]
+
+4. **DataPrism's binning** (above): would you like a sparse deduplication sketched for DataPrism, so it can go past 10 bits? It's your other project, so only if you want it.
+
+[BPT: work only inside our project - DataPrism is fine as it currently is and there are several forks ]
+
+Still open from before:
+5. *(§5 Q2)* **Reload worlds in the viewer** from a file: you said later, with the `.vdag`. I'll leave it there unless you say otherwise.
+6. *([lattice3d-findings.md](lattice3d-findings.md) Q1)* **A per-R node estimate?** Pruned, small R sits far below 0.4·R² (R = 5 at 128³: 3.0–4.2M real against 21M estimated). A per-R estimate would let R = 6–8 reach 128³ too.
+7. *(findings Q5)* **Prune the scatter world too?** It's built the same way, so it likely holds unreachable nodes. Its pinned node counts would change.
+8. *(findings Q6)* **Move the graft off the main thread?** At R = 5, 128³ the old world stops drawing for 6–12 s while it grafts and prunes.
+
+## 8. Repeat offsets, first look (2026-11-03)
+
+Your answers to §7:
+1. repeat offsets first;
+2. I pick the IFS row;
+3. the uniqueness colour mode later;
+4. only this project, DataPrism stays as it is.
+
+5–8 are still open, and repeated at the end.
+
+`node experiments/offsets.mjs` (~45 s) writes one file a world a level to `worlds/<world>.offsets.L<k>.i16`: little-endian int16 triples, for DataPrism's **3-Tuple, Int16, Little**. Each pair of uses is written both ways (d and −d), so the cloud is symmetric about its centre. Offsets are scaled by ⌊32767 / 2^D⌋, so the world's width fills int16's range. Levels above 2^21 pairs are sampled (pairs drawn in proportion to each node's share), and level 0 is skipped (a single voxel).
+
+There are two previews per file:
+- `offsets-<world>-L<k>.png`, projections down each axis;
+- `offsets-<world>-L<k>-slice.png`, the planes through offset 0 (dz = 0, dy = 0, dx = 0). A projection piles every depth of a 3D cloud on top of itself, and an autocorrelation reads best through its centre.
+
+The preview code now lives in `experiments/dataprism.mjs`, shared with `tuples.mjs`. Its images came out byte for byte the same.
+
+### The four worlds
+
+| world | what repeats | reading |
+|---|---|---|
+| **row 56, "···V uniform"**, L = 4: 8 corner cells a level, Cantor dust (4,096 voxels) | 1–8 nodes a level | **The maps, exactly.** The dust's offsets are its difference set, with 3 choices an axis per radix-4 level below. Counting one sign, that's (3^(3m) − 1)/2 distinct offsets: 13 at levels 5–6 (m = 1), 364 at 3–4 (m = 2), 9,841 at 1–2 (m = 3). All three are what was found, and DataPrism keeps every one. The picture is nested 3 × 3 clusters at three scales. ![row 56, level 1, slices](images/offsets-row56-V-L4-L1-slice.png) |
+| **row 36, "··EV uniform"**, L = 4: 32 edge and corner cells a level (Menger's sponge in base 4, 1M voxels in 36 nodes) | 1–8 nodes a level, billions of pairs | **Every offset occurs** at every level: the frame overlaps itself so densely that its difference set is full, so the picture is an even grid. The structure is in **how often**: the most common offsets are the axis steps 4·4^j and 12·4^j (4, 12, 16, 48, 64, 192), the fractal's translations. DataPrism keeps one point a bin, so it drops exactly that. |
+| **R = 6 at 64³** (pitch 8, one block a specimen; 84,201 different specimens for 262,144 cells) | at level 3 the 84,201 specimens, used 3 or 4 times each | **Our own repeat rule, made visible.** Level 3 has only **12 distinct offsets**, and level 4 just one. `pickCells` repeats the unique specimens in order, so cell c and cell c + 84,201 hold the same one. In a 64 × 64 × 64 grid that's a step of (41, 35, 20) cells, or a wrapped variant: (−23, −28, 21) × 8 voxels is the top offset, (184, 224, −168) negated. Level 4's single offset is twice that: 396 places where a whole 2 × 2 × 2 group of specimens repeats together. ![R = 6, level 3](images/offsets-lattice-r6-64-L3.png) |
+| **the default lattice** (R = 32, 8³; every specimen different) | levels 1–4 | Levels 1–2: a filled square the size of the lattice, where small patterns recur everywhere. Level 3: a sparse scatter with clusters, specimens' 8³ cubes recurring inside and between specimens. **Level 4: offsets of 80 and its multiples** (0, 0, 80), (0, 160, 0), …: the pitch is 40 and a level-4 cube is 16, and the lattice comes back into phase with the 16-grid every 80 voxels. The same 16³ cube (gap plus a fringe) recurs at those offsets only. ![default lattice, level 3, slices](images/offsets-lattice-r32-8-L3-slice.png) |
+
+### My reading
+
+- **The method works.** On the Cantor dust it gives the difference set exactly, level by level. On a lattice it shows the pitch's phase against each level's grid. It even caught our own repeat rule's period, which nothing else here would show.
+- **"Which offsets occur" and "how often" are two pictures.** For sparse self-similarity (the dust) the first is enough. For dense self-similarity (the sponge frame, levels 1–2 of any lattice) everything occurs and the second carries it. DataPrism's dedup shows only the first.
+- **Radix-4 rows pair their binary levels** (levels 1 and 2, 3 and 4, 5 and 6 have the same offsets), because each base-4 level is two binary ones and the rule only acts at the base-4 step.
+
+### Questions
+
+New:
+1. **"How often" for the dense cases.** Either write only the peaks (offsets used more than some multiple of the average), as plain 3-tuples with the colouring as it is, or write each distinct offset once as a 6-tuple coloured by its count. The first keeps DataPrism as you use it; the second shows the whole distribution. I'd do the peaks.
+2. **More rows?** The offsets of every "uniform" shell-subset row (15 of them, ~1 min) would make a small atlas: which IFS rules give sparse difference sets (structure in *which*) and which give dense ones (structure in *how often*).
+3. **The R = 6 result says our repeat rule shows.** Repeating the unique specimens in order gives the world one fixed period, which the eye might also catch while flying. Shuffling the repeats (a hashed choice among the unique ones) would hide it. Worth changing, or is the period harmless?
+
+Still open:
+4. *(§7 Q3)* The uniqueness colour mode in the viewer: you said revisit later.
+5. *(§5 Q2)* Reloading worlds in the viewer from a file, with the `.vdag`: later.
+6. *([lattice3d-findings.md](lattice3d-findings.md) Q1)* A per-R node estimate, so R = 6–8 can reach 128³.
+7. *(findings Q5)* Prune the scatter world too.
+8. *(findings Q6)* Move the graft off the main thread (the 6–12 s pause at R = 5, 128³).

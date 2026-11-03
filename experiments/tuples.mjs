@@ -32,13 +32,13 @@
    all collapse?". DataPrism's chunk grid (1 MB chunks in a 3³ grid) is
    left out: order shows there, and only there for view D. */
 import { writeFileSync, mkdirSync } from 'node:fs';
-import { deflateSync, crc32 } from 'node:zlib';
 import { createStore, createClasses, createCounts, OH48, FIRST_NODE, FULL } from '../dag-core.js';
 import { buildLattice, latticeDesc } from '../lattice-core.js';
+import { keep, preview, BITS as Q } from './dataprism.mjs';
 
 const PRINT = process.argv.includes('--print');
 const started = performance.now();
-const U32 = 4294967295, Q = 8, BINS = 1 << Q;
+const U32 = 4294967295;
 
 /* Post-order from the root, octants in order: `order` lists the old ids
    as the walk finishes them (the new ids are their positions + 2), and
@@ -104,52 +104,6 @@ function viewL(classes, ids, levelOf, D){
   return out;
 }
 
-/* What DataPrism keeps of a file: uint32 → [−1, 1] over the type's
-   range, Q bits an axis, the first point in a bin. */
-function keep(t){
-  const bin = v => Math.min(BINS - 1, Math.floor((2 * v / U32 - 1 + 1) / 2 * BINS));
-  const seen = new Uint8Array(BINS ** 3), pts = [];
-  for (let i = 0; i < t.length; i += 3){
-    const b = [bin(t[i]), bin(t[i + 1]), bin(t[i + 2])], k = b[0] + BINS * (b[1] + BINS * b[2]);
-    if (!seen[k]){ seen[k] = 1; pts.push(b); }
-  }
-  return pts;
-}
-// Three views down the axes, 2 px a bin, nearest point wins (largest depth bin).
-function preview(pts){
-  const S = 2 * BINS, gap = 8, W = 3 * S + 2 * gap, img = new Uint8Array(W * S * 3);
-  const views = [[0, 1, 2], [0, 2, 1], [1, 2, 0]], depth = views.map(() => new Int16Array(BINS * BINS).fill(-1)), at = views.map(() => new Int32Array(BINS * BINS));
-  pts.forEach((p, n) => views.forEach(([u, v, w], k) => {
-    const c = p[u] + BINS * (BINS - 1 - p[v]);
-    if (p[w] > depth[k][c]){ depth[k][c] = p[w]; at[k][c] = n; }
-  }));
-  views.forEach((_, k) => {
-    for (let c = 0; c < BINS * BINS; c++){
-      if (depth[k][c] < 0) continue;
-      const p = pts[at[k][c]], x0 = k * (S + gap) + 2 * (c % BINS), y0 = 2 * Math.floor(c / BINS);
-      // DataPrism's XYZ colour, lifted off black so dark corners still show.
-      const rgb = p.map(b => 60 + Math.round(195 * b / (BINS - 1)));
-      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) img.set(rgb, 3 * ((y0 + dy) * W + x0 + dx));
-    }
-  });
-  // The panels' edges, dim grey.
-  for (let k = 0; k < 3; k++) for (let i = 0; i < S; i++) for (const [x, y] of [[k * (S + gap) + i, 0], [k * (S + gap) + i, S - 1], [k * (S + gap), i], [k * (S + gap) + S - 1, i]])
-    if (!img[3 * (y * W + x)]) img.set([40, 40, 40], 3 * (y * W + x));
-  return png(W, S, img);
-}
-function png(w, h, rgb){
-  const raw = Buffer.alloc((3 * w + 1) * h);
-  for (let y = 0; y < h; y++){ raw[y * (3 * w + 1)] = 0; Buffer.from(rgb.buffer, rgb.byteOffset + 3 * w * y, 3 * w).copy(raw, y * (3 * w + 1) + 1); }
-  const chunk = (type, data) => {
-    const len = Buffer.alloc(4), body = Buffer.concat([Buffer.from(type), data]), crc = Buffer.alloc(4);
-    len.writeUInt32BE(data.length); crc.writeUInt32BE(crc32(body) >>> 0);
-    return Buffer.concat([len, body, crc]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 2, 0, 0, 0], 8);
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-}
-
 const WORLDS = [['lattice-r32-8', { R: 32, n: 8 }], ['lattice-r5-32', { R: 5, n: 32 }]];
 const rows = [];
 if (!PRINT){ mkdirSync('worlds', { recursive: true }); mkdirSync('docs/images', { recursive: true }); mkdirSync('docs/data', { recursive: true }); }
@@ -170,7 +124,7 @@ for (const [name, over] of WORLDS){
     'L.id': viewL(classes, ids, levelOf, D), 'L.dfs': viewL(classes, order, levelOf, D),
   };
   for (const [key, t] of Object.entries(files)){
-    const pts = keep(t), file = `${name}.${key}.u32`;
+    const pts = keep(t, 'uint32'), file = `${name}.${key}.u32`;
     rows.push({ world: name, view: key, file, tuples: t.length / 3, bytes: t.byteLength, kept: pts.length, classes: classes.size, nodes: n });
     if (!PRINT){
       writeFileSync(`worlds/${file}`, Buffer.from(t.buffer, t.byteOffset, t.byteLength));
