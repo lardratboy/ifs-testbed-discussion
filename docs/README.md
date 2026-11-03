@@ -292,7 +292,7 @@ Block-showroom specimens on a 3D grid: nx × ny × nz of them (to 128 an axis), 
 | [lattice3d-plan.md](lattice3d-plan.md) | The decisions (your defaults), what gets built, what's parked |
 | [lattice3d-findings.md](lattice3d-findings.md) | **Start here for the answers**: what each R costs, how far the budget lets a lattice grow, where uniqueness runs out; 128³ (§7), the garbage graft left (§8), the power-of-two pitch (§9) |
 | [lattice3d-log.md](lattice3d-log.md) | What happened, in order: the measurements before, the tests, the planted bugs, the page; to 128³ (§5) and pruning (§6) |
-| [nodesastuples.md](nodesastuples.md) | **Discussion**: the node graph as data, a file format, and what DataPrism would show of it; five questions for you |
+| [nodesastuples.md](nodesastuples.md) | **Discussion**: the node graph as data, a file format, and what DataPrism would show of it; your answers, and the first look (§6: `node experiments/tuples.mjs`, files in `worlds/`, previews `images/tuples-*.png`) |
 | [lattice3d-results.md](lattice3d-results.md) | Generated (`node experiments/lattice.mjs`) |
 | [images/](images/) | `stream-lattice-*.png` |
 
