@@ -69,6 +69,8 @@
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×4   wheel: speed   F: freeze cut
+pad: L stick move, R stick look, RT/LT up/down
+     A or L3 ×4, RB/LB speed ×2/÷2, Y freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?world=lattice:1&amp;lattice=R,nx,ny,nz,gap,turns,axes,align
 ?quiet draws once converged   ?selftest runs streamSelftest()
@@ -135,6 +137,7 @@ import { GLSL_RAY, GLSL_RAY_ATTR, TREE_TEXELS, TREE_W, BRICK_ROW } from './ray-g
 import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KIND_RASTER, PAGE_WORDS, BRICK_WORDS,
          TREE_WORDS, classifyPagesCPU, traceCPU, hitAttrCPU, createHeap, ATTR_NONE, HEAP_W } from './ray-core.js';
 import { attrRGB } from './attr-core.js';
+import { readPad, pickPad, PAD } from './pad-core.js';
 import { SHAPES, fieldOf } from './experiments/shapes.mjs';
 import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
 import { scatterDesc, groundOf } from './scatter-core.js';
@@ -963,7 +966,7 @@ const keys = new Set();
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
   keys.add(e.code);
-  if (e.code === 'KeyF'){ state.freeze = !state.freeze; $('freeze').value = state.freeze ? '1' : '0'; dirty = true; }
+  if (e.code === 'KeyF') toggleFreeze();
 });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -976,7 +979,26 @@ canvas.addEventListener('pointermove', e => {
   drag = [e.clientX, e.clientY];
 });
 canvas.addEventListener('pointerup', () => { drag = null; saveView(); });
-canvas.addEventListener('wheel', e => { e.preventDefault(); cam.speedMul = Math.max(1 / 64, Math.min(64, cam.speedMul * Math.exp(-e.deltaY * 0.002))); }, { passive: false });
+const setSpeed = m => { cam.speedMul = Math.max(1 / 64, Math.min(64, m)); };
+canvas.addEventListener('wheel', e => { e.preventDefault(); setSpeed(cam.speedMul * Math.exp(-e.deltaY * 0.002)); }, { passive: false });
+const toggleFreeze = () => { state.freeze = !state.freeze; $('freeze').value = state.freeze ? '1' : '0'; dirty = true; };
+/* A gamepad (pad-core.js decides what each stick and button does). The
+   Gamepad API has no input events, only a snapshot to poll, so move()
+   reads it once a frame; a browser lists no pad until one of its buttons
+   is pressed with the page focused, which is why nothing shows on
+   connect. The view is saved when the pad comes to rest, as a drag saves
+   it on release. */
+const padState = { held: [], active: false, id: null };
+function padInput(){
+  const p = pickPad(navigator.getGamepads?.());
+  padState.id = p ? p.id : null;
+  if (!p){ padState.held = []; padState.active = false; return null; }
+  const r = readPad(p, padState.held);
+  padState.held = r.held;
+  if (padState.active && !r.active) saveView();
+  padState.active = r.active;
+  return r;
+}
 
 /* ---- controls and permalink ---------------------------------------------- */
 function saveView(){
@@ -1082,9 +1104,21 @@ function chunkColor(d){
 function move(dt){
   if (!W) return;
   view.clear = clearance();
-  const base = Math.min(W.side / 3, Math.max(2, view.clear)) * cam.speedMul * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 4 : 1);
+  const p = padInput();
+  if (p){
+    if (p.pressed.has('RB')) setSpeed(cam.speedMul * 2);
+    if (p.pressed.has('LB')) setSpeed(cam.speedMul / 2);
+    if (p.pressed.has('Y')) toggleFreeze();
+    // Look first, so the move below goes where the eye now points.
+    cam.yaw -= p.look[0] * dt * PAD.YAW;
+    cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + p.look[1] * dt * PAD.PITCH));
+  }
+  const boost = keys.has('ShiftLeft') || keys.has('ShiftRight') || (p && p.boost);
+  const base = Math.min(W.side / 3, Math.max(2, view.clear)) * cam.speedMul * (boost ? 4 : 1);
   const f = fwd(), r = norm(cross(f, [0, 1, 0])), step = base * dt / 1000;
   const m = [0, 0, 0], add = (v, s) => { for (let a = 0; a < 3; a++) m[a] += v[a] * s; };
+  // The sticks are analog: a half push is a quarter of the keys' speed (pad-core's square response).
+  if (p){ add(f, p.move[1]); add(r, p.move[0]); add([0, 1, 0], p.move[2]); }
   if (keys.has('KeyW')) add(f, 1); if (keys.has('KeyS')) add(f, -1);
   if (keys.has('KeyD')) add(r, 1); if (keys.has('KeyA')) add(r, -1);
   if (keys.has('KeyE')) add([0, 1, 0], 1); if (keys.has('KeyQ')) add([0, 1, 0], -1);
@@ -1289,7 +1323,7 @@ function hud(){
         `${W.lattice.unique.toLocaleString()} unique` + (W.lattice.repeats ? ` <span class="warn">${W.lattice.repeats.toLocaleString()} cells repeat</span>` : '') +
         `, ${W.lattice.skipped.toLocaleString()} recipes skipped`) + `, ${W.lattice.blocks.toLocaleString()} blocks, ${k(W.lattice.dropped || 0)} nodes pruned, ` +
       `${W.lattice.threads ? `${W.lattice.threads} threads` : '<span class="warn">main thread</span>'} ${(W.buildMs / 1000).toFixed(1)} s\n` : '') +
-    `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
+    `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
     `<span class="sec">cut</span> ${sel ? sel.leaves.length : 0} leaves + ${sel ? sel.nodes.size - sel.leaves.length : 0} split  (lod ${lods})${sel && sel.capped ? `  <span class="warn">capped ${sel.capped}</span>` : ''}\n` +
     `<span class="sec">resident</span> ${S.cache.size} chunks, ${mb(S.cacheBytes)}  missing ${missing}${state.cache ? '' : '  <span class="warn">tiny cache</span>'}\n` +
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
