@@ -32,6 +32,13 @@ export const SHOTS = {
   'attr-oh-row':       'world=row:142&depth=8&eye=-9830,72090,-16384&yaw=0.62&pitch=-0.5&color=8',
   'attr-sphere':       'world=shape:sphere&depth=12&eye=2048,2300,180&yaw=0&pitch=-0.2&color=8',
   'attr-half-space':   'world=shape:half-space&depth=12&eye=2048,3072,3072&yaw=3.6&pitch=-0.4&color=8',
+  // The lattice world (docs/lattice3d-findings.md), from its default view:
+  // the default 8³ at R = 32; R = 5 at its largest cube; turned R = 64; the
+  // trait cube (group along x, density up y, field along z).
+  'lattice-default':   'world=lattice:1&lattice=32,8,8,8,8,0,random',
+  'lattice-r5':        'world=lattice:1&lattice=5,32,32,32,2,0,random',
+  'lattice-r64-turned':'world=lattice:1&lattice=64,6,6,6,16,1,random',
+  'lattice-traits':    'world=lattice:1&lattice=16,10,12,16,4,0,traits',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
