@@ -96,7 +96,77 @@ What a file buys:
 ## 5. Questions for you
 
 1. **Which views first?** I'd write A, B and D for the default lattice and R = 5 at 32³, as stretched uint32, in id order and depth-first order. That's 12 files under 10 MB each.
+
+[BPT: A, B and D sound good ]
+
 2. **Persist for DataPrism only, or also to reload in the viewer** (an "export world" button and a `.vdag` the viewer opens)? The second makes 128³ lattices instant to revisit.
+
+[BPT: we want raw data so any patterns show up - but after reading this doc I'm not certain the nodes have compelling visuals if it all collapses, perhaps the visuals are good enough they basically are object coordinates visualized ]
+
 3. **Keep build order, or renumber on save?** Build order shows the build's history in DataPrism's chunk grid. Depth-first compresses and puts each node next to its children. Either way the loaded world is the same voxels.
+
+don't know what I expect to see mostly I'm just curious but if the data collapses tight clusters with no useful/interesting patterns why bother?
+
 4. **Where do files live?** They're too big for git at 128³. I'd have a Node script write them to a gitignored `worlds/` folder, and the page export with a download.
+
+gitignored `worlds/` folder makes sense
+
 5. **The labelled DAG too?** `createClasses` gives each node a class and a pose (SSVDAG). (class, pose, level) would show how much the Oh symmetry folds, which is the hash-cons experiment's question in a picture.
+
+sure I'd like to see a picture of it, anything that has structure is always fun to look at
+
+## 6. First look (2026-11-03)
+
+Your answers, as I read them:
+- views A, B and D, plus the labelled DAG;
+- raw data, so patterns can show;
+- files in a gitignored `worlds/`;
+- no reload in the viewer yet.
+
+You doubted the nodes would make compelling pictures if the points collapse, and guessed the good ones would be "object coordinates visualised". That's cheap to check before you load anything, so `node experiments/tuples.mjs` (~20 s) does two things:
+
+- it writes **16 files to `worlds/`**: views A, B, D and L (labels), for the default lattice (R = 32, 8³) and R = 5 at 32³, each in build order (`id`) and depth-first order (`dfs`);
+- it renders **a preview of each** to `docs/images/tuples-<world>-<view>-<order>.png`: what DataPrism keeps of the file, seen straight down each axis (XY, XZ, YZ, left to right).
+
+**"Raw" means scaled, not changed.** Each axis is multiplied by ⌊(2^32 − 1) / its largest value⌋, which keeps every value's order and spacing. Unscaled, every id is below 2^17 of uint32's 2^32, so the whole file would fall in DataPrism's first bin and draw as one dot.
+
+**To load one in DataPrism:** 3-Tuple (XYZ), Uint32, Little. Set the chunk size above the file (8 MB, grid 1) to see the whole file as one cloud. Leave it at 1 MB to see the file's order as DataPrism's chunk grid.
+
+### How much collapses
+
+DataPrism's default is 8 bits an axis (256³ bins), keeping the first point in each bin:
+
+| view | default lattice: tuples → kept | R = 5, 32³: tuples → kept |
+|---|---|---|
+| A raw, build order | 337,824 → 14,572 (4%) | 273,081 → 28,232 (10%) |
+| A raw, depth-first | 337,824 → 14,694 | 273,081 → 26,962 |
+| B edges, build order | 631,876 → 29,500 (5%) | 412,444 → 46,807 (11%) |
+| B edges, depth-first | 631,876 → 27,526 | 412,444 → 46,146 |
+| **D first place** | 112,608 → **112,575 (99.97%)** | 91,027 → **91,027 (100%)** |
+| L labels (class, pose, level) | 112,608 → 25,194 (22%) | 91,027 → 19,102 (21%) |
+
+**A and B collapse to 4–11%.** Two of their three axes are ids, and 100K ids in 256 bins is about 400 a bin. **D barely collapses at all**: a node's place is a world coordinate, and nodes rarely share one. Your guess was right on that count.
+
+### What shows
+
+- **D, first place: the lattice, as you guessed.** Every specimen is a little checkerboard of node centres (level-2 nodes sit on a 4-voxel grid), and the 8 × 8 boxes stand out. Each unique sub-cube appears once, where it was first used. A few lone points above and to the right are the upper levels' nodes, the centres of big empty cells. Order doesn't change the points, only DataPrism's chunk grid. At R = 5 it's an even grid of dots: the boxes are 5 voxels, so a node's place says little about the specimen. ![D, default lattice](images/tuples-lattice-r32-8-D-id.png)
+- **A, raw: a bright diagonal, and the build's history.** c0 ≈ c1 ≈ c2…: the first two children of a node were usually interned one after the other, so their ids are adjacent. The noise below the diagonal and along the axes is EMPTY children (0) and shared small nodes. **At R = 5 in build order there are blocks of short parallel strokes**, which I read as runs of specimens' nodes interned together. Depth-first erases them: the R = 5 depth-first file is noise around the diagonal. So **for A and B, build order is the interesting one**; it's history, and that's the pattern. ![A, R = 5, build order](images/tuples-lattice-r5-32-A-id.png)
+- **B, edges: the triangle, and 8 sheets.** Every point is below child = parent (children first). Seen from the side it's 8 flat sheets, one per octant, which is dull. Seen face on, at R = 5 in build order, the triangle has **vertical bands**: ranges of parents whose children all come from one region of ids, the build's phases again. ![B, R = 5, build order](images/tuples-lattice-r5-32-B-id.png)
+- **L, the labelled DAG: the clearest structure of the four.** Class against pose (XY) is rows of pose-stripes. Class against level (XZ) separates into a few levels: classes are interned level by level. Pose against level (YZ) shows **at levels 1–3 nearly every one of the 48 poses is used, and higher up only a few**. That's the Oh folding in one picture: small patterns turn up in every orientation, big ones don't. ![L, default lattice](images/tuples-lattice-r32-8-L-id.png)
+
+### My reading
+
+Worth loading, in order:
+1. **D**: it looks like the world, thinned to what's unique;
+2. **L**: the symmetry, by level;
+3. **A and B in build order**, at R = 5: the build's history, in strokes and bands.
+
+The depth-first files are the controls. They show that the patterns in A and B come from the order, not the graph.
+
+The previews are flat projections, not DataPrism's renders. DataPrism will orbit, colour by position and lay chunks on a grid, so expect more than these show, especially L (three real axes) and D (a real 3D place).
+
+### Questions
+
+1. **Bigger worlds?** R = 5 at 128³ (3.0M nodes) gives D 3M points and A about 9M; DataPrism keeps one per bin. A 64³ lattice sits in between.
+2. **6-tuple versions** (XYZRGB, coloured by level or in-degree), to tell levels apart in D?
+3. **The `.vdag` file** (§4) is the same bytes as A plus a header. Do you want it now, or after you've looked at these?

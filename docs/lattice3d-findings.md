@@ -107,6 +107,6 @@ It saves most at small R, where a specimen is a few blocks' worth of pieces. The
 1. ~~Loosen the budget?~~ Done: 24M nodes, 128³ (§7). Should the estimate be per R, now that pruning puts small R so far below it (§8)?
 2. ~~Snap the pitch to a power of two?~~ Built (§9).
 3. ~~At small R, repeats or a smaller lattice?~~ Repeats, as you said.
-4. **A `?bench`** on the default lattice (`?world=lattice:1&bench`): you're running it. It adds the first content with no ground to the path rule's cost model.
+4. ~~A `?bench` on the lattice?~~ Done 2026-11-03, in Chrome (R = 64, 10³): the rule picks raster, 1.31 ms, which is the best row, and the view's own costs put the threshold at 0.254 against the rule's 0.255 ([path-occupancy.md](path-occupancy.md) §6).
 5. **Prune the scatter world too?** It builds the same way, so it likely holds garbage as well. Its pinned node counts would change.
 6. **The main thread holds still for 6–12 s at R = 5, 128³** while it grafts and prunes. Moving the graft into a worker would keep the old world drawing.

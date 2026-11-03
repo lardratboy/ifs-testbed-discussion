@@ -1,0 +1,165 @@
+{
+ "q": 8,
+ "rows": [
+  {
+   "world": "lattice-r32-8",
+   "view": "A.id",
+   "file": "lattice-r32-8.A.id.u32",
+   "tuples": 337824,
+   "bytes": 4053888,
+   "kept": 14572,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r32-8",
+   "view": "A.dfs",
+   "file": "lattice-r32-8.A.dfs.u32",
+   "tuples": 337824,
+   "bytes": 4053888,
+   "kept": 14694,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r32-8",
+   "view": "B.id",
+   "file": "lattice-r32-8.B.id.u32",
+   "tuples": 631876,
+   "bytes": 7582512,
+   "kept": 29500,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r32-8",
+   "view": "B.dfs",
+   "file": "lattice-r32-8.B.dfs.u32",
+   "tuples": 631876,
+   "bytes": 7582512,
+   "kept": 27526,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r32-8",
+   "view": "D.id",
+   "file": "lattice-r32-8.D.id.u32",
+   "tuples": 112608,
+   "bytes": 1351296,
+   "kept": 112575,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r32-8",
+   "view": "D.dfs",
+   "file": "lattice-r32-8.D.dfs.u32",
+   "tuples": 112608,
+   "bytes": 1351296,
+   "kept": 112575,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r32-8",
+   "view": "L.id",
+   "file": "lattice-r32-8.L.id.u32",
+   "tuples": 112608,
+   "bytes": 1351296,
+   "kept": 25194,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r32-8",
+   "view": "L.dfs",
+   "file": "lattice-r32-8.L.dfs.u32",
+   "tuples": 112608,
+   "bytes": 1351296,
+   "kept": 25194,
+   "classes": 32299,
+   "nodes": 112608
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "A.id",
+   "file": "lattice-r5-32.A.id.u32",
+   "tuples": 273081,
+   "bytes": 3276972,
+   "kept": 28232,
+   "classes": 59916,
+   "nodes": 91027
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "A.dfs",
+   "file": "lattice-r5-32.A.dfs.u32",
+   "tuples": 273081,
+   "bytes": 3276972,
+   "kept": 26962,
+   "classes": 59916,
+   "nodes": 91027
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "B.id",
+   "file": "lattice-r5-32.B.id.u32",
+   "tuples": 412444,
+   "bytes": 4949328,
+   "kept": 46807,
+   "classes": 59916,
+   "nodes": 91027
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "B.dfs",
+   "file": "lattice-r5-32.B.dfs.u32",
+   "tuples": 412444,
+   "bytes": 4949328,
+   "kept": 46146,
+   "classes": 59916,
+   "nodes": 91027
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "D.id",
+   "file": "lattice-r5-32.D.id.u32",
+   "tuples": 91027,
+   "bytes": 1092324,
+   "kept": 91027,
+   "classes": 59916,
+   "nodes": 91027
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "D.dfs",
+   "file": "lattice-r5-32.D.dfs.u32",
+   "tuples": 91027,
+   "bytes": 1092324,
+   "kept": 91027,
+   "classes": 59916,
+   "nodes": 91027
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "L.id",
+   "file": "lattice-r5-32.L.id.u32",
+   "tuples": 91027,
+   "bytes": 1092324,
+   "kept": 19102,
+   "classes": 59916,
+   "nodes": 91027
+  },
+  {
+   "world": "lattice-r5-32",
+   "view": "L.dfs",
+   "file": "lattice-r5-32.L.dfs.u32",
+   "tuples": 91027,
+   "bytes": 1092324,
+   "kept": 19102,
+   "classes": 59916,
+   "nodes": 91027
+  }
+ ]
+}

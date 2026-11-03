@@ -94,6 +94,36 @@
    "occupancy": 0.6231145266020227,
    "nsPerCube": 3.329608938547486,
    "nsPerPixel": 0.47345072539012634
+  },
+  {
+   "name": "lattice R = 64, 10³ (Chrome)",
+   "check": true,
+   "eye": [
+    -405,
+    1139,
+    -811
+   ],
+   "yaw": 0.588,
+   "pitch": -0.463,
+   "canvas": [
+    2560,
+    1323
+   ],
+   "raster": 1.31,
+   "cubes": 192800,
+   "ray": 3.33,
+   "rows": {
+    "density": 1.31,
+    "ray ≥ lod 3": 3.14,
+    "ray ≥ lod 1": 3.25
+   },
+   "visibleLeaves": 15,
+   "visibleCubes": 190143,
+   "visibleWithTail": 193456,
+   "footprint": 1927682.527236338,
+   "occupancy": 0.06038782319977231,
+   "nsPerCube": 6.7946058091286305,
+   "nsPerPixel": 1.7274628746955152
   }
  ],
  "outcomes": [
@@ -288,6 +318,54 @@
    "rasterMs": 2.762710970616622,
    "rayMs": 0.13680906356321976,
    "totalMs": 2.899520034179842
+  },
+  {
+   "view": "lattice R = 64, 10³ (Chrome)",
+   "rule": "constant 0.2, seam tail counted (the bench's)",
+   "traced": 1,
+   "leaves": 15,
+   "visibleTraced": 1,
+   "visible": 15,
+   "cubesLeft": 168846,
+   "rasterMs": 0.5802635365988398,
+   "rayMs": 0.05008429885625441,
+   "totalMs": 0.6303478354550942
+  },
+  {
+   "view": "lattice R = 64, 10³ (Chrome)",
+   "rule": "constant 0.2",
+   "traced": 1,
+   "leaves": 15,
+   "visibleTraced": 1,
+   "visible": 15,
+   "cubesLeft": 168846,
+   "rasterMs": 0.5802635365988398,
+   "rayMs": 0.05008429885625441,
+   "totalMs": 0.6303478354550942
+  },
+  {
+   "view": "lattice R = 64, 10³ (Chrome)",
+   "rule": "by occupancy, 0.26 → 0.015 (fitted to three views)",
+   "traced": 1,
+   "leaves": 15,
+   "visibleTraced": 1,
+   "visible": 15,
+   "cubesLeft": 168846,
+   "rasterMs": 0.5802635365988398,
+   "rayMs": 0.05008429885625441,
+   "totalMs": 0.6303478354550942
+  },
+  {
+   "view": "lattice R = 64, 10³ (Chrome)",
+   "rule": "by occupancy, 0.27 → 0.025 (refitted to four, the default)",
+   "traced": 0,
+   "leaves": 15,
+   "visibleTraced": 0,
+   "visible": 15,
+   "cubesLeft": 190143,
+   "rasterMs": 0.6534537367750092,
+   "rayMs": 0,
+   "totalMs": 0.6534537367750092
   }
  ]
 }

@@ -30,13 +30,21 @@
    The bench numbers are wall clock (Safari 27, Apple GPU, 2026-11-01,
    ray-depth-findings.md; the terrain and scatter views rebenched
    2026-11-02, stencil-pass.md §7–8), clear and blit included. Nothing here touches
-   a GPU. */
+   a GPU.
+
+   A view marked `check` (the lattice, benched in Chrome 2026-11-03) is
+   rebuilt and reported but kept out of the fit: another browser on the
+   same GPU costs twice as much a cube, and one view would pull the
+   Safari fit toward it. §4 holds it to the rule instead: the rule's
+   choice against the bench's best row, and the thresholds its own
+   numbers imply. */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createStore, createCounts, createClasses, OH48 } from '../dag-core.js';
 import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, chunkFootprint, DEFAULTS } from '../stream-core.js';
 import { SHAPES, fieldOf } from './shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from './testbed-corpus.mjs';
 import { buildScatter, scatterDesc } from '../scatter-core.js';
+import { buildLattice, latticeDesc } from '../lattice-core.js';
 
 const PRINT = process.argv.includes('--print');
 const started = performance.now();
@@ -68,6 +76,13 @@ const VIEWS = [
   // 14.49 ray, the discarding pass) was within 1% of it on both.
   { name: 'scatter D = 12, default view', make: () => { const b = buildScatter(scatterDesc({ D: 12 })); return { store: b.store, root: b.root, D: 12 }; },
     eye: [2048, 1863, 122.88], yaw: 0, pitch: -0.16, canvas: [2560, 1357], raster: 2.98, cubes: 895e3, ray: 14.37 },
+  // 2026-11-03, Chrome on the same Apple GPU (docs/path-occupancy.md §6):
+  // the lattice at R = 64, 10³ (lattice:1, upright, random, gap 16), the
+  // first world with no ground. A check, not fitted (see the top).
+  { name: 'lattice R = 64, 10³ (Chrome)', check: true,
+    make: () => { const b = buildLattice(latticeDesc({ R: 64, n: 10 })); return { store: b.store, root: b.root, D: b.D }; },
+    eye: [-405, 1139, -811], yaw: 0.588, pitch: -0.463, canvas: [2560, 1323], raster: 1.31, cubes: 192.8e3, ray: 3.33,
+    rows: { density: 1.31, 'ray ≥ lod 3': 3.14, 'ray ≥ lod 1': 3.25 } },
 ];
 
 // The viewer's frustum (viewProj's 0.9 rad vertical field of view at the
@@ -107,9 +122,11 @@ for (const v of VIEWS){
 }
 
 // c_px(o) = a + b·o, least squares; c_cube, the mean of the raster rows.
-const mo = sum(views, v => v.occupancy) / views.length, mp = sum(views, v => v.nsPerPixel) / views.length;
-const b = sum(views, v => (v.occupancy - mo) * (v.nsPerPixel - mp)) / sum(views, v => (v.occupancy - mo) ** 2), a = mp - b * mo;
-const cCube = sum(views, v => v.nsPerCube) / views.length, cPx = o => a + b * o;
+// Over the fitted views only (not `check`).
+const fitted = views.filter(v => !v.check);
+const mo = sum(fitted, v => v.occupancy) / fitted.length, mp = sum(fitted, v => v.nsPerPixel) / fitted.length;
+const b = sum(fitted, v => (v.occupancy - mo) * (v.nsPerPixel - mp)) / sum(fitted, v => (v.occupancy - mo) ** 2), a = mp - b * mo;
+const cCube = sum(fitted, v => v.nsPerCube) / fitted.length, cPx = o => a + b * o;
 const fit = { a, b, cCube, empty: a / cCube, full: (a + b) / cCube };
 
 // The rules, raster first (a chunk resident as records turns into a page
@@ -147,7 +164,7 @@ const text = [
   '*ns / cube* is the bench\'s raster row over its cubes; *ns / footprint px* its ray-only row over the footprint.',
   '',
   table(['view', 'leaves', 'visible', 'cubes', 'with tail', 'footprint', 'occupancy', 'raster ms', 'ray only ms', 'ns / cube', 'ns / footprint px', 'fit'],
-    views.map(v => [v.name, v.leaves.length, v.visibleLeaves, K(v.visibleCubes), K(v.visibleWithTail), (v.footprint / 1e6).toFixed(1) + 'M',
+    views.map(v => [v.check ? `${v.name} *(check)*` : v.name, v.leaves.length, v.visibleLeaves, K(v.visibleCubes), K(v.visibleWithTail), (v.footprint / 1e6).toFixed(1) + 'M',
       v.occupancy.toFixed(3), v.raster, v.ray, v.nsPerCube.toFixed(2), v.nsPerPixel.toFixed(3), cPx(v.occupancy).toFixed(3)])),
   '',
   '## 2. The fit',
@@ -165,6 +182,21 @@ const text = [
     outcomes.map(o => [o.view, o.rule, `${o.traced} / ${o.leaves}`, `${o.visibleTraced} / ${o.visible}`, K(o.cubesLeft),
       `${o.rasterMs.toFixed(2)} + ${o.rayMs.toFixed(2)} = **${o.totalMs.toFixed(2)}**`])),
   '',
+  '## 4. The check views',
+  '',
+  'Not in the fit. For each: what the default rule traces (from §3), the bench\'s rows, and the thresholds the view\'s own numbers imply ' +
+  '(its ns / footprint px over its ns / cube, at its occupancy): if the rule\'s threshold at that occupancy is on the same side of every visible chunk\'s density, the browser\'s different costs don\'t change the choice.',
+  '',
+  ...views.filter(v => v.check).flatMap(v => {
+    const o = outcomes.find(x => x.view === v.name && /the default/.test(x.rule)), own = v.nsPerPixel / v.nsPerCube, rule = 0.27 + (0.025 - 0.27) * v.occupancy;
+    const seen = v.leaves.filter(l => l.visible), dens = seen.map(l => l.cubes / l.footprint).sort((x, y) => x - y);
+    const rows = { 'raster only': v.raster, ...v.rows, 'ray only': v.ray }, best = Object.entries(rows).sort((x, y) => x[1] - y[1])[0];
+    return [`**${v.name}**`, '',
+      `- the default rule traces ${o.visibleTraced} of ${o.visible} visible leaves (raster first, as the bench switches);`,
+      `- the bench: ${Object.entries(rows).map(([k, ms]) => `${k} ${ms} ms`).join(', ')}; best: **${best[0]}**;`,
+      `- its own costs: ${v.nsPerCube.toFixed(2)} ns a cube, ${v.nsPerPixel.toFixed(3)} ns a footprint pixel at occupancy ${v.occupancy.toFixed(3)}, so its own threshold there is **${own.toFixed(3)}** records a pixel; the rule's is ${rule.toFixed(3)};`,
+      `- the visible leaves' densities (cubes over footprint): ${dens.map(d => d.toFixed(3)).join(', ')}.`, ''];
+  }),
 ].join('\n');
 
 console.log(text);
