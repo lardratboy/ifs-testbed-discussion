@@ -8,6 +8,9 @@
      { kind: 'scatter', …, table } the scatter world's: the ground's colour,
                                   and each specimen's gamut colour in its
                                   own frame (scatter-core.js, scatterColour)
+     { kind: 'lattice', …, table } the lattice world's: the same gamut
+                                  colour, grey between the boxes
+                                  (lattice-core.js, latticeColour)
      null                         no colour: jobs emit no words
    colourOf(desc) turns it into a field on whichever side asks: the
    worker, the pool's main-thread fallback, Node's simulator and the tests.
@@ -24,6 +27,7 @@
 import { rgb8 } from './attr-core.js';
 import { SHAPES, colourFieldOf } from './experiments/shapes.mjs';
 import { scatterColour } from './scatter-core.js';
+import { latticeColour } from './lattice-core.js';
 
 const TAU = 2 * Math.PI;
 function hash3(i, j, k){
@@ -58,5 +62,6 @@ export function colourOf(desc){
     return colourFieldOf(shape, desc.D);
   }
   if (desc.kind === 'scatter') return scatterColour(desc, rgb8);
+  if (desc.kind === 'lattice') return latticeColour(desc, rgb8);
   throw new Error(`colourOf: unknown kind '${desc.kind}'`);
 }
