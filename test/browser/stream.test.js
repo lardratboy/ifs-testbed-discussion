@@ -134,6 +134,18 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.kit.nodes, 3092, 'not the nodes Node builds (buildKit, D = 10, pruned)');
   assert.equal(r.kit.classes, 290, 'not the Oh classes Node finds (createClasses, OH48)');
   assert.ok(r.kit.words > 0, 'the kit streamed without colour words');
+  // The caves (docs/caves-plan.md): the page's D = 10 caves, built in
+  // column parts by the workers, equal to Node's (buildCavesInParts,
+  // caveDesc({ D: 10 }), pruned), opening inside the start chamber (the
+  // nearest voxel is a wall, not the eye's own cell), with colour words.
+  t.diagnostic(`caves: ${JSON.stringify(r.caves)}`);
+  assert.equal(r.caves.voxels, 386153834, 'not the voxels Node builds (buildCavesInParts, D = 10)');
+  assert.equal(r.caves.nodes, 83692, 'not the nodes Node builds (buildCavesInParts, D = 10, pruned)');
+  assert.equal(r.caves.chambers, 13);
+  assert.ok(r.caves.threads > 0 && !r.caves.fellBack, `the caves were built on the main thread: ${r.caves.fellBack}`);
+  // (clearance: the nearest voxel's distance from the eye, by the DAG)
+  assert.ok(r.caves.clear >= 4 && r.caves.clear < 64, `the start view isn't inside a chamber (clearance ${r.caves.clear})`);
+  assert.ok(r.caves.words > 0, 'the caves streamed without colour words');
   assert.equal(r.mode, 'workers');
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);

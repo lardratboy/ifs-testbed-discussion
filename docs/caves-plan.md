@@ -1,6 +1,6 @@
 # Caves and mountains: a plan (2026-11-04)
 
-**Status: decided** (2026-11-04), with your answers to §6: worm tunnels as well as decision 3's changes, D = 12 by default, the plan rebuilt in each worker (decision 9 reversed), no jumps (decision 7's keys dropped), colour only.
+**Status: decided** (2026-11-04), with your answers to §6: worm tunnels as well as decision 3's changes, D = 12 by default, the plan rebuilt in each worker (decision 9 reversed), no jumps (decision 7's keys dropped), colour only. **Built** the same day: [caves-log.md](caves-log.md) has what was built and where it departed from this plan (worms as random walks, THE CAP by bounding box, the sea in basins).
 
 [nodesastuples.md](nodesastuples.md) §9 listed caves as scene type C: "a 3D noise volume with tunnels and chambers, the camera inside … `fromField` with a noise function, like the shapes. Easy." After the kit, you asked for it next, as caves and mountains, and answered:
 - **Scale:** "caves to get lost in";

@@ -96,6 +96,7 @@ pad: L stick move, R stick look, RT/LT up/down
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?world=lattice:1&amp;lattice=R,nx,ny,nz,gap,turns,axes,align
 ?world=kit:1&amp;kit=D,libs,ornaments,ground,colour
+?world=caves:&lt;seed&gt;&amp;depth=10..12
 ?quiet draws once converged   ?selftest runs streamSelftest()
 ?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()</div>
 </div>
@@ -167,6 +168,7 @@ import { scatterDesc, groundOf } from './scatter-core.js';
 import { buildScatterInWorkers, isAbort } from './scatter-build.js';
 import { latticeDesc, latticeFromParam, latticeParam, budgetOf, maxCube, stackOf, gapOf } from './lattice-core.js';
 import { kitDesc, kitFromParam, kitParam, buildKit, sideOf, KIT_LIMITS } from './kit-core.js';
+import { caveDesc } from './cave-core.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
@@ -799,7 +801,10 @@ addEventListener('pageshow', e => { if (e.persisted) pool.resume(); });
    of its own instead of a depth (the depth follows from them). The kit
    world (docs/kit-plan.md) is nested 4³ assemblies of 16³ parts, built
    here on the main thread in tens of milliseconds (kit-core.js), with a
-   depth and controls of its own. */
+   depth and controls of its own. The caves (docs/caves-plan.md) are a
+   cave network under mountains, with water and lava, built by the same
+   workers in 64 column parts (cave-core.js); the seed is the world id's
+   (caves:<seed>), and the view opens inside the start chamber. */
 let ROWS = [], CORE = null;
 const catalogue = () => {
   const out = SHAPES.map(s => ({ id: 'shape:' + s.name, label: s.name, group: 'shapes (fromField)' }));
@@ -807,6 +812,7 @@ const catalogue = () => {
   out.push({ id: 'scatter:1', label: 'specimens on hills', group: 'block-showroom specimens' });
   out.push({ id: 'lattice:' + state.lattice.seed, label: 'specimen lattice (any R, nx × ny × nz)', group: 'block-showroom specimens' });
   out.push({ id: 'kit:' + state.kit.seed, label: 'kit: nested 4³ assemblies of parts', group: 'kit world' });
+  out.push({ id: isCaves(state.world) ? state.world : 'caves:1', label: 'caves under mountains (water, lava)', group: 'natural' });
   return out;
 };
 function fillWorlds(){
@@ -819,10 +825,11 @@ function fillWorlds(){
   sel.value = state.world;
 }
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
-const isKit = id => id.startsWith('kit:');
+const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id);
 // The kit: 12, 14 and 16 as planned (decision 7), and 10, small enough for the self-test.
 const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: `L=${L} (${(4 ** L).toLocaleString()}³)` }))
   : isKit(id) ? [10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
+  : isCaves(id) ? [10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }))
   : isScatter(id) ? [9, 10, 11, 12].map(D => ({ v: D, label: `D=${D} (${((2 ** D / 128) ** 2).toLocaleString()} specimens)` }))
   : [8, 9, 10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }));
 function fillDepth(){
@@ -835,7 +842,7 @@ function fillDepth(){
   // The kit's depth is its descriptor's.
   if (isKit(state.world)){ state.depth = state.kit.D; sel.value = String(state.depth); fillKit(); return; }
   if (state.depth === null || !depthChoices(state.world).some(c => c.v === state.depth))
-    state.depth = isRow(state.world) ? 8 : isScatter(state.world) ? 12 : (state.world === 'shape:gyroid' ? 9 : 10);
+    state.depth = isRow(state.world) ? 8 : isScatter(state.world) || isCaves(state.world) ? 12 : (state.world === 'shape:gyroid' ? 9 : 10);
   sel.value = String(state.depth);
 }
 
@@ -937,7 +944,7 @@ let W = null;                    // the current world: { id, store, root, D, sid
 const CLASSES_MAX = 300000;
 async function buildWorld(signal, gen){
   const t0 = performance.now();
-  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, classes = null;
+  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, classes = null;
   if (isScatter(state.world)){
     // No poses (docs/scatter-plan.md, decision 9): classes over 1.7M nodes
     // would hold the main thread for seconds, for the pose colour mode only.
@@ -958,6 +965,17 @@ async function buildWorld(signal, gen){
     lattice.desc = desc;
     label = `lattice: ${lattice.layout.cells.length.toLocaleString()} specimens, R=${desc.R}`;
     colour = { ...desc, table: lattice.table };
+  } else if (isCaves(state.world)){
+    // In workers, 64 column parts (docs/caves-plan.md, decision 5). The
+    // descriptor is the colour: each chunk worker rebuilds the plan.
+    const desc = caveDesc({ seed: +state.world.slice(6) || 1, D: state.depth });
+    caves = await buildScatterInWorkers(desc, { workers: buildThreads, signal,
+      onPhase: (t, f) => setBuilding(`building the caves, D=${desc.D} … ${t}`, f) });
+    ({ store, root, D } = caves);
+    caves.desc = desc;
+    const i = caves.info;
+    label = `caves: ${i.chambers.toLocaleString()} chambers (${i.network.toLocaleString()} connected), ${i.pools} pools (${i.lava} lava)`;
+    colour = desc;
   } else if (isKit(state.world)){
     // On the main thread (decision 1): the default D = 14 is ~40 ms. The
     // descriptor is the colour: the workers rebuild the plan from it.
@@ -984,7 +1002,7 @@ async function buildWorld(signal, gen){
   // phase text would sit there meanwhile): say so, and let it paint.
   // (buildMs stops before that frame's wait.)
   const tBuilt = performance.now();
-  if (scatter || lattice){
+  if (scatter || lattice || caves){
     setBuilding(`${building.text.replace(/ … .*$/, '')} … preparing ${store.size.toLocaleString()} nodes for the chunk workers`, 1);
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
     if (gen !== buildGen) return false;
@@ -993,11 +1011,11 @@ async function buildWorld(signal, gen){
   const counts = createCounts(store);
   // Poses for the kit too while it's small: 6,261 nodes by default, but
   // libraries in the hundreds make hundreds of thousands.
-  if (!scatter && !lattice && store.size <= CLASSES_MAX) classes = createClasses(store, OH48);
+  if (!scatter && !lattice && !caves && store.size <= CLASSES_MAX) classes = createClasses(store, OH48);
   const snap = worldSnapshot(store, root, D, { counts, classes, colour });
   const t2 = performance.now();
   W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root), counts,
-        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, classes: classes ? classes.size : null };
+        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, classes: classes ? classes.size : null };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
@@ -1023,6 +1041,8 @@ function defaultView(){
   // The kit from outside its low corner, above it, looking in (the
   // sketch's far view, kit-plan.md §1): all of it at once, then fly in.
   if (W.kit) return { eye: [-0.35 * s, 0.9 * s, -0.45 * s], yaw: 0.68, pitch: -0.5 };
+  // Inside the start chamber, facing its first tunnel (cave-core's caveInfo).
+  if (W.caves && W.caves.info.view) return W.caves.info.view;
   if (/terrain|half-space/.test(W.id)) return { eye: [0.5 * s, 0.78 * s, 0.08 * s], yaw: 0, pitch: -0.35 };
   return { eye: [0.5 * s, 0.55 * s, -0.12 * s], yaw: 0, pitch: -0.08 };
 }
@@ -1168,7 +1188,7 @@ function loadWorld(resetView){
   if (buildAbort) buildAbort.abort();
   const ac = buildAbort = new AbortController();
   setBuilding('building ' + (isLattice(state.world) ? `the lattice, R=${state.lattice.R}, ${state.lattice.n.join('×')}`
-    : isKit(state.world) ? `the kit, D=${state.kit.D}` : state.world) + ' …', null, true);
+    : isKit(state.world) ? `the kit, D=${state.kit.D}` : isCaves(state.world) ? `the caves, D=${state.depth}` : state.world) + ' …', null, true);
   // Let the message paint before a multi-second fromField. The scatter
   // and lattice worlds build in workers, so the page keeps drawing the
   // old world meanwhile, and the toast shows the build's progress.
@@ -1462,6 +1482,8 @@ function hud(){
         `${W.lattice.unique.toLocaleString()} unique` + (W.lattice.repeats ? ` <span class="warn">${W.lattice.repeats.toLocaleString()} cells repeat</span>` : '') +
         `, ${W.lattice.skipped.toLocaleString()} recipes skipped`) + `, ${W.lattice.blocks.toLocaleString()} blocks, ${k(W.lattice.dropped || 0)} nodes pruned, ` +
       `${W.lattice.threads ? `${W.lattice.threads} threads` : '<span class="warn">main thread</span>'} ${(W.buildMs / 1000).toFixed(1)} s\n` : '') +
+    (W.caves ? `<span class="sec">caves</span> ${W.caves.info.tunnels.toLocaleString()} tunnels (${W.caves.info.mouths} mouths), ${W.caves.info.worms.toLocaleString()} worms, ` +
+      `${k(W.voxels)} voxels, ${W.caves.threads ? `${W.caves.threads} threads, slowest part ${(W.caves.ms.slowestPart / 1000).toFixed(1)} s` : '<span class="warn">main thread</span>'}\n` : '') +
     (W.kit ? `<span class="sec">kit</span> libraries ${W.kit.desc.libs.join(', ')}, ${W.kit.desc.ornaments} ornaments, ${W.kit.desc.ground ? 'ground and gravity' : 'floating'}, ` +
       `colour in level-${W.kit.desc.colourLevel} frames: ${k(W.voxels)} voxels, ${W.classes ? `${W.classes.toLocaleString()} Oh classes, ` : ''}${k(W.kit.dropped)} nodes pruned\n` : '') +
     `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
@@ -1484,7 +1506,8 @@ function hud(){
                              threads: W.scatter.threads, fellBack: W.scatter.fellBack || null, ms: W.scatter.ms } : null,
       lattice: W.lattice ? { param: latticeParam(W.lattice.desc), specimens: W.lattice.layout.cells.length, unique: W.lattice.unique, repeats: W.lattice.repeats,
                              skipped: W.lattice.skipped, blocks: W.lattice.blocks, dropped: W.lattice.dropped, threads: W.lattice.threads, fellBack: W.lattice.fellBack || null, ms: W.lattice.ms } : null,
-      kit: W.kit ? { param: kitParam(W.kit.desc), seed: W.kit.desc.seed, nodes: W.kit.nodes, dropped: W.kit.dropped, classes: W.classes, ms: W.kit.totalMs } : null },
+      kit: W.kit ? { param: kitParam(W.kit.desc), seed: W.kit.desc.seed, nodes: W.kit.nodes, dropped: W.kit.dropped, classes: W.classes, ms: W.kit.totalMs } : null,
+      caves: W.caves ? { desc: W.caves.desc, info: W.caves.info, threads: W.caves.threads, fellBack: W.caves.fellBack || null, ms: W.caves.ms } : null },
     eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
     resident: S.cache.size, cacheBytes: S.cacheBytes, missing, drawn: fr.draw.length, holes: fr.holes.length,
@@ -1665,6 +1688,14 @@ window.streamSelftest = async function streamSelftest(opts = {}){
   report.kit = { param: kitParam(W.kit.desc), nodes: W.nodes, voxels: W.voxels, D: W.D, classes: W.classes, buildMs: Math.round(W.buildMs),
                  words: [...streamer.S.cache.values()].reduce((a, e) => a + (e.words || 0), 0) };
   state.kit = savedKit;
+  // 7. The caves (docs/caves-plan.md): column parts in workers, opening
+  // inside the start chamber, streamed like any DAG.
+  state.world = 'caves:1'; state.depth = 10; fillWorlds(); fillDepth();
+  await loadWorld(true);
+  await run('switch to caves', { until: isConverged });
+  report.caves = { nodes: W.nodes, voxels: W.voxels, D: W.D, threads: W.caves.threads, fellBack: W.caves.fellBack || null,
+                   chambers: W.caves.info.chambers, eye: cam.eye.map(Math.round), clear: clearance(), buildMs: Math.round(W.buildMs),
+                   words: [...streamer.S.cache.values()].reduce((a, e) => a + (e.words || 0), 0) };
   report.glError = gl.getError();
   report.mode = pool.mode; report.completed = pool.completed; report.discarded = streamer.S.stats.discarded;
   report.gpu = { ...gpu };
