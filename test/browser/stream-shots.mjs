@@ -53,6 +53,15 @@ export const SHOTS = {
   'kit-street':        'world=kit:1&kit=14,8.6.4.3,4,1,2&eye=328,1966,328&yaw=0.78&pitch=-0.05',
   'kit-floating':      'world=kit:1&kit=14,8.6.4.3,4,0,2',
   'kit-d16':           'world=kit:1&kit=16,8.6.4.3.2,4,1,2',
+  // The caves (docs/caves-log.md), D = 12, seed 1: the start chamber (the
+  // default view), the range from outside, a lava pool and a water pool
+  // from their chambers, and a mouth from the slope outside it (the
+  // viewpoints from cave-core's plan).
+  'caves-start':       'world=caves:1&depth=12',
+  'caves-outside':     'world=caves:1&depth=12&eye=-500,3300,-500&yaw=0.78&pitch=-0.42',
+  'caves-lava':        'world=caves:1&depth=12&eye=2137,544,1373&yaw=0.80&pitch=-0.45',
+  'caves-water':       'world=caves:1&depth=12&eye=1788,1095,2761&yaw=0.98&pitch=-0.54',
+  'caves-mouth':       'world=caves:1&depth=12&eye=2356,856,1837&yaw=-3.13&pitch=-0.1',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
