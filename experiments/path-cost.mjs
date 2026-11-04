@@ -32,7 +32,8 @@
    2026-11-02, stencil-pass.md §7–8), clear and blit included. Nothing here touches
    a GPU.
 
-   A view marked `check` (the lattice, benched in Chrome 2026-11-03) is
+   A view marked `check` (the lattice, benched in Chrome 2026-11-03; the
+   kit, 2026-11-04, whose rays the occupancy line doesn't predict) is
    rebuilt and reported but kept out of the fit: another browser on the
    same GPU costs twice as much a cube, and one view would pull the
    Safari fit toward it. §4 holds it to the rule instead: the rule's
@@ -45,6 +46,7 @@ import { SHAPES, fieldOf } from './shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from './testbed-corpus.mjs';
 import { buildScatter, scatterDesc } from '../scatter-core.js';
 import { buildLattice, latticeDesc } from '../lattice-core.js';
+import { buildKit, kitDesc } from '../kit-core.js';
 
 const PRINT = process.argv.includes('--print');
 const started = performance.now();
@@ -83,6 +85,20 @@ const VIEWS = [
     make: () => { const b = buildLattice(latticeDesc({ R: 64, n: 10 })); return { store: b.store, root: b.root, D: b.D }; },
     eye: [-405, 1139, -811], yaw: 0.588, pitch: -0.463, canvas: [2560, 1323], raster: 1.31, cubes: 192.8e3, ray: 3.33,
     rows: { density: 1.31, 'ray ≥ lod 3': 3.14, 'ray ≥ lod 1': 3.25 } },
+  // 2026-11-04, the kit world at D = 16 from a street (kit-findings.md
+  // question 4: kit:1, ?kit=16,8.6.4.3.2,4,1,2), wall clock, no timer
+  // extension, on the Safari rebenches' canvas. The first view whose
+  // ray-only row beats its raster row while the rule picks raster for most
+  // chunks: 12.4M cubes in the cut, 3.95M drawn, ~1% full. In the ray rows
+  // A check, not fitted: its rays cost half what the occupancy line
+  // predicts (from a street they meet a wall soon; the seed row's, as
+  // sparse, run deep), so a line through it fits neither it nor the
+  // others. `refit` is the fit with it in, for the comparison
+  // (path-occupancy.md §7).
+  { name: 'kit D = 16, street', check: true, refit: true,
+    make: () => { const b = buildKit(kitDesc({ D: 16 })); return { store: b.store, root: b.root, D: 16 }; },
+    eye: [1311, 7864, 1311], yaw: 0.78, pitch: -0.05, canvas: [2560, 1357], raster: 16.46, cubes: 3.95e6, ray: 15.17,
+    rows: { density: 17.93, 'ray ≥ lod 3': 14.23, 'ray ≥ lod 1': 14.93 } },
 ];
 
 // The viewer's frustum (viewProj's 0.9 rad vertical field of view at the
@@ -122,12 +138,16 @@ for (const v of VIEWS){
 }
 
 // c_px(o) = a + b·o, least squares; c_cube, the mean of the raster rows.
-// Over the fitted views only (not `check`).
-const fitted = views.filter(v => !v.check);
-const mo = sum(fitted, v => v.occupancy) / fitted.length, mp = sum(fitted, v => v.nsPerPixel) / fitted.length;
-const b = sum(fitted, v => (v.occupancy - mo) * (v.nsPerPixel - mp)) / sum(fitted, v => (v.occupancy - mo) ** 2), a = mp - b * mo;
-const cCube = sum(fitted, v => v.nsPerCube) / fitted.length, cPx = o => a + b * o;
-const fit = { a, b, cCube, empty: a / cCube, full: (a + b) / cCube };
+// Over the fitted views only (not `check`); `refit` adds the views marked
+// so (the kit), to show what they would do to the rule.
+function fitOf(list){
+  const mo = sum(list, v => v.occupancy) / list.length, mp = sum(list, v => v.nsPerPixel) / list.length;
+  const b = sum(list, v => (v.occupancy - mo) * (v.nsPerPixel - mp)) / sum(list, v => (v.occupancy - mo) ** 2), a = mp - b * mo;
+  const cCube = sum(list, v => v.nsPerCube) / list.length;
+  return { a, b, cCube, empty: a / cCube, full: (a + b) / cCube };
+}
+const fitted = views.filter(v => !v.check), fit = fitOf(fitted), refit = fitOf(views.filter(v => !v.check || v.refit));
+const { a, b, cCube } = fit, cPx = o => a + b * o;
 
 // The rules, raster first (a chunk resident as records turns into a page
 // above threshold · band), and the model's frame.
@@ -137,6 +157,8 @@ const RULES = [
   { name: 'constant 0.2', th: () => 0.2, n: l => l.cubes },
   { name: 'by occupancy, 0.26 → 0.015 (fitted to three views)', th: o => 0.26 + (0.015 - 0.26) * o, n: l => l.cubes },
   { name: 'by occupancy, 0.27 → 0.025 (refitted to four, the default)', th: o => 0.27 + (0.025 - 0.27) * o, n: l => l.cubes },
+  // 2026-11-04: the fit with the kit's street bench in it (refit).
+  { name: `by occupancy, ${refit.empty.toFixed(2)} → ${refit.full.toFixed(3)} (refitted with the kit)`, th: o => refit.empty + (refit.full - refit.empty) * o, n: l => l.cubes },
 ];
 const outcomes = [];
 for (const v of views) for (const r of RULES){
@@ -172,6 +194,7 @@ const text = [
   `- c_px(o) = **${a.toFixed(3)} ${b < 0 ? '−' : '+'} ${Math.abs(b).toFixed(3)}·o** ns a footprint pixel: ${cPx(0).toFixed(3)} for an empty chunk, ${cPx(1).toFixed(3)} for a full one.`,
   `- c_cube = **${cCube.toFixed(2)} ns** (the mean of the raster rows).`,
   `- So the threshold runs from **${fit.empty.toFixed(3)}** records a pixel (empty) to **${fit.full.toFixed(3)}** (full). The viewer uses 0.27 and 0.025 (0.26 and 0.015 before the scatter bench). The terrain rebench moved the fit\'s full end to 0.029; the default stayed, because 0.03 traces fewer chunks and the model makes no view faster with it (stencil-pass.md §8).`,
+  `- With the kit\'s street bench in the fit (a check, see §4), it would run from **${refit.empty.toFixed(3)}** to **${refit.full.toFixed(3)}** (c_px(o) = ${refit.a.toFixed(3)} ${refit.b < 0 ? '−' : '+'} ${Math.abs(refit.b).toFixed(3)}·o, c_cube ${refit.cCube.toFixed(2)} ns). §3 has what that rule would trace; the default stays (path-occupancy.md §7).`,
   '',
   '## 3. What each rule traces, and the model\'s frame',
   '',
@@ -203,5 +226,5 @@ console.log(text);
 if (!PRINT){
   mkdirSync(new URL('../docs/data/', import.meta.url), { recursive: true });
   writeFileSync(new URL('../docs/path-cost-results.md', import.meta.url), text);
-  writeFileSync(new URL('../docs/data/path-cost.json', import.meta.url), JSON.stringify({ fit, views: views.map(({ leaves, ...v }) => v), outcomes }, null, 1));
+  writeFileSync(new URL('../docs/data/path-cost.json', import.meta.url), JSON.stringify({ fit, refit, views: views.map(({ leaves, ...v }) => v), outcomes }, null, 1));
 }

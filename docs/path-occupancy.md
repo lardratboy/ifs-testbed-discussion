@@ -127,8 +127,43 @@ The rebuilt view agrees with the bench: 15 visible leaves, 190K cubes (the bench
 
 What it adds to the model: a world of separate specimens with gaps, mostly empty chunks (occupancy 0.06), where raster is cheap because there's little surface. It agrees with the scatter world's reading: sparse content near the eye stays raster.
 
+## 7. A check from the kit: rays the occupancy line doesn't predict (2026-11-04)
+
+Your bench of the kit world at D = 16 from a street ([kit-findings.md](kit-findings.md) question 4): `?world=kit:1&kit=16,8.6.4.3.2,4,1,2&eye=1311,7864,1311&yaw=0.78&pitch=-0.05&bench`. It ran on a 2560 × 1357 canvas, wall clock, with no timer extension. I've taken it to be Safari, since the canvas is that of your Safari rebenches. If it was Chrome, the reading below changes only in its absolute costs.
+
+| row | ms | cubes | traced | ray pass on |
+|---|---|---|---|---|
+| raster only | 16.46 | 3.95M | 0 | – |
+| density > 0.27…0.025 (the default) | 17.93 | 3.44M | 42 | 18% of pixels |
+| density, misses discarded (the old pass) | 19.12 | 3.44M | 42 | 18% |
+| density, full-screen ray pass | 19.48 | 3.44M | 42 | 100% |
+| **ray ≥ lod 3** | **14.23** | 0 | 461 | 100% |
+| ray ≥ lod 1 | 14.93 | 0 | 682 | 100% |
+| ray only | 15.17 | 0 | 682 | 100% |
+
+**The rebuilt view agrees with the bench:** 259 visible leaves and 3.95M cubes, where the bench drew 3.95M cubes in 259 draws.
+
+**This is the first view where tracing wins, and the rule picks the worst row.** Ray ≥ lod 3 is 14% under raster only. The default rule traces 42 chunks and lands 9% *over* raster only, the slowest of the five ways. The stencil still pays: it's 1.6 ms under the full-screen pass.
+
+**Why: the kit's rays are cheap for its occupancy.**
+- Its raster cost is ordinary: 4.17 ns a cube, a little above the Safari views' 3.03–3.71.
+- Its ray cost isn't: 0.454 ns a footprint pixel at occupancy 0.057, where the fit says 0.881. That's half.
+- So its own threshold there is **0.109** records a pixel, and the rule's is 0.256. With the band, its own numbers would trace 88 of the 259 visible leaves (at a single threshold, its occupancy's); the rule traces 15.
+
+Occupancy stands in for how far a ray goes before it hits. In the seed row, as sparse (0.015), the voxels are porous noise and rays run deep. In the kit they're arranged in walls, slabs and posts, so from a street a ray meets a wall soon. A chunk's fraction of kept cells can't tell those apart.
+
+**It's a check, not in the fit** ([path-cost-results.md](path-cost-results.md) §4). With it in, the fit would run from 0.203 to 0.043 (§2 there). In the model, that rule saves the kit 2% (12.75 → 12.46 ms), costs the graph row 7% and the terrain 3%, and saves the scatter 1%. A line through the kit fits neither it nor the others, so the default stays at 0.27 → 0.025.
+
+**The model also misses what the mix costs.** It puts the default rule's kit frame at 12.75 ms, where the bench measured 17.93. In the density row the ray pass took 5.61 ms for 18% of the canvas: 8.9 ns a marked pixel, against 4.0 for the ray-only row over all of it. Meanwhile raster dropped only from 19.26 to 15.68 ms for 13% fewer cubes. The wall clock's passes aren't additive (raster only's raster pass, 19.26 ms, is more than its total, 16.46), so read these as directions, not costs. My guess, not measured: the traced chunks are the densest on screen, so the farthest, and much of their stencilled area is behind near raster, where each ray pays the march's setup only to stop. The model charges a footprint pixel the same however much of it the raster covers.
+
+Two things the bench showed on the way:
+- **The attribute heap overflowed.** In the ray rows, 16 pages had no words: 64 MB doesn't hold the whole D = 16 street cut as pages (682 of them). The default rule traces 42, so it doesn't arise there, but a rule that traced the kit as its own numbers suggest (88 to 139 chunks) would come closer.
+- **The view after a bench isn't the bench's density row.** The HUD afterwards showed 276 chunks traced by density, not 42. Pages the bench's ray rows left resident have no record count, so the rule keeps them as pages until a records job measures them (stream-core §2b, by design). A `?bench` leaves the cache in the last row's kind.
+
 ## Questions
 
 1. *(Done: [stencil-pass.md](stencil-pass.md). The 27 traced terrain chunks turn out to be almost all hidden under raster surface chunks: with the stencil's depth test they mark 1% of the pixels, and the march's work falls from 9.6 steps a pixel to 0.1.)* **Limit the ray pass to the traced chunks (question 2 of [ray-depth-findings.md](ray-depth-findings.md)) next?** Draw the traced chunks' boxes into the stencil, then run the full-screen pass with a stencil test. This rule is what makes it urgent: it is the first rule that traces chunks on the terrain, and without the stencil those 27 chunks cost about 2 ms more than they save. With it, the model's terrain frame is 1.30 ms against 1.83 raster only. **Measured 2026-11-02** (stencil-pass.md §8, taller canvas): 1.53 ms against 1.74 raster only.
 2. **Until then, keep occupancy as the viewer's default?** On your three views it should win on the graph row (≤ 0.86 against 1.21 ms), tie on the seed row, and lose about 2 ms on the terrain. `?density=0.2` gives the constant rule back, now counting cubes without the tail, which traces less of the graph row than before (§2).
 3. **Re-run `?bench` on the graph row and the terrain** to check §3's predictions: graph row by density ≈ 0.86 ms (all traced), terrain by density ≈ 4 ms. New times go in `experiments/path-cost.mjs`'s `VIEWS`, and a re-fit updates the thresholds. The bench reports `baseMs` (clear and blit) too. Subtracting it from both rows would take the wall clock's fixed part out of the fit, which matters most on the graph row.
+4. **A better stand-in for a ray's cost than occupancy?** (§7, the kit.) The rule needs a chunk's cost a footprint pixel. Occupancy gets the rows, the terrain and the scatter right, but halves the kit's. A page job could measure it instead: trace a few dozen rays through the page on the CPU (`traceCPU` reads the same arrays) and report mean steps. The threshold would then take steps where it takes occupancy now. That's a new streamer decision, so it needs `chooseKinds`, `expectedKinds` and the page's `invariants()` changed together, and a rebench of all five views. Or leave the rule, and let the kit's viewer default to ray ≥ lod 3, which is 14% under raster on this bench.
+

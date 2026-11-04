@@ -65,11 +65,22 @@ How that compares on a real GPU needs your bench (question 4).
    - **(c)** a two-scale colour: the fine gamut (level 2) blended with a coarse one (level L − 1), so far views read as large gradients and near views keep each assembly's own patch.
 
    I'd pick (c): it serves both distances without a control. It goes past your "gamut is good enough for now", though, so it's your call.
+
+[BPT: I also pick (c) ]
+
 2. **The opening view.** The viewer opens outside the low corner (the sketch's far view), where the kit is 17 coarse chunks. From a street (`?eye=328,1966,328&yaw=0.78&pitch=-0.05` at D = 14) it is what makes the kit worth flying. I'd open on the street, with the outside one a keypress away. Which do you want?
+
+[BPT: let's open on the street ]
+
 3. **Colour in the simulated flights.** `stream.mjs` flies without colour, which is the floor for every world but hides 3× for the kit. Should its flights carry each world's colour? That regenerates every row of stream-results.md, about 10 min. I'd do it, since it's the number "interactive" rests on.
-4. **A bench on your GPU.** `?bench` runs on the view it opens with:
+
+[BPT: 10 minutes of what? not sure I understand ]
+
+4. *(Benched 2026-11-04, D = 16 street: [path-occupancy.md](path-occupancy.md) §7. Ray ≥ lod 3 was best at 14.23 ms, 14% under raster only; the default rule was worst at 17.93, because the kit's rays cost half what its occupancy predicts. Its question 4 asks what to do about it.)* **A bench on your GPU.** `?bench` runs on the view it opens with:
    - street, D = 14: `stream-viewer.html?world=kit:1&kit=14,8.6.4.3,4,1,2&eye=328,1966,328&yaw=0.78&pitch=-0.05&bench`
    - street, D = 16: `stream-viewer.html?world=kit:1&kit=16,8.6.4.3.2,4,1,2&eye=1311,7864,1311&yaw=0.78&pitch=-0.05&bench`
 
    The bench times go in `experiments/path-cost.mjs`'s `VIEWS` as before.
 5. **Ornaments.** At 4 (the default), specimens are a third of the bottom library and 45% of the kit's nodes. Up close they read as texture on the structure. Do you want more of them, or fewer?
+
+[BPT: I think it looks about right for now ]

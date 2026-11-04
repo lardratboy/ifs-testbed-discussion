@@ -6,6 +6,13 @@
   "empty": 0.26995295938392755,
   "full": 0.028579740603647524
  },
+ "refit": {
+  "a": 0.7278791627806054,
+  "b": -0.5754242554977569,
+  "cCube": 3.5827326551216303,
+  "empty": 0.2031631251469682,
+  "full": 0.04255268867603318
+ },
  "views": [
   {
    "name": "seed row #42.0, inside",
@@ -124,6 +131,37 @@
    "occupancy": 0.06038782319977231,
    "nsPerCube": 6.7946058091286305,
    "nsPerPixel": 1.7274628746955152
+  },
+  {
+   "name": "kit D = 16, street",
+   "check": true,
+   "refit": true,
+   "eye": [
+    1311,
+    7864,
+    1311
+   ],
+   "yaw": 0.78,
+   "pitch": -0.05,
+   "canvas": [
+    2560,
+    1357
+   ],
+   "raster": 16.46,
+   "cubes": 3950000,
+   "ray": 15.17,
+   "rows": {
+    "density": 17.93,
+    "ray ≥ lod 3": 14.23,
+    "ray ≥ lod 1": 14.93
+   },
+   "visibleLeaves": 259,
+   "visibleCubes": 3946646,
+   "visibleWithTail": 3949566,
+   "footprint": 33432266.994786847,
+   "occupancy": 0.05718973326675226,
+   "nsPerCube": 4.167088607594937,
+   "nsPerPixel": 0.4537532558700098
   }
  ],
  "outcomes": [
@@ -166,6 +204,18 @@
   {
    "view": "seed row #42.0, inside",
    "rule": "by occupancy, 0.27 → 0.025 (refitted to four, the default)",
+   "traced": 0,
+   "leaves": 428,
+   "visibleTraced": 0,
+   "visible": 92,
+   "cubesLeft": 363860,
+   "rasterMs": 1.250457164675822,
+   "rayMs": 0,
+   "totalMs": 1.250457164675822
+  },
+  {
+   "view": "seed row #42.0, inside",
+   "rule": "by occupancy, 0.20 → 0.043 (refitted with the kit)",
    "traced": 0,
    "leaves": 428,
    "visibleTraced": 0,
@@ -224,6 +274,18 @@
    "totalMs": 0.9785379530264906
   },
   {
+   "view": "graph row ·FEV/OFEV, inside",
+   "rule": "by occupancy, 0.20 → 0.043 (refitted with the kit)",
+   "traced": 496,
+   "leaves": 532,
+   "visibleTraced": 62,
+   "visible": 69,
+   "cubesLeft": 95088,
+   "rasterMs": 0.32678357300801014,
+   "rayMs": 0.7950113279936617,
+   "totalMs": 1.121794901001672
+  },
+  {
    "view": "terrain D = 11, low",
    "rule": "constant 0.2, seam tail counted (the bench's)",
    "traced": 0,
@@ -270,6 +332,18 @@
    "rasterMs": 1.1782154781517455,
    "rayMs": 0.22891582140043598,
    "totalMs": 1.4071312995521814
+  },
+  {
+   "view": "terrain D = 11, low",
+   "rule": "by occupancy, 0.20 → 0.043 (refitted with the kit)",
+   "traced": 18,
+   "leaves": 705,
+   "visibleTraced": 4,
+   "visible": 230,
+   "cubesLeft": 428942,
+   "rasterMs": 1.4741208078117312,
+   "rayMs": 0.04685484931638761,
+   "totalMs": 1.5209756571281188
   },
   {
    "view": "scatter D = 12, default view",
@@ -320,6 +394,18 @@
    "totalMs": 2.899520034179842
   },
   {
+   "view": "scatter D = 12, default view",
+   "rule": "by occupancy, 0.20 → 0.043 (refitted with the kit)",
+   "traced": 17,
+   "leaves": 607,
+   "visibleTraced": 5,
+   "visible": 215,
+   "cubesLeft": 801631,
+   "rasterMs": 2.7549200994235252,
+   "rayMs": 0.1592863404590953,
+   "totalMs": 2.9142064398826206
+  },
+  {
    "view": "lattice R = 64, 10³ (Chrome)",
    "rule": "constant 0.2, seam tail counted (the bench's)",
    "traced": 1,
@@ -366,6 +452,78 @@
    "rasterMs": 0.6534537367750092,
    "rayMs": 0,
    "totalMs": 0.6534537367750092
+  },
+  {
+   "view": "lattice R = 64, 10³ (Chrome)",
+   "rule": "by occupancy, 0.20 → 0.043 (refitted with the kit)",
+   "traced": 1,
+   "leaves": 15,
+   "visibleTraced": 1,
+   "visible": 15,
+   "cubesLeft": 168846,
+   "rasterMs": 0.5802635365988398,
+   "rayMs": 0.05008429885625441,
+   "totalMs": 0.6303478354550942
+  },
+  {
+   "view": "kit D = 16, street",
+   "rule": "constant 0.2, seam tail counted (the bench's)",
+   "traced": 82,
+   "leaves": 682,
+   "visibleTraced": 25,
+   "visible": 259,
+   "cubesLeft": 3199063,
+   "rasterMs": 10.99403959929459,
+   "rayMs": 1.5370268589952318,
+   "totalMs": 12.531066458289821
+  },
+  {
+   "view": "kit D = 16, street",
+   "rule": "constant 0.2",
+   "traced": 81,
+   "leaves": 682,
+   "visibleTraced": 25,
+   "visible": 259,
+   "cubesLeft": 3199063,
+   "rasterMs": 10.99403959929459,
+   "rayMs": 1.5370268589952318,
+   "totalMs": 12.531066458289821
+  },
+  {
+   "view": "kit D = 16, street",
+   "rule": "by occupancy, 0.26 → 0.015 (fitted to three views)",
+   "traced": 52,
+   "leaves": 682,
+   "visibleTraced": 17,
+   "visible": 259,
+   "cubesLeft": 3391848,
+   "rasterMs": 11.656572948637823,
+   "rayMs": 1.0369759821632893,
+   "totalMs": 12.693548930801112
+  },
+  {
+   "view": "kit D = 16, street",
+   "rule": "by occupancy, 0.27 → 0.025 (refitted to four, the default)",
+   "traced": 42,
+   "leaves": 682,
+   "visibleTraced": 15,
+   "visible": 259,
+   "cubesLeft": 3441529,
+   "rasterMs": 11.827308842658212,
+   "rayMs": 0.9219549193579558,
+   "totalMs": 12.749263762016168
+  },
+  {
+   "view": "kit D = 16, street",
+   "rule": "by occupancy, 0.20 → 0.043 (refitted with the kit)",
+   "traced": 105,
+   "leaves": 682,
+   "visibleTraced": 31,
+   "visible": 259,
+   "cubesLeft": 3054892,
+   "rasterMs": 10.498575245179056,
+   "rayMs": 1.9602442763253716,
+   "totalMs": 12.458819521504427
   }
  ]
 }
