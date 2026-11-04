@@ -22,7 +22,7 @@
       the same R and cube. */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createCounts } from '../dag-core.js';
-import { buildLattice, latticeDesc, maxCube, estimateNodes, stackOf, printRange, recipeCap, NODES_PER_R2, NODES_SHARED, RECIPE_CAP, LATTICE_LIMITS } from '../lattice-core.js';
+import { buildLattice, latticeDesc, maxCube, estimateNodes, stackOf, printRange, recipeCap, NODES_SHARED, RECIPE_CAP, LATTICE_LIMITS } from '../lattice-core.js';
 
 const QUICK = process.argv.includes('--quick');
 const started = performance.now();
@@ -42,7 +42,7 @@ function measure(over){
 }
 
 const RS = [5, 6, 7, 8, 9, 12, 13, 16, 17, 24, 27, 31, 32, 37, 48, 63, 64];
-const out = { quick: QUICK, nodesPerR2: NODES_PER_R2, nodesShared: NODES_SHARED, limits: LATTICE_LIMITS, recipeCap: RECIPE_CAP,
+const out = { quick: QUICK, nodesPerR2: 'min(0.4, 0.25 + 0.003·R)', nodesShared: NODES_SHARED, limits: LATTICE_LIMITS, recipeCap: RECIPE_CAP,
               sweep: [], variants: [], yield: [], largest: [], align: [] };
 // The first budget's largest cube: 0.4·R² nodes a specimen, at most 2M, and 32³.
 const firstCube = R => { let n = 1; while (n < 32 && (n + 1) ** 3 * 0.4 * R * R <= 2e6) n++; return n; };
@@ -111,7 +111,7 @@ const text = [
   '',
   '## 4. The largest lattices now',
   '',
-  `The largest cube the budget allows at each R (${n(LATTICE_LIMITS.nodes)} estimated nodes at ${NODES_PER_R2}·R² a specimen + ${n(NODES_SHARED)}, at most 128³ and D = ${LATTICE_LIMITS.D}), random axes, one thread. Pass B reuses pass A's occupancies, so a lattice whose cells mostly repeat builds fast.`,
+  `The largest cube the budget allows at each R (${n(LATTICE_LIMITS.nodes)} estimated nodes: min(0.4, 0.25 + 0.003·R)·R² a specimen, or, with B dividing the pitch, that for each of at most ${n(RECIPE_CAP)} different specimens plus the tree above the blocks; + ${n(NODES_SHARED)}; at most 128³ and D = ${LATTICE_LIMITS.D}), random axes, one thread. Pass B reuses pass A's occupancies, so a lattice whose cells mostly repeat builds fast.`,
   '',
   table(['R', 'gap', 'turned', 'cube', 'specimens', 'D', 'nodes', 'pruned away', 'estimate', 'nodes / specimen', 'snapshot', 'blocks / specimen', 'unique', 'cells repeated', 'pass A', 'pass B', 'graft', 'prune', 'total'],
     G.map(r => [r.param.R, r.param.gap, r.param.rotate ? 'yes' : 'no', `${r.param.n[0]}³`, n(r.specimens), r.D, n(r.nodes), n(r.dropped), n(r.estimate), f(r.perSpecimen, 2),

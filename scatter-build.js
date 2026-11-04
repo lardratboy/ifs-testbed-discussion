@@ -8,8 +8,13 @@
        others run pass A over contiguous ranges of recipes;
      - pass B sends each recipe back to the worker that built it, which
        still holds its occupancy;
-     - the main thread imports each worker's store (ground first, so ids
-       stay children-first), grafts, and that's the world.
+     - one more worker, the assembler, takes each part straight from the
+       worker that made it (a MessageChannel a builder), imports them in
+       a fixed order (ground first, so ids stay children-first), grafts
+       and prunes, and sends the pruned keys back. The main thread holds
+       the world as a read-only storeView of them: it never imports,
+       grafts or prunes, so it keeps drawing the old world meanwhile (at
+       R = 5, 128³ that was 6–12 s held still; docs/lattice3d-log.md §8).
    The lattice world has no ground, and with axes 'traits' no pass A
    either (its cells don't need to be unique): pass B builds and places
    each cell, the cells dealt round the workers.
@@ -29,8 +34,8 @@
    Without workers (or if one fails) it falls back to buildScatter or
    buildLattice on the main thread, which is the same world, much slower.
    A cancelled build never falls back. */
-import { createStore, EMPTY } from './dag-core.js';
-import { scatterLayout, pickUnique, moreUntil, assignCells, mergePart, buildScatter, TABLE_WORDS } from './scatter-core.js';
+import { storeView } from './dag-core.js';
+import { scatterLayout, pickUnique, moreUntil, assignCells, buildScatter } from './scatter-core.js';
 import * as lattice from './lattice-core.js';
 
 const abortError = () => new DOMException('the build was superseded', 'AbortError');
@@ -39,7 +44,7 @@ export const PLACE_SLICE = 32768;
 
 function spawn(){
   const w = new Worker(new URL('./scatter-worker.js', import.meta.url), { type: 'module' });
-  let next = 0;
+  let next = 0, failed = null;
   const waiting = new Map();
   const ready = new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('scatter worker startup timed out')), 10000);
@@ -49,10 +54,21 @@ function spawn(){
       waiting.delete(data.id);
       if (p) data.error ? p.reject(new Error(data.error)) : p.resolve(data);
     };
-    w.onerror = e => { e.preventDefault(); clearTimeout(t); reject(new Error(e.message || 'scatter worker error')); for (const p of waiting.values()) p.reject(new Error('scatter worker error')); };
+    // A worker that has failed fails every ask after too: the assembler's
+    // finish may be asked after the error, and would wait for ever.
+    w.onerror = e => { e.preventDefault(); clearTimeout(t); failed = new Error(e.message || 'scatter worker error'); reject(failed); for (const p of waiting.values()) p.reject(failed); };
   });
-  const ask = msg => new Promise((resolve, reject) => { const id = next++; waiting.set(id, { resolve, reject }); w.postMessage({ ...msg, id }); });
+  const ask = (msg, transfer = []) => new Promise((resolve, reject) => { if (failed) return reject(failed); const id = next++; waiting.set(id, { resolve, reject }); w.postMessage({ ...msg, id }, transfer); });
   return { ready, ask, close: () => w.terminate() };
+}
+// A channel from a builder to the assembler: the builder's tagged results go down it.
+function connect(asm, builder){
+  const ch = new MessageChannel();
+  return Promise.all([asm.ask({ type: 'asm-port' }, [ch.port1]), builder.ask({ type: 'port' }, [ch.port2])]);
+}
+// The assembler's answer as the world: the pruned keys, read through a view.
+function assembled(r){
+  return { store: storeView({ keys: r.keys }), root: r.root, table: r.table, blocks: r.blocks, dropped: r.dropped, nodes: r.keys.length / 9 };
 }
 
 export async function buildScatterInWorkers(desc, { workers = 4, onPhase = () => {}, signal = null } = {}){
@@ -60,28 +76,30 @@ export async function buildScatterInWorkers(desc, { workers = 4, onPhase = () =>
   const fallback = () => isLattice ? lattice.buildLattice(desc, { onPhase }) : buildScatter(desc, { onPhase });
   if (signal?.aborted) throw abortError();
   if (!workers) return { ...fallback(), threads: 0 };
-  const t0 = performance.now(), pool = Array.from({ length: workers + (isLattice ? 0 : 1) }, spawn);
+  const t0 = performance.now(), pool = Array.from({ length: workers + (isLattice ? 0 : 1) }, spawn), asm = spawn();
   // Every wait races the signal, so a cancel doesn't wait for a worker.
   const cancelled = new Promise((_, reject) => signal?.addEventListener('abort', () => reject(abortError()), { once: true }));
   cancelled.catch(() => {});
   const wait = p => Promise.race([p, cancelled]);
   try {
-    await wait(Promise.all(pool.map(p => p.ready)));
-    return isLattice ? await latticeInWorkers(desc, pool, { t0, wait, onPhase })
-                     : await scatterInWorkers(desc, pool, { t0, wait, onPhase });
+    await wait(Promise.all([...pool, asm].map(p => p.ready)));
+    await wait(Promise.all(pool.map(p => connect(asm, p))));
+    return isLattice ? await latticeInWorkers(desc, pool, asm, { t0, wait, onPhase })
+                     : await scatterInWorkers(desc, pool, asm, { t0, wait, onPhase });
   } catch (e){
     if (isAbort(e) || signal?.aborted) throw abortError();
     console.warn(`${desc.kind || 'scatter'}: workers failed, building on the main thread`, e);
     return { ...fallback(), threads: 0, fellBack: String(e.message || e) };
   } finally {
     for (const p of pool) p.close();
+    asm.close();
   }
 }
 
-async function scatterInWorkers(desc, pool, { t0, wait, onPhase }){
+async function scatterInWorkers(desc, pool, asm, { t0, wait, onPhase }){
   const layout = scatterLayout(desc), N = layout.cells.length, [groundW, ...builders] = pool;
   onPhase(`ground and ${N} specimens on ${builders.length} threads`, 0);
-  const groundP = groundW.ask({ type: 'ground', desc });
+  const groundP = groundW.ask({ type: 'ground', desc, tag: 'ground' });
   // Pass A: contiguous ranges, one per builder; who built what, for pass B.
   const prints = [], owner = [];
   let picked = [];
@@ -97,24 +115,23 @@ async function scatterInWorkers(desc, pool, { t0, wait, onPhase }){
     onPhase(`fingerprinted ${prints.length} recipes, ${picked.length} of ${N} unique`, 0.7 * picked.length / N);
   }
   const tA = performance.now();
-  // Pass B, each recipe on its builder; the ground's keys come in first.
+  // Pass B, each recipe on its builder, every part to the assembler; the
+  // ground's keys are merged first.
   const jobs = assignCells(layout, picked);
   onPhase('placing', 0.7);
-  const parts = builders.map((b, k) => b.ask({ type: 'place', desc, jobs: jobs.filter(j => owner[j.n] === k) }));
-  const store = createStore(), ground = await wait(groundP), groundRoot = store.importKeys(ground.keys)[ground.root];
-  const blocks = [], table = new Int32Array(TABLE_WORDS * N);
-  for (const part of await wait(Promise.all(parts))) mergePart(store, layout, prints, table, blocks, part);
+  await wait(asm.ask({ type: 'assemble', desc, order: ['ground', ...builders.map((_, k) => k)], prints }));
+  await wait(Promise.all([groundP, ...builders.map((b, k) => b.ask({ type: 'place', desc, jobs: jobs.filter(j => owner[j.n] === k), tag: k }))]));
   const tB = performance.now();
-  onPhase('grafting', 0.95);
-  const root = store.graft(groundRoot, desc.D, Math.log2(desc.R), blocks);
-  return { store, root, D: desc.D, table, layout, prints, picked, blocks: blocks.length, skipped: picked[N - 1] + 1 - N,
-           nodes: store.size, threads: pool.length - 1, ms: { passA: tA - t0, passB: tB - tA, total: performance.now() - t0 } };
+  onPhase('grafting and pruning', 0.95);
+  const r = await wait(asm.ask({ type: 'finish' }));
+  return { ...assembled(r), D: desc.D, layout, prints, picked, skipped: picked[N - 1] + 1 - N,
+           threads: pool.length - 1, ms: { passA: tA - t0, passB: tB - tA, assemble: r.ms, total: performance.now() - t0 } };
 }
 
 /* The lattice: pass A as the scatter's (random axes only), then pass B on
    whichever worker holds each recipe; trait cells are dealt round. Parts
    report as they land, so the progress moves during pass B too. */
-async function latticeInWorkers(desc, pool, { t0, wait, onPhase }){
+async function latticeInWorkers(desc, pool, asm, { t0, wait, onPhase }){
   const layout = lattice.latticeLayout(desc), N = layout.cells.length, label = `${N.toLocaleString()} specimens on ${pool.length} threads`;
   const owner = [], traits = desc.axes === 'traits', share = traits ? 0 : 0.6;
   let picked = [];
@@ -140,38 +157,34 @@ async function latticeInWorkers(desc, pool, { t0, wait, onPhase }){
   /* Pass B in slices of at most PLACE_SLICE cells, each worker's one after
      another, so the toast moves during a 128³ build rather than sitting
      at "placing", and each slice's job objects are made only when it's
-     sent. Slices are merged as they land, in a fixed order (round r of
-     every worker, then round r + 1), so the blocks reach graft() in the
-     same order every time; with one slice a worker that is the order one
-     message per worker gave. (The pruned world doesn't depend on the
-     order, but the store graft() leaves behind does.) Merging as they
-     land keeps the page's heap down: at 128³, holding every slice until
-     the end, the heap reached 3 GB (docs/lattice3d-log.md §5). */
+     sent. The assembler merges slices as they land, in a fixed order
+     (round r of every worker, then round r + 1), so the blocks reach
+     graft() in the same order every time; with one slice a worker that
+     is the order one message per worker gave. (The pruned node count
+     doesn't depend on the order, but the ids do.) Merging as they land
+     keeps the heap down: at 128³, holding every slice until the end,
+     the page's heap reached 3 GB (docs/lattice3d-log.md §5); it's the
+     assembler's heap now. */
   const tA = performance.now(), mine = pool.map(() => []);
   for (let c = 0; c < N; c++) mine[owner[picked[c]]].push(c);
   const slices = mine.map(cs => Math.max(1, Math.ceil(cs.length / PLACE_SLICE))), total = slices.reduce((a, b) => a + b, 0);
   const order = [];
   for (let r = 0; r < Math.max(...slices); r++) for (let k = 0; k < pool.length; k++) if (r < slices[k]) order.push(k * 65536 + r);
-  const store = createStore(), blocks = [], table = new Int32Array(TABLE_WORDS * N), landed = new Map();
-  let done = 0, next = 0;
+  let done = 0;
   onPhase(`${label}: placing`, share);
+  await wait(asm.ask({ type: 'assemble', desc, order }));
   const parts = pool.map(async (b, k) => {
     for (let s = 0; s < slices[k]; s++){
       const jobs = lattice.cellJobs(layout, picked, mine[k].slice(s * PLACE_SLICE, (s + 1) * PLACE_SLICE));
-      landed.set(k * 65536 + s, await b.ask({ type: 'place', desc, jobs, last: s === slices[k] - 1 }));
-      for (; next < order.length && landed.has(order[next]); next++){
-        lattice.mergePart(store, layout, table, blocks, landed.get(order[next]));
-        landed.delete(order[next]);
-      }
+      await b.ask({ type: 'place', desc, jobs, last: s === slices[k] - 1, tag: k * 65536 + s });
       done++;
       onPhase(`${label}: placed ${Math.min(N, done * PLACE_SLICE).toLocaleString()} of ${N.toLocaleString()}`, share + (0.95 - share) * done / total);
     }
   });
   await wait(Promise.all(parts));
-  if (next !== order.length) throw new Error(`lattice: ${order.length - next} parts not merged`);
   const tB = performance.now();
   onPhase(`${label}: grafting and pruning`, 0.95);
-  const tC = performance.now(), world = lattice.pruneWorld(store, store.graft(EMPTY, desc.D, Math.log2(desc.B), blocks));
-  return { store: world.store, root: world.root, D: desc.D, table, layout, picked, ...lattice.pickStats(picked), blocks: blocks.length, dropped: world.dropped,
-           nodes: world.store.size, threads: pool.length, ms: { passA: tA - t0, passB: tB - tA, graft: performance.now() - tC, total: performance.now() - t0 } };
+  const r = await wait(asm.ask({ type: 'finish' }));
+  return { ...assembled(r), D: desc.D, layout, picked, ...lattice.pickStats(picked),
+           threads: pool.length, ms: { passA: tA - t0, passB: tB - tA, assemble: r.ms, graft: r.ms.graft + r.ms.prune, total: performance.now() - t0 } };
 }

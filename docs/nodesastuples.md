@@ -286,7 +286,103 @@ New:
 
 Still open:
 4. *(§7 Q3)* The uniqueness colour mode in the viewer: you said revisit later.
+
+[BPT: not sure what it is needed for?]
+
 5. *(§5 Q2)* Reloading worlds in the viewer from a file, with the `.vdag`: later.
+
+[BPT: not yet, I think we need to work on another scene type to really test my understanding of what capabilites that this has ]
+
 6. *([lattice3d-findings.md](lattice3d-findings.md) Q1)* A per-R node estimate, so R = 6–8 can reach 128³.
+
+[BPT: thinking yes as long as it is easy and doesn't take away from our flexiblites ]
+
 7. *(findings Q5)* Prune the scatter world too.
+
+[BPT: keeping things tidy is probably better than ignoring loose data ]
+
 8. *(findings Q6)* Move the graft off the main thread (the 6–12 s pause at R = 5, 128³).
+
+[BPT: workers have shown to improve things especially in the showroom siblings ]
+
+## 9. Where this leads (2026-11-03)
+
+Your answers to §8:
+- 1–3 (peaks or counts, the atlas of uniform rows, shuffling repeats): not answered yet, so they're repeated below;
+- 4, the uniqueness colour mode: "not sure what it is needed for?" (answered below);
+- 5, `.vdag` and reloading: not yet. You'd rather build another scene type first, to test what this can really do;
+- 6, a per-R estimate: yes, if it's easy and costs no flexibility. **Done**;
+- 7, prune the scatter world: yes. **Done**;
+- 8, the graft in a worker: yes. **Done**.
+
+### What 6–8 did
+
+- **A per-R estimate** ([lattice3d-log.md](lattice3d-log.md) §7). It's the smaller of two bounds:
+  - a per-R rate, `min(0.4, 0.25 + 0.003·R)·R²` a specimen, above the worst pruned ratio measured at every R;
+  - free repeats when the block side divides the pitch: each specimen is then a block of its own, so a repeated one costs nothing.
+
+  **No lattice gets less room** (a test checks every R). R = 6–12 aligned, and R = 6 and 13 at their default gap, now reach **128³**; unaligned R = 7 and 8 reach 121³ and 110³. Real builds at those edges are 11–29% of their estimates. One cost surfaced: R = 13 at 128³ builds in about 50 s on the page, because every repeat is re-cut into its block (lattice3d-findings Q7).
+- **The scatter world, pruned**: 3–4% of it, 1,699,608 → 1,643,104 nodes at D = 12. The selftest pins its node count now.
+- **The graft in a worker**: an assembler worker merges, grafts and prunes, and the main thread gets the pruned keys. At R = 5, 128³ the longest frame during a build went from **6.6 s to 1.1 s**, so the old world keeps flying.
+
+### "What is the uniqueness colour mode for?"
+
+It would colour each cell by how many places in the world hold the same node. You'd see, while flying, what the DAG stores once and what it pays for again and again. It's an authoring diagnostic ("where does my memory go?"), not something the engine needs. In the worlds we have it would say little:
+- the scatter and random lattices are unique above 8³–16³ (§7's table), so they'd glow "unique" almost everywhere;
+- the IFS rows are shared at every level by construction, so they'd glow "shared" everywhere.
+
+It only becomes informative in a world that's partly shared, which is your next point. My suggestion: drop it unless the new scene type wants it.
+
+### The trail so far
+
+Every view in this document came back to one question: **where does the world repeat itself?** That is where the DAG earns its keep:
+- **the IFS rows repeat at every level by construction**: 1M voxels in 36 nodes;
+- **the scatter world and random lattices hardly repeat at all** above 8³–16³: every specimen is different, so the DAG costs about **twice a raw bitmask** there (scatter-findings);
+- **only aligned lattices with repeats** share whole specimens, and §8's offsets showed even that is a single period (pickCells' order).
+
+So the engine has been tested at the two extremes, everything shared and nothing shared, and **never on content in between**: repetition at some scales, variety at others, the way built worlds are (bricks, windows, rooms, buildings, districts). That is where the DAG's real compression, the Oh classes (turned copies) and the streamer's far lods would all be tested at once. It agrees with your sense that we need another scene type.
+
+### Three candidate scene types
+
+| | what it is | what it tests | built from |
+|---|---|---|---|
+| **A. A kit world** *(my pick)* | Nested instancing. A small library of parts (block-showroom specimens) is placed in aligned clusters (2³–4³ cells, each a part from the library, turned or not). Clusters are then placed in clusters of clusters, each level drawing from its own small library. Variety comes from the choices; repetition from the library sizes. | Repetition at every scale but *designed*, not fractal; the library sizes are the knobs between "all shared" and "all unique". Turned copies are new nodes in the plain DAG but one class in the labelled one, so it measures what SSVDAG would save (Q16). Repeat offsets (§8) would show the hierarchy level by level. A 4,096³ world in perhaps tens of thousands of nodes, built in seconds. | What we have: specimens, aligned blocks (log §7's premise: one block each, repeats free), `graft`. A cluster is itself a block, so each level is the lattice's build once more. |
+| **B. A city** | Buildings from modules on a street grid: wall, window, floor and roof pieces; buildings of a few kinds; districts. | The same as A with game-like content: large flat surfaces, interiors, a ground plane. The most realistic test of the streamer and the ray path. | New: a module set and a layout. More design work than A, and taste matters. |
+| **C. Caves** | A 3D noise volume with tunnels and chambers, the camera inside. | The other extreme from A: natural, unique content. Enclosed views (clearance, near plane, the stencil pass with everything close), overhangs, and how the DAG does on noise. | `fromField` with a noise function, like the shapes. Easy. |
+
+**Why A first:**
+- it's the one that tests the DAG's main promise, sharing at many scales, at scales the lattice never reaches;
+- its knobs (library sizes, cluster sizes, turns) let us move between the two extremes we've already measured, and see where the costs cross;
+- it's mostly parts we already trust;
+- it gives the uniqueness colour mode, repeat offsets and a later `.vdag` something real to show.
+
+B could follow as A with architectural parts. C is quick and worth having as the "unique" baseline among natural shapes.
+
+### Questions
+
+New:
+1. **Which scene type first:** A (kit world), B (city), C (caves), or something else you have in mind?
+
+[BPT: A (kit world) - needs to be big and impressive to explore while remaining interactive ]
+
+2. **For A, the knobs:** I'd expose levels (2–4), the cluster side per level (2–4), the library size per level (1 to unique), and turns on or off, as live controls like the lattice's. Does that match what you want to explore?
+
+[BPT: I want it to be interesting looking ]
+
+3. *(lattice3d-findings Q7)* **Reuse a repeat's block in pass B?** It would cut R = 13's 128³ build from about 50 s on the page. It needs each worker to keep its store across slices and send only the new keys. Worth it, or is a minute's build at the very edge fine?
+
+[BPT: It is taking a noticable amount of time maybe we need a progress spinner or something to show life/occasional progress ]
+
+Still open from §8:
+4. **"How often"** for the dense cases: write only the peaks as plain 3-tuples (my pick), or every offset once as a 6-tuple coloured by its count?
+
+[BPT: Let's pause this I want to explore it later, much later ]
+
+5. **An atlas** of all 15 "uniform" rows' offsets?
+
+[BPT: having variety and control of distrobution is important but what are the other dimensions of the atlas?]
+
+6. **Shuffle the repeats**, so a lattice past 2^18 recipes doesn't carry one fixed period? (With A, repeats become the point, so maybe this matters less.)
+7. *(§8 Q4)* **The uniqueness colour mode**: drop it, or keep it for A?
+
+[BPT: I think object pos to color like gamut is good enough for now ]

@@ -41,8 +41,8 @@
    scatter way, by importing one build into another's store.
 
    The budget (budgetOf): R and n multiply fast. A specimen costs about
-   NODES_PER_R2·R² nodes (its surface; measured, docs/lattice3d-log.md),
-   and the whole world is copied into every chunk worker, so a lattice
+   nodesPerR2(R)·R² nodes (its surface; measured, docs/lattice3d-log.md
+   §7), a repeated one in the same turn and phase nothing, and the whole world is copied into every chunk worker, so a lattice
    is refused past LATTICE_LIMITS.nodes estimated nodes or
    LATTICE_LIMITS.specimens specimens. The page's size control stops at
    maxCube(R).
@@ -53,7 +53,7 @@
    cells past the last unique one repeat the unique ones in order
    (pickCells). The build reports how many cells repeat.
    ===================================================================== */
-import { createStore, prune, EMPTY } from './dag-core.js';
+import { createStore, pruneWorld, EMPTY } from './dag-core.js';
 import { createSpecimenCore, sampleRecipe, hash32 } from './specimen-core.js';
 import { rotateOcc, fingerprint, splitBlocks, pickUnique, moreUntil, assignCells, unturn, PROPER, TABLE_WORDS } from './scatter-core.js';
 
@@ -107,20 +107,58 @@ export function stackOf(R){
 }
 
 /* ---- the budget ------------------------------------------------------------
-   Nodes per placed specimen over R², measured over R = 5 … 64 with the
-   boxes at the lattice's offsets (docs/lattice3d-log.md §2): 0.12 (R = 6,
-   where 1,728 specimens share most of their small nodes) to 0.37 (R = 63),
-   0.28 at R = 64. 0.4 is above the worst, so the estimate errs high,
-   except on small lattices at R = 5 with gap 0: 10.03 a specimen at 8³,
-   falling to 8.1 at 64³ as more is shared (docs/lattice3d-log.md §5).
+   An estimate of the pruned world's nodes, the smaller of two bounds:
+
+   1. Per specimen: nodesPerR2(R)·R² a specimen, everything included (its
+      blocks' nodes and its share of the tree above them). Measured pruned
+      over R = 5 … 64, n = 3 … 16, the default gap and gap 0, upright and
+      turned, random and traits (docs/lattice3d-log.md §7): the worst is
+      0.236 at R = 5, 0.274 at R = 28, 0.375 at R = 63, each at the
+      smallest n, where the least is shared (at 128³, R = 5 is 0.057–
+      0.080). The ramp 0.25 + 0.003·R is above every one, and it's 0.4,
+      the old flat rate, from R = 50 up, so no lattice gets less room
+      than before.
+   2. By repeats, when B divides the pitch: then every specimen sits at
+      the same offset in a block of its own (x0 mod B = B − R), so one
+      placed again in the same turn is the same block, and hash-consing
+      makes it free. Pass A stops at recipeCap(N) recipes, so a random
+      lattice has at most that many different specimens, times 24 turns
+      if turned. Those are charged bound 1's rate; the tree above the
+      blocks isn't shared, so it's charged in full: every cell above
+      block level a node (upperTree). That lets R = 6 … 13 reach 128³
+      when aligned (R = 6 and 13 by default: their pitches are 8 and 16).
+      Only then: with any other pitch, neighbours share blocks, and
+      graft's unions make nodes that belong to one place, which nothing
+      here counts. (Other pitches never gained from it anyway: a pitch of
+      12 against blocks of 8 already has 8 offsets, 8 × 2^18 = 2M.)
+   'traits' lattices have every cell its own recipe: bound 2 is N.
    NODES_SHARED pays for what every lattice shares, once (the 255 level-1
    nodes, the common 4³ patterns), so small lattices are covered too.
-   LATTICE_LIMITS.nodes is 24M so that R = 5 reaches 128³ (21M estimated;
-   3.0–4.2M real once pruned, depending on gap and turns). */
-export const NODES_PER_R2 = 0.4, NODES_SHARED = 65536;
+   LATTICE_LIMITS.nodes is 24M (R = 5 at 128³ was 21M estimated at the
+   old rate; 3.0–4.2M real once pruned). */
+export const NODES_SHARED = 65536;
+export const nodesPerR2 = R => Math.min(0.4, 0.25 + 0.003 * R);
 export const specimensOf = desc => desc.n[0] * desc.n[1] * desc.n[2];
-export const nodesPerSpecimen = R => NODES_PER_R2 * R * R;
-export const estimateNodes = desc => Math.ceil(specimensOf(desc) * nodesPerSpecimen(desc.R)) + NODES_SHARED;
+export const nodesPerSpecimen = R => nodesPerR2(R) * R * R;
+// One block a specimen, all at the same offset in it: bound 2 holds.
+export const oneBlock = desc => desc.pitch % desc.B === 0;
+// The most different blocks a lattice of one block a specimen can place.
+export function distinctOf(desc){
+  const N = specimensOf(desc);
+  return desc.axes === 'traits' ? N : Math.min(N, recipeCap(N) * (desc.rotate ? 24 : 1));
+}
+// Every cell from 2B up to the world, as if each held a node of its own.
+export function upperTree(desc){
+  let cells = 0;
+  for (let side = 2 * desc.B; side <= 2 ** desc.D; side *= 2)
+    cells += desc.n.reduce((p, n) => p * Math.ceil((n * desc.pitch + desc.gap) / side), 1);
+  return cells;
+}
+export function estimateNodes(desc){
+  const per = nodesPerSpecimen(desc.R);
+  const bound1 = specimensOf(desc) * per;
+  return NODES_SHARED + Math.ceil(oneBlock(desc) ? Math.min(bound1, distinctOf(desc) * per + upperTree(desc)) : bound1);
+}
 export function budgetOf(desc){
   const specimens = specimensOf(desc), nodes = estimateNodes(desc), span = Math.max(...desc.n) * desc.pitch + desc.gap;
   const reason = specimens > LATTICE_LIMITS.specimens ? `${specimens.toLocaleString()} specimens (at most ${LATTICE_LIMITS.specimens.toLocaleString()})`
@@ -247,17 +285,8 @@ export function pickStats(picked){
   return { unique, repeats: picked.length - unique, skipped: last + 1 - unique };
 }
 
-/* The world without the nodes its root doesn't reach (dag-core's prune):
-   at R = 5 that's half to three quarters of the store, the pieces graft()
-   unioned (docs/lattice3d-log.md §6). A fresh store takes the pruned keys
-   in order, so the root's new id is prune's map of the old. */
-export function pruneWorld(store, root){
-  const { keys, map } = prune(store.snapshot().keys, [root]), kept = keys.length / 9;
-  if (kept === store.size) return { store, root, dropped: 0 };
-  const fresh = createStore();
-  fresh.importKeys(keys);
-  return { store: fresh, root: map[root], dropped: store.size - kept };
-}
+// pruneWorld moved to dag-core (the scatter world prunes too); re-exported for the tests and the page.
+export { pruneWorld };
 
 /* ---- the whole build, on one thread -----------------------------------------
    `parts` splits pass B into that many stores merged by importKeys, as the

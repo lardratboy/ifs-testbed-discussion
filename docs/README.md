@@ -14,7 +14,7 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **The scatter world** (2026-11-02): 1,024 unique block-showroom specimens on a terrain, each turned and resting on the ground, as one more world for the stream viewer. See [The scatter world](#the-scatter-world) at the end.
 
-**The lattice world** (2026-11-02; to 128³ on 2026-11-03): specimens of any R from 5 to 64 on an nx × ny × nz grid, rebuilt live from the viewer's controls. See [The lattice world](#the-lattice-world) at the end. Under discussion: [nodesastuples.md](nodesastuples.md), the node graph as data (a file, and DataPrism's view of it).
+**The lattice world** (2026-11-02; to 128³ on 2026-11-03): specimens of any R from 5 to 64 on an nx × ny × nz grid, rebuilt live from the viewer's controls. See [The lattice world](#the-lattice-world) at the end. Under discussion: [nodesastuples.md](nodesastuples.md), the node graph as data (a file, and DataPrism's view of it), which led to repeat offsets (§8) and to candidate scene types (§9). Since 2026-11-03 the budget is per R, the scatter world is pruned, and the page's graft runs in a worker ([lattice3d-log.md](lattice3d-log.md) §7–8).
 
 **A gamepad** (2026-11-03): the stream viewer flies with a joypad too (left stick moves, right stick looks, triggers up/down). See [gamepad.md](gamepad.md).
 

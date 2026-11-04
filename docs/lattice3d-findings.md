@@ -102,11 +102,24 @@ Against the pruned worlds the saving is smaller than §3's ~45%, because part of
 
 It saves most at small R, where a specimen is a few blocks' worth of pieces. The build is faster everywhere (there's nothing to union and nothing to prune), and the world is wider, since the gap grows (R = 33's doubles the pitch). The largest R = 6 lattice is aligned by default (pitch 8): 1.6M specimens in 0.33M nodes, 0.2 a specimen.
 
+## 10. A per-R estimate (2026-11-03)
+
+[Log §7](lattice3d-log.md). Two bounds, the smaller taken:
+- **per specimen**, `min(0.4, 0.25 + 0.003·R)·R²`, above the worst pruned ratio measured at every R (0.236 at R = 5 to 0.375 at R = 63), and the old 0.4 from R = 50 up;
+- **by repeats**, when B divides the pitch: at most 2^18 different specimens (× 24 if turned), each a block of its own, plus the tree above the blocks counted in full.
+
+No lattice gets less room than before, which the test checks for every R. **R = 6–12 aligned, and R = 6 and 13 at their default gap, now reach 128³**; unaligned R = 7 and 8 reach 121³ and 110³. Real builds at those edges are 11–29% of their estimates.
+
+## 11. The scatter world pruned; the graft in a worker (2026-11-03)
+
+[Log §8](lattice3d-log.md). Pruning the scatter world drops 3–4% (1,699,608 → 1,643,104 nodes at D = 12). The page's build now ends in an **assembler** worker: the builders send their parts straight to it, and it merges, grafts and prunes. The main thread gets the pruned keys and reads them through a `storeView`. At R = 5, 128³ the longest frame during the build went from **6.6 s to 1.1 s**, with the same 3,005,679 nodes.
+
 ## Open questions
 
-1. ~~Loosen the budget?~~ Done: 24M nodes, 128³ (§7). Should the estimate be per R, now that pruning puts small R so far below it (§8)?
+1. ~~Loosen the budget?~~ Done: 24M nodes, 128³ (§7). ~~Should the estimate be per R?~~ Done (§10): a ramp per R, and free repeats when B divides the pitch. No lattice lost room.
 2. ~~Snap the pitch to a power of two?~~ Built (§9).
 3. ~~At small R, repeats or a smaller lattice?~~ Repeats, as you said.
 4. ~~A `?bench` on the lattice?~~ Done 2026-11-03, in Chrome (R = 64, 10³): the rule picks raster, 1.31 ms, which is the best row, and the view's own costs put the threshold at 0.254 against the rule's 0.255 ([path-occupancy.md](path-occupancy.md) §6).
-5. **Prune the scatter world too?** It builds the same way, so it likely holds garbage as well. Its pinned node counts would change.
-6. **The main thread holds still for 6–12 s at R = 5, 128³** while it grafts and prunes. Moving the graft into a worker would keep the old world drawing.
+5. ~~Prune the scatter world too?~~ Done (§11): 3–4% of it.
+6. ~~The main thread holds still for 6–12 s at R = 5, 128³.~~ Done (§11): the assembler worker grafts and prunes; the longest frame went from 6.6 s to 1.1 s.
+7. **Reuse a repeat's block in pass B?** R = 13 at 128³ (newly allowed) spends 6.6 minutes on one thread (~50 s on the page's 8) cutting 1.94M repeated specimens into blocks that hash-consing then finds it already has. In a one-block lattice the repeat's node could be reused, if each worker kept its store across slices and sent only new keys. Worth it, or is a minute's build at the very edge fine?

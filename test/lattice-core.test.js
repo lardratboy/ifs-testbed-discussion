@@ -19,10 +19,11 @@
    - the permalink round trip. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createStore, createClasses, OH48, applyG } from '../dag-core.js';
+import { createStore, createClasses, OH48, applyG, EMPTY } from '../dag-core.js';
 import { createSpecimenCore } from '../specimen-core.js';
 import { buildLattice, latticeDesc, latticeLayout, stackOf, recipeOf, pickCells, recipeCap, budgetOf, maxCube, pickStats,
-         estimateNodes, latticeParam, latticeFromParam, TABLE_WORDS, LATTICE_LIMITS, RECIPE_CAP } from '../lattice-core.js';
+         estimateNodes, latticeParam, latticeFromParam, TABLE_WORDS, LATTICE_LIMITS, RECIPE_CAP,
+         NODES_SHARED, nodesPerSpecimen, specimensOf, oneBlock, distinctOf, upperTree, cellJobs, placeRange, pruneWorld } from '../lattice-core.js';
 
 const core = createSpecimenCore();
 const specimen = (desc, n) => { const r = recipeOf(core, desc, n); return core.buildBlock(r.P, r.levels).occ; };
@@ -174,9 +175,11 @@ test('placed in 3 stores and merged, the world is the one placed in 1', { timeou
 });
 
 test('the budget: the estimate is above the nodes built, and maxCube is the edge', { timeout: 300000 }, () => {
-  // R = 5 at gap 0 is the worst ratio measured (docs/lattice3d-log.md §5):
-  // 10.03 nodes a specimen at 8³, over 0.4·R² without NODES_SHARED.
+  // The worst ratios measured pruned (docs/lattice3d-log.md §7) are at the
+  // smallest n: R = 5 turned at 4³ (0.236·R²), R = 28 at 4³ (0.274), R = 63
+  // turned at 3³ (0.375), against the ramp's 0.265, 0.334 and 0.4.
   for (const over of [{ R: 5, n: 10 }, { R: 5, n: 8, gap: 0 }, { R: 5, n: 12, gap: 0, rotate: true }, { R: 6, n: 8, gap: 0 },
+                      { R: 5, n: 4, rotate: true }, { R: 28, n: 4 }, { R: 63, n: 3, rotate: true }, { R: 6, n: 12 },
                       { R: 13, n: 6, rotate: true }, { R: 31, n: 4 }, { R: 63, n: 3 }, { R: 64, n: 3, axes: 'traits' }, { R: 12, n: 3, align: true }]){
     const desc = latticeDesc(over), w = buildLattice(desc);
     assert.ok(estimateNodes(desc) >= w.nodes, `${JSON.stringify(over)}: estimate ${estimateNodes(desc)} < ${w.nodes} nodes`);
@@ -189,6 +192,53 @@ test('the budget: the estimate is above the nodes built, and maxCube is the edge
   assert.equal(maxCube(5), 128, 'R = 5 reaches 128³');
   assert.match(budgetOf(latticeDesc({ R: 64, n: 25 })).reason, /nodes/);
   assert.match(budgetOf(latticeDesc({ R: 5, n: 128, gap: 64 })).reason, /voxels across/);
+});
+
+test('the per-R estimate never gives a lattice less room than the flat 0.4·R² did', () => {
+  for (let R = LATTICE_LIMITS.R[0]; R <= LATTICE_LIMITS.R[1]; R++)
+    for (const over of [{}, { gap: 0 }, { align: true }, { rotate: true }, { axes: 'traits' }, { align: true, rotate: true }])
+      for (const n of [1, 7, 24, 64, 128]){
+        const d = latticeDesc({ R, n, ...over }), flat = Math.ceil(specimensOf(d) * 0.4 * R * R) + NODES_SHARED;
+        assert.ok(estimateNodes(d) <= flat, `R = ${R} ${JSON.stringify(over)} n = ${n}: ${estimateNodes(d)} > ${flat}`);
+      }
+  // And it reaches what it was made for: R = 6 … 8 at 128³ when aligned.
+  for (const R of [6, 7, 8]) assert.equal(maxCube(R, { align: true }), 128, `R = ${R} aligned`);
+  assert.equal(maxCube(13), 128, 'R = 13: its default pitch is 16');
+});
+
+/* Bound 2's premise, on worlds with repeats built by hand (pass B with
+   picks of our own, U recipes over thousands of cells, since a real
+   lattice only repeats past 2^18 recipes): with B dividing the pitch,
+   every placement is one block, two cells with the same recipe and turn
+   get the same node, and the pruned world is within distinct·per +
+   upperTree, without NODES_SHARED (at these sizes that alone would cover
+   everything). With a pitch that B doesn't divide, a specimen straddles
+   blocks and bound 2 is off. */
+test('the estimate by repeats: one block a specimen, the same node for the same recipe and turn', { timeout: 120000 }, () => {
+  for (const [over, U] of [[{ R: 6, n: 24 }, 1000], [{ R: 6, n: 24, rotate: true }, 100], [{ R: 12, n: 12, align: true, rotate: true }, 20]]){
+    const desc = latticeDesc(over), layout = latticeLayout(desc), N = layout.cells.length, what = JSON.stringify(over);
+    assert.ok(oneBlock(desc), what);
+    const picked = Array.from({ length: N }, (_, c) => (c * 7) % U), store = createStore();
+    const { blocks } = placeRange(desc, cellJobs(layout, picked, layout.cells.map((_, c) => c)), store);
+    assert.equal(blocks.length, N, `${what}: one block a specimen`);
+    const seen = new Map();
+    blocks.forEach((b, c) => {
+      const key = `${picked[c]}:${layout.cells[c].rot}`;
+      if (seen.has(key)) assert.equal(b.node, seen.get(key), `${what}: cell ${c}`); else seen.set(key, b.node);
+    });
+    assert.ok(seen.size < N / 2, `${what}: ${seen.size} different of ${N}, too few repeats to test`);
+    const world = pruneWorld(store, store.graft(EMPTY, desc.D, Math.log2(desc.B), blocks));
+    const bound = seen.size * nodesPerSpecimen(desc.R) + upperTree(desc);
+    assert.ok(world.store.size <= bound, `${what}: ${world.store.size} nodes, bound ${bound}`);
+  }
+  assert.equal(distinctOf(latticeDesc({ R: 6, n: 128 })), RECIPE_CAP);
+  assert.equal(distinctOf(latticeDesc({ R: 6, n: 128, rotate: true })), 128 ** 3, 'turned: the cap times 24 is past N');
+  assert.equal(distinctOf(latticeDesc({ R: 6, n: 128, axes: 'traits' })), 128 ** 3);
+  const unaligned = latticeDesc({ R: 6, n: 4, gap: 3 }), layout = latticeLayout(unaligned);
+  assert.ok(!oneBlock(unaligned));
+  const { blocks } = placeRange(unaligned, cellJobs(layout, layout.cells.map(() => 0), layout.cells.map((_, c) => c)), createStore());
+  assert.ok(blocks.length > layout.cells.length, 'pitch 9 against blocks of 8: specimens straddle');
+  assert.equal(estimateNodes(latticeDesc({ R: 6, n: 128, gap: 3 })), Math.ceil(128 ** 3 * nodesPerSpecimen(6)) + NODES_SHARED, 'bound 1 alone');
 });
 
 test('the permalink round trip', () => {

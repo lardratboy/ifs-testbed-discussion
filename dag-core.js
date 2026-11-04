@@ -367,12 +367,28 @@ export function prune(keys, roots){
   }
   return { keys: out, map };
 }
+/* The world without the nodes its root doesn't reach, as a store: at
+   R = 5 that's half to three quarters of a lattice's store, the pieces
+   graft() unioned (docs/lattice3d-log.md §6), and 3–4% of the scatter
+   world's (docs/lattice3d-log.md §8). A fresh store takes the pruned keys
+   in order, so the root's new id is prune's map of the old. (The page's
+   build worker skips the fresh store: it sends prune's keys, and the main
+   thread reads them through storeView.) */
+export function pruneWorld(store, root){
+  const { keys, map } = prune(store.snapshot().keys, [root]), kept = keys.length / 9;
+  if (kept === store.size) return { store, root, dropped: 0 };
+  const fresh = createStore();
+  fresh.importKeys(keys);
+  return { store: fresh, root: map[root], dropped: store.size - kept };
+}
 
 /* ---- a read-only store ----------------------------------------------------
    The store as a chunk worker sees it (docs/stream-plan.md, decision 9):
    child, levelOf and query over a snapshot's keys, and nothing that
    interns. expandChunk, createCounts and createClasses only ever call
-   child, levelOf and maxId, so they run on a view unchanged. */
+   child, levelOf and maxId, so they run on a view unchanged. The page
+   holds a worker-built world as a view too (scatter-build.js): the
+   streamer reads child, maxId and snapshot, so a view has snapshot. */
 export function storeView({ keys }){
   const n = keys.length / 9;
   const child = (id, o) => keys[(id - FIRST_NODE) * 9 + 1 + o];
@@ -383,7 +399,7 @@ export function storeView({ keys }){
       id = child(id, ((x >> k) & 1) | (((y >> k) & 1) << 1) | (((z >> k) & 1) << 2));
     return id === FULL ? 1 : 0;
   }
-  return { child, levelOf, query, size: n, maxId: n + FIRST_NODE - 1 };
+  return { child, levelOf, query, snapshot: () => ({ keys }), size: n, maxId: n + FIRST_NODE - 1 };
 }
 
 /* ---- labelled classes (SSVDAG) without materializing anything -----------

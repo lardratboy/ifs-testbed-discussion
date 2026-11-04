@@ -40,7 +40,7 @@
    coordinates centred in the box: w[i] = ±v[PERM[e >> 3][i]], minus
    where bit i of e is set.
    ===================================================================== */
-import { createStore } from './dag-core.js';
+import { createStore, pruneWorld } from './dag-core.js';
 import { createSpecimenCore, sampleRecipe, binaryLevels, hash32 } from './specimen-core.js';
 import { SHAPES, fieldOf, colourFieldOf } from './experiments/shapes.mjs';
 
@@ -301,10 +301,15 @@ export function buildScatter(desc, { parts = 1, onPhase = () => {} } = {}){
   mark('place', t0);
   t0 = performance.now();
   onPhase('grafting');
-  const root = store.graft(groundRoot, desc.D, Math.log2(desc.R), blocks);
+  const grafted = store.graft(groundRoot, desc.D, Math.log2(desc.R), blocks);
   mark('graft', t0);
-  return { store, root, D: desc.D, table, layout, prints, picked, blocks: blocks.length,
-           skipped: picked[N - 1] + 1 - N, ms: t, nodes: store.size };
+  // Pruned as the lattice is: 3–4% of the store is pieces graft() unioned
+  // (1,699,608 nodes to 1,643,104 at D = 12; docs/lattice3d-log.md §8).
+  t0 = performance.now();
+  const { store: world, root, dropped } = pruneWorld(store, grafted);
+  mark('prune', t0);
+  return { store: world, root, D: desc.D, table, layout, prints, picked, blocks: blocks.length,
+           skipped: picked[N - 1] + 1 - N, ms: t, nodes: world.size, dropped };
 }
 
 /* ---- colour -----------------------------------------------------------------
