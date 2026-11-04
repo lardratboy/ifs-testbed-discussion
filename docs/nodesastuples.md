@@ -386,3 +386,27 @@ Still open from §8:
 7. *(§8 Q4)* **The uniqueness colour mode**: drop it, or keep it for A?
 
 [BPT: I think object pos to color like gamut is good enough for now ]
+
+## 10. The kit world, and the atlas's dimensions (2026-11-03)
+
+Your answers to §9:
+- 1: **A, the kit world**, "big and impressive to explore while remaining interactive";
+- 2: "I want it to be interesting looking";
+- 3: show life during a long build rather than shorten it. **Done** ([lattice3d-log.md](lattice3d-log.md) §9): the toast's longest still stretch at R = 13, 128³ went from 9.1 s to 0.6 s;
+- 4, how often: paused, "much later";
+- 5, the atlas: a question back, answered below;
+- 6, shuffling the lattice's repeats: not answered. With the kit, repeats are the subject, so I'd leave the lattice as it is;
+- 7, the uniqueness colour mode: "object pos to color like gamut is good enough". **Dropped.**
+
+**The kit world has a plan: [kit-plan.md](kit-plan.md).** I sketched it first ([experiments/kit-sketch.mjs](../experiments/kit-sketch.mjs)). Nested 4³ assemblies of structural parts and specimen ornaments give **a 65,536³ world, a trillion voxels, in 7,749 nodes, built in 65 ms**. Turning the parts makes 8.8× the nodes in the plain DAG, but **the same number of Oh classes** (326 against 325): the first world here where labelled edges pay for turned copies. (§9 said this would measure "Q16". That was wrong: Q16 is the brick size, and labelled edges are step 2's question.) Its questions are in kit-plan.md §5.
+
+![the kit sketch, 16,384³](images/kit-sketch-struct14-far.png)
+
+### "What are the other dimensions of the atlas?"
+
+There aren't many, which may be the answer. The atlas I offered was a catalogue of rows that already exist, not a generator:
+- **which row**: the 15 "uniform" shell-subset rows. A 4³ cell is a corner, edge, face or centre cell (3, 2, 1 or 0 coordinates at the edge), and each row keeps a non-empty subset of those four shells, so there are 2^4 − 1 = 15;
+- **which binary level**: 1 to 2L. Radix-4 rows pair them (§8), so in effect L;
+- **which picture**: which offsets occur, or how often (Q4, now paused).
+
+So it's 15 rows × L levels of pictures, and nothing in it is a control: each row is one fixed rule, every level the same rule. **Variety and control of distribution**, which you say matter, aren't in the atlas. They're in the kit world: library sizes (how much repeats), mask families per level (what the structure is), turns, ornaments. The kit's repeat offsets (§8's method) would show its hierarchy level by level, which is the atlas's question asked of a world with knobs. I'd park the atlas with Q4 and come back to repeat offsets on the kit once it's built.

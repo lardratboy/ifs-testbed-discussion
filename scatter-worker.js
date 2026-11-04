@@ -15,6 +15,8 @@
                                its keys, the blocks and the placements.
                                A lattice's comes in slices; the occupancies
                                are dropped after the one marked `last`.
+   While prints or place runs it sends { id, progress } now and then: how
+   many recipes or cells of this ask are done (ticker, below).
    With a `tag`, ground and place send their result to the assembler
    instead (over the port the driver gave this worker, `port`), and answer
    the driver with the count only.
@@ -100,10 +102,22 @@ self.onmessage = ({ data, ports }) => {
       const store = createStore(), { root } = store.fromField(desc.D, groundOf(desc).field), { keys } = store.snapshot();
       send(data, { keys, root });
     } else if (data.type === 'prints'){
-      const prints = isLattice ? lattice.printRange(desc, data.n0, data.n1, occs) : fingerprintRange(desc, data.n0, data.n1, occs);
+      const one = isLattice ? lattice.printRange : fingerprintRange, prints = [], tick = ticker(data.id);
+      for (let n = data.n0; n < data.n1; n += BATCH){
+        for (const p of one(desc, n, Math.min(data.n1, n + BATCH), occs)) prints.push(p);
+        tick(Math.min(data.n1, n + BATCH) - data.n0);
+      }
       self.postMessage({ id: data.id, prints });
     } else if (data.type === 'place'){
-      const store = createStore(), { blocks, placed } = (isLattice ? lattice.placeRange : placeRange)(desc, data.jobs, store, occs), { keys } = store.snapshot();
+      const store = createStore(), blocks = [], placed = [], tick = ticker(data.id), ground = isLattice ? null : groundOf(desc);
+      for (let j = 0; j < data.jobs.length; j += BATCH){
+        const jobs = data.jobs.slice(j, j + BATCH);
+        const part = isLattice ? lattice.placeRange(desc, jobs, store, occs) : placeRange(desc, jobs, store, occs, ground);
+        for (const b of part.blocks) blocks.push(b);
+        for (const p of part.placed) placed.push(p);
+        tick(Math.min(data.jobs.length, j + BATCH));
+      }
+      const { keys } = store.snapshot();
       // A lattice's pass B comes in slices; the last one says so.
       if (!isLattice || data.last) occs.clear();
       send(data, { keys, blocks, placed });
@@ -112,6 +126,24 @@ self.onmessage = ({ data, ports }) => {
     self.postMessage({ id: data.id, error: String(error.message || error) });
   }
 };
+/* Progress from inside a range (asked for 2026-11-03: "show life"). A
+   128³ lattice's pass B was 8 slices a worker of 32,768 cells, a few
+   seconds each, and every worker finished its slice at about the same
+   moment, so the toast sat still for seconds and then jumped. The range
+   is run here in batches of BATCH (the core's own loop, a piece at a
+   time, into the same store: the same blocks in the same order), and
+   between batches the worker tells the driver how far it is, at most
+   every TICK_MS. The core functions stay as they were. */
+const BATCH = 64, TICK_MS = 150;
+function ticker(id){
+  let last = performance.now();
+  return done => {
+    const t = performance.now();
+    if (t - last < TICK_MS) return;
+    last = t;
+    self.postMessage({ id, progress: done });
+  };
+}
 // A result to the assembler (tagged), or back to the driver (as before).
 function send(data, part){
   if (data.tag == null){ self.postMessage({ id: data.id, ...part }, [part.keys.buffer]); return; }

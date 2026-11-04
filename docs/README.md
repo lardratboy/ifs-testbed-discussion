@@ -16,6 +16,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **The lattice world** (2026-11-02; to 128³ on 2026-11-03): specimens of any R from 5 to 64 on an nx × ny × nz grid, rebuilt live from the viewer's controls. See [The lattice world](#the-lattice-world) at the end. Under discussion: [nodesastuples.md](nodesastuples.md), the node graph as data (a file, and DataPrism's view of it), which led to repeat offsets (§8) and to candidate scene types (§9). Since 2026-11-03 the budget is per R, the scatter world is pruned, and the page's graft runs in a worker ([lattice3d-log.md](lattice3d-log.md) §7–8).
 
+**The kit world** (planned 2026-11-03): nested 4³ assemblies of structural parts and specimen ornaments, chosen in [nodesastuples.md](nodesastuples.md) §9–10. A sketch ([experiments/kit-sketch.mjs](../experiments/kit-sketch.mjs)) builds 65,536³ in 7,749 nodes, and its turned copies cost nothing as Oh classes. See [kit-plan.md](kit-plan.md); not built yet. The same day, the build toast learned to show life: [lattice3d-log.md](lattice3d-log.md) §9.
+
 **A gamepad** (2026-11-03): the stream viewer flies with a joypad too (left stick moves, right stick looks, triggers up/down). See [gamepad.md](gamepad.md).
 
 Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's *endless 2D* lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)). It isn't the lattice world above.
