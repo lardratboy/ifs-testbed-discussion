@@ -43,6 +43,16 @@ export const SHOTS = {
   // R = 12 at 16³ with the pitch rounded up to 16.
   'lattice-r5-128':    'world=lattice:1&lattice=5,128,128,128,2,0,random,0',
   'lattice-aligned':   'world=lattice:1&lattice=12,16,16,16,3,0,random,1',
+  // The kit world (docs/kit-findings.md): the default D = 14 from its
+  // default view (outside the low corner), from a street of it, floating
+  // (no ground), and D = 16; and the far views with the colour read in
+  // level-4 frames (4,096³), which survive the coarse lods' mean.
+  'kit-default':       'world=kit:1&kit=14,8.6.4.3,4,1,2',
+  'kit-default-level4':'world=kit:1&kit=14,8.6.4.3,4,1,4',
+  'kit-d16-level4':    'world=kit:1&kit=16,8.6.4.3.2,4,1,4',
+  'kit-street':        'world=kit:1&kit=14,8.6.4.3,4,1,2&eye=328,1966,328&yaw=0.78&pitch=-0.05',
+  'kit-floating':      'world=kit:1&kit=14,8.6.4.3,4,0,2',
+  'kit-d16':           'world=kit:1&kit=16,8.6.4.3.2,4,1,2',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
