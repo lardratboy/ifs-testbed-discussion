@@ -99,3 +99,5 @@ Retention is what makes backtracking free, as block-showroom found. Without it, 
 3. **Step 5 next?** Dense porous rows are where the raster path stops scaling: 103 MB and 15M cubes per view, and jobs of up to 91 ms. That's the ray path's case in §8.5, and the DAG for those rows is under 250 nodes.
 4. **Buried chunks without jobs.** The main thread already has the voxel counts, so the cut could mark chunks whose node and neighbours are full as resident-and-empty, with no job and no admission slot. It only matters with the eye inside a solid (3,612 leaves, 6 ms of cover a frame on the octahedron row), so I'd leave it until content needs it.
 5. **Build big worlds off the main thread.** A D = 12 sphere takes 1.8 s to build and 5 s for its classes (the pose colouring) on the main thread. Moving the build into a worker, and making classes optional, is simple, but nothing measures it yet.
+
+**The kit world (2026-11-03).** stream-results.md now has the kit as a world, and was regenerated with it, so the other worlds' job times moved by run-to-run noise only. Its readings are in [kit-findings.md](kit-findings.md) §3.
