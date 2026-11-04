@@ -37,8 +37,19 @@
   #toast[hidden]{ display:none; }
   #toastBar{ height:3px; margin-top:6px; background:rgba(255,255,255,.08); border-radius:2px; overflow:hidden; }
   #toastBar > div{ height:100%; width:0; background:#7a8ad0; transition:width .2s; }
+  /* Signs of life (asked for 2026-11-03): a spinner and the seconds so
+     far. The spinner and the busy bar animate transform only, which the
+     compositor runs on its own thread, so they keep moving while the
+     main thread is held (a shape's fromField, the world's counts and
+     snapshot after a build). The busy bar used to slide by margin-left,
+     a layout property, and stopped dead whenever the page was busy,
+     which is exactly when it was shown. */
   #toastBar.busy > div{ width:30%; animation:slide 1.2s ease-in-out infinite; }
-  @keyframes slide{ from{ margin-left:-30%; } to{ margin-left:100%; } }
+  @keyframes slide{ from{ transform:translateX(-100%); } to{ transform:translateX(334%); } }
+  #toastSpin{ display:inline-block; width:9px; height:9px; margin-right:7px; vertical-align:-1px; border-radius:50%;
+              border:2px solid rgba(122,138,208,.25); border-top-color:#7a8ad0; animation:spin .8s linear infinite; }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  #toastTime{ color:#6e6e86; margin-left:6px; font-variant-numeric:tabular-nums; }
 </style>
 </head>
 <body>
@@ -77,7 +88,7 @@ pad: L stick move, R stick look, RT/LT up/down
 ?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()</div>
 </div>
 <div id="hud"></div>
-<div id="toast" hidden><span id="toastText"></span><div id="toastBar"><div></div></div></div>
+<div id="toast" hidden><span id="toastSpin"></span><span id="toastText"></span><span id="toastTime"></span><div id="toastBar"><div></div></div></div>
 
 <script type="module">
 /* STREAM VIEWER
@@ -887,13 +898,22 @@ async function buildWorld(signal, gen){
     colour = { kind: 'shape', name: shape.name, D };
   }
   if (gen !== buildGen) return false;
+  // The counts and the snapshot hold the main thread (the build's last
+  // phase text would sit there meanwhile): say so, and let it paint.
+  // (buildMs stops before that frame's wait.)
+  const tBuilt = performance.now();
+  if (scatter || lattice){
+    setBuilding(`${building.text.replace(/ … .*$/, '')} … preparing ${store.size.toLocaleString()} nodes for the chunk workers`, 1);
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+    if (gen !== buildGen) return false;
+  }
   const t1 = performance.now();
   const counts = createCounts(store);
   if (!scatter && !lattice) classes = createClasses(store, OH48);
   const snap = worldSnapshot(store, root, D, { counts, classes, colour });
   const t2 = performance.now();
   W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root),
-        buildMs: t1 - t0, prepMs: t2 - t1, scatter, lattice };
+        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
@@ -1052,7 +1072,7 @@ function loadWorld(resetView){
   const gen = ++buildGen;
   if (buildAbort) buildAbort.abort();
   const ac = buildAbort = new AbortController();
-  setBuilding('building ' + (isLattice(state.world) ? `the lattice, R=${state.lattice.R}, ${state.lattice.n.join('×')}` : state.world) + ' …', null);
+  setBuilding('building ' + (isLattice(state.world) ? `the lattice, R=${state.lattice.R}, ${state.lattice.n.join('×')}` : state.world) + ' …', null, true);
   // Let the message paint before a multi-second fromField. The scatter
   // and lattice worlds build in workers, so the page keeps drawing the
   // old world meanwhile, and the toast shows the build's progress.
@@ -1074,12 +1094,24 @@ function loadWorld(resetView){
   }, 20));
 }
 /* What is being built, in the toast (and the HUD, before the first world
-   arrives). fraction: 0…1, or null for "busy, no measure". */
-const building = { text: '', fraction: null };
-function setBuilding(text, fraction){
+   arrives). fraction: 0…1, or null for "busy, no measure". The toast
+   also counts the seconds since this build began, once a second, so a
+   long phase (a 128³ lattice's graft and prune is one call, several
+   seconds) still shows the page is alive. The count only stops when the
+   main thread itself is held; the spinner turns even then. */
+const building = { text: '', fraction: null, t0: 0, timer: 0 };
+function buildClock(){
+  const s = (performance.now() - building.t0) / 1000;
+  $('toastTime').textContent = s < 1 ? '' : `${Math.floor(s)} s`;
+}
+function setBuilding(text, fraction, fresh = false){
+  if (text && (fresh || !building.timer)) building.t0 = performance.now();
+  if (text && !building.timer) building.timer = setInterval(buildClock, 1000);
+  if (!text && building.timer){ clearInterval(building.timer); building.timer = 0; }
   building.text = text; building.fraction = fraction ?? null;
   $('toast').hidden = !text;
   $('toastText').textContent = text;
+  buildClock();
   const bar = $('toastBar');
   bar.classList.toggle('busy', building.fraction === null);
   bar.firstElementChild.style.width = building.fraction === null ? '' : `${Math.round(100 * building.fraction)}%`;

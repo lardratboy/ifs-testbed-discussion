@@ -29,7 +29,10 @@
    (dragging the lattice's R or size), so builds never queue up behind
    each other.
 
-   Progress: onPhase(text, fraction), fraction in [0, 1] or null.
+   Progress: onPhase(text, fraction), fraction in [0, 1] or null. The
+   workers say how far into each range they are (scatter-worker.js's
+   ticker), so the fraction moves within a pass, not only between its
+   rounds and slices.
 
    Without workers (or if one fails) it falls back to buildScatter or
    buildLattice on the main thread, which is the same world, much slower.
@@ -50,6 +53,8 @@ function spawn(){
     const t = setTimeout(() => reject(new Error('scatter worker startup timed out')), 10000);
     w.onmessage = ({ data }) => {
       if (data.ready){ clearTimeout(t); resolve(); return; }
+      // A progress note from inside a range: the ask is still running.
+      if (data.progress != null){ waiting.get(data.id)?.onProgress?.(data.progress); return; }
       const p = waiting.get(data.id);
       waiting.delete(data.id);
       if (p) data.error ? p.reject(new Error(data.error)) : p.resolve(data);
@@ -58,7 +63,12 @@ function spawn(){
     // finish may be asked after the error, and would wait for ever.
     w.onerror = e => { e.preventDefault(); clearTimeout(t); failed = new Error(e.message || 'scatter worker error'); reject(failed); for (const p of waiting.values()) p.reject(failed); };
   });
-  const ask = (msg, transfer = []) => new Promise((resolve, reject) => { if (failed) return reject(failed); const id = next++; waiting.set(id, { resolve, reject }); w.postMessage({ ...msg, id }, transfer); });
+  const ask = (msg, transfer = [], onProgress = null) => new Promise((resolve, reject) => {
+    if (failed) return reject(failed);
+    const id = next++;
+    waiting.set(id, { resolve, reject, onProgress });
+    w.postMessage({ ...msg, id }, transfer);
+  });
   return { ready, ask, close: () => w.terminate() };
 }
 // A channel from a builder to the assembler: the builder's tagged results go down it.
@@ -76,6 +86,11 @@ export async function buildScatterInWorkers(desc, { workers = 4, onPhase = () =>
   const fallback = () => isLattice ? lattice.buildLattice(desc, { onPhase }) : buildScatter(desc, { onPhase });
   if (signal?.aborted) throw abortError();
   if (!workers) return { ...fallback(), threads: 0 };
+  // The bar only moves forward: pass A's fraction within a round is a
+  // guess from the yield so far, and the round's real count can be lower.
+  const report = onPhase;
+  let shown = 0;
+  onPhase = (t, f) => report(t, f == null ? f : (shown = Math.max(shown, f)));
   const t0 = performance.now(), pool = Array.from({ length: workers + (isLattice ? 0 : 1) }, spawn), asm = spawn();
   // Every wait races the signal, so a cancel doesn't wait for a worker.
   const cancelled = new Promise((_, reject) => signal?.addEventListener('abort', () => reject(abortError()), { once: true }));
@@ -105,10 +120,13 @@ async function scatterInWorkers(desc, pool, asm, { t0, wait, onPhase }){
   let picked = [];
   while (picked.length < N){
     const n0 = prints.length, n1 = moreUntil(n0, N, picked.length), per = Math.ceil((n1 - n0) / builders.length);
+    const done = builders.map(() => 0), y = n0 ? picked.length / n0 : 1, had = picked.length;
+    const tick = () => { const d = done.reduce((a, b) => a + b, 0);
+      onPhase(`fingerprinting recipes ${(n0 + d).toLocaleString()} of ${n1.toLocaleString()}, ~${Math.min(N, Math.round(had + y * d))} of ${N} unique`, 0.7 * Math.min(1, (had + y * d) / N)); };
     const got = await wait(Promise.all(builders.map((b, k) => {
       const a = n0 + k * per, z = Math.min(n1, a + per);
       for (let n = a; n < z; n++) owner[n] = k;
-      return a < z ? b.ask({ type: 'prints', desc, n0: a, n1: z }) : { prints: [] };
+      return a < z ? b.ask({ type: 'prints', desc, n0: a, n1: z }, [], d => { done[k] = d; tick(); }) : { prints: [] };
     })));
     for (const g of got) prints.push(...g.prints);
     picked = pickUnique(prints, N);
@@ -120,7 +138,12 @@ async function scatterInWorkers(desc, pool, asm, { t0, wait, onPhase }){
   const jobs = assignCells(layout, picked);
   onPhase('placing', 0.7);
   await wait(asm.ask({ type: 'assemble', desc, order: ['ground', ...builders.map((_, k) => k)], prints }));
-  await wait(Promise.all([groundP, ...builders.map((b, k) => b.ask({ type: 'place', desc, jobs: jobs.filter(j => owner[j.n] === k), tag: k }))]));
+  const placedBy = builders.map(() => 0), tickB = () => {
+    const d = placedBy.reduce((a, b) => a + b, 0);
+    onPhase(`placed ${d} of ${N}`, 0.7 + 0.25 * d / N);
+  };
+  await wait(Promise.all([groundP, ...builders.map((b, k) => b.ask({ type: 'place', desc, jobs: jobs.filter(j => owner[j.n] === k), tag: k }, [],
+                                                                   d => { placedBy[k] = d; tickB(); }))]));
   const tB = performance.now();
   onPhase('grafting and pruning', 0.95);
   const r = await wait(asm.ask({ type: 'finish' }));
@@ -143,10 +166,13 @@ async function latticeInWorkers(desc, pool, asm, { t0, wait, onPhase }){
     const prints = [];
     while (picked.length < N){
       const n0 = prints.length, n1 = lattice.nextRange(n0, N, picked.length), per = Math.ceil((n1 - n0) / pool.length);
+      const done = pool.map(() => 0), y = n0 ? new Set(picked).size / n0 : 1, had = new Set(picked).size;
+      const tick = () => { const d = done.reduce((a, b) => a + b, 0), u = Math.min(N, Math.round(had + y * d));
+        onPhase(`${label}: fingerprinting recipes ${(n0 + d).toLocaleString()} of ${n1.toLocaleString()}, ~${u.toLocaleString()} of ${N.toLocaleString()} unique`, share * u / N); };
       const got = await wait(Promise.all(pool.map((b, k) => {
         const a = n0 + k * per, z = Math.min(n1, a + per);
         for (let n = a; n < z; n++) owner[n] = k;
-        return a < z ? b.ask({ type: 'prints', desc, n0: a, n1: z }) : { prints: [] };
+        return a < z ? b.ask({ type: 'prints', desc, n0: a, n1: z }, [], d => { done[k] = d; tick(); }) : { prints: [] };
       })));
       for (const g of got) for (const p of g.prints) prints.push(p);
       picked = lattice.pickCells(prints, N);
@@ -167,18 +193,24 @@ async function latticeInWorkers(desc, pool, asm, { t0, wait, onPhase }){
      assembler's heap now. */
   const tA = performance.now(), mine = pool.map(() => []);
   for (let c = 0; c < N; c++) mine[owner[picked[c]]].push(c);
-  const slices = mine.map(cs => Math.max(1, Math.ceil(cs.length / PLACE_SLICE))), total = slices.reduce((a, b) => a + b, 0);
+  const slices = mine.map(cs => Math.max(1, Math.ceil(cs.length / PLACE_SLICE)));
   const order = [];
   for (let r = 0; r < Math.max(...slices); r++) for (let k = 0; k < pool.length; k++) if (r < slices[k]) order.push(k * 65536 + r);
-  let done = 0;
+  // Cells placed so far, a worker's: its finished slices, and how far
+  // into the current one it says it is (the old count, done × PLACE_SLICE,
+  // read "placed 262,144" while the first slices were only being built).
+  const placedBy = pool.map(() => 0), tick = () => {
+    const d = placedBy.reduce((a, b) => a + b, 0);
+    onPhase(`${label}: placed ${d.toLocaleString()} of ${N.toLocaleString()}`, share + (0.95 - share) * d / N);
+  };
   onPhase(`${label}: placing`, share);
   await wait(asm.ask({ type: 'assemble', desc, order }));
   const parts = pool.map(async (b, k) => {
     for (let s = 0; s < slices[k]; s++){
-      const jobs = lattice.cellJobs(layout, picked, mine[k].slice(s * PLACE_SLICE, (s + 1) * PLACE_SLICE));
-      await b.ask({ type: 'place', desc, jobs, last: s === slices[k] - 1, tag: k * 65536 + s });
-      done++;
-      onPhase(`${label}: placed ${Math.min(N, done * PLACE_SLICE).toLocaleString()} of ${N.toLocaleString()}`, share + (0.95 - share) * done / total);
+      const base = s * PLACE_SLICE, jobs = lattice.cellJobs(layout, picked, mine[k].slice(base, base + PLACE_SLICE));
+      await b.ask({ type: 'place', desc, jobs, last: s === slices[k] - 1, tag: k * 65536 + s }, [], d => { placedBy[k] = base + d; tick(); });
+      placedBy[k] = base + jobs.length;
+      tick();
     }
   });
   await wait(Promise.all(parts));

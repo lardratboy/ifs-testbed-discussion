@@ -318,3 +318,28 @@ So the main thread never imports, grafts or prunes; the world's unpruned store l
 | this branch | **1,100 ms** | 900 ms | 3,005,679 | 5.3 s, assembler |
 
 The 1.1 s left is what SwiftShader frames cost while 8 workers share the CPU, plus installing the world (counts, snapshot, copies to the chunk workers).
+
+## 9. Signs of life during a build (2026-11-03)
+
+nodesastuples.md §9 Q3 asked whether to reuse a repeat's block in pass B, to cut R = 13's 128³ build. Your answer: "It is taking a noticable amount of time maybe we need a progress spinner or something to show life/occasional progress". So this is about the wait, not the speed: the build is the same build.
+
+**What was wrong with the toast.** It had a bar, but:
+- **the bar moved only between asks.** Pass A's first round at 128³ is 2^18 recipes split over 8 workers, one ask each, so the toast sat on "2,097,152 specimens on 8 threads" until every worker had finished. Pass B moved once a 32,768-cell slice, and the workers finish their slices at about the same moment, so it jumped and then sat;
+- **the busy bar slid by `margin-left`**, a layout property. It stopped dead whenever the main thread was held (a shape's `fromField`, the counts and snapshot after a build), which is when it was shown;
+- after the assembler answered, the main thread's counts and snapshot ran under the last phase's text ("grafting and pruning").
+
+**What changed:**
+- **progress from inside a range.** `scatter-worker.js` runs `prints` and `place` in batches of 64 (the core's own loop, a piece at a time, into the same store, so the same blocks in the same order), and between batches posts `{ id, progress }` at most every 150 ms. `scatter-build.js`'s `ask` takes an `onProgress`, and both builds turn the notes into the toast: pass A as "fingerprinting recipes k of n, ~u of N unique" (u guessed from the yield so far, and the bar never moves back), pass B as cells placed. `lattice-core.js` and `scatter-core.js` are untouched;
+- **a spinner and the seconds so far** in the toast. Both the spinner and the busy bar animate `transform` only, which the compositor runs on its own thread, so they keep moving while the main thread is held. The seconds count once a second, from `setInterval`, so they stop only when the main thread does;
+- **"preparing N nodes for the chunk workers"** for the counts and snapshot, with a frame's wait so it paints. `buildMs` stops before that wait.
+
+**Measured** (headless Chrome, `?world=lattice:1&lattice=13,128,128,128,3,0,random,0`, 8 threads; every change to the toast's text or bar recorded, the seconds not counted):
+
+| | toast updates | longest still | while | build | nodes |
+|---|---|---|---|---|---|
+| main | 71 | **9.1 s** | "2,097,152 specimens on 8 threads" (pass A's first round) | 30.5 s | 2,802,198 |
+| this branch | 1,269 | **0.6 s** | "grafting and pruning" | 31.4 s | 2,802,198 |
+
+The batches cost nothing measurable (30.5 s against 31.4 s is run-to-run noise on this machine), and the world is the same. `stream.test.js` still pins the page's scatter at 55,656,241 voxels and 29,773 nodes, and the lattice at 24,412 and 3,184, through the batched workers.
+
+Reusing a repeat's block (findings Q7) is still open. It would make the build shorter, but nobody asked for that.
