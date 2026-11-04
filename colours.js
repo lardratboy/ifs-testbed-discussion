@@ -11,6 +11,11 @@
      { kind: 'lattice', …, table } the lattice world's: the same gamut
                                   colour, grey between the boxes
                                   (lattice-core.js, latticeColour)
+     { kind: 'kit', … }           the kit world's: the gamut in each
+                                  level-c entry's own frame, turned with
+                                  it (kit-core.js, kitColour). No table:
+                                  the field rebuilds the kit's plan from
+                                  the descriptor, a few ms
      null                         no colour: jobs emit no words
    colourOf(desc) turns it into a field on whichever side asks: the
    worker, the pool's main-thread fallback, Node's simulator and the tests.
@@ -28,6 +33,7 @@ import { rgb8 } from './attr-core.js';
 import { SHAPES, colourFieldOf } from './experiments/shapes.mjs';
 import { scatterColour } from './scatter-core.js';
 import { latticeColour } from './lattice-core.js';
+import { kitColour } from './kit-core.js';
 
 const TAU = 2 * Math.PI;
 function hash3(i, j, k){
@@ -63,5 +69,6 @@ export function colourOf(desc){
   }
   if (desc.kind === 'scatter') return scatterColour(desc, rgb8);
   if (desc.kind === 'lattice') return latticeColour(desc, rgb8);
+  if (desc.kind === 'kit') return kitColour(desc, rgb8);
   throw new Error(`colourOf: unknown kind '${desc.kind}'`);
 }
