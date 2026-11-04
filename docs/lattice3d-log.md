@@ -232,3 +232,89 @@ The graft and the prune run on the main thread, so the old world stops drawing f
 The budget still counts 0.4·R² a specimen. Pruned, the real counts at small R are now far below it (R = 5 at 128³: 3.0–4.2M real against 21M estimated). A per-R estimate could let R = 6–8 reach 128³ too. I've left the estimate alone: it errs high everywhere, which is its promise.
 
 The scatter world builds the same way (its boxes cross blocks of 64, and its ground is unioned in), so it may hold unreachable nodes too. It isn't pruned yet: its pinned counts would change, and it wasn't asked for.
+
+## 7. A per-R estimate (2026-11-03)
+
+You said yes to a per-R estimate (nodesastuples.md §8 Q6), "as long as it is easy and doesn't take away from our flexibilities". So the rule I held it to: **no lattice may get less room than the flat 0.4·R² gave**, and every estimate must stay above the real, pruned count.
+
+### What a specimen costs, pruned
+
+Every R in {5, …, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 63, 64}, at n = 4, 8, 16 (small R) or 3, 5 (large R), each with the default gap, gap 0, gap 0 turned, turned, and traits: the worst nodes / (N·R²) at each R.
+
+| R | 5 | 6 | 7 | 8 | 12 | 16 | 20 | 24 | 28 | 32 | 40 | 48 | 56 | 63 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| worst | 0.236 | 0.199 | 0.255 | 0.226 | 0.241 | 0.214 | 0.260 | 0.267 | 0.274 | 0.247 | 0.338 | 0.307 | 0.349 | 0.375 | 0.312 |
+| ramp | 0.265 | 0.268 | 0.271 | 0.274 | 0.286 | 0.298 | 0.310 | 0.322 | 0.334 | 0.346 | 0.370 | 0.394 | 0.4 | 0.4 | 0.4 |
+
+The worst is always at the smallest n, where the least is shared; at 128³, R = 5 costs 0.057–0.080. The ramp **`nodesPerR2(R) = min(0.4, 0.25 + 0.003·R)`** is above every one, and it's the old 0.4 from R = 50 up, so large R is exactly where it was.
+
+That alone gains small R about 1.5×. Not enough for 128³ at R = 7–8.
+
+### Repeats are free when B divides the pitch
+
+The bigger gain is structural. When the block side B divides the pitch, every specimen sits at the same offset in a block of its own (x0 mod B = B − R). A specimen placed again in the same turn is then the same block, and hash-consing makes it free. Pass A stops at recipeCap(N) ≤ 2^18 recipes, so such a lattice has at most 2^18 different specimens (× 24 if turned). Bound 2 charges those at the ramp's rate, plus the tree above the blocks in full: every cell from 2B up to the world counted as a node of its own (`upperTree`). The estimate is the smaller of the two bounds.
+
+**Only when B divides the pitch.** With any other pitch, neighbours share blocks, and graft's unions make nodes that belong to one place, which bound 2 doesn't count. (It never gained there anyway: a pitch of 12 against blocks of 8 already has 8 offsets, so 8 × 2^18 = 2M.) A planted bug, bound 2 at every pitch, fails the test.
+
+### What it allows
+
+| R | default | aligned | turned |
+|---|---|---|---|
+| 5 | 128³ | 128³ | 128³ |
+| 6 | 118 → **128³** | 118 → 128³ | 118 → 128³ |
+| 7 | 106 → 121³ | 106 → **128³** | 106 → 121³ |
+| 8 | 97 → 110³ | 97 → **128³** | 97 → 110³ |
+| 12 | 74 → 83³ | 74 → **128³** | 74 → 83³ |
+| 13 | 70 → **128³** (pitch 16) | 128³ | 70 → 78³ |
+| 16 | 61 → 67³ | 61 → 127³ (D = 12 stops it) | 61 → 67³ |
+| 32 | 38 → 40³ | 38 → 40³ | 38 → 40³ |
+| 48–64 | unchanged | unchanged | unchanged |
+
+### Real builds at the new edges (Node, one thread)
+
+| lattice | estimate | real, pruned | real / estimate | build | of which pass B |
+|---|---|---|---|---|---|
+| R = 6, 128³ (pitch 8) | 2,911,067 | 343,025 | 0.12 | 39 s | 14 s |
+| R = 8, 128³, aligned (pitch 16) | 7,125,548 | 787,955 | 0.11 | 98 s | 65 s |
+| R = 7, 121³ (pitch 9) | 23,590,095 | 6,887,521 | 0.29 | 89 s | 46 s |
+| R = 13, 128³ (pitch 16) | 13,185,277 | 2,802,198 | 0.21 | **468 s** | **399 s** |
+
+All are well inside. The one surprise is **R = 13's pass B: 6.6 minutes on one thread** (about 50 s on the page's 8). 1.94M of its 2.1M cells repeat, and each repeat is cut into its block again from scratch: hash-consing makes it free in memory but not in time. In a one-block lattice a repeat could reuse its block's node instead. That needs a worker's store kept across its slices (only new keys sent), which is more than "easy", so it's a question (findings Q7).
+
+### Tests
+
+`lattice-core.test.js`:
+- the budget test gains the worst cases above (R = 5 turned at 4³, R = 28 at 4³, R = 63 turned at 3³, R = 6 at 12³);
+- **no lattice loses room**: every R from 5 to 64, six variants, five sizes, estimate ≤ the flat one; and R = 6–8 aligned and R = 13 reach 128³;
+- **bound 2's premise**, on worlds with repeats built by hand (pass B with our own picks, since a real lattice repeats only past 2^18 recipes): every placement is one block, the same recipe and turn give the same node, and the pruned world is within bound 2 *without* NODES_SHARED. Real against bound: 4,375 / 12,261 (R = 6, 24³, 1,000 recipes), 6,214 / 25,643 (turned, 100 recipes), 5,957 / 19,690 (R = 12, 12³, aligned and turned, 20 recipes);
+- and with a pitch of 9 against blocks of 8, specimens straddle, and bound 1 alone applies.
+
+## 8. The scatter world pruned, and the graft off the main thread (2026-11-03)
+
+**The scatter world, pruned** (nodesastuples.md §8 Q7: "keeping things tidy is probably better than ignoring loose data"). Measured first:
+
+| D | nodes | reachable | dropped |
+|---|---|---|---|
+| 9 | 31,157 | 29,773 | 4.4% |
+| 10 | 116,858 | 113,004 | 3.3% |
+| 12 | 1,699,608 | 1,643,104 | 3.3% |
+
+Small, as expected: its specimens are R = 64 in blocks of 64, so only the ground's union with each box leaves pieces. `pruneWorld` moved from lattice-core to dag-core (lattice-core re-exports it), so `buildScatter` prunes too; prune itself costs 62 ms at D = 12. `stream.test.js` now pins the page's D = 9 scatter at 29,773 nodes as well as its 55,656,241 voxels.
+
+**The graft off the main thread** (Q8: "workers have shown to improve things"). The page used to merge every worker's part, graft and prune on the main thread. Now one more worker, the **assembler**, does it:
+- each builder gets a MessageChannel to the assembler, and its tagged parts (the ground, each pass B slice) go straight down it, never through the main thread;
+- the assembler merges them in the fixed order as soon as the next one is in, then grafts and prunes when asked to `finish`;
+- it sends back prune's keys (transferred, not copied) and the table. It skips the fresh store: the main thread holds the world as a `storeView` of the keys, which now has `snapshot`, the one thing the streamer needed that a view didn't have.
+
+So the main thread never imports, grafts or prunes; the world's unpruned store lives and dies in the assembler.
+
+**A bug the first version had:** the scatter's ground is sent as soon as it's built, during pass A, and `assemble` only after pass A (it carries the prints). The assembler had nowhere to put the ground, the error handler threw too, and the build sat at "grafting and pruning" for ever. The selftest caught it by timing out. Parts that come early are now held until `assemble`. And a worker that has failed now fails every later ask, so a lost part can't hang a build again.
+
+**Measured** (headless Chrome, R = 32 4³ swapped for R = 5 128³ from the controls, the old world drawing meanwhile; the longest gap between frames during the build):
+
+| | longest frame | next | nodes | graft (where) |
+|---|---|---|---|---|
+| main | **6,633 ms** | 1,117 ms | 3,005,679 | 6.2 s, main thread |
+| this branch | **1,100 ms** | 900 ms | 3,005,679 | 5.3 s, assembler |
+
+The 1.1 s left is what SwiftShader frames cost while 8 workers share the CPU, plus installing the world (counts, snapshot, copies to the chunk workers).

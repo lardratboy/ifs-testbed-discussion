@@ -107,6 +107,9 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   t.diagnostic(`scatter: ${JSON.stringify(r.scatter)}`);
   assert.equal(r.scatter.specimens, 16);
   assert.equal(r.scatter.voxels, 55656241, 'not the voxels Node builds (buildScatter, D = 9, seed 1)');
+  // Pruned since 2026-11-03 (31,157 nodes before): the assembler worker's
+  // prune, the same count as buildScatter's pruneWorld.
+  assert.equal(r.scatter.nodes, 29773, 'not the nodes Node builds (buildScatter, pruned)');
   assert.ok(r.scatter.threads > 0 && !r.scatter.fellBack, `the scatter world was built on the main thread: ${r.scatter.fellBack}`);
   assert.ok(r.phases.some(p => p.phase === 'switch to scatter'), 'no scatter phase');
   // The lattice world (docs/lattice3d-plan.md): a build at R = 64 asked

@@ -4,11 +4,11 @@
   {
    "D": 10,
    "specimens": 64,
-   "nodes": 116858,
+   "nodes": 113004,
    "groundNodes": 22543,
-   "specimenNodes": 94315,
-   "perSpecimen": 1473.671875,
-   "snapshotBytes": 5141752,
+   "specimenNodes": 90461,
+   "perSpecimen": 1413.453125,
+   "snapshotBytes": 4972176,
    "blocks": 444,
    "blocksPerSpecimen": 6.9375,
    "skipped": 0,
@@ -19,21 +19,21 @@
    "overhangP90": 15,
    "overhangMax": 33,
    "ms": {
-    "ground": 321.614375,
-    "passA": 1842.6051659999998,
-    "passB": 516.3551659999998,
-    "graft": 4.977792000000136,
-    "counts": 6.77074999999968
+    "ground": 306.577542,
+    "passA": 1630.517208,
+    "passB": 506.0816249999998,
+    "graft": 2.9802089999998316,
+    "counts": 6.743750000000091
    }
   },
   {
    "D": 11,
    "specimens": 256,
-   "nodes": 447498,
+   "nodes": 432230,
    "groundNodes": 73613,
-   "specimenNodes": 373885,
-   "perSpecimen": 1460.48828125,
-   "snapshotBytes": 19689912,
+   "specimenNodes": 358617,
+   "perSpecimen": 1400.84765625,
+   "snapshotBytes": 19018120,
    "blocks": 1655,
    "blocksPerSpecimen": 6.46484375,
    "skipped": 0,
@@ -44,21 +44,21 @@
    "overhangP90": 18,
    "overhangMax": 30,
    "ms": {
-    "ground": 1307.887875,
-    "passA": 5645.196749999999,
-    "passB": 2034.640125,
-    "graft": 8.23816700000134,
-    "counts": 26.508084000000963
+    "ground": 1227.7953749999997,
+    "passA": 5601.075416999999,
+    "passB": 1951.1764999999996,
+    "graft": 9.852499999999054,
+    "counts": 26.494167000000743
    }
   },
   {
    "D": 12,
    "specimens": 1024,
-   "nodes": 1699608,
+   "nodes": 1643104,
    "groundNodes": 228490,
-   "specimenNodes": 1471118,
-   "perSpecimen": 1436.638671875,
-   "snapshotBytes": 74782752,
+   "specimenNodes": 1414614,
+   "perSpecimen": 1381.458984375,
+   "snapshotBytes": 72296576,
    "blocks": 6713,
    "blocksPerSpecimen": 6.5556640625,
    "skipped": 4,
@@ -69,11 +69,11 @@
    "overhangP90": 19,
    "overhangMax": 46,
    "ms": {
-    "ground": 5194.2864580000005,
-    "passA": 21694.078417,
-    "passB": 8318.526666999998,
-    "graft": 28.868083000001207,
-    "counts": 105.80766699999367
+    "ground": 5206.070250000001,
+    "passA": 21822.642167,
+    "passB": 7488.861167000003,
+    "graft": 27.58933299999626,
+    "counts": 102.93116600000212
    }
   }
  ]
