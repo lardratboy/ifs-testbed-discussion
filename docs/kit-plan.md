@@ -1,5 +1,7 @@
 # The kit world: a plan (2026-11-03)
 
+**Status: built** (2026-11-03), with your answers to §5: structural parts with specimen ornaments, ground and gravity on, D = 14 by default, decisions 1–9 as written. What was built and how it departed from the plan: [kit-log.md](kit-log.md). Readings and new questions: [kit-findings.md](kit-findings.md). Numbers: [kit-results.md](kit-results.md).
+
 [nodesastuples.md](nodesastuples.md) §9 proposed three new scene types. Your answers:
 - **Q1, which first:** "A (kit world) - needs to be big and impressive to explore while remaining interactive";
 - **Q2, the knobs:** "I want it to be interesting looking";

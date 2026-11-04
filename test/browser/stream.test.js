@@ -125,6 +125,15 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.lattice.nodes, 3184);
   assert.ok(r.lattice.threads > 0 && !r.lattice.fellBack, `the lattice was built on the main thread: ${r.lattice.fellBack}`);
   assert.ok(r.lattice.toastHidden, 'the build toast stayed up');
+  // The kit world (docs/kit-plan.md): the page's D = 10 kit equal to
+  // Node's (buildKit, kitDesc({ D: 10 }), pruned), and its colour words
+  // made in the workers from the descriptor alone.
+  t.diagnostic(`kit: ${JSON.stringify(r.kit)}`);
+  assert.equal(r.kit.param, '10,8.6,4,1,2');
+  assert.equal(r.kit.voxels, 76250785, 'not the voxels Node builds (buildKit, D = 10)');
+  assert.equal(r.kit.nodes, 3092, 'not the nodes Node builds (buildKit, D = 10, pruned)');
+  assert.equal(r.kit.classes, 290, 'not the Oh classes Node finds (createClasses, OH48)');
+  assert.ok(r.kit.words > 0, 'the kit streamed without colour words');
   assert.equal(r.mode, 'workers');
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);

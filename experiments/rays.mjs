@@ -28,6 +28,8 @@
    - steps with the bound: each pixel's tMax is the distance to the first
      cell it hits in a chunk the split rasterizes (found by tracing the
      view with every chunk as a page), so a covered pixel stops there.
+   An eighth and ninth (2026-11-03), the kit world (docs/kit-plan.md) at
+   D = 14, from the viewer's default view outside it and from a street.
    A seventh world, the scatter world (docs/scatter-plan.md: 1,024
    block-showroom specimens on hills, D = 12), from the viewer's default
    view.
@@ -39,11 +41,12 @@
    Nothing here touches a GPU. */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createStore, createCounts, createClasses, OH48 } from '../dag-core.js';
-import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, resultBytes, chooseKinds, DEFAULTS } from '../stream-core.js';
+import { createWorld, worldSnapshot, selectChunks, coverOf, createJobRunner, resultBytes, chooseKinds, DEFAULTS, clearance } from '../stream-core.js';
 import { PAGE_WORDS, BRICK_WORDS, KIND_RAY, KIND_RASTER, createBrickPool, installPage, buildCoverTree, traceCPU } from '../ray-core.js';
 import { SHAPES, fieldOf } from './shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf, AXIS_NAMES } from './testbed-corpus.mjs';
 import { buildScatter, scatterDesc, groundOf } from '../scatter-core.js';
+import { kitDesc, buildKit } from '../kit-core.js';
 
 const QUICK = process.argv.includes('--quick');
 const started = performance.now();
@@ -64,6 +67,15 @@ function scatterWorld(D){
   return { name: `scatter (${b.layout.cells.length} specimens)`, kind: 'scatter', store: b.store, root: b.root, D,
            eyeAbs: [x, groundOf(desc).top(x, z) + 160, z], yaw: 0, pitch: -0.16 };
 }
+// The kit world (docs/kit-plan.md): its views as the viewer and the shots have them.
+// Raised a 256th of the side at a time until 16 voxels clear, as in
+// experiments/kit.mjs: at D = 12 the street's fraction is inside a solid.
+function kitWorld(D, name, view){
+  const k = buildKit(kitDesc({ D })), world = createWorld(k.store, k.root, D), eyeAbs = view.eye.map(v => v * world.side);
+  while (clearance(world, eyeAbs, 2048).d < 16) eyeAbs[1] += world.side / 256;
+  return { name: `kit D=${D} ${name}`, kind: 'kit', store: k.store, root: k.root, D, ...view, eyeAbs };
+}
+const KIT_DEFAULT = { eye: [-0.35, 0.9, -0.45], yaw: 0.68, pitch: -0.5 }, KIT_STREET = { eye: [0.02, 0.12, 0.02], yaw: 0.78, pitch: -0.05 };
 // Eyes as fractions of the side, with a view direction (yaw, pitch), as in
 // the viewer: inside the rows looking across them, above the terrain
 // looking along it, off the sphere looking at it, above the half-space.
@@ -72,6 +84,7 @@ const WORLDS = QUICK ? [
   () => rowWorld(146, 6, INSIDE),
   () => shapeWorld('terrain', 9, { eye: [0.5, 0.62, 0.15], yaw: 0, pitch: -0.3 }),
   () => scatterWorld(10),
+  () => kitWorld(12, 'street', KIT_STREET),
 ] : [
   () => rowWorld(146, 8, INSIDE),
   () => rowWorld(142, 8, INSIDE),
@@ -80,6 +93,8 @@ const WORLDS = QUICK ? [
   () => shapeWorld('sphere', 12, { eye: [0.5, 0.55, -0.12], yaw: 0, pitch: -0.08 }),
   () => shapeWorld('half-space', 12, { eye: [0.5, 0.75, 0.75], yaw: 3.6, pitch: -0.4 }),
   () => scatterWorld(12),
+  () => kitWorld(14, 'default', KIT_DEFAULT),
+  () => kitWorld(14, 'street', KIT_STREET),
 ];
 const RAY_LODS = [Infinity, 'density', 'occupancy', 3, 1, 0];
 const W = 160, H = 120;

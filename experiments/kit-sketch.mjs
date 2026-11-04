@@ -150,7 +150,10 @@ function trace(store, root, D, o, d){
   return hit;
 }
 
-export function render(store, root, D, { eye, yaw, pitch, w = 640, h = 400, part = 1024, fog = null, ss = 2 }){
+/* `colour`, a colour field (colours.js: a point in voxel units to rgb8's
+   packed RGB), replaces the stand-in gamut: experiments/kit.mjs passes
+   the kit's own (kit-core's kitColour), read just inside the hit face. */
+export function render(store, root, D, { eye, yaw, pitch, w = 640, h = 400, part = 1024, fog = null, ss = 2, colour = null }){
   const f = 1 / Math.tan(0.45), img = new Uint8Array(w * h * 3), side = 2 ** D, fz = fog || 3 * side;
   const fw = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)];
   // The viewer's basis (viewProj): x = norm(up × z), y = z × x, z = −forward.
@@ -164,9 +167,14 @@ export function render(store, root, D, { eye, yaw, pitch, w = 640, h = 400, part
       if (hit){
         const p = eye.map((e, a) => e + d[a] * (hit.t + 1e-4)), n = [0, 0, 0];
         n[hit.ax] = d[hit.ax] > 0 ? -1 : 1;
-        const shade = 0.35 + 0.65 * Math.max(0, dot(n, L)), q = p.map(x => ((Math.floor(x) % part) + part) % part / part);
-        const k = 0.85 * Math.min(1, hit.t / fz) ** 2;
-        c = q.map((g, i) => (50 + 205 * g) * shade * (1 - k) + SKY[i] * k);
+        const shade = 0.35 + 0.65 * Math.max(0, dot(n, L)), k = 0.85 * Math.min(1, hit.t / fz) ** 2;
+        if (colour){
+          const v = colour(...p.map(Math.floor).map(x => x + 0.5)), rgb = [v & 255, v >> 8 & 255, v >> 16 & 255];
+          c = rgb.map((g, i) => g * shade * (1 - k) + SKY[i] * k);
+        } else {
+          const q = p.map(x => ((Math.floor(x) % part) + part) % part / part);
+          c = q.map((g, i) => (50 + 205 * g) * shade * (1 - k) + SKY[i] * k);
+        }
       }
       for (let i = 0; i < 3; i++) sum[i] += c[i];
     }

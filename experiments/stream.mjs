@@ -21,13 +21,17 @@
    4. Leaves only against the whole cut (decision 4 as first built, and as
       fixed): the flight that forced split chunks into the working set.
    5. §6's tiny cache against 256 MB, on an out-and-back flight: what
-      keeping nothing costs in jobs. */
+      keeping nothing costs in jobs.
+   Since 2026-11-03 the worlds include the kit (docs/kit-plan.md, decision
+   9) at D = 14 and 16, from a street of it, where it has content at every
+   scale around the eye. */
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { createStore, createCounts, createClasses, OH48 } from '../dag-core.js';
-import { createWorld, worldSnapshot, selectChunks, coverOf } from '../stream-core.js';
+import { createWorld, worldSnapshot, selectChunks, coverOf, clearance } from '../stream-core.js';
 import { createSim, line } from './stream-sim.mjs';
 import { SHAPES, fieldOf } from './shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf, AXIS_NAMES } from './testbed-corpus.mjs';
+import { kitDesc, buildKit } from '../kit-core.js';
 
 const QUICK = process.argv.includes('--quick');
 const started = performance.now();
@@ -43,12 +47,22 @@ function shapeWorld(name, D, eye){
   const s = createStore(), t0 = performance.now(), { root } = s.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
   return { name, kind: 'shape', store: s, root, D, eye, buildMs: performance.now() - t0 };
 }
+// Raised a 256th of the side at a time until 16 voxels clear: at D = 12
+// the street's fraction is inside a solid (experiments/kit.mjs, §3).
+function kitWorld(D, at){
+  const t0 = performance.now(), k = buildKit(kitDesc({ D })), buildMs = performance.now() - t0, world = createWorld(k.store, k.root, D), eye = at.map(v => v * world.side);
+  while (clearance(world, eye, 2048).d < 16) eye[1] += world.side / 256;
+  return { name: `kit D=${D}`, kind: 'kit', store: k.store, root: k.root, D, eye: eye.map(v => v / world.side), buildMs };
+}
 // Eyes as fractions of the world side: inside the rows' cube, above the
-// terrain, just off the sphere, above the half-space's plane.
+// terrain, just off the sphere, above the half-space's plane; in a street
+// of the kit (stream-shots' kit-street).
+const KIT_STREET = [0.02, 0.12, 0.02];
 const IN = [0.5, 0.62, 0.5];
 const WORLDS = QUICK ? [
   () => rowWorld(146, 6, IN),
   () => shapeWorld('terrain', 9, [0.5, 0.68, 0.5]),
+  () => kitWorld(12, KIT_STREET),
 ] : [
   () => rowWorld(146, 8, IN),                       // seed scan #42.0: random rule, porous
   () => rowWorld(142, 8, IN),                       // Oh uniform
@@ -57,6 +71,8 @@ const WORLDS = QUICK ? [
   () => shapeWorld('terrain', 11, [0.5, 0.68, 0.5]),
   () => shapeWorld('sphere', 12, [0.5, 0.5, 0.08]),
   () => shapeWorld('half-space', 12, [0.5, 0.75, 0.75]),
+  () => kitWorld(14, KIT_STREET),
+  () => kitWorld(16, KIT_STREET),
 ];
 const FLY_ALL = QUICK ? [0, 1] : [0, 4];           // worlds flown with 1 and 4 workers; the rest with 4 only
 
