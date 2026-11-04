@@ -90,3 +90,11 @@ I planted 20 bugs in `stream-core.js`, one at a time, and ran `test/stream-core.
 | everything demanded; failures retried forever; no result limit; no byte reservation; holes not first; top not pinned first | caught | the stale/unwanted/failure test, the new limit and reservation assertions in every frame, the first-jobs check, and the flights |
 
 With the three new checks, the three gaps were each caught on a rerun. Together with the five seam mutants (§3), the two shortcut mutants (§8), and two planted in `chunk-glsl.js` (a wrong `boundaryBits` bit: 17,970 mismatches; open sides ignored: 114,530), every non-equivalent bug planted in this step is caught: 29 in all.
+
+## 11. Voxels in view (2026-11-04)
+
+The HUD gave the world's size two ways (the cube, `D=… (side³)`, and for the kit, the occupied voxels) but not how much of it the view stands for. Its `voxels` line now gives three numbers: **in view**, then the world's **occupied** voxels (`counts.of(root)`, always computed but shown before only on the kit line), then the **cells in the cube** (side³).
+
+"In view" adds `counts.of(d.id)` over every cover entry the frustum keeps, raster or traced. Each cover entry carries its DAG node, so that is one lookup a chunk, a few hundred a frame. The count is of full-resolution voxels whatever lod draws them: a lod-3 chunk's 27K cubes still stand for the millions of voxels under them. A chunk counts whole and occlusion is ignored, so the number is an upper bound on what is actually on screen. It is not the cube count, which the `drawn` line already gives.
+
+Read under SwiftShader: both default eyes (row 146 at D = 6, the D = 10 kit) look at the whole world, so in view = occupied, 100%. From inside the kit (`eye=500,40,500`), the frustum culls 197 of 372 cover chunks and the line reads 16.9K of 287.85M (0.0059%). That is why the percentage keeps two significant figures below 10%. `k()` learned G and T, since a D = 16 world's cube is 2.8·10^14 cells. `window.__stream.view.voxels` carries the number for scripts.
