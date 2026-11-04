@@ -52,7 +52,7 @@ export function preview(pts, { slice = false } = {}){
     if (!img[3 * (y * W + x)]) img.set([40, 40, 40], 3 * (y * W + x));
   return png(W, S, img);
 }
-function png(w, h, rgb){
+export function png(w, h, rgb){
   const raw = Buffer.alloc((3 * w + 1) * h);
   for (let y = 0; y < h; y++){ raw[y * (3 * w + 1)] = 0; Buffer.from(rgb.buffer, rgb.byteOffset + 3 * w * y, 3 * w).copy(raw, y * (3 * w + 1) + 1); }
   const chunk = (type, data) => {
