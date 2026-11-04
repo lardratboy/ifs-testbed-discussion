@@ -996,7 +996,7 @@ async function buildWorld(signal, gen){
   if (!scatter && !lattice && store.size <= CLASSES_MAX) classes = createClasses(store, OH48);
   const snap = worldSnapshot(store, root, D, { counts, classes, colour });
   const t2 = performance.now();
-  W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root),
+  W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root), counts,
         buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, classes: classes ? classes.size : null };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
@@ -1217,7 +1217,7 @@ function setBuilding(text, fraction, fresh = false){
 
 /* ---- the frame ------------------------------------------------------------- */
 let dirty = true, lastEye = [NaN, NaN, NaN], lastT = performance.now(), frameMs = 16, auto = true;
-const view = { culled: 0, instances: 0, drawn: 0, near: 1, clear: 0 };
+const view = { culled: 0, instances: 0, drawn: 0, near: 1, clear: 0, voxels: 0 };
 const LOD_COLORS = Array.from({ length: 24 }, (_, l) => {
   const h = (l * 0.137 + 0.58) % 1, c = 0.5, x = c * (1 - Math.abs((h * 6) % 2 - 1)), m = 0.32;
   const k = Math.floor(h * 6);
@@ -1351,6 +1351,14 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     list.push({ d, e, rel, dist: Math.hypot(rel[0] + d.size / 2, rel[1] + d.size / 2, rel[2] + d.size / 2) });
   }
   list.sort((a, b) => a.dist - b.dist);
+  // The voxels the view stands for: the world's occupied voxels, at full
+  // resolution whatever lod draws them, under every chunk of the cover the
+  // frustum keeps, raster or traced. A chunk counts whole and occlusion is
+  // ignored, so it is an upper bound on what's on screen (and W.voxels,
+  // the world's, a bound on it). One counts lookup a chunk: each cover
+  // entry carries its DAG node.
+  view.voxels = 0;
+  for (const { d, rel } of list) if (boxVisible(planes, rel, d.size)) view.voxels += W.counts.of(d.id);
   view.culled = 0; view.instances = 0; view.drawn = 0; view.drawList = [];
   view.rayChunks = list.filter(q => q.e.kind === 'page').length;
   const rayPass = view.rayChunks > 0 && doRay;
@@ -1432,8 +1440,10 @@ function setRayCamera(u, w, h, vx = 0, vy = 0){
   gl.uniform4f(u.uViewport, vx, vy, w, h);
 }
 
-const k = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : String(Math.round(n));
+const k = n => n >= 1e12 ? (n / 1e12).toFixed(2) + 'T' : n >= 1e9 ? (n / 1e9).toFixed(2) + 'G' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : String(Math.round(n));
 const mb = b => (b / 1048576).toFixed(1) + ' MB';
+// Two significant figures below 10%, so a street's share of a world isn't 0.0%.
+const pct = (a, b) => { const p = b ? 100 * a / b : 0; return (p >= 10 || p === 0 ? p.toFixed(1) : p.toPrecision(2)) + '%'; };
 function hud(){
   if (!W){ if (building.text) $('hud').textContent = building.text; return; }
   const S = streamer.S, sel = streamer.sel, fr = streamer.frame;
@@ -1458,6 +1468,8 @@ function hud(){
     `<span class="sec">cut</span> ${sel ? sel.leaves.length : 0} leaves + ${sel ? sel.nodes.size - sel.leaves.length : 0} split  (lod ${lods})${sel && sel.capped ? `  <span class="warn">capped ${sel.capped}</span>` : ''}\n` +
     `<span class="sec">resident</span> ${S.cache.size} chunks, ${mb(S.cacheBytes)}  missing ${missing}${state.cache ? '' : '  <span class="warn">tiny cache</span>'}\n` +
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
+    `<span class="sec">voxels</span> <b>${k(view.voxels)}</b> in view of ${k(W.voxels)} occupied (${pct(view.voxels, W.voxels)}), ` +
+      `${k(W.side ** 3)} cells in the cube\n` +
     `<span class="sec">fallback</span> ${fr.up} coarser, ${fr.down} finer${fr.holes.length ? `  <span class="warn">${fr.holes.length} holes</span>` : ''}${fr.maxUp > 1 ? `  up to ${fr.maxUp} lods` : ''}\n` +
     `<span class="sec">jobs</span> ${pool.mode} ${pool.busy}/${pool.liveWorkers || workerCount}  pending ${S.pending.size}  waiting ${S.results.length}  done ${k(pool.completed)}  discarded ${S.stats.discarded}\n` +
     `<span class="sec">path</span> ${pathLabel(state.path)}: <b>${view.rayChunks}</b> chunks traced, ${view.drawn} as cubes  switching ${switching}, switched ${S.stats.switches}` +
