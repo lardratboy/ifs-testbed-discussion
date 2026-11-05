@@ -134,6 +134,19 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.kit.nodes, 3092, 'not the nodes Node builds (buildKit, D = 10, pruned)');
   assert.equal(r.kit.classes, 290, 'not the Oh classes Node finds (createClasses, OH48)');
   assert.ok(r.kit.words > 0, 'the kit streamed without colour words');
+  // The seed control (setSeed): the same kit at seed 2, a different world
+  // equal to Node's buildKit(kitDesc({ D: 10, seed: 2 })), with the world
+  // id, the dropdown, the seed box and the permalink all following it.
+  t.diagnostic(`kit seed: ${JSON.stringify(r.kitSeed)}`);
+  assert.equal(r.kitSeed.world, 'kit:2');
+  assert.equal(r.kitSeed.select, 'kit:2', 'the world dropdown lost the seeded kit');
+  assert.equal(r.kitSeed.input, '2');
+  assert.ok(r.kitSeed.shown, 'the seed control is hidden on a seeded world');
+  assert.equal(r.kitSeed.seed, 2);
+  assert.equal(r.kitSeed.param, '10,8.6,4,1,2', 'a new seed changed the kit\'s other knobs');
+  assert.equal(r.kitSeed.url, 'kit:2', 'the permalink kept the old seed');
+  assert.equal(r.kitSeed.voxels, 50292494, 'not the voxels Node builds (buildKit, D = 10, seed 2)');
+  assert.equal(r.kitSeed.nodes, 2690, 'not the nodes Node builds (buildKit, D = 10, seed 2, pruned)');
   // The caves (docs/caves-plan.md): the page's D = 10 caves, built in
   // column parts by the workers, equal to Node's (buildCavesInParts,
   // caveDesc({ D: 10 }), pruned), opening inside the start chamber (the
