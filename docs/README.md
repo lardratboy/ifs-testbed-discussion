@@ -22,6 +22,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **Occlusion culling** (2026-11-04): the stream viewer queries each raster chunk's box against the frame's depth and skips the chunks hidden behind walls. In the caves' start chamber that's 93% of the cubes, without changing a pixel at rest. See [occlusion.md](occlusion.md) (how, why it's exact, the bench's new rows, the tests and their mutants, six questions).
 
+**Universe kit** (a discussion starter, 2026-11-04): an endlessly explorable space packed full of worlds (kits beside caves and mountains, specimen fields, lattices), and what "multiple active DAGs" would take. See [universekit.md](universekit.md): what the engine assumes today, three shapes a universe could take, layered stores, what breaks, a sketch to measure first, and 11 questions.
+
 **A gamepad** (2026-11-03): the stream viewer flies with a joypad too (left stick moves, right stick looks, triggers up/down). See [gamepad.md](gamepad.md).
 
 Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's *endless 2D* lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)). It isn't the lattice world above.
