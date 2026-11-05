@@ -3,8 +3,9 @@
      node experiments/kit-ornaments.mjs     # ~3 min; prints the tables as markdown, writes nothing
 
    You asked (2026-11-04) what raising the kit's ornaments from 0…16 to
-   1…2,048 would cost. KIT_LIMITS.ornaments caps them at 16, so this sets
-   the descriptor's field past the cap after kitDesc has checked it;
+   1…2,048 would cost. KIT_LIMITS.ornaments caps them (16 then, 256 since
+   §5's answers), so this sets the descriptor's field past the cap after
+   kitDesc has checked it;
    kitPlan and buildKit read desc.ornaments and nothing else checks it.
    Three tables:
    1. The build: nodes before and after the prune, Oh classes, voxels,
@@ -49,7 +50,7 @@ builds.push(buildRow(14, 2048, [256, 16, 4, 3]));
 
 /* ---- 2. the ornaments themselves ------------------------------------------------- */
 const st = createStore(), roots = [], t0 = performance.now();
-for (let n = 0; n < 2048; n++) roots.push(st.fromDense(ornamentOcc(kitDesc({}), n), 16).root);
+for (let n = 0; n < 2048; n++) roots.push(st.fromDense(ornamentOcc(n), 16).root);
 const genMs = performance.now() - t0, cl = createClasses(st, OH48);
 const gen = { ms: genMs, nodes: st.size, distinct: new Set(roots).size, classes: new Set(roots.map(r => cl.cls(r))).size };
 

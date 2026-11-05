@@ -420,7 +420,7 @@ footer a{color:var(--mid)}
   <h3 style="margin-top:28px">Level 0 · the parts, drawn from kit-core.js's own <code>PARTS</code>, coloured as colour level 0 would</h3>
   <div class="gallery" id="galParts"></div>
 
-  <h3 style="margin-top:28px">Level 0 · ornaments, <code>ornamentOcc(desc, n)</code>: block-showroom specimens at R = 16</h3>
+  <h3 style="margin-top:28px">Level 0 · ornaments, <code>ornamentOcc(n)</code>: block-showroom specimens at R = 16, one library for every seed</h3>
   <div class="gallery" id="galOrn"></div>
 
   <h3 style="margin-top:28px">Masks · which of an assembly's 4³ slots are filled (<code>MASKS</code>)</h3>
@@ -487,7 +487,7 @@ footer a{color:var(--mid)}
     <div class="ctrls">
       <div class="cgroup">
         <label class="lbl" for="kOrn">Ornaments <span class="val" id="kOrnV">4</span></label>
-        <input type="range" id="kOrn" min="0" max="16" step="1" value="4">
+        <input type="range" id="kOrn" min="0" max="256" step="1" value="4">
       </div>
       <div class="cgroup">
         <label class="lbl">Ground</label>
@@ -1426,8 +1426,8 @@ function figure(host, caption, draw){
   }
   const desc = kitDesc({});
   for (let n = 0; n < desc.ornaments; n++){
-    const occ = ornamentOcc(desc, n);
-    figure(document.getElementById('galOrn'), `ornament ${n} <i>· seed ${desc.seed}</i>`, cv => isoDraw(cv, 16, (x, y, z) => occ[x + 16 * (y + 16 * z)], gamut(16)));
+    const occ = ornamentOcc(n);
+    figure(document.getElementById('galOrn'), `ornament ${n}`, cv => isoDraw(cv, 16, (x, y, z) => occ[x + 16 * (y + 16 * z)], gamut(16)));
   }
   const GROUNDED = new Set(['pillars', 'slabs', 'court', 'skyline']);
   for (const name of Object.keys(MASKS)){

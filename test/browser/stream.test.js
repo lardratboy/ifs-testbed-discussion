@@ -134,6 +134,8 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.kit.nodes, 3092, 'not the nodes Node builds (buildKit, D = 10, pruned)');
   assert.equal(r.kit.classes, 290, 'not the Oh classes Node finds (createClasses, OH48)');
   assert.ok(r.kit.words > 0, 'the kit streamed without colour words');
+  // Built in workers since kit-findings §5: the assembler composes, the main thread never does.
+  assert.ok(!r.kit.fellBack, `the kit was built on the main thread: ${r.kit.fellBack}`);
   // The seed control (setSeed): the same kit at seed 2, a different world
   // equal to Node's buildKit(kitDesc({ D: 10, seed: 2 })), with the world
   // id, the dropdown, the seed box and the permalink all following it.
@@ -145,8 +147,13 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.kitSeed.seed, 2);
   assert.equal(r.kitSeed.param, '10,8.6,4,1,2', 'a new seed changed the kit\'s other knobs');
   assert.equal(r.kitSeed.url, 'kit:2', 'the permalink kept the old seed');
-  assert.equal(r.kitSeed.voxels, 50292494, 'not the voxels Node builds (buildKit, D = 10, seed 2)');
-  assert.equal(r.kitSeed.nodes, 2690, 'not the nodes Node builds (buildKit, D = 10, seed 2, pruned)');
+  // Seed 2 places seed 1's ornament library (ORNAMENT_SEED), since kit-findings §5's answers.
+  assert.equal(r.kitSeed.voxels, 53302423, 'not the voxels Node builds (buildKit, D = 10, seed 2)');
+  assert.equal(r.kitSeed.nodes, 3430, 'not the nodes Node builds (buildKit, D = 10, seed 2, pruned)');
+  // The library was kept from seed 1's build: a new seed builds no ornaments.
+  assert.ok(!r.kitSeed.fellBack, `the seed-2 kit was built on the main thread: ${r.kitSeed.fellBack}`);
+  assert.equal(r.kitSeed.builtRanges, 0, 'a new seed rebuilt ornaments it already had');
+  assert.equal(r.kitSeed.keptRanges, 1);
   // The caves (docs/caves-plan.md): the page's D = 10 caves, built in
   // column parts by the workers, equal to Node's (buildCavesInParts,
   // caveDesc({ D: 10 }), pruned), opening inside the start chamber (the

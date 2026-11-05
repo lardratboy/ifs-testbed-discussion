@@ -17,15 +17,21 @@
      lower levels are turned every way;
    - ids children-first, and the prune keeping exactly what the root
      reaches;
-   - the descriptor's checks and the permalink round trip. */
+   - the descriptor's checks and the permalink round trip;
+   - the ornament share (kit-findings §5): one draw, so only level 1's
+     children move, and its promise at 0, 25 and 100%; the ornament
+     library the same for every seed, and a kit assembled from ranges
+     built in stores of their own equal to the plain build. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyG, FIRST_NODE, EMPTY } from '../dag-core.js';
 import { createSpecimenCore } from '../specimen-core.js';
+import { createCounts } from '../dag-core.js';
 import { recipeOf } from '../lattice-core.js';
 import { rgb8 } from '../attr-core.js';
 import { kitDesc, kitPlan, buildKit, kitColour, kitParam, kitFromParam, PARTS, PART_NAMES, PART, sideOf, Y_TURNS, GROUNDED,
-         FAMILIES, GROUND_PARTS, GAMUT_LIFT, GAMUT_SPAN, KIT_DEFAULTS } from '../kit-core.js';
+         FAMILIES, GROUND_PARTS, GAMUT_LIFT, GAMUT_SPAN, KIT_DEFAULTS, ORNAMENT_SEED, ornamentRanges, buildOrnamentRange,
+         assembleKit, ornamentOcc } from '../kit-core.js';
 
 const core = createSpecimenCore();
 // The parts, from their definitions and block-showroom's recipes.
@@ -36,7 +42,7 @@ function partsOf(desc){
     return o;
   });
   for (let n = 0; n < desc.ornaments; n++){
-    const r = recipeOf(core, { R: PART, seed: desc.seed, axes: 'random', n: [1, 1, 1] }, n);
+    const r = recipeOf(core, { R: PART, seed: ORNAMENT_SEED, axes: 'random', n: [1, 1, 1] }, n);
     occs.push(core.buildBlock(r.P, r.levels).occ);
   }
   return occs;
@@ -116,6 +122,7 @@ function childrenFirst(s){
 test('the world equals a dense stamp of its plan, ground on and off (D = 8)', { timeout: 120000 }, () => {
   for (const over of [{ D: 8, ground: false, libs: [5], ornaments: 2, seed: 3, colourLevel: 1 },
                       { D: 8, ground: true, libs: [6], ornaments: 1, seed: 7, colourLevel: 0 },
+                      { D: 8, ground: true, libs: [7], ornaments: 5, share: 60, seed: 5, colourLevel: 1 },
                       { D: 8, ground: true, colourLevel: 2 }]){
     const desc = kitDesc(over), k = buildKit(desc), side = 2 ** desc.D, { occ, col } = stamp(desc);
     const got = k.store.expand(k.root, desc.D);
@@ -238,11 +245,75 @@ test('kitDesc: checks, libraries fitted to D, and the permalink round trip', () 
   assert.equal(d.ground, true); assert.equal(d.colourLevel, KIT_DEFAULTS.colourLevel);
   assert.deepEqual(kitDesc({ D: 16, libs: [9, 7] }).libs, [9, 7, 4, 3, 2]);
   assert.deepEqual(kitDesc({ D: 10, libs: [9, 7, 5, 3] }).libs, [9, 7]);
-  for (const bad of [{ D: 13 }, { D: 6 }, { D: 18 }, { libs: [0] }, { libs: [8, 1025] }, { ornaments: 17 }, { colourLevel: 6 }, { D: 8, colourLevel: 3 }, { seed: 0 }])
+  for (const bad of [{ D: 13 }, { D: 6 }, { D: 18 }, { libs: [0] }, { libs: [8, 1025] }, { ornaments: 257 }, { share: 101 }, { share: -1 }, { share: 2.5 }, { colourLevel: 6 }, { D: 8, colourLevel: 3 }, { seed: 0 }])
     assert.throws(() => kitDesc(bad), /kit:/, JSON.stringify(bad));
-  for (const over of [{}, { D: 12, ground: false, ornaments: 0, colourLevel: 0 }, { D: 16, libs: [20, 10, 5, 2, 1], seed: 4, colourLevel: 6 }]){
+  for (const over of [{}, { D: 12, ground: false, ornaments: 0, colourLevel: 0 }, { D: 16, libs: [20, 10, 5, 2, 1], seed: 4, colourLevel: 6 },
+                      { ornaments: 200, share: 25 }, { ornaments: 256, share: 0 }]){
     const a = kitDesc(over), b = kitFromParam(kitParam(a), a.seed);
     assert.deepEqual(b, a, kitParam(a));
   }
   assert.equal(kitParam(kitDesc()), '14,8.6.4.3,4,1,2');
+  // No share, no sixth field: older links (and the pinned kits) read as they did.
+  assert.equal(kitParam(kitDesc({ share: 25 })), '14,8.6.4.3,4,1,2,25');
+  assert.equal(kitFromParam('14,8.6.4.3,4,1,2').share, null);
+});
+
+/* ---- the ornament share and the library (kit-findings §5) ------------------- */
+test('the default kits are unchanged by the share and the library', () => {
+  // The share's null path is pick itself, and the library is seed 1's
+  // ornaments: seed 1's kits are the ones stream.test.js has always pinned.
+  const k = buildKit(kitDesc({ D: 10 }));
+  assert.equal(k.nodes, 3092);
+  assert.equal(createCounts(k.store).of(k.root), 76250785);
+});
+
+test('the ornament share: one draw, so only level 1\'s children move, and its promise', () => {
+  const P = PART_NAMES.length, base = { D: 12, libs: [256, 6, 4], ornaments: 64, seed: 3 };
+  const plain = kitPlan(kitDesc(base));
+  for (const share of [0, 25, 100]){
+    const desc = kitDesc({ ...base, share }), plan = kitPlan(desc);
+    for (let l = 1; l <= desc.L; l++){
+      const a = plain.levels[l], b = plan.levels[l];
+      assert.deepEqual(b.mask, a.mask, `share ${share}, level ${l}: masks`);
+      assert.deepEqual(b.turn, a.turn, `share ${share}, level ${l}: turns (a draw was added or lost)`);
+      if (l > 1) assert.deepEqual(b.child, a.child, `share ${share}, level ${l}: children`);
+    }
+    const l1 = plan.levels[1];
+    let slots = 0, orn = 0;
+    for (let j = 0; j < l1.n; j++) for (let s = 0; s < 64; s++){
+      const c = l1.child[64 * j + s];
+      if (c < 0) continue;
+      const floor = l1.grounded[j] && (s >> 2 & 3) === 0;
+      if (floor){ assert.ok(GROUND_PARTS.includes(c), `share ${share}: floor slot holds ${c}`); continue; }
+      assert.ok(c >= 0 && c < P + desc.ornaments, `share ${share}: child ${c} out of range`);
+      slots++; if (c >= P) orn++;
+    }
+    const f = orn / slots;
+    if (share === 0) assert.equal(orn, 0, 'share 0 placed ornaments');
+    else if (share === 100) assert.equal(orn, slots, 'share 100 placed structure');
+    else assert.ok(Math.abs(f - share / 100) < 0.03, `share ${share}: ${(100 * f).toFixed(1)}% of ${slots} slots`);
+  }
+  // Every structural part and every ornament is reachable at 50%.
+  const l1 = kitPlan(kitDesc({ ...base, ornaments: 16, share: 50 })).levels[1], seen = new Set(l1.child);
+  for (let c = 0; c < P + 16; c++) assert.ok(seen.has(c), `part ${c} never drawn at 50%`);
+});
+
+test('the ornament library: one for every seed, and ranges assemble to the plain build', () => {
+  const a = ornamentOcc(5), b = ornamentOcc(5);
+  assert.deepEqual(a, b);
+  // A seed-9 kit and a seed-1 kit draw on the same ornaments: the ranges
+  // (built with no descriptor at all) assemble to buildKit's world for both.
+  assert.deepEqual(ornamentRanges(70), [[0, 32], [32, 64], [64, 70]]);
+  const ranges = ornamentRanges(70).map(([n0, n1]) => buildOrnamentRange(n0, n1));
+  for (const over of [{ D: 12, ornaments: 70, share: 40, seed: 9 }, { D: 10, ornaments: 70 }]){
+    const desc = kitDesc(over), plain = buildKit(desc), built = assembleKit(desc, ranges);
+    assert.equal(built.nodes, plain.nodes, `${JSON.stringify(over)}: nodes`);
+    assert.equal(createCounts(built.store).of(built.root), createCounts(plain.store).of(plain.root), `${JSON.stringify(over)}: voxels`);
+    assert.equal(childrenFirst(built.store), null);
+    // Same voxels, both canonical: interned into one store they are one id.
+    const R = 2 ** desc.D;
+    if (desc.D <= 10) assert.equal(built.store.fromDense(plain.store.expand(plain.root, desc.D), R).root, built.root);
+  }
+  assert.throws(() => assembleKit(kitDesc({ D: 10, ornaments: 70 }), [ranges[1], ranges[0], ranges[2]]), /out of order/);
+  assert.throws(() => assembleKit(kitDesc({ D: 10, ornaments: 70 }), ranges.slice(0, 2)), /ornaments for/);
 });
