@@ -58,6 +58,14 @@
               border:2px solid rgba(122,138,208,.25); border-top-color:#7a8ad0; animation:spin .8s linear infinite; }
   @keyframes spin{ to{ transform:rotate(360deg); } }
   #toastTime{ color:#6e6e86; margin-left:6px; font-variant-numeric:tabular-nums; }
+  /* World files (docs/binaryoutput.md §11). pointer-events:none on the
+     drop hint: under the pointer it would otherwise be the drag's target,
+     and leaving the canvas for it would read as leaving the page. */
+  #fileInfo{ color:#6e6e86; margin-top:2px; max-width:300px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  #ctl button:disabled{ color:#4a4a58; border-color:rgba(255,255,255,.06); }
+  #dropHint{ position:fixed; inset:12px; border:2px dashed #7a8ad0; border-radius:10px; background:rgba(10,10,20,.55);
+             color:#b8b8cc; display:flex; align-items:center; justify-content:center; font-size:15px; pointer-events:none; }
+  #dropHint[hidden]{ display:none; }
 </style>
 </head>
 <body>
@@ -83,6 +91,12 @@
     <label>colour frame <select id="kitColourLevel"></select></label>
     <div id="kitInfo"></div>
   </div>
+  <div id="fileCtl">
+    <label>file <button id="fileOpen" title="open .vdag files (or drop them anywhere on the page)">open…</button><button id="fileExport" title="save the world on screen as one .vdag file">export this world</button></label>
+    <label>shelf <button id="shelfAdd" title="keep the world on screen, and this view of it, on the shelf">add this world</button><button id="shelfRemove" title="take the world on screen off the shelf">remove</button><button id="shelfExport" title="save every world on the shelf in one .vdag file">export all</button></label>
+    <div id="fileInfo"></div>
+    <input id="fileInput" type="file" accept=".vdag" multiple hidden>
+  </div>
   <label>detail <input id="detail" type="range" min="1" max="4" step="0.25"> <span id="detailV"></span></label>
   <label>max chunks <select id="max"><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option><option>4096</option></select></label>
   <label>lod rule <select id="rule"><option value="adaptive">adaptive (lod ≥ 1)</option><option value="any">any</option></select></label>
@@ -99,6 +113,7 @@
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×8   wheel: speed   F: freeze cut
 [ / ]: seed − / +   R: a random seed
+drop .vdag files anywhere to open them
 pad: L stick move, R stick look, RT/LT up/down
      A or L3 ×8, RB/LB speed ×2/÷2, Y freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
@@ -110,6 +125,7 @@ pad: L stick move, R stick look, RT/LT up/down
 ?occlusion=queries|depth (off by default)   occlusionSelftest()</div>
 </div>
 <div id="hud"></div>
+<div id="dropHint" hidden>drop world files to open them</div>
 <div id="toast" hidden><span id="toastSpin"></span><span id="toastText"></span><span id="toastTime"></span><div id="toastBar"><div></div></div></div>
 
 <script type="module">
@@ -161,7 +177,7 @@ pad: L stick move, R stick look, RT/LT up/down
    pixels of the traced chunks. Their boxes are drawn into a stencil
    first (markTraced), and the full-screen pass is stencil-tested, so a
    pixel whose ray meets no traced chunk never runs the march. */
-import { createStore, createClasses, createCounts, OH48 } from './dag-core.js';
+import { createStore, createClasses, createCounts, prune, storeView, OH48 } from './dag-core.js';
 import { mortonXYZ } from './chunk-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
 import { createWorld, createStreamer, worldSnapshot, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
@@ -774,7 +790,10 @@ function setOcclusion(mode, { chosen = false } = {}){
    quarter of the cubes behind its buildings. Nothing is measured on the
    other worlds, and on an open view every query is pure cost, so they
    stay off. */
-const occlusionDefault = world => isCaves(world) || isKit(world) ? 'queries' : 'off';
+const occlusionDefault = world => {
+  if (isFile(world)){ const kind = shelfEntry(world)?.colour?.kind; return kind === 'caves' || kind === 'kit' ? 'queries' : 'off'; }
+  return isCaves(world) || isKit(world) ? 'queries' : 'off';
+};
 
 /* The ray path's three textures, with CPU mirrors laid out word for word
    as the textures are, so ray-core's classifyPagesCPU and traceCPU read
@@ -928,7 +947,8 @@ function dispose(entry){
 /* ---- state ------------------------------------------------------------- */
 const OCCLUSION_MODES = ['off', 'queries', 'depth'];
 const state = {
-  world: params.get('world') || 'row:142',
+  // (A link can't name a file: saveView writes what a shelf world was built from.)
+  world: /^file:/.test(params.get('world') || '') ? 'row:142' : params.get('world') || 'row:142',
   depth: params.has('depth') ? +params.get('depth') : null,
   detail: +(params.get('detail') || DEFAULTS.detail),
   max: +(params.get('max') || DEFAULTS.maxChunks),
@@ -1039,6 +1059,7 @@ const catalogue = () => {
   out.push({ id: 'lattice:' + state.lattice.seed, label: 'specimen lattice (any R, nx × ny × nz)', group: 'block-showroom specimens' });
   out.push({ id: 'kit:' + state.kit.seed, label: 'kit: nested 4³ assemblies of parts', group: 'kit world' });
   out.push({ id: isCaves(state.world) ? state.world : 'caves:1', label: 'caves under mountains (water, lava)', group: 'natural' });
+  for (const e of shelf) out.push({ id: e.id, label: e.name, group: 'shelf' });
   return out;
 };
 function fillWorlds(){
@@ -1049,6 +1070,7 @@ function fillWorlds(){
     groups.get(w.group).append(new Option(w.label, w.id));
   }
   sel.value = state.world;
+  fillShelf();
 }
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
 const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id);
@@ -1061,8 +1083,10 @@ const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: 
 function fillDepth(){
   fillSeed();
   // The lattice has no depth to pick: its controls show instead.
-  $('depthL').hidden = isLattice(state.world); $('latticeCtl').hidden = !isLattice(state.world);
+  $('depthL').hidden = isLattice(state.world) || isFile(state.world); $('latticeCtl').hidden = !isLattice(state.world);
   $('kitCtl').hidden = !isKit(state.world);
+  // A world on the shelf is the depth it is.
+  if (isFile(state.world)){ state.depth = shelfEntry(state.world)?.D ?? state.depth; return; }
   if (isLattice(state.world)){ state.depth = state.lattice.D; fillLattice(); return; }
   const sel = $('depth'); sel.innerHTML = '';
   for (const c of depthChoices(state.world)) sel.add(new Option(c.label, c.v));
@@ -1212,6 +1236,194 @@ function bindSeed(){
   $('seedRand').addEventListener('click', () => setSeed(randomSeed()));
 }
 
+/* ---- world files (docs/binaryoutput.md §11; asked for 2026-11-05) --------
+   A .vdag holds one or more whole worlds (vdag-core.js). The shelf is the
+   page's list of worlds held as data: every world opened from a file, and
+   any world added with "add this world", each with the view it was kept at.
+   Shelf worlds join the world dropdown with ids file:<n>, and go through
+   loadWorld like any other, so a world asked for while one loads supersedes
+   it. "Export this world" writes what's on screen; "export all" writes the
+   shelf as one file, each world whole, sharing what they share.
+
+   A shelf world costs its keys, 36 bytes a node, until it's removed. The
+   counts and poses are made when it's shown, and only the shown one is in the
+   chunk workers. Reading and writing run in a short-lived worker
+   (vdag-worker.js), so a big file doesn't freeze the page, and the old world
+   keeps drawing meanwhile.
+
+   A file is outside input. Its name and messages reach innerHTML in the HUD
+   and the file line, so they go through esc(). */
+const isFile = id => id.startsWith('file:');
+const shelf = [];
+let shelfSerial = 0, openSerial = 0;
+const shelfEntry = id => shelf.find(e => e.id === id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const mbOf = n => n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e4 ? `${(n / 1e3).toFixed(1)} KB` : `${n.toLocaleString()} B`;
+// What a link or a file should say this world was built from.
+function sourceOf(){
+  if (isFile(state.world)) return shelfEntry(state.world)?.source ?? null;
+  return { world: state.world, depth: isLattice(state.world) || isKit(state.world) ? null : state.depth,
+           lattice: isLattice(state.world) ? latticeParam(state.lattice) : null, kit: isKit(state.world) ? kitParam(state.kit) : null };
+}
+const colourNote = status => ({
+  same: 'colour as written',
+  changed: '<span class="warn">this page\'s colour for it has changed since the file was written: the shape is right, the colours may not be</span>',
+  unknown: '<span class="warn">this page can\'t make the colour the file names, so it\'s drawn without</span>',
+  unchecked: 'colour not checked (the file has no print to compare)',
+  none: 'no colour in the file',
+})[status] ?? esc(status);
+function showFile(html = ''){
+  $('fileInfo').innerHTML = html;
+}
+function fillShelf(){
+  const onShelf = isFile(state.world);
+  $('shelfAdd').disabled = !W || !!W.file;
+  $('shelfRemove').disabled = !onShelf;
+  $('shelfExport').disabled = !shelf.length;
+  $('shelfExport').textContent = shelf.length ? `export all (${shelf.length})` : 'export all';
+  $('fileExport').disabled = !W;
+}
+const currentView = () => ({ eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch });
+const worldName = () => `${W.label}${isSeeded(W.id) ? `, seed ${seedOf(W.id)}` : ''}, D=${W.D}`;
+// What the writer needs (vdag-core's writeVdag).
+const fileWorld = e => ({ keys: e.keys, root: e.root, D: e.D, name: e.name, colour: e.colour, view: e.view, source: e.source });
+function onScreen(){
+  return W.file ? fileWorld({ ...W.file, view: currentView() })
+    : { keys: W.store.snapshot().keys, root: W.root, D: W.D, name: worldName(), colour: W.colour, view: currentView(), source: W.source };
+}
+function shelve(world){
+  const e = { ...world, id: 'file:' + ++shelfSerial };
+  shelf.push(e);
+  return e;
+}
+/* One job in a worker of its own, which ends with it. */
+function fileJob(message, transfer, phase){
+  return new Promise((resolve, reject) => {
+    const w = new Worker('./vdag-worker.js', { type: 'module' });
+    const fail = why => { w.terminate(); reject(new Error(why)); };
+    w.onmessage = ({ data }) => {
+      if (!data.done){ phase(data.phase, data.fraction); return; }
+      w.terminate();
+      if (data.error) reject(new Error(data.error)); else resolve(data);
+    };
+    w.onerror = e => fail(e.message || 'the file worker stopped');
+    w.onmessageerror = () => fail('the file worker sent something unreadable');
+    w.postMessage(message, transfer);
+  });
+}
+const fileToastDone = () => { if (!buildAbort) setBuilding('', null); };
+/* Open files: every world goes on the shelf, then the first one shows. A world
+   asked for while they were reading wins, and these wait on the shelf; of
+   two opens at once, the later one shows. A bad file is reported and takes
+   nothing else with it. */
+async function openFiles(fileList){
+  const files = [...fileList];                 // before any await: the drop's list empties with the event
+  if (!files.length) return { added: [], problems: [] };
+  const me = ++openSerial, load = buildGen, added = [], problems = [];
+  for (const f of files){
+    try {
+      // Said at once: the worker's first word can be a while coming.
+      setBuilding(`opening ${f.name} …`, null, true);
+      const bytes = await f.arrayBuffer();
+      const r = await fileJob({ op: 'read', bytes }, [bytes], (t, frac) => setBuilding(`opening ${f.name} … ${t}`, frac));
+      for (const w of r.worlds){
+        // Chunks are 64³, so D = 6 is the smallest world the streamer takes.
+        if (w.D < 6){ problems.push(`${f.name}: "${w.name}" is D = ${w.D}, and the viewer needs at least D = 6`); continue; }
+        if (!w.voxels){ problems.push(`${f.name}: "${w.name}" is empty`); continue; }
+        added.push(shelve({ ...w, name: w.name || f.name.replace(/\.vdag$/i, ''), fileName: f.name, fileBytes: r.bytes }));
+      }
+    } catch (e){
+      problems.push(`${f.name}: ${e.message}`);
+    }
+  }
+  fileToastDone();
+  const says = added.length ? `opened ${added.length} world${added.length > 1 ? 's' : ''} from ${files.length > 1 ? `${files.length} files` : esc(files[0].name)}` : '';
+  showFile([says, ...problems.map(p => `<span class="warn">${esc(p)}</span>`)].filter(Boolean).join('\n'));
+  // (a warning, not an error: a bad file is the file's fault, not the page's)
+  for (const p of problems) console.warn('world file:', p);
+  fillWorlds();
+  if (added.length && me === openSerial && buildGen === load){
+    state.world = added[0].id; state.depth = added[0].D;
+    fillWorlds(); fillDepth();
+    await loadWorld(true);
+  }
+  return { added, problems };
+}
+const fileSlug = world => (world.source?.world ?? world.name).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 60) || 'world';
+async function exportWorlds(worlds, fileName){
+  try {
+    setBuilding(`writing ${fileName} …`, null, true);
+    const { file } = await fileJob({ op: 'write', worlds }, [], (t, frac) => setBuilding(`writing ${fileName} … ${t}`, frac));
+    const url = URL.createObjectURL(new Blob([file], { type: 'application/octet-stream' })), a = document.createElement('a');
+    a.href = url; a.download = fileName;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    showFile(`exported ${worlds.length} world${worlds.length > 1 ? 's' : ''} to ${esc(fileName)}, ${mbOf(file.length)}`);
+    return file;
+  } catch (e){
+    console.warn('world file:', e.message);
+    showFile(`<span class="warn">couldn't write ${esc(fileName)}: ${esc(e.message)}</span>`);
+    return null;
+  } finally {
+    fileToastDone();
+  }
+}
+function exportThis(){
+  if (!W) return Promise.resolve(null);
+  const w = onScreen();
+  return exportWorlds([w], `${fileSlug(w)}-d${w.D}.vdag`);
+}
+function exportShelf(){
+  if (!shelf.length) return Promise.resolve(null);
+  // The world on screen goes at the view you're looking at.
+  const worlds = shelf.map(e => fileWorld(W?.file === e ? { ...e, view: currentView() } : e));
+  return exportWorlds(worlds, worlds.length === 1 ? `${fileSlug(worlds[0])}-d${worlds[0].D}.vdag` : `worlds-${worlds.length}.vdag`);
+}
+/* Keep the world on screen. Pruned, one sweep down the ids: a world built on
+   this thread may hold nodes its root doesn't reach. */
+function addToShelf(){
+  if (!W || W.file) return null;
+  const { keys, map } = prune(W.store.snapshot().keys, [W.root]);
+  const e = shelve({ ...onScreen(), keys, root: map[W.root], colourStatus: 'same', voxels: W.voxels, nodes: keys.length / 9, fileName: null, fileBytes: null });
+  fillWorlds();
+  showFile(`added to the shelf: ${esc(e.name)}\n${shelf.length} world${shelf.length > 1 ? 's' : ''}, ${(shelf.reduce((a, s) => a + s.keys.byteLength, 0) / 1e6).toFixed(1)} MB in memory`);
+  return e;
+}
+/* Back to where it was built from when the shelf has nothing left to show. */
+function goToSource(src){
+  const id = src?.world;
+  if (!id || isFile(id) || (isRow(id) && !ROWS[+id.slice(4)])){ state.world = 'shape:sphere'; state.depth = null; return; }
+  state.world = id; state.depth = src.depth ?? null;
+  try {
+    if (src.lattice) state.lattice = latticeFromParam(src.lattice, seedOf(id));
+    if (src.kit) state.kit = kitFromParam(src.kit, seedOf(id));
+  } catch { /* a link that no longer parses: the current controls stand */ }
+}
+function removeFromShelf(){
+  const i = shelf.findIndex(e => e.id === state.world);
+  if (i < 0) return Promise.resolve(false);
+  const [gone] = shelf.splice(i, 1), next = shelf[i] ?? shelf[i - 1];
+  if (next){ state.world = next.id; state.depth = next.D; } else goToSource(gone.source);
+  fillWorlds(); fillDepth();
+  showFile(`removed from the shelf: ${esc(gone.name)}`);
+  return loadWorld(true);
+}
+function bindFiles(){
+  // Off the button after a click: a button with focus takes the next Space.
+  const on = (id, f) => $(id).addEventListener('click', e => { e.currentTarget.blur(); f(); });
+  on('fileOpen', () => $('fileInput').click());
+  on('fileExport', exportThis);
+  on('shelfAdd', addToShelf);
+  on('shelfRemove', removeFromShelf);
+  on('shelfExport', exportShelf);
+  $('fileInput').addEventListener('change', () => { openFiles($('fileInput').files); $('fileInput').value = ''; });
+  // Text or a link dragged over the page isn't ours: only a drag of files.
+  const files = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  addEventListener('dragover', e => { if (!files(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $('dropHint').hidden = false; });
+  addEventListener('dragleave', e => { if (!e.relatedTarget) $('dropHint').hidden = true; });
+  addEventListener('drop', e => { $('dropHint').hidden = true; if (!files(e)) return; e.preventDefault(); openFiles(e.dataTransfer.files); });
+}
+
 let worldEpoch = 0;              // which world the workers hold (stream-pool.js)
 let W = null;                    // the current world: { id, store, root, D, side, ... }
 /* Build the world state asks for, and install it unless a newer build
@@ -1221,8 +1433,16 @@ let W = null;                    // the current world: { id, store, root, D, sid
 const CLASSES_MAX = 300000;
 async function buildWorld(signal, gen){
   const t0 = performance.now();
-  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, classes = null;
-  if (isScatter(state.world)){
+  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, classes = null, file = null;
+  if (isFile(state.world)){
+    // Already data: the file's worker read it, or it was added from a world
+    // built here. Nothing to build but the counts and the snapshot below.
+    file = shelfEntry(state.world);
+    if (!file) throw new Error(`${state.world} isn't on the shelf`);
+    store = storeView({ keys: file.keys });
+    ({ root, D, colour } = file);
+    label = file.name;
+  } else if (isScatter(state.world)){
     // No poses (docs/scatter-plan.md, decision 9): classes over 1.7M nodes
     // would hold the main thread for seconds, for the pose colour mode only.
     const desc = scatterDesc({ seed: +state.world.slice(8) || 1, D: state.depth });
@@ -1283,7 +1503,7 @@ async function buildWorld(signal, gen){
   // phase text would sit there meanwhile): say so, and let it paint.
   // (buildMs stops before that frame's wait.)
   const tBuilt = performance.now();
-  if (scatter || lattice || caves){
+  if (scatter || lattice || caves || file){
     setBuilding(`${building.text.replace(/ … .*$/, '')} … preparing ${store.size.toLocaleString()} nodes for the chunk workers`, 1);
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
     if (gen !== buildGen) return false;
@@ -1292,16 +1512,19 @@ async function buildWorld(signal, gen){
   const counts = createCounts(store);
   // Poses for the kit too while it's small: 6,261 nodes by default, but
   // libraries in the hundreds make hundreds of thousands.
-  if (!scatter && !lattice && !caves && store.size <= CLASSES_MAX) classes = createClasses(store, OH48);
+  // A file of a world that skips them skips them too.
+  const poseless = scatter || lattice || caves || (file && ['scatter', 'lattice', 'caves'].includes(file.colour?.kind));
+  if (!poseless && store.size <= CLASSES_MAX) classes = createClasses(store, OH48);
   const snap = worldSnapshot(store, root, D, { counts, classes, colour });
   const t2 = performance.now();
   W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root), counts,
-        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, classes: classes ? classes.size : null };
+        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, file, colour, source: sourceOf(), classes: classes ? classes.size : null };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
   dirty = true;
   if (kit) showKit();
+  fillShelf();
   return true;
 }
 /* Where the eye starts: outside the world's low corner for a row (they
@@ -1309,6 +1532,8 @@ async function buildWorld(signal, gen){
    just off the surface for the closed shapes. `?eye=` overrides. */
 function defaultView(){
   const s = W.side;
+  // A file opens where it was saved, if it says.
+  if (W.file?.view) return { eye: W.file.view.eye.slice(), yaw: W.file.view.yaw, pitch: W.file.view.pitch };
   if (isRow(W.id)) return { eye: [-0.15 * s, 1.1 * s, -0.25 * s], yaw: 0.62, pitch: -0.5 };
   // A couple of specimen heights over the ground, near one edge, looking across the field.
   if (W.scatter){ const x = 0.5 * s, z = 0.03 * s; return { eye: [x, W.scatter.groundTop(x, z) + 160, z], yaw: 0, pitch: -0.16 }; }
@@ -1418,9 +1643,10 @@ function padInput(){
 /* ---- controls and permalink ---------------------------------------------- */
 function saveView(){
   const q = new URLSearchParams(location.search);
-  q.set('world', state.world); q.set('depth', state.depth);
-  if (isLattice(state.world)){ q.set('lattice', latticeParam(state.lattice)); q.delete('depth'); } else q.delete('lattice');
-  if (isKit(state.world)){ q.set('kit', kitParam(state.kit)); q.delete('depth'); } else q.delete('kit');
+  // A shelf world's link is what it was built from: a link can't hold the file.
+  const src = sourceOf();
+  for (const [k, v] of [['world', src?.world], ['depth', src?.depth], ['lattice', src?.lattice], ['kit', src?.kit]])
+    if (v == null) q.delete(k); else q.set(k, v);
   q.set('eye', cam.eye.map(v => Math.round(v)).join(','));
   q.set('yaw', cam.yaw.toFixed(3)); q.set('pitch', cam.pitch.toFixed(3));
   history.replaceState(null, '', '?' + q);
@@ -1432,7 +1658,7 @@ function bindControls(){
   $('ray').value = state.path;
   $('ray').addEventListener('change', () => setPath($('ray').value));
   $('world').addEventListener('change', () => { state.world = $('world').value; state.depth = null; fillDepth(); loadWorld(true); });
-  bindLattice(); bindKit(); bindSeed();
+  bindLattice(); bindKit(); bindSeed(); bindFiles();
   $('depth').addEventListener('change', () => {
     state.depth = +$('depth').value;
     if (isKit(state.world)){ const d = kitFromControls(state.depth); if (!d) return; state.kit = d; fillKit(); }
@@ -1478,7 +1704,8 @@ function loadWorld(resetView){
   if (buildAbort) buildAbort.abort();
   const ac = buildAbort = new AbortController();
   setBuilding('building ' + (isLattice(state.world) ? `the lattice, R=${state.lattice.R}, ${state.lattice.n.join('×')}`
-    : isKit(state.world) ? `the kit, D=${state.kit.D}` : isCaves(state.world) ? `the caves, D=${state.depth}` : state.world) + ' …', null, true);
+    : isKit(state.world) ? `the kit, D=${state.kit.D}` : isCaves(state.world) ? `the caves, D=${state.depth}`
+    : isFile(state.world) ? shelfEntry(state.world)?.name ?? state.world : state.world) + ' …', null, true);
   // Let the message paint before a multi-second fromField. The scatter
   // and lattice worlds build in workers, so the page keeps drawing the
   // old world meanwhile, and the toast shows the build's progress.
@@ -1798,7 +2025,7 @@ function hud(){
   const missing = sel ? [...sel.nodes.keys()].filter(key => !S.cache.has(key)).length : 0;
   const switching = sel ? [...sel.nodes.keys()].filter(key => streamer.stale(key)).length : 0;
   $('hud').innerHTML =
-    `<b>${W.label}</b>${isSeeded(W.id) ? `  seed ${seedOf(W.id)}` : ''}  D=${W.D} (${W.side.toLocaleString()}³)  ${k(W.nodes)} nodes, built ${W.buildMs.toFixed(0)} + ${W.prepMs.toFixed(0)} ms\n` +
+    `<b>${esc(W.label)}</b>${isSeeded(W.id) ? `  seed ${seedOf(W.id)}` : ''}  D=${W.D} (${W.side.toLocaleString()}³)  ${k(W.nodes)} nodes, built ${W.buildMs.toFixed(0)} + ${W.prepMs.toFixed(0)} ms\n` +
     (W.scatter ? `<span class="sec">scatter</span> ${W.scatter.layout.cells.length.toLocaleString()} unique specimens (${W.scatter.skipped} recipes skipped as repeats), ` +
       `${W.scatter.blocks.toLocaleString()} blocks, ${k(W.scatter.dropped || 0)} nodes pruned, ${W.scatter.threads ? `${W.scatter.threads} threads` : '<span class="warn">main thread</span>'}\n` : '') +
     (W.lattice ? `<span class="sec">lattice</span> R=${W.lattice.desc.R} (${stackOf(W.lattice.desc.R).map(l => l.radix).join('·')}), ${W.lattice.desc.n.join('×')}, gap ${W.lattice.desc.gap}${W.lattice.desc.align ? ' (pitch aligned)' : ''}, ` +
@@ -1809,6 +2036,7 @@ function hud(){
       `${W.lattice.threads ? `${W.lattice.threads} threads` : '<span class="warn">main thread</span>'} ${(W.buildMs / 1000).toFixed(1)} s\n` : '') +
     (W.caves ? `<span class="sec">caves</span> ${W.caves.info.tunnels.toLocaleString()} tunnels (${W.caves.info.mouths} mouths), ${W.caves.info.worms.toLocaleString()} worms, ` +
       `${k(W.voxels)} voxels, ${W.caves.threads ? `${W.caves.threads} threads, slowest part ${(W.caves.ms.slowestPart / 1000).toFixed(1)} s` : '<span class="warn">main thread</span>'}\n` : '') +
+    (W.file ? `<span class="sec">file</span> ${W.file.fileName ? esc(W.file.fileName) : 'added here'}, ${k(W.voxels)} voxels, ${colourNote(W.file.colourStatus)}\n` : '') +
     (W.kit ? `<span class="sec">kit</span> libraries ${W.kit.desc.libs.join(', ')}, ${W.kit.desc.ornaments} ornaments, ${W.kit.desc.ground ? 'ground and gravity' : 'floating'}, ` +
       `colour in level-${W.kit.desc.colourLevel} frames: ${k(W.voxels)} voxels, ${W.classes ? `${W.classes.toLocaleString()} Oh classes, ` : ''}${k(W.kit.dropped)} nodes pruned\n` : '') +
     `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
@@ -1835,7 +2063,8 @@ function hud(){
       lattice: W.lattice ? { param: latticeParam(W.lattice.desc), specimens: W.lattice.layout.cells.length, unique: W.lattice.unique, repeats: W.lattice.repeats,
                              skipped: W.lattice.skipped, blocks: W.lattice.blocks, dropped: W.lattice.dropped, threads: W.lattice.threads, fellBack: W.lattice.fellBack || null, ms: W.lattice.ms } : null,
       kit: W.kit ? { param: kitParam(W.kit.desc), seed: W.kit.desc.seed, nodes: W.kit.nodes, dropped: W.kit.dropped, classes: W.classes, ms: W.kit.totalMs } : null,
-      caves: W.caves ? { desc: W.caves.desc, info: W.caves.info, threads: W.caves.threads, fellBack: W.caves.fellBack || null, ms: W.caves.ms } : null },
+      caves: W.caves ? { desc: W.caves.desc, info: W.caves.info, threads: W.caves.threads, fellBack: W.caves.fellBack || null, ms: W.caves.ms } : null,
+      file: W.file ? { name: W.file.name, fileName: W.file.fileName, colourStatus: W.file.colourStatus } : null },
     eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
     resident: S.cache.size, cacheBytes: S.cacheBytes, missing, drawn: fr.draw.length, holes: fr.holes.length,
@@ -2863,6 +3092,215 @@ window.__occlusion = { runner: () => occlusion, probe: occlusionProbe, set: setO
 window.__ray = {
   R: () => rayState(),
   classifyPagesCPU, traceCPU, classifyProbe, traceProbe, attrProbe, boundProbe, maskProbe, hitAttrCPU,
+};
+
+/* ---- fileSelftest: world files through the real controls ------------------
+   Real clicks, a real file input and a real drop, with only the browser's
+   download replaced by a capture. Every world built here is saved, the shelf
+   is emptied and the file opened again, and each must draw the frame its
+   original drew, byte for byte, on both paths: raster only and ray only, so
+   no flight history can pick different kinds (test/browser/file.test.js holds
+   the report). The words reach the screen, so that's the colour too. */
+window.fileSelftest = async function fileSelftest(opts = {}){
+  const t0 = performance.now(), savedAuto = auto, savedPath = state.path, savedLattice = state.lattice, savedKit = state.kit;
+  auto = false;
+  const report = { worlds: [], glError: 0 };
+  const W_ = 160, H_ = 120, settleMs = opts.settleMs ?? 180000;
+  const settle = async () => {
+    const end = performance.now() + settleMs;
+    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) return true; await sleep(8); }
+    return false;
+  };
+  const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++; return n; };
+  const lit = a => { let n = 0; for (let i = 3; i < a.length; i += 4) if (a[i]) n++; return n; };
+  const frames = async () => {
+    const out = {};
+    for (const path of ['off', '0']){
+      setPath(path); dirty = true;
+      out['converged' + path] = await settle();
+      out[path] = renderPixels(W_, H_, 8);
+    }
+    return out;
+  };
+  // Downloads caught at the anchor; everything before that is the page's own.
+  const caught = [], anchorClick = HTMLAnchorElement.prototype.click, makeUrl = URL.createObjectURL;
+  let lastBlob = null;
+  URL.createObjectURL = b => { lastBlob = b; return makeUrl.call(URL, b); };
+  HTMLAnchorElement.prototype.click = function(){ if (this.download) caught.push({ name: this.download, blob: lastBlob }); else anchorClick.call(this); };
+  const until = async (test, ms = 60000) => { const end = performance.now() + ms; while (performance.now() < end){ if (test()) return true; await sleep(10); } return false; };
+  const click = id => $(id).click();
+  const clickExport = async id => {
+    const n = caught.length;
+    click(id);
+    if (!await until(() => caught.length > n)) throw new Error(`no download from ${id}: ${$('fileInfo').textContent}`);
+    const c = caught[caught.length - 1];
+    return { name: c.name, bytes: new Uint8Array(await c.blob.arrayBuffer()) };
+  };
+  const asFiles = list => { const dt = new DataTransfer(); for (const [name, bytes] of list) dt.items.add(new File([bytes], name)); return dt; };
+  const viaInput = async list => {
+    const before = openSerial;
+    $('fileInput').files = asFiles(list).files;
+    $('fileInput').dispatchEvent(new Event('change'));
+    return before;
+  };
+  const viaDrop = list => { canvas.dispatchEvent(new DragEvent('drop', { dataTransfer: asFiles(list), bubbles: true, cancelable: true })); };
+  // openFiles has no promise from a real event: wait for its message, cleared first.
+  const opened = async (act, list) => {
+    showFile('');
+    const load = buildGen;
+    await act(list);
+    if (!await until(() => $('fileInfo').textContent !== '')) throw new Error('the open never reported');
+    await until(() => buildGen === load || !buildAbort);
+    await sleep(40);
+    await until(() => !buildAbort);
+    return $('fileInfo').textContent;
+  };
+  const pick = async id => {
+    $('world').value = id;
+    $('world').dispatchEvent(new Event('change'));
+    await sleep(40);
+    await until(() => !buildAbort && W.id === id);
+  };
+  try {
+    const CASES = opts.cases || [
+      { world: 'kit:1', kit: kitDesc({ D: 10 }), pin: [76250785, 3092] },
+      { world: 'scatter:1', depth: 9, pin: [55656241, 29773] },
+      { world: 'lattice:1', lattice: latticeDesc({ R: 11, n: [6, 5, 4], rotate: true }), pin: [24412, 3184] },
+      { world: 'caves:1', depth: 10, pin: [386153834, 83692] },
+      { world: 'shape:sphere', depth: 8 },
+      { world: 'row:146', depth: 6 },
+    ];
+    // 1. Build each, look, keep it.
+    for (const c of CASES){
+      state.world = c.world; state.depth = c.depth ?? null;
+      if (c.kit) state.kit = c.kit;
+      if (c.lattice) state.lattice = c.lattice;
+      fillWorlds(); fillDepth();
+      await loadWorld(true);
+      c.voxels = W.voxels; c.nodes = W.nodes; c.source = W.source; c.eye = cam.eye.slice(); c.yaw = cam.yaw; c.pitch = cam.pitch;
+      c.frames = await frames();
+      click('shelfAdd');
+      c.entry = shelf[shelf.length - 1].id;
+    }
+    // 2. A shelf world draws the same frame without ever touching a file.
+    report.shelfDirect = { id: CASES[0].entry };
+    await pick(CASES[0].entry);
+    cam.eye = CASES[0].eye.slice(); cam.yaw = CASES[0].yaw; cam.pitch = CASES[0].pitch;
+    { const f = await frames(); report.shelfDirect.differ = differ(f.off, CASES[0].frames.off) + differ(f['0'], CASES[0].frames['0']); }
+    // 3. Export all, empty the shelf, open the file through the input.
+    const all = await clickExport('shelfExport');
+    report.allFile = { name: all.name, bytes: all.bytes.length, shelfBefore: shelf.length };
+    while (shelf.length){
+      if (!isFile(state.world)) await pick(shelf[0].id);
+      await removeFromShelf();
+    }
+    report.afterEmpty = { world: state.world, select: $('world').value, removeDisabled: $('shelfRemove').disabled, exportDisabled: $('shelfExport').disabled };
+    report.openMessage = await opened(viaInput, [[all.name, all.bytes]]);
+    report.opened = shelf.length; report.firstShown = W.id === shelf[0]?.id;
+    report.url = new URLSearchParams(location.search).get('world');
+    report.depthHidden = $('depthL').hidden;
+    // 4. Every world in the file against its original.
+    for (let i = 0; i < CASES.length; i++){
+      const c = CASES[i], e = shelf[i];
+      await pick(e.id);
+      const r = { world: c.world, id: e.id, name: e.name, viewKept: e.view.eye.every((v, a) => v === c.eye[a]) && e.view.yaw === c.yaw && e.view.pitch === c.pitch };
+      Object.assign(r, { voxels: W.voxels, nodes: W.nodes, wantVoxels: c.voxels, wantNodes: c.nodes, pin: c.pin ?? null, colourStatus: W.file.colourStatus,
+                         url: new URLSearchParams(location.search).get('world'), occlusion: state.occlusion, depth: state.depth, D: W.D });
+      const f = await frames();
+      r.convergedRaster = f.convergedoff; r.convergedRay = f.converged0;
+      r.differRaster = differ(f.off, c.frames.off); r.differRay = differ(f['0'], c.frames['0']);
+      r.lit = lit(f.off); r.failed = streamer.S.stats.failed;
+      report.worlds.push(r);
+    }
+    // 5. One world, by the export button, opened by a real drop. Writing it
+    // again from the file gives the same bytes: nothing was lost or invented.
+    await pick(shelf[0].id);
+    const one = await clickExport('fileExport');
+    report.oneName = one.name;
+    report.dropMessage = await opened(viaDrop, [[one.name, one.bytes]]);
+    report.droppedShown = W.file?.name === shelf[0].name && W.id === shelf[shelf.length - 1].id;
+    const again = await clickExport('fileExport');
+    report.rewriteSame = again.bytes.length === one.bytes.length && again.bytes.every((v, i) => v === one.bytes[i]);
+    // A drag of something else isn't taken.
+    { const ev = new DragEvent('dragover', { dataTransfer: (() => { const d = new DataTransfer(); d.setData('text/plain', 'hello'); return d; })(), bubbles: true, cancelable: true });
+      canvas.dispatchEvent(ev); report.textDragIgnored = !ev.defaultPrevented && $('dropHint').hidden; }
+    { const ev = new DragEvent('dragover', { dataTransfer: asFiles([['x.vdag', new Uint8Array(1)]]), bubbles: true, cancelable: true });
+      canvas.dispatchEvent(ev); report.fileDragTaken = ev.defaultPrevented && !$('dropHint').hidden;
+      canvas.dispatchEvent(new DragEvent('dragleave', { bubbles: true })); report.hintLeaves = $('dropHint').hidden; }
+    // 6. Files that aren't right: the world on screen stays, and the page says why.
+    const staying = W.id, shelfSize = shelf.length, core = await import('./vdag-core.js');
+    report.bad = [];
+    for (const [name, bytes, want] of [
+      ['notes.txt', new TextEncoder().encode('not a world'), /not a world file/],
+      ['cut.vdag', all.bytes.subarray(0, all.bytes.length >> 1), /damaged/],
+      ['flipped.vdag', (() => { const b = one.bytes.slice(), at = b.length - 3; b[at] ^= 0xff; return b; })(), /damaged/],
+    ]){
+      const said = await opened(viaDrop, [[name, bytes]]);
+      report.bad.push({ name, said, matched: want.test(said), stayed: W.id === staying && shelf.length === shelfSize, warned: !!$('fileInfo').querySelector('.warn') });
+    }
+    // One good and one bad together: the good one still opens.
+    report.mixed = await opened(viaDrop, [['bad.vdag', new Uint8Array(9)], [one.name, one.bytes]]);
+    report.mixedOpened = shelf.length === shelfSize + 1;
+    // 7. The experiment's bare files, whose colour this page can't name.
+    const bare = (json, Ds, payload) => {
+      const te = new TextEncoder(), d = te.encode(json), section = (tag, b) => { const s = new Uint8Array(8 + b.length); s.set(te.encode(tag)); new DataView(s.buffer).setUint32(4, b.length, true); s.set(b, 8); return s; };
+      const node = new Uint8Array(2 + payload.length); node[0] = 1; node.set(payload, 2);
+      const parts = [Uint8Array.of(0x56, 0x44, 0x41, 0x47, 1, 0, 0, 0), section('DESC', d), section('ROOT', Uint8Array.of(1, Ds)), section('NODE', node)];
+      const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0)); let at = 0; for (const p of parts){ out.set(p, at); at += p.length; }
+      return out;
+    };
+    { const s = createStore(), root = s.solid(10), file = bare('{"kind":"solid"}', 10, core.encodeGraph(s, [root], [10]));
+      setPath('off');
+      report.bareMessage = await opened(viaDrop, [['all-solid-d10.vdag', file]]);
+      dirty = true;
+      const converged = await settle(), px = renderPixels(W_, H_, 8);
+      report.bare = { name: W.file?.name, voxels: W.voxels, colourStatus: W.file?.colourStatus, colour: W.colour, converged, lit: lit(px), failed: streamer.S.stats.failed }; }
+    // 8. Stale colour: a print no field here gives. And a name that's markup.
+    { const s = createStore(), root = s.fromField(7, fieldOf(SHAPES.find(x => x.name === 'sphere'), 7)).root;
+      const file = await core.writeVdag([{ keys: s.snapshot().keys, root, D: 7, name: '<img src=x onerror="window.__pwned=1">', colour: { kind: 'shape', name: 'sphere', D: 7 } }],
+                                        { colourOf: () => () => 12345 });
+      await opened(viaDrop, [['<b>odd</b>.vdag', file]]);
+      dirty = true; await settle(); frame({ draw: false }); hud(); await sleep(50);
+      report.stale = { status: W.file?.colourStatus, warned: /has changed since/.test($('hud').textContent), imgInHud: !!$('hud').querySelector('img, b b'), imgInInfo: !!$('fileInfo').querySelector('img, b'),
+                       option: [...$('world').options].some(o => o.textContent.startsWith('<img')), pwned: !!window.__pwned, noUrl: !new URLSearchParams(location.search).has('world') }; }
+    // 9. A D = 5 world can't be streamed, and an empty one has nothing to show.
+    { const s = createStore(), small = s.solid(5);
+      const file = await core.writeVdag([{ keys: s.snapshot().keys, root: small, D: 5, name: 'small' }, { keys: s.snapshot().keys, root: 0, D: 8, name: 'nothing' }]);
+      const said = await opened(viaDrop, [['small.vdag', file]]);
+      report.small = { said, refused: /D = 5/.test(said) && /empty/.test(said) }; }
+    // 10. Supersession. A file opened while a slow build runs wins and the
+    // build never lands; a world asked for while a file reads wins, and the
+    // file's worlds wait on the shelf.
+    { state.world = 'lattice:1'; state.lattice = latticeDesc({ R: 64, n: 4 }); fillWorlds(); fillDepth();
+      const building_ = loadWorld(true);
+      await sleep(opts.supersedeMs ?? 100);
+      await viaDrop([[one.name, one.bytes]]);
+      await until(() => isFile(state.world));
+      const landed = await building_;
+      await until(() => !buildAbort);
+      report.fileBeatsBuild = { landed, shown: !!W.file }; }
+    { const size = shelf.length;
+      viaDrop([[all.name, all.bytes]]);
+      await sleep(0);
+      state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
+      const asked = loadWorld(true);
+      await asked;
+      await until(() => shelf.length >= size + CASES.length);
+      await sleep(100);
+      await until(() => !buildAbort);
+      report.buildBeatsFile = { shown: W.id, added: shelf.length - size, select: $('world').value }; }
+    report.toastHidden = $('toast').hidden;
+    report.glError = gl.getError();
+    report.mode = pool.mode;
+  } finally {
+    HTMLAnchorElement.prototype.click = anchorClick;
+    URL.createObjectURL = makeUrl;
+    setPath(savedPath); auto = savedAuto;
+    state.lattice = savedLattice; state.kit = savedKit;
+  }
+  report.ms = Math.round(performance.now() - t0);
+  window.__fileSelftest = report;
+  return report;
 };
 
 /* ---- boot ------------------------------------------------------------------ */

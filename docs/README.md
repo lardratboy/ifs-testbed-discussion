@@ -24,6 +24,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **Universe kit** (a discussion starter, 2026-11-04): an endlessly explorable space packed full of worlds (kits beside caves and mountains, specimen fields, lattices), and what "multiple active DAGs" would take. See [universekit.md](universekit.md): what the engine assumes today, three shapes a universe could take, layered stores, what breaks, a sketch to measure first, and 11 questions.
 
+**Binary output** (2026-11-05): how a billion potential voxels sit in the graph, a measured `.vdag` file format, byte by byte, and open, export and drag and drop in the stream viewer, several whole worlds to a file (§11). See [binaryoutput.md](binaryoutput.md); numbers in [binaryoutput-results.md](binaryoutput-results.md) (`node experiments/binaryoutput.mjs`).
+
 **A seed for every seeded world** (2026-11-04): the scatter, lattice, kit and caves have a seed box in the viewer's panel, `[` / `]` to step it and `R` for a random one. See [world-seed.md](world-seed.md).
 
 **A gamepad** (2026-11-03): the stream viewer flies with a joypad too (left stick moves, right stick looks, triggers up/down). See [gamepad.md](gamepad.md).
