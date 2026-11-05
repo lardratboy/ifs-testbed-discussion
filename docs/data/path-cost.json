@@ -162,6 +162,36 @@
    "occupancy": 0.05718973326675226,
    "nsPerCube": 4.167088607594937,
    "nsPerPixel": 0.4537532558700098
+  },
+  {
+   "name": "caves D = 12, start chamber",
+   "check": true,
+   "eye": [
+    2361.67,
+    817.02,
+    1524.79
+   ],
+   "yaw": -2.9016,
+   "pitch": -0.0349,
+   "canvas": [
+    2560,
+    1357
+   ],
+   "raster": 2,
+   "cubes": 553700,
+   "ray": 7.5,
+   "rows": {
+    "density": 1.76,
+    "ray ≥ lod 3": 1.31,
+    "ray ≥ lod 1": 1.66
+   },
+   "visibleLeaves": 215,
+   "visibleCubes": 526248,
+   "visibleWithTail": 566950,
+   "footprint": 62020742.11790634,
+   "occupancy": 0.7801801957383276,
+   "nsPerCube": 3.6120642947444463,
+   "nsPerPixel": 0.12092728567713534
   }
  ],
  "outcomes": [
@@ -524,6 +554,66 @@
    "rasterMs": 10.498575245179056,
    "rayMs": 1.9602442763253716,
    "totalMs": 12.458819521504427
+  },
+  {
+   "view": "caves D = 12, start chamber",
+   "rule": "constant 0.2, seam tail counted (the bench's)",
+   "traced": 0,
+   "leaves": 1023,
+   "visibleTraced": 0,
+   "visible": 215,
+   "cubesLeft": 526248,
+   "rasterMs": 1.8085268564731547,
+   "rayMs": 0,
+   "totalMs": 1.8085268564731547
+  },
+  {
+   "view": "caves D = 12, start chamber",
+   "rule": "constant 0.2",
+   "traced": 0,
+   "leaves": 1023,
+   "visibleTraced": 0,
+   "visible": 215,
+   "cubesLeft": 526248,
+   "rasterMs": 1.8085268564731547,
+   "rayMs": 0,
+   "totalMs": 1.8085268564731547
+  },
+  {
+   "view": "caves D = 12, start chamber",
+   "rule": "by occupancy, 0.26 → 0.015 (fitted to three views)",
+   "traced": 145,
+   "leaves": 1023,
+   "visibleTraced": 20,
+   "visible": 215,
+   "cubesLeft": 368118,
+   "rasterMs": 1.2650903934099222,
+   "rayMs": 0.3777050783207,
+   "totalMs": 1.6427954717306221
+  },
+  {
+   "view": "caves D = 12, start chamber",
+   "rule": "by occupancy, 0.27 → 0.025 (refitted to four, the default)",
+   "traced": 70,
+   "leaves": 1023,
+   "visibleTraced": 10,
+   "visible": 215,
+   "cubesLeft": 441624,
+   "rasterMs": 1.517704322796667,
+   "rayMs": 0.13381577122893196,
+   "totalMs": 1.651520094025599
+  },
+  {
+   "view": "caves D = 12, start chamber",
+   "rule": "by occupancy, 0.20 → 0.043 (refitted with the kit)",
+   "traced": 39,
+   "leaves": 1023,
+   "visibleTraced": 4,
+   "visible": 215,
+   "cubesLeft": 480143,
+   "rasterMs": 1.6500804002059672,
+   "rayMs": 0.0531273042867726,
+   "totalMs": 1.7032077044927398
   }
  ]
 }

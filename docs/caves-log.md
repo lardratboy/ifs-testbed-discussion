@@ -76,8 +76,24 @@ Shots: `node test/browser/stream-shots.mjs docs/images caves`, into `images/stre
 - **The start view took four tries.** First the eye stood at the chamber's centre facing its first tunnel's first bend, which showed the far wall: the line of sight met the wall beside the tunnel's 4–10-voxel opening. Moving the eye to the chamber's far side didn't help. Then I put the eye on the tunnel's own axis, extended back into the chamber, and chose among the tunnels by how far the centre ray runs through air. The longest is always a mouth, which opened on the slope and the sea, so mouths are out. Last, a check for 6 voxels of air around the eye, after the D = 10 eye came out 2.2 voxels from a wall. ([stream-caves-start.png](images/stream-caves-start.png): the chamber, the green slope outside through its breach of the surface.)
 - [stream-caves-lava.png](images/stream-caves-lava.png) and [stream-caves-water.png](images/stream-caves-water.png): the pools, flat and held in. [stream-caves-mouth.png](images/stream-caves-mouth.png): a slope with mouths and worm ends opening in it. [stream-caves-outside.png](images/stream-caves-outside.png): the range from outside, where the caves don't show.
 
-## 7. Questions
+## 7. Questions (answered in §8)
 
 1. **The cut's cap from inside** (§6). `max chunks` is 1,024, and every inside view wants more. Raise the default, or let it be the first sign that occlusion culling is due (plan §3)?
 2. **A `?bench` from inside, on your GPU**, to read into `path-cost.mjs` like the other worlds: `stream-viewer.html?world=caves:1&depth=12&bench` opens in the start chamber.
 3. **How does it fly?** In particular the scale (a chamber is 30–100 voxels across, a tunnel 8–20 wide), and whether 1,267 connected chambers feels like a place to get lost in.
+
+## 8. Your answers (2026-11-04)
+
+1. **The cap stays.** You flew it and saw nothing wrong at 1,024 chunks, so `max chunks` keeps its default. Occlusion is still the gap the cap points at, and the bench below measured what it's worth.
+2. **The bench** ([path-occupancy.md](path-occupancy.md) §8, a check view in `experiments/path-cost.mjs`):
+
+   | row | ms |
+   |---|---|
+   | raster only | 2.00 |
+   | density (default) | 1.76 |
+   | ray ≥ lod 3 | **1.31** |
+   | ray ≥ lod 1 | 1.66 |
+   | ray only | 7.50 |
+
+   In every mixed row the stencil marked 0% of the pixels: everything traced lay behind the chamber's walls. So the ray path acted as occlusion culling, and ray ≥ lod 3 won by hiding 195 chunks' cubes for the price of their boxes. The default rule beats raster only by 12% but can't know which chunks are hidden; path-occupancy.md question 5 is the occlusion query that would.
+3. **Shift was slow in every world**, so it's ×8 now, from ×4 (`move()` in the viewer, and the pad's A and L3, which share it; docs/gamepad.md). The wheel and the pad's bumpers still scale the base speed, from 1/64 to 64.

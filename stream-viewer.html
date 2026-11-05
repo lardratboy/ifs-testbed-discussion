@@ -90,9 +90,9 @@
   <label>seams <select id="seams"><option value="1">open sides + tail</option><option value="0">off (cracks)</option></select></label>
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
-shift: ×4   wheel: speed   F: freeze cut
+shift: ×8   wheel: speed   F: freeze cut
 pad: L stick move, R stick look, RT/LT up/down
-     A or L3 ×4, RB/LB speed ×2/÷2, Y freeze cut
+     A or L3 ×8, RB/LB speed ×2/÷2, Y freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?world=lattice:1&amp;lattice=R,nx,ny,nz,gap,turns,axes,align
 ?world=kit:1&amp;kit=D,libs,ornaments,ground,colour
@@ -1263,7 +1263,7 @@ function move(dt){
     cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + p.look[1] * dt * PAD.PITCH));
   }
   const boost = keys.has('ShiftLeft') || keys.has('ShiftRight') || (p && p.boost);
-  const base = Math.min(W.side / 3, Math.max(2, view.clear)) * cam.speedMul * (boost ? 4 : 1);
+  const base = Math.min(W.side / 3, Math.max(2, view.clear)) * cam.speedMul * (boost ? 8 : 1);
   const f = fwd(), r = norm(cross(f, [0, 1, 0])), step = base * dt / 1000;
   const m = [0, 0, 0], add = (v, s) => { for (let a = 0; a < 3; a++) m[a] += v[a] * s; };
   // The sticks are analog: a half push is a quarter of the keys' speed (pad-core's square response).
