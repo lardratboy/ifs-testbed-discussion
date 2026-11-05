@@ -43,6 +43,15 @@
    once. The assembler merges the parts in job order and grafts them into
    an empty world.
 
+   A kit descriptor (desc.kind === 'kit', kit-core.js, kit-findings §5)
+   asks for two things, both answered to the driver (no assembler port):
+     kit-ornaments { n0, n1 }  ornaments [n0, n1) of the fixed library, in
+                               a store of their own (buildOrnamentRange):
+                               its keys and each ornament's root. The page
+                               keeps them, so a new seed builds none;
+     kit-assemble { desc, ranges }  the kit composed from every range, in
+                               order, pruned (assembleKit): its keys.
+
    Keys go back as transferable buffers. Everything this does is
    scatter-core.js's, lattice-core.js's or dag-core.js's, which Node
    tests; this file only moves messages. */
@@ -50,6 +59,7 @@ import { createStore, prune, EMPTY } from './dag-core.js';
 import { groundOf, fingerprintRange, placeRange, scatterLayout, mergePart, TABLE_WORDS } from './scatter-core.js';
 import * as lattice from './lattice-core.js';
 import * as caves from './cave-core.js';
+import { buildOrnamentRange, assembleKit } from './kit-core.js';
 
 const occs = new Map();
 let toAsm = null, asm = null;
@@ -113,6 +123,12 @@ self.onmessage = ({ data, ports }) => {
     } else if (data.type === 'cave-part'){
       const t0 = performance.now(), { store, blocks } = caves.buildCavePart(desc, data.job), { keys } = store.snapshot();
       send(data, { keys, blocks, ms: performance.now() - t0 });
+    } else if (data.type === 'kit-ornaments'){
+      const t0 = performance.now(), r = buildOrnamentRange(data.n0, data.n1);
+      self.postMessage({ id: data.id, ...r, ms: performance.now() - t0 }, [r.keys.buffer, r.roots.buffer]);
+    } else if (data.type === 'kit-assemble'){
+      const k = assembleKit(desc, data.ranges), { keys } = k.store.snapshot();
+      self.postMessage({ id: data.id, keys, root: k.root, raw: k.raw, dropped: k.dropped, ms: k.ms }, [keys.buffer]);
     } else if (data.type === 'cave-info'){
       self.postMessage({ id: data.id, info: caves.caveInfo(caves.cavePlan(desc)) });
     } else if (data.type === 'ground'){

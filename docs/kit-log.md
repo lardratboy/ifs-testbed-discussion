@@ -101,3 +101,48 @@ This is the gamut colour seen at a scale coarser than its frame, not a bug. The 
 The experiments' street view is a fixed fraction of the side, (0.02, 0.12, 0.02), and at D = 12 that point is inside a solid: the first run of `kit.mjs` reported a clearance of 0. `rays.mjs --quick` then had every pixel covered at t = 0, so its bounded numbers collapsed to nothing.
 
 The three experiments now raise the eye a 256th of the side at a time until it's at least 16 voxels clear. At D = 14 and 16 the fraction was already clear (101 and 287 voxels).
+
+## 8. The ornament library, the share, and the build in workers (2026-11-04)
+
+Your answers to [kit-findings.md](kit-findings.md) §5:
+1. **An ornament share:** "sure, you thinking weighted tables or something fancier?";
+2. **Cache the ornaments:** "yes if the user wants to hit random frequently just to change up distribution not quantity";
+3. **Build in workers:** "Yes, keeping those workers busy";
+4. **The cap:** "256 is fine … we can always move it to 2048 tomorrow".
+
+### What was built
+
+- **A weighted table of two entries.** `share` (null, or 0 to 100) is the percentage of level 1's non-floor slots that draw an ornament. A slot first picks structure or ornament at that rate, then picks uniformly within the side drawn (`childOf` in kit-core.js). It is still **one draw**, as `pick` was, so the turn and every later slot draw the same numbers whatever the share. Only level 1's child indices move. `null` is "proportional", every part equally likely, and it is `pick` itself, so a kit without a share is exactly the kit it was. The permalink writes the share as a sixth field only when there is one (`?kit=14,8.6.4.3,256,1,2,25`), so older links and the pinned kits read as before. The viewer has an *ornament share* select: proportional, 5, 10, 25, 50, 75 or 100%.
+
+  Fancier forms of the table would be per-part weights (more frames, fewer windows), a weight per level, or a Zipf curve over the ornaments (a few common, many rare). None is built. The two-entry table answers §5's problem, and the others can come when there's a look to aim at.
+- **One ornament library for every seed.** I read your second answer as: hitting random should change where things go (distribution), not what the ornaments are (quantity). So ornament n is now the n-th specimen at `ORNAMENT_SEED` (1), not at the kit's own seed. Seed 1's kits are unchanged. Other seeds now place the library's ornaments instead of their own, which changes them: the D = 10 kit at seed 2 went from 2,690 to **3,430 nodes** (53,302,423 voxels), and kit-results.md's seed-2 and seed-3 rows changed (6,221 and 6,133 nodes). Every seed-1 row and every preview stayed identical. Ornament n doesn't depend on how many there are, so a larger set keeps a smaller one's first ornaments.
+- **The cap is 256** (`KIT_LIMITS.ornaments`). The viewer's box and the explainer's slider go to 256.
+- **The build is in workers** (`buildKitInWorkers` in scatter-build.js). The ornaments come in ranges of 32 (`buildOrnamentRange`, a store each), one at a time on whichever builder is free. The page keeps every range it has built (`ornamentCache`, about 340 KB for 256), and the assembler worker imports the ranges in order and composes and prunes (`assembleKit`). A new seed, libraries, ground or share builds no ornaments: the HUD's kit panel says "none new, 8 ranges kept". The main thread no longer composes. It still counts the pruned world and finds its Oh classes, as it did before.
+
+### Tests
+
+- kit-core.test.js, three new tests and one more stamped world:
+  - **the default kits are unchanged:** the D = 10 kit is 3,092 nodes and 76,250,785 voxels in Node too;
+  - **the share:** at 0, 25 and 100% against no share, the masks and the turns are equal at every level and the children at levels ≥ 2. Floors still hold the block, slab or step. Share 0 places no ornament, 100 places only ornaments, and 25 lands within 3 points of 25% (on 256 level-1 entries). At 50% every part and every ornament is drawn somewhere;
+  - **the library:** ranges built in stores of their own assemble to the plain build's nodes and voxels (and the same canonical id at D = 10), for a seed-9 kit with a share and a seed-1 kit. Ids stay children-first, and ranges out of order or missing throw;
+  - the dense stamp has a share case (D = 8, 5 ornaments at 60%), and the descriptor test refuses 257 ornaments and shares of 101, −1 and 2.5.
+- **A mutant:** a share that consumed one extra draw failed the share test at once ("turns (a draw was added or lost)").
+- **stream.test.js:** the page's kit is built in workers (not the fallback). It equals Node's (3,092 / 76,250,785 / 290 classes), and seed 2 equals Node's new numbers and built no ornament range (`builtRanges` 0, one kept).
+- `npm test`: 137 pass.
+
+### A finding on the way: rebuilds in headless Chrome wait for the main thread
+
+In the browser, 256 ornaments at 25% built in 260–313 ms the first time. A new seed, with every range kept, then took **8–15 s**. The chunk workers were idle (0/4), so it wasn't them. Timed inside, the new assembler took 6.2 s to report ready, against 69 ms the first time, and its answer took 2.1 s to arrive for 110 ms of work.
+
+The cause is headless Chrome's software GL. Once the world is drawing, a frame holds the main thread for 0.4–0.5 s (the HUD's `gpu raster`), and a zero-delay timer fired up to 5 s late. Starting a module worker and delivering its messages both wait for the main thread. The first build is fast because nothing is drawing yet. The lattice's slow rebuilds noted in [world-seed.md](world-seed.md) are the same thing, not the contention guessed there.
+
+On a real GPU a frame takes milliseconds, so this should not show on your Mac. It still argued for one change: **the kit's assembler is kept between builds** (`kitAsm`), so a rebuild skips starting a worker and loading its modules (69 ms even with nothing drawing). Headless, a reseed went from 8–15 s to 1.9–3.5 s. The rest is frame lag. A superseded build terminates the kept assembler, since its compose would otherwise run on, and the next build starts a fresh one.
+
+Measured in the browser (headless, so read the times as upper bounds):
+
+| D = 14, 256 ornaments | nodes | build |
+|---|---|---|
+| share 25%, first build (8 ranges on 8 threads) | 26,806 | 260–313 ms |
+| seed 2 (none new) | 24,400 | 1.9–3.6 s headless |
+| share 50% (none new) | 31,926 | 2.3 s headless |
+| libraries 256·16·4·3, share 50% (places nearly all 256) | 130,383 | 2.3 s headless |

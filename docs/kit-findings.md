@@ -125,7 +125,9 @@ The D = 14 street (detail 2, colour), as in kit-results.md §3:
 
 The cut is the same 518 chunks, because ornaments don't change where anything is, and the jobs cost the same. The view holds fewer cubes as ornaments grow, because specimens are sparser than slabs and blocks. Chunks were already 94% distinct, so a large set doesn't make the views more unique either. Each worker's copy of the store grows with the nodes, about 36 bytes a node: 0.2 MB today, 2.4 MB at 67K nodes, 23 MB at 648K, and the main thread holds one more copy. Not measured: the ray path's brick dedup, where more distinct ornaments would mean fewer shared bricks.
 
-### Questions
+### Questions (answered 2026-11-04; built: [kit-log.md](kit-log.md) §8)
+
+Your answers: a share, yes (a two-entry weighted table for now); cache the ornaments, yes, so random changes where they go and not what they are (one library for every seed); build in workers, yes; the cap 256.
 
 1. **An ornament share, separate from the count?** A slot would draw "ornament or structure" first, at a fixed rate (say 25%, about today's default), then which one. A large set then adds variety without drowning the structure. It adds a draw, which moves every later choice, so the pinned kits (stream.test.js's D = 10 kit at seeds 1 and 2) would need new numbers from `buildKit`. My pick, if you want a big set.
 2. **Cache the ornaments by seed?** They depend only on the seed, so changing the libraries, the ground or D would reuse them and skip the 0.63 s.
