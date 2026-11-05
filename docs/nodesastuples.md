@@ -72,7 +72,7 @@ My pick for the first look: **A** (it *is* the file, so it answers "what does th
 
 ## 4. Persisting: a file that loads back
 
-Separately from any plot, a world as a file:
+Separately from any plot, a world as a file. *(2026-11-05: these sizes were guesses. [binaryoutput.md](binaryoutput.md) measures them and proposes the format.)*
 
 ```
 'VDAG'  u32 version  u32 D  u32 root  u32 nodes  u32 descBytes
