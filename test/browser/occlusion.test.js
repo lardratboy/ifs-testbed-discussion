@@ -11,8 +11,10 @@
      reveal   with the cut frozen, the eye goes through the wall ahead:
               the frame comes back to the plain one, and some chunk that
               was skipped is drawn again.
-   Each case twice: visible chunks re-asked every frame, and the default.
-   A streamBench row pair runs too, to check the occlusion rows report.
+   Each case three times: queries re-asking visible chunks every frame,
+   queries at their default, and the depth readback (docs/occlusion.md §6).
+   Three streamBench rows run too (raster, then each method), to check
+   the occlusion rows report.
 
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
@@ -52,7 +54,7 @@ test('occlusionSelftest: skipping hidden chunks never changes a frame at rest, a
     assert.ok(c.converged, `${c.world} ${c.path}: didn't converge`);
     assert.equal(c.failedJobs, 0, `${c.world}: failed jobs`);
     for (const p of c.probes){
-      const L = p.last, who = `${c.world} ${c.path} revisit ${p.revisit}`;
+      const L = p.last, who = `${c.world} ${c.path} ${p.method}${p.method === 'queries' ? ` revisit ${p.revisit}` : ''}`;
       t.diagnostic(`${who}: ${p.lit} of ${p.pixels} pixels lit; last frame ${L.skipped} chunks skipped (${L.cubes} cubes, ${L.drawnCubes} drawn), ` +
         `${L.queried} queried, ${L.near} near the eye; differing pixels by frame ${p.frames.map(f => f.differ).join(',')}` +
         (p.reveal ? `; through the wall (${p.reveal.step.toFixed(0)} voxels): ${p.reveal.hiddenBefore} hidden before, ${p.reveal.revealed} drawn again, ` +
@@ -80,22 +82,25 @@ test('occlusionSelftest: skipping hidden chunks never changes a frame at rest, a
 });
 
 for (const clock of ['timer', 'wall']){
-  test(`streamBench (${clock} clock): the occlusion row reports its pair`, { skip, timeout: 600000 }, async t => {
+  test(`streamBench (${clock} clock): the occlusion rows report their pairs`, { skip, timeout: 600000 }, async t => {
     // occlusionSelftest's last case leaves the caves at their default view.
     assert.equal(await browser.session.evaluate('window.__stream.world.id'), 'caves:1');
-    const r = await browser.session.evaluate(`streamBench({ frames: 8, clock: '${clock}', modes: ['off', 'off/occlusion'] })`);
+    const r = await browser.session.evaluate(`streamBench({ frames: 8, clock: '${clock}', modes: ['off', 'off/queries', 'off/depth'] })`);
     if (r.error){ assert.equal(clock, 'timer', r.error); t.diagnostic(r.error); return; }
     t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms, ${x.cubes} cubes` +
-      (Number.isFinite(x.withoutMs) ? ` (${x.withoutMs.toFixed(1)} without; ${x.occluded} skipped, ${x.queried} queried)` : '') + ' (SwiftShader)').join('; '));
-    assert.equal(r.rows.length, 2);
-    const [base, occ] = r.rows;
-    assert.ok(occ.mode.endsWith('(occlusion)'), occ.mode);
+      (Number.isFinite(x.withoutMs) ? ` (${x.withoutMs.toFixed(1)} without; ${x.occluded} skipped, ${x.queried} asked` +
+        (Number.isFinite(x.pollMs) ? `, poll ${x.pollMs.toFixed(2)} ask ${x.askMs.toFixed(2)} ms` : '') + ')' : '') + ' (SwiftShader)').join('; '));
+    assert.equal(r.rows.length, 3);
+    const [base, ...occ] = r.rows;
     assert.ok(!Number.isFinite(base.withoutMs) && base.occluded === 0, 'the base row runs with occlusion off');
-    assert.ok(Number.isFinite(occ.withoutMs) && occ.withoutMs > 0, 'the occlusion row times the view without too');
-    assert.ok(occ.occluded > 0 && occ.cubes < base.cubes, `the occlusion row skipped nothing (${occ.occluded}, ${occ.cubes} of ${base.cubes} cubes)`);
-    assert.equal(occ.cubes + occ.occludedCubes, base.cubes, 'drawn and skipped add up to the base row');
-    const s = await browser.session.evaluate('__occlusion.revisit()');
-    assert.equal(s, 4, 'the bench gives occlusion back');
+    assert.ok(occ[0].mode.endsWith('(occlusion queries)') && occ[1].mode.endsWith('(depth readback)'), occ.map(x => x.mode).join(' / '));
+    assert.equal(occ[1].withoutMs, occ[0].withoutMs, 'the second method reuses the first one\'s timing without');
+    for (const o of occ){
+      assert.ok(Number.isFinite(o.withoutMs) && o.withoutMs > 0, `${o.mode}: no timing without`);
+      assert.ok(o.occluded > 0 && o.cubes < base.cubes, `${o.mode} skipped nothing (${o.occluded}, ${o.cubes} of ${base.cubes} cubes)`);
+      assert.equal(o.cubes + o.occludedCubes, base.cubes, `${o.mode}: drawn and skipped should add up to the base row`);
+    }
+    assert.equal(await browser.session.evaluate('__occlusion.mode()'), 'off', 'the bench gives the mode back');
     assert.deepEqual(consoleErrors, []);
   });
 }

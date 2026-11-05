@@ -144,3 +144,53 @@ export function createOcclusion({ revisit = OCCLUSION.REVISIT } = {}){
     clear(){ S.clear(); },
   };
 }
+
+/* The depth-readback test (docs/occlusion.md §6), the second way to find
+   hidden chunks. Your Safari bench of the queries: 147 queries cost 3.1 ms
+   of submit time, about 21 µs each, though they took 511K of 554K cubes
+   off the GPU. Safari runs WebGL in its GPU process, and every getter is a
+   round trip there. So instead the page reduces the frame's depth to its
+   farthest value per TILE × TILE pixels on the GPU, reads that small image
+   back once (asynchronously, a fence and a pixel-pack buffer), and tests
+   every candidate's box against it here: two round trips a frame, however
+   many chunks.
+
+   A box is hidden when its nearest point is behind the farthest depth of
+   every tile its screen rectangle touches. Every pixel a cube inside the
+   box covers lies in that rectangle, and the cube there is at least as far
+   as the box's nearest corner (window depth only grows with distance along
+   the view axis, so the box's nearest point is a corner), so it's behind
+   the depth drawn at that pixel. That's coarser than a query (a tile with
+   one gap in the wall lets the whole tile through), and as exact: it never
+   calls a box hidden that a query would see.
+
+   `tiles` holds each tile's farthest depth as a 24-bit integer
+   (round(z · DEPTH_MAX)), rows from the bottom as GL reads them. The
+   encoding rounds, and Metal's depth is float32, not 24 bits, so a tile
+   can read up to half a unit nearer than it is: `margin` (2 units) covers
+   it. A corner nearer than the near plane, or behind the eye, means the
+   box may cross the near plane and its projection is unbounded: visible.
+   M is viewProj's column-major matrix; box [x, y, z, side], eye-relative. */
+export const DEPTH_MAX = 16777215;
+export function hiddenByTiles(M, box, tiles, { w, h, tile, near, margin = 2 }){
+  const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, zMin = Infinity;
+  for (let i = 0; i < 8; i++){
+    const x = box[0] + (i & 1 ? box[3] : 0), y = box[1] + (i & 2 ? box[3] : 0), z = box[2] + (i & 4 ? box[3] : 0);
+    const cw = M[3] * x + M[7] * y + M[11] * z + M[15];
+    if (!(cw > near)) return false;
+    const sx = ((M[0] * x + M[4] * y + M[8] * z + M[12]) / cw * 0.5 + 0.5) * w;
+    const sy = ((M[1] * x + M[5] * y + M[9] * z + M[13]) / cw * 0.5 + 0.5) * h;
+    const sz = (M[2] * x + M[6] * y + M[10] * z + M[14]) / cw * 0.5 + 0.5;
+    if (sx < x0) x0 = sx; if (sx > x1) x1 = sx;
+    if (sy < y0) y0 = sy; if (sy > y1) y1 = sy;
+    if (sz < zMin) zMin = sz;
+  }
+  const tx0 = Math.max(0, Math.floor(x0 / tile)), tx1 = Math.min(tw - 1, Math.floor(x1 / tile));
+  const ty0 = Math.max(0, Math.floor(y0 / tile)), ty1 = Math.min(th - 1, Math.floor(y1 / tile));
+  if (tx0 > tx1 || ty0 > ty1) return false;              // off screen: not this test's to say
+  const kBox = zMin * DEPTH_MAX;
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++)
+    if (tiles[ty * tw + tx] + margin >= kBox) return false;
+  return true;
+}

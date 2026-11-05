@@ -2,6 +2,8 @@
 
 Asked for on 2026-11-04: "use WebGL2 occlusion queries so the viewer can find and skip the chunks hidden behind walls". It's [path-occupancy.md](path-occupancy.md) question 5, from the caves bench (§8 there): from the start chamber, the best row won only because tracing hid chunks behind the walls, and nothing in the viewer knew which chunks those were. Branch `feature/occlusion-queries`.
 
+*Update, the same day: your Safari bench (§6) found the queries losing, by 1.4–2.2 ms a frame, all of it CPU time spent asking for their results. Occlusion is now **off by default**. A second method, **the depth readback**, finds hidden chunks with two round trips a frame however many chunks there are, and `?bench` times both (§6).*
+
 ## The short version
 
 - **Each raster chunk's box is tested against the frame's depth, and a chunk whose box showed nothing is skipped.** After the raster pass, the viewer draws each candidate chunk's box, grown by one of its cells, inside an occlusion query (`ANY_SAMPLES_PASSED_CONSERVATIVE`), depth-tested with every write off. If no sample passed, none of the chunk's cubes could have shown. Later frames skip its cubes and keep querying its box, so the chunk comes back once something stops hiding it.
@@ -9,7 +11,7 @@ Asked for on 2026-11-04: "use WebGL2 occlusion queries so the viewer can find an
 - **In the caves it skips most of the frame's cubes.** At D = 10 from the start chamber, raster only, at 160 × 120: **68 chunks skipped, 244,685 of 262,767 cubes (93%)**. Under SwiftShader the frame falls from 2,778 ms to 231 ms (timer clock), and from 3,031 to 222 ms (wall clock). SwiftShader's times aren't your GPU's; the share of cubes is the point.
 - **By density it skips less, because the rule already traces most hidden chunks:** 15 chunks, 16,183 of 36,812 cubes. On a terrain from low over the hills: 26 chunks, 126K of 234K cubes.
 - **The price is a frame.** A result describes a past frame, so a chunk revealed by the eye's move is missing until a query asked after the reveal lands. Through the chamber's wall, with a task between frames, exactly one frame was wrong (every lit pixel), then right. With results L frames late it can be up to 2L − 1 frames (§1).
-- **It's on by default.** The panel's *occlusion* control, or `?occlusion=0`, turns it off. `?bench` has three new rows (§3) to show what it's worth on your GPU.
+- **It's off by default** (it was on until your bench, §6). The panel's *occlusion* control, or `?occlusion=queries` / `?occlusion=depth`, turns it on. `?bench` has rows for both methods (§3).
 - **It's not a streamer decision.** `stream-core.js` is unchanged: what's resident, at which lod and of which kind, is decided as before. Occlusion filters what's drawn, as the frustum test does. The decisions live in a new pure file, `occlusion-core.js`, tested in Node with a fake GPU.
 
 ## 1. How it works
@@ -51,31 +53,35 @@ The query is conservative in two ways:
 
 ## 3. The bench
 
-`?bench` now has ten rows. Three are new, each right after its base row, on the same converged cut:
+`?bench` now has eleven rows. Four are new, each right after its base row, on the same converged cut. (The first version had one occlusion row each for raster, density and ray ≥ lod 3. Since your bench it's two methods for raster and density, and none for ray ≥ lod 3, which isn't a default.)
 
 | row | is |
 |---|---|
 | raster | as before, occlusion off |
-| **raster, hidden chunks skipped (occlusion)** | new |
+| **raster, hidden chunks skipped (occlusion queries)** | new |
+| **raster, hidden chunks skipped (depth readback)** | new |
 | density > 0.27…0.025 by occupancy | as before, occlusion off |
-| **density, hidden chunks skipped (occlusion)** | new |
+| **density, … (occlusion queries)** | new |
+| **density, … (depth readback)** | new |
 | density, misses discarded / full-screen ray pass | as before |
-| ray ≥ lod 3 | as before |
-| **ray ≥ lod 3, hidden chunks skipped (occlusion)** | new |
-| ray ≥ lod 1, ray | as before |
+| ray ≥ lod 3, ray ≥ lod 1, ray | as before |
 
 The rows without occlusion run with it off, as every bench before did, so your earlier numbers stay comparable.
 
-**An occlusion row times its view twice, off then on, the same way**, and reports both: `X ms (…, N chunks skipped (K cubes), Q queried; Y ms without, timed the same way)`. That's because the wall clock (Safari's) has to time them differently. The other rows render the view back to back, four at a time, then wait for the GPU. Done that way, every query would still be in flight at the second view, no box would be asked again, and the row would time a culler that never queries. So an occlusion row renders one view, waits for the GPU, yields to the event loop (not timed), and renders the next. That includes a sync per view that the four-at-a-time rows don't pay. So read an occlusion row against its own *without*, not against the base row. On the timer clock (Chrome) both are 120 real frames.
+**An occlusion row times its view twice, off then on, the same way**, and reports both: `X ms (…, N chunks skipped (K cubes), Q asked, of the submit: poll P, ask A; Y ms without, timed the same way)`. The two methods share one *without* (the second row reuses the first's). *poll* is the JavaScript time reading results (and, for the depth readback, testing the boxes); *ask* is issuing the queries, or the tile pass and its readback. That's because the wall clock (Safari's) has to time them differently. The other rows render the view back to back, four at a time, then wait for the GPU. Done that way, every query would still be in flight at the second view, no box would be asked again, and the row would time a culler that never queries. So an occlusion row renders one view, waits for the GPU, yields to the event loop (not timed), and renders the next. That includes a sync per view that the four-at-a-time rows don't pay. So read an occlusion row against its own *without*, not against the base row. On the timer clock (Chrome) both are 120 real frames.
 
 Before timing the *on* half, the bench draws 12 frames so the tracker finds what's hidden. The counts in the row are from the timed frames.
 
-Under SwiftShader, on the caves at D = 10 (occlusion.test.js):
+Under SwiftShader, on the caves at D = 10 (occlusion.test.js, the second run):
 
-| clock | raster | raster, occlusion | without, timed the same way | cubes drawn |
-|---|---|---|---|---|
-| timer | 2,790 ms | **231 ms** | 2,778 ms | 18,082 of 262,767 |
-| wall | 2,930 ms | **222 ms** | 3,031 ms | 18,082 of 262,767 |
+| clock | raster | queries | depth readback | without, timed the same way | cubes drawn: queries, depth |
+|---|---|---|---|---|---|
+| timer | 2,945 ms | **222 ms** | 436 ms | 2,979 ms | 18,082 and 38,240 of 262,767 |
+| wall | 2,892 ms | **238 ms** | 437 ms | 3,063 ms | 18,082 and 38,240 |
+
+In Chrome the 68 queries' poll took 0.01 ms and their asking 0.05 ms; the depth readback's poll 0.21 ms.
+
+While an occlusion row is timed, the canvas shows each timed pass, since the page yields between views: black for the clear-only pass, and the far caves seen from outside for the ray-only pass (no raster walls in front). You saw this. It's harmless: the other rows render back to back without yielding, so only their last view ever showed.
 
 ## 4. Tests
 
@@ -114,7 +120,7 @@ Planted bugs, each in a copy of the page (`STREAM_PAGE`):
 | the results inverted | *same* on the terrain: 888 pixels |
 | boxes not grown (pad 0) | **nothing.** On the terrain it skips *more*, 32 chunks against 26, and every frame is still equal. See question 4 |
 
-## 5. The code
+## 5. The code (the first version; §6 has what changed)
 
 - `occlusion-core.js` (new, pure, no imports): `createOcclusion` (the tracker), `nearEye` and `nearRadius`, `OCCLUSION.REVISIT`.
 - `stream-viewer.html`:
@@ -129,7 +135,56 @@ Planted bugs, each in a copy of the page (`STREAM_PAGE`):
 
 Unchanged: `stream-core.js` and every streamer decision, the path rule, the ray pass, the stencil, the cut. Every row of the bench that existed before runs as it did.
 
-## Questions
+## 6. Your Safari bench, and the depth readback (2026-11-04)
+
+Your bench of the caves at D = 12 from the start chamber (2560 × 1357, wall clock, eye 2362, 817, 1525, yaw −2.902, pitch −0.035), the first version's rows:
+
+| row | ms | submit | cubes | draws | skipped | without, timed the same way |
+|---|---|---|---|---|---|---|
+| raster | 1.97 | 0.27 | 553.7K | 157 | – | – |
+| raster, occlusion | **4.16** | **3.41** | 42.3K | 13 | 144 (511.4K cubes), 147 queried | **2.78** |
+| density | 1.73 | 0.36 | 468.2K | 147 | – | – |
+| density, occlusion | **4.50** | 3.79 | 42.3K | 13 | 134 (425.9K), 136 queried | **2.49** |
+| ray ≥ lod 3 | 2.58 | 0.29 | 309.6K | 126 | – | – |
+| ray ≥ lod 3, occlusion | **4.40** | 3.43 | 42.3K | 13 | 113 (267.3K), 115 queried | **2.17** |
+
+(The other rows: misses discarded 2.58, full-screen 2.58, ray ≥ lod 1 1.61, ray 7.47.)
+
+**The queries lose in every row, by 1.4 to 2.2 ms, and the loss is CPU.** They did what they're for on the GPU: 511K of 554K cubes skipped, 13 draws for 157. But the submit time, the JavaScript spent issuing one view's calls, went from 0.27 to 3.41 ms: about 21 µs a query. Under Chrome on SwiftShader the same 68 queries take 0.06 ms. My reading, not measured on your machine: Safari runs WebGL in its GPU process, and every getter (`getQueryParameter`) waits for that process to answer. The first version asked twice a query (is it ready, then what is it), about 300 round trips a frame.
+
+The *without* column is above the plain row (2.78 against 1.97): timing one view at a time pays a sync per view. The comparison that counts is the row against its own *without*, and it's a loss.
+
+**Every other row matches your first caves bench** (raster 2.00 → 1.97, density 1.76 → 1.73, ray ≥ lod 1 1.66 → 1.61, ray 7.50 → 7.47) **except ray ≥ lod 3, 1.31 → 2.58**. That row runs with occlusion off, and I don't know why it moved. Its raster share (1.17 ms) is in line, so it's the bounded ray pass, on 0% of the pixels as before.
+
+### What changed
+
+- **Off by default.** Your answer to question 6: only adopt what improves something. As built, it didn't on your machine.
+- **The queries ask less.** Each frame's queries are a batch, and one question (is the batch's last query ready?) stands for the batch, since queries finish in order. That halves the round trips; the results are still one call each, which WebGL2 can't batch.
+- **A second method, the depth readback** (`?occlusion=depth`). After the raster pass, a small shader reduces the depth to the farthest value in each 16 × 16 tile (24 bits in an RGBA8 texel), and `readPixels` copies it into a pixel-pack buffer behind a fence. A later frame finds the fence signalled, reads the buffer, and tests each candidate's box against the tiles in JavaScript (`hiddenByTiles`, occlusion-core.js). That's two round trips a frame however many chunks: 160 × 85 tiles, 54 KB, on your canvas. The tracker's rules are the same (revisit 1, since an answer is a box test, not a draw).
+- **It's coarser.** A tile with one gap lets its whole tile through. In the caves at D = 10 it skips 60 chunks (225K cubes) where the queries skip 68 (245K). On the terrain's hill crests, 8 where the queries skip 26.
+- **As exact.** A box is hidden only if its nearest corner is behind the farthest depth of every tile its screen rectangle touches, and every pixel a cube inside it covers is in that rectangle. In Node a property test checks it: 300 random walls with holes, boxes called hidden sampled at 64 points each, none in front of the depth at its pixel. The browser probe holds it to the plain frame, byte for byte, as it does the queries.
+- **The bench times both**, and splits the submit into *poll* and *ask*, so the next bench says where the time goes.
+
+Planted bugs in the depth readback:
+
+| bug | caught by |
+|---|---|
+| a box's farthest corner, not its nearest | both Node tests |
+| only the rectangle's first tile tested | both Node tests |
+| near-plane test at the eye (`cw > 0`) | nothing, rightly: a corner between the eye and the near plane has window depth below 0, so its box can't be behind anything |
+| the tile shader takes the nearest depth, not the farthest | *same* on the terrain: 45 pixels differ from the second frame on |
+| the tiles read upside down | *same* on the terrain: 653 pixels |
+
+### Your answers to the questions below
+
+1. The bench: above.
+2. The black screens: §3, harmless.
+3. Traced walls as occluders: only if it's faster, and it wouldn't be worth its complexity if close. Parked until a method wins.
+4. The pad: one cell stays.
+5. Hidden chunks' jobs: prioritising by hidden status makes sense to you, keeping them resident (physics and entities would need them). Parked until a method gives a cheap hidden signal.
+6. Only what improves something is adopted. The code, the logs and the notes stay as experiments.
+
+## Questions (the first version's; answered in §6)
 
 1. **Bench it on your Mac.** `?world=caves:1&depth=12&bench` from the start chamber, the view of path-occupancy.md §8. That's where it should pay most. Then a view where it shouldn't: the terrain from high, or the kit's street, where little hides anything and the queries are pure cost. What I can't measure here is a query's cost on Safari's Metal: at D = 12 the cut holds up to 1,024 chunks, so a frame could ask several hundred boxes. If the *without* column ever wins, the default should be off, or hierarchical (question 6).
 2. **Does the pop-in show?** Fly the caves with shift (×8) round a corner or out of a tunnel, and look for a hole that flashes for a frame. If it does, a cheap softening is to treat a chunk as visible for a few frames after the eye has moved more than some distance since its query was asked. It costs culling only while flying fast.
@@ -137,3 +192,8 @@ Unchanged: `stream-core.js` and every streamer decision, the path rule, the ray 
 4. **The pad.** Boxes are grown by one cell, like `markTraced`'s, so a box face is never coplanar with a cube face, where float rounding would decide which wins. The pad-0 mutant passed every image check and culled more (32 against 26 chunks on the terrain): the grown box peeks over a hill's crest where the cubes don't. Keep a cell (my preference: it's the argument's margin), or try half?
 5. **Should the streamer know?** Hidden chunks still get jobs, memory and the cut's detail. Coarsening them, or putting their jobs last, would save work in the caves, where most of the cut is behind rock. But that's a streamer decision (the three places, like path-occupancy question 4), and a revealed chunk would then wait for a job, not a frame. Worth it only if jobs, not drawing, turn out to limit the caves.
 6. **Hierarchical queries, if the query count costs.** Today it's one query a candidate. A box over a group of hidden chunks (a parent in the cut, or neighbours) could stand for all of them, asking about each only when the group shows. That's the "hierarchical" in CHC, and it's worth building only if question 1 says queries cost.
+
+## Questions (2026-11-04, after your bench)
+
+7. **Bench again** (`?world=caves:1&depth=12&bench`, the same eye). The question is whether either method now beats its *without*. If the depth readback wins in the caves, the next check is a view where it shouldn't (the kit's street or the terrain from high), to see what it costs when nothing hides anything. If the queries' *poll* is still most of a millisecond with half the round trips, that confirms the round-trip reading.
+8. **If one wins, on by default for which worlds?** The caves are the case for it; on open worlds it's pure cost. A rule could turn it on when the last frames skipped more than some share of the cubes. That would be a new decision, so it would go in occlusion-core.js with a test.
