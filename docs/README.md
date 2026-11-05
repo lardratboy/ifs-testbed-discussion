@@ -20,6 +20,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **Caves and mountains** (planned and built 2026-11-04): a cave network to get lost in, under a ridged mountain range, with water and lava pools and a sea: world `caves:1` in the stream viewer (D = 10 to 12; D = 12 is 1,602 chambers in 1.76M nodes, built in ~8 s across workers), opening inside a chamber. Read [caves-plan.md](caves-plan.md) (the sketch's numbers, why the build needed three tries, decisions and your answers) and [caves-log.md](caves-log.md) (what was built, departures, tests, mutants, first look). The sketch is [experiments/cave-sketch.mjs](../experiments/cave-sketch.mjs); its previews are `images/cave-sketch-*.png`.
 
+**Occlusion culling** (2026-11-04): the stream viewer queries each raster chunk's box against the frame's depth and skips the chunks hidden behind walls. In the caves' start chamber that's 93% of the cubes, without changing a pixel at rest. See [occlusion.md](occlusion.md) (how, why it's exact, the bench's new rows, the tests and their mutants, six questions).
+
 **A gamepad** (2026-11-03): the stream viewer flies with a joypad too (left stick moves, right stick looks, triggers up/down). See [gamepad.md](gamepad.md).
 
 Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's *endless 2D* lattice rebuilt on the engine ([lattice-plan.md](lattice-plan.md)). It isn't the lattice world above.

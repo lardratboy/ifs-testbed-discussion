@@ -87,6 +87,7 @@
     <option value="0">ray only</option><option value="1">ray from lod 1</option><option value="2">ray from lod 2</option><option value="3">ray from lod 3</option>
     <option value="4">ray from lod 4</option><option value="5">ray from lod 5</option><option value="6">ray from lod 6</option>
     <option value="checker">checkerboard (self-test)</option></select></label>
+  <label>occlusion <select id="occlusion"><option value="4">skip hidden chunks (queries)</option><option value="1">skip hidden, re-ask every frame</option><option value="0">off (draw every chunk)</option></select></label>
   <label>seams <select id="seams"><option value="1">open sides + tail</option><option value="0">off (cracks)</option></select></label>
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
@@ -98,7 +99,8 @@ pad: L stick move, R stick look, RT/LT up/down
 ?world=kit:1&amp;kit=D,libs,ornaments,ground,colour
 ?world=caves:&lt;seed&gt;&amp;depth=10..12
 ?quiet draws once converged   ?selftest runs streamSelftest()
-?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()</div>
+?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
+?occlusion=0 (off) or n (re-ask visible every n frames)   occlusionSelftest()</div>
 </div>
 <div id="hud"></div>
 <div id="toast" hidden><span id="toastSpin"></span><span id="toastText"></span><span id="toastTime"></span><div id="toastBar"><div></div></div></div>
@@ -162,6 +164,7 @@ import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KI
          TREE_WORDS, classifyPagesCPU, traceCPU, hitAttrCPU, createHeap, ATTR_NONE, HEAP_W } from './ray-core.js';
 import { attrRGB } from './attr-core.js';
 import { readPad, pickPad, PAD } from './pad-core.js';
+import { createOcclusion, nearEye, nearRadius, OCCLUSION } from './occlusion-core.js';
 import { SHAPES, fieldOf } from './experiments/shapes.mjs';
 import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
 import { scatterDesc, groundOf } from './scatter-core.js';
@@ -561,6 +564,94 @@ function markTraced(M, planes, list, T){
   return n;
 }
 
+/* Occlusion queries (occlusion-core.js has the why; docs/occlusion.md).
+   After the raster pass, each raster chunk the tracker asks about gets its
+   box, grown by one of its cells like markTraced's, drawn into the raster
+   target against the frame's depth, inside its own
+   ANY_SAMPLES_PASSED_CONSERVATIVE query: LEQUAL, back faces culled, every
+   write off. Any sample passing means some of the box lies in front of
+   what was drawn, so the chunk may show. None means none of its cubes can.
+   A query is one draw call of 36 vertices, and a query can't span an
+   instanced draw (it would count the boxes together), so it's one draw a
+   chunk. A box behind a wall fails the depth test on every fragment, which
+   GPUs reject before shading.
+
+   The results come back in the order asked, a frame or more late (the
+   spec holds them until the page returns to the event loop), so `poll`
+   reads the queue from the front and stops at the first that isn't
+   ready. Query objects are recycled through `free`: in the caves a frame
+   asks about several hundred chunks. The probe makes a runner of its own,
+   since its view isn't the screen's. */
+const QBOX_VS = `#version 300 es
+precision highp float;
+uniform mat4 uViewProj;
+uniform vec4 uBox;   // eye-relative low corner and side, voxels
+const vec3 CORNER[36] = vec3[36](
+  ${glslVec3s(BOX_CORNERS)});
+void main(){ gl_Position = uViewProj * vec4(uBox.xyz + CORNER[gl_VertexID] * uBox.w, 1.0); }`;
+const QBOX_FS = `#version 300 es
+precision highp float;
+out vec4 outColor;
+void main(){ outColor = vec4(0.0); }`;
+const qboxProg = link(QBOX_VS, QBOX_FS);
+const QU = uniformsOf(qboxProg, ['uViewProj', 'uBox']);
+function queryRunner(occ){
+  const fifo = [], free = [];
+  const R = {
+    occ,
+    get inFlight(){ return fifo.length; },
+    poll(){
+      while (fifo.length){
+        const { q, state: s } = fifo[0];
+        if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+        fifo.shift();
+        R.occ.landed(s, gl.getQueryParameter(q, gl.QUERY_RESULT) > 0);
+        free.push(q);
+      }
+    },
+    // The boxes `asks` ({ state, box: [x, y, z, side] }), against the depth
+    // of the framebuffer bound now, drawn with M.
+    run(M, asks){
+      if (!asks.length) return;
+      gl.useProgram(qboxProg);
+      gl.uniformMatrix4fv(QU.uViewProj, false, M);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+      gl.enable(gl.CULL_FACE);
+      gl.colorMask(false, false, false, false);
+      gl.bindVertexArray(emptyVAO);
+      for (const { state: s, box } of asks){
+        const q = free.pop() || gl.createQuery();
+        gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, q);
+        gl.uniform4f(QU.uBox, box[0], box[1], box[2], box[3]);
+        gl.drawArrays(gl.TRIANGLES, 0, 36);
+        gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+        fifo.push({ q, state: s });
+        R.occ.query(s);
+      }
+      gl.bindVertexArray(null);
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(true); gl.depthFunc(gl.LESS);
+    },
+    dispose(){ for (const { q } of fifo) gl.deleteQuery(q); for (const q of free) gl.deleteQuery(q); fifo.length = 0; free.length = 0; R.occ.clear(); },
+  };
+  return R;
+}
+// The screen's: draw() and the bench's wall clock render through it.
+// Its tracker is made again by setOcclusion (bindControls, for ?occlusion=n).
+const occlusion = queryRunner(createOcclusion());
+const occlusionOf = () => state.occlusion ? occlusion : null;
+/* A new revisit, or off. The tracker starts empty either way: while off
+   it isn't told about frames, so a result it kept would look current. */
+function setOcclusion(n){
+  state.occlusion = n;
+  occlusion.dispose();
+  occlusion.occ = createOcclusion({ revisit: n || OCCLUSION.REVISIT });
+  $('occlusion').value = String(n);
+  const q = new URLSearchParams(location.search);
+  if (n === OCCLUSION.REVISIT) q.delete('occlusion'); else q.set('occlusion', String(n));
+  history.replaceState(null, '', '?' + q);
+}
+
 /* The ray path's three textures, with CPU mirrors laid out word for word
    as the textures are, so ray-core's classifyPagesCPU and traceCPU read
    exactly what the shader reads (raySelftest's probes need that).
@@ -743,6 +834,12 @@ const state = {
   // raster; 'discard' is the first pass's, which kept Safari's stencil
   // from rejecting anything (rayProg, above).
   rayMiss: params.get('raymiss') === 'discard' ? 'discard' : 'blend',
+  // Occlusion culling (occlusion-core.js, docs/occlusion.md): each raster
+  // chunk's box is queried against the frame's depth, and a chunk whose
+  // box showed nothing is skipped until a later query sees it. The number
+  // is how many frames apart a chunk found visible is asked again;
+  // ?occlusion=0 turns it off.
+  occlusion: params.has('occlusion') ? Math.max(0, Math.round(+params.get('occlusion')) || 0) : OCCLUSION.REVISIT,
   freeze: false,
   // The lattice world's descriptor (docs/lattice3d-plan.md): ?lattice=
   // R,nx,ny,nz,gap,turns,axes,align, the seed from the world id (lattice:<seed>).
@@ -1161,6 +1258,9 @@ function bindControls(){
     streamer.evict();
   });
   $('seams').addEventListener('change', () => { state.seams = $('seams').value === '1'; });
+  if (![...$('occlusion').options].some(o => +o.value === state.occlusion)) $('occlusion').add(new Option(`skip hidden, re-ask every ${state.occlusion} frames`, String(state.occlusion)));
+  setOcclusion(state.occlusion);
+  $('occlusion').addEventListener('change', () => setOcclusion(+$('occlusion').value));
   $('freeze').addEventListener('change', () => { state.freeze = $('freeze').value === '1'; dirty = true; });
 }
 /* A new path only changes which kind each chunk wants: the chunks of the
@@ -1279,8 +1379,10 @@ function move(dt){
 
 /* One frame: re-cut if the eye moved, refill the workers, admit results
    under the budgets, draw. The selftest calls it directly, with draw off. */
+let frameTick = 0;   // page frames, for the occlusion tracker's pauses
 function frame({ draw: doDraw = true } = {}){
   if (!W) return;
+  frameTick++;
   const e = cam.eye;
   if (!state.freeze && (dirty || Math.abs(e[0] - lastEye[0]) + Math.abs(e[1] - lastEye[1]) + Math.abs(e[2] - lastEye[2]) > 0.25)){
     streamer.update(e); lastEye = e.slice(); dirty = false;
@@ -1294,7 +1396,7 @@ function draw(){
   const w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; streamer.setOptions(viewportOptions(w, h)); dirty = true; }
   canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
-  renderView(w, h, state.color, true);
+  renderView(w, h, state.color, true, undefined, 'both', null, occlusionOf());
 }
 
 /* GPU time per pass (EXT_disjoint_timer_query_webgl2, where the browser
@@ -1336,8 +1438,11 @@ function pollTimers(){
    alone then sees a cleared depth, i.e. no bound. 'mask' is the ray
    pass itself, stencil and all, in colour mode 10 (white wherever it
    runs, no march) over a clear: the raster pass runs for its depth, and
-   its colour is cleared away (maskProbe). */
-function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1], passes = 'both', out = null){
+   its colour is cleared away (maskProbe). `occ`, a queryRunner (the
+   screen's is occlusionOf()), skips the raster chunks its tracker says
+   are hidden and queries the boxes it asks about, after the raster pass
+   and against its depth; null draws every chunk, as before. */
+function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1], passes = 'both', out = null, occ = null){
   const doRaster = passes === 'both' || passes === 'raster' || passes === 'mask', doRay = passes === 'both' || passes === 'ray' || passes === 'mask';
   const T = rasterTarget(w, h);
   const blit = () => {
@@ -1380,14 +1485,32 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   view.voxels = 0;
   for (const { d, rel } of list) if (boxVisible(planes, rel, d.size)) view.voxels += W.counts.of(d.id);
   view.culled = 0; view.instances = 0; view.drawn = 0; view.drawList = [];
+  view.occluded = 0; view.occludedCubes = 0; view.queried = 0; view.nearEye = 0;
   view.rayChunks = list.filter(q => q.e.kind === 'page').length;
   const rayPass = view.rayChunks > 0 && doRay;
+  // Occlusion (queryRunner, above): the results that have landed first,
+  // then every raster chunk with cubes in the frustum is a candidate,
+  // except those near enough the eye that the near plane may cut their
+  // box (occlusion-core's nearEye). Their boxes are queried after the
+  // whole raster pass, so each is tested against everything drawn.
+  const occl = occ && doRaster ? occ : null, asks = [];
+  const nearR = nearRadius(view.near, w / h, Math.tan(0.45));
+  if (occl){ occl.poll(); occl.occ.begin(occ === occlusion ? frameTick : undefined); }
   run('raster', () => {
     for (const { d, e, rel } of list){
       if (e.kind === 'page' || !doRaster) continue;
       if (!boxVisible(planes, rel, d.size)){ view.culled++; continue; }
       const open = state.seams ? d.open : 0, n = open ? e.total : e.count;
       if (!n) continue;
+      if (occl){
+        const pad = d.size / 64, lo = [rel[0] - pad, rel[1] - pad, rel[2] - pad], side = d.size + 2 * pad;
+        if (nearEye(lo, side, nearR)) view.nearEye++;
+        else {
+          const c = occl.occ.consider(d.key, e);
+          if (c.query) asks.push({ state: c.state, box: [lo[0], lo[1], lo[2], side] });
+          if (!c.draw){ view.occluded++; view.occludedCubes += n; continue; }
+        }
+      }
       gl.uniform3f(U.uOrigin, rel[0], rel[1], rel[2]);
       gl.uniform1f(U.uCellSize, e.cellSize);
       gl.uniform1ui(U.uOpenSides, open);
@@ -1400,6 +1523,7 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
       view.drawn++; view.instances += n;
     }
     gl.bindVertexArray(null);
+    if (occl){ occl.run(M, asks); view.queried = asks.length; occl.occ.end(); }
     if (!rayPass) blit();
   });
   view.marked = 0;
@@ -1490,6 +1614,9 @@ function hud(){
     `<span class="sec">cut</span> ${sel ? sel.leaves.length : 0} leaves + ${sel ? sel.nodes.size - sel.leaves.length : 0} split  (lod ${lods})${sel && sel.capped ? `  <span class="warn">capped ${sel.capped}</span>` : ''}\n` +
     `<span class="sec">resident</span> ${S.cache.size} chunks, ${mb(S.cacheBytes)}  missing ${missing}${state.cache ? '' : '  <span class="warn">tiny cache</span>'}\n` +
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
+    `<span class="sec">occlusion</span> ` + (state.occlusion ? `<b>${view.occluded}</b> chunks skipped as hidden (<b>${k(view.occludedCubes)}</b> cubes), ` +
+      `${view.queried} boxes queried, ${occlusion.inFlight} in flight, ${view.nearEye} near the eye` + (state.occlusion !== OCCLUSION.REVISIT ? `  re-ask every ${state.occlusion}` : '')
+      : '<span class="warn">off</span>, every chunk drawn') + '\n' +
     `<span class="sec">voxels</span> <b>${k(view.voxels)}</b> in view of ${k(W.voxels)} occupied (${pct(view.voxels, W.voxels)}), ` +
       `${k(W.side ** 3)} cells in the cube\n` +
     `<span class="sec">fallback</span> ${fr.up} coarser, ${fr.down} finer${fr.holes.length ? `  <span class="warn">${fr.holes.length} holes</span>` : ''}${fr.maxUp > 1 ? `  up to ${fr.maxUp} lods` : ''}\n` +
@@ -1512,6 +1639,7 @@ function hud(){
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
     resident: S.cache.size, cacheBytes: S.cacheBytes, missing, drawn: fr.draw.length, holes: fr.holes.length,
     pending: S.pending.size, mode: pool.mode, stats: { ...S.stats },
+    occlusion: { revisit: state.occlusion, ...occlusion.occ.stats, inFlight: occlusion.inFlight },
     ray: { path: state.path, density: state.density, switching, pages: ray.pageCount, bricks: ray.brickPool.size, uploads: ray.uploads, tree: ray.treeNodes,
            heapWords: ray.heapAlloc.used, heapFull: ray.heapFull },
     gpuMs: { raster: timers.raster, ray: timers.ray } };
@@ -2002,12 +2130,12 @@ function maskProbe(w = 160, h = 120){
    everywhere but at silhouettes and float32 ties. */
 // The view in colour mode `mode`, into an offscreen RGBA8 target, read back.
 // Clear alpha 0 marks "nothing hit". rasterTarget(w, h) keeps the depth.
-function renderPixels(w, h, mode, passes = 'both'){
+function renderPixels(w, h, mode, passes = 'both', occ = null){
   const fb = gl.createFramebuffer(), col = gl.createRenderbuffer();
   gl.bindRenderbuffer(gl.RENDERBUFFER, col); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
-  renderView(w, h, mode, false, [0, 0, 0, 0], passes, fb);
+  renderView(w, h, mode, false, [0, 0, 0, 0], passes, fb, occ);
   const px = new Uint8Array(4 * w * h);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2230,10 +2358,108 @@ function gradeRasterVsRay(A, B, who, w, h){
   return rep;
 }
 
+/* occlusionSelftest() (docs/occlusion.md): occlusion culling on real
+   worlds, through the real queries, held to what it promises.
+     same     at rest, every frame drawn with hidden chunks skipped is the
+              frame drawn without, byte for byte, in the attribute colours
+              (occlusion-core has the argument). Frames are a task apart,
+              so the queries land as they do in flight;
+     skips    and it skips something: in the caves, most of the cubes;
+     near     chunks near the eye are drawn unasked (the eye's own chunk
+              is always one);
+     reveal   then, with the cut frozen, the eye goes through the wall in
+              front of it, into the rock. Chunks that were hidden are in
+              view now, and the frames drawn before their new queries land
+              may differ (the pop-in, counted). By the end the frame must
+              be the plain one again, and some chunk that was skipped must
+              be drawn.
+   Twice a case: re-asking visible chunks every frame (revisit 1) and the
+   viewer's default. Worlds: the caves from their start chamber, raster
+   only and by density (the ray pass and its stencil on top), and a
+   terrain from above, where hills hide hills. */
+async function occlusionProbe(w, h, revisit, { frames = 10, reveal = false } = {}){
+  const runner = queryRunner(createOcclusion({ revisit }));
+  const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++; return n; };
+  const lit = a => { let n = 0; for (let i = 3; i < a.length; i += 4) if (a[i]) n++; return n; };
+  const sweep = async plain => {
+    const out = [];
+    for (let f = 0; f < frames; f++){
+      const px = renderPixels(w, h, 8, 'both', runner);
+      out.push({ differ: differ(px, plain), skipped: view.occluded, cubes: view.occludedCubes, drawnCubes: view.instances,
+                 queried: view.queried, near: view.nearEye, inFlight: runner.inFlight });
+      await nextTask();
+    }
+    return out;
+  };
+  const hiddenKeys = () => streamer.frame.draw.filter(d => runner.occ.state(d.key)?.result === false).map(d => d.key);
+  try {
+    const plain = renderPixels(w, h, 8);
+    const rep = { revisit, pixels: w * h, lit: lit(plain), frames: await sweep(plain) };
+    rep.differ = rep.frames.reduce((a, f) => a + f.differ, 0);
+    rep.last = rep.frames[rep.frames.length - 1];
+    if (reveal){
+      // Through the wall: the raster's distance at the centre, and a few
+      // cells on, into the rock.
+      const dist = renderDistances(w, h)[(h >> 1) * w + (w >> 1)];
+      const hidden = new Set(hiddenKeys()), savedEye = cam.eye.slice(), savedClear = view.clear, savedFreeze = state.freeze;
+      state.freeze = true;
+      const f = fwd(), step = (dist > 0 ? dist : 0) + 8;
+      cam.eye = cam.eye.map((v, a) => v + f[a] * step);
+      view.clear = clearance();
+      const plainB = renderPixels(w, h, 8), after = await sweep(plainB);
+      const shown = streamer.frame.draw.filter(d => hidden.has(d.key) && runner.occ.state(d.key)?.result === true).length;
+      rep.reveal = { step, hiddenBefore: hidden.size, revealed: shown, lit: lit(plainB), frames: after.map(x => x.differ),
+                     settled: after.slice(-3).every(x => x.differ === 0), last: after[after.length - 1] };
+      cam.eye = savedEye; view.clear = savedClear; state.freeze = savedFreeze;
+    }
+    return rep;
+  } finally { runner.dispose(); }
+}
+window.occlusionSelftest = async function occlusionSelftest(opts = {}){
+  const t0 = performance.now(), savedAuto = auto, savedPath = state.path;
+  auto = false;
+  const report = { cases: [], glError: 0 };
+  const settle = async (ms = opts.settleMs ?? 120000) => {
+    const end = performance.now() + ms;
+    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) return true; await sleep(opts.frameMs ?? 8); }
+    return false;
+  };
+  // The caves last: occlusion.test.js's bench rows then time their
+  // default view, which the last case leaves loaded.
+  const CASES = opts.cases || [
+    { world: 'shape:terrain', depth: 9, eye: [0.5, 0.52, 0.02], yaw: 0, pitch: -0.12, path: 'off' },
+    { world: 'caves:1', depth: 10, eye: null, path: 'off', reveal: true },
+    { world: 'caves:1', depth: 10, eye: null, path: 'density', reveal: true },
+  ];
+  try {
+    for (const c of CASES){
+      if (state.world !== c.world || W?.D !== c.depth){ state.world = c.world; state.depth = c.depth; fillWorlds(); fillDepth(); await loadWorld(true); }
+      if (c.eye){ cam.eye = c.eye.map(v => v * W.side); cam.yaw = c.yaw; cam.pitch = c.pitch; }
+      else { const v = defaultView(); cam.eye = v.eye; cam.yaw = v.yaw; cam.pitch = v.pitch; }
+      view.clear = clearance();
+      setPath(c.path); dirty = true;
+      const r = { world: c.world, depth: c.depth, path: c.path, eye: cam.eye.map(Math.round) };
+      r.converged = await settle();
+      r.rayChunks = streamer.frame.draw.filter(d => streamer.entry(d.key)?.kind === 'page').length;
+      r.probes = [];
+      for (const revisit of [1, OCCLUSION.REVISIT]) r.probes.push(await occlusionProbe(160, 120, revisit, { reveal: c.reveal }));
+      r.failedJobs = streamer.S.stats.failed;
+      report.cases.push(r);
+    }
+  } finally {
+    setPath(savedPath); auto = savedAuto;
+  }
+  report.glError = gl.getError();
+  report.ms = Math.round(performance.now() - t0);
+  window.__occlusionSelftest = report;
+  return report;
+};
+
 /* streamBench(): GPU time per pass on this machine, for the current world
    and eye (docs/ray-plan.md, decision 9). For each mode (raster only, by
    density, by density with the full-screen ray pass of before the stencil
-   (docs/stencil-pass.md), ray from lod 3, from lod 1, ray only) it
+   (docs/stencil-pass.md), ray from lod 3, from lod 1, ray only, and three
+   of them again with hidden chunks skipped, docs/occlusion.md) it
    converges without drawing, then
    draws `frames` frames and reports the median GPU time of each pass from
    the timer queries. ?bench runs it once the page has loaded.
@@ -2259,20 +2485,34 @@ function gradeRasterVsRay(A, B, who, w, h){
    165.2, so the fallback reads within 3–4% of the GPU clock. */
 const px1 = new Uint8Array(4);
 function finishGPU(){ gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1); }
-function wallTime(passes, minMs = 300){
+/* A task boundary, without setTimeout's 4 ms clamp. Occlusion results
+   only become available once the page returns to the event loop, so a
+   bench of the occlusion rows can't render back to back the way the
+   other rows do: their queries would all stay in flight, none would be
+   asked again, and the rows would time a culler that never queries. With
+   `oneAtATime`, each view is rendered, finished, and timed alone, then
+   the page yields here (not timed) and the next view sees the results.
+   That's the frame's own rhythm, sync included, so an occlusion row is
+   compared with the same view timed the same way with occlusion off
+   (withoutMs), not with its base row's batches of four. */
+const nextTask = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
+async function wallTime(passes, minMs = 300, oneAtATime = false){
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  const w = canvas.width, h = canvas.height;
+  const w = canvas.width, h = canvas.height, batch = oneAtATime ? 1 : 4;
   finishGPU();
-  let n = 0, submit = 0;
-  const t0 = performance.now();
-  while (n < 8 || performance.now() - t0 < minMs){
-    const s = performance.now();
-    renderView(w, h, state.color, false, undefined, passes);
-    submit += performance.now() - s;
-    if (++n % 4 === 0) finishGPU();
+  let n = 0, submit = 0, spent = 0;
+  while (n < 8 || spent < minMs){
+    const t0 = performance.now();
+    for (let i = 0; i < batch; i++){
+      const s = performance.now();
+      renderView(w, h, state.color, false, undefined, passes, null, occlusionOf());
+      submit += performance.now() - s; n++;
+    }
+    finishGPU();
+    spent += performance.now() - t0;
+    if (oneAtATime) await nextTask();
   }
-  finishGPU();
-  return { ms: (performance.now() - t0) / n, submitMs: submit / n, n };
+  return { ms: spent / n, submitMs: submit / n, n };
 }
 // The GPU's own name where the browser will say it (Chrome, Firefox);
 // Safari answers with its generic string either way.
@@ -2289,20 +2529,29 @@ function rendererName(){
    loop paused with nothing said at all (you, 2026-11-01: "it never
    produced a report"). */
 const benchHud = { status: '', text: '' };
-const benchLabel = mode => mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${densityText()}`
-                        : mode === 'density/discard' ? `density, misses discarded (the old pass)`
-                        : mode === 'density/full' ? `density, full-screen ray pass` : `ray ≥ lod ${mode}`;
+const benchLabel = mode => {
+  const [path, pass] = mode.split('/');
+  if (pass === 'occlusion') return `${benchLabel(path)}, hidden chunks skipped (occlusion)`;
+  return mode === 'off' ? 'raster' : mode === '0' ? 'ray' : mode === 'density' ? `density > ${densityText()}`
+       : mode === 'density/discard' ? `density, misses discarded (the old pass)`
+       : mode === 'density/full' ? `density, full-screen ray pass` : `ray ≥ lod ${mode}`;
+};
 function benchText(r){
   return `<b>bench</b> ${r.world} ${r.size.join('×')}, ${r.clock} clock, eye ${r.eye.join(',')} yaw ${r.yaw} pitch ${r.pitch}\n` + r.rows.map(x =>
     `  ${x.mode}: <b>${x.totalMs.toFixed(2)} ms</b> (raster ${x.rasterMs.toFixed(2)}, ray ${x.rayMs.toFixed(2)}` +
     (Number.isFinite(x.submitMs) ? `, submit ${x.submitMs.toFixed(2)}` : '') + `, ${k(x.cubes)} cubes, ${x.draws} draws, ${x.rayChunks} traced` +
-    (x.rayChunks ? `, ray pass on ${(100 * x.maskShare).toFixed(0)}% of pixels` : '') + ')' +
+    (x.rayChunks ? `, ray pass on ${(100 * x.maskShare).toFixed(0)}% of pixels` : '') +
+    (Number.isFinite(x.withoutMs) ? `, ${x.occluded} chunks skipped (${k(x.occludedCubes)} cubes), ${x.queried} queried; <b>${x.withoutMs.toFixed(2)} ms</b> without, timed the same way` : '') + ')' +
     (x.converged ? '' : ' <span class="warn">not converged</span>')).join('\n');
 }
-window.streamBench = async function streamBench({ frames = 120, modes = ['off', 'density', 'density/discard', 'density/full', '3', '1', '0'], clock } = {}){
+/* Each '/occlusion' row is its base row with hidden chunks skipped
+   (docs/occlusion.md). The rows without it run with occlusion off, as
+   every bench before it did, so their numbers stay comparable. */
+const BENCH_MODES = ['off', 'off/occlusion', 'density', 'density/occlusion', 'density/discard', 'density/full', '3', '3/occlusion', '1', '0'];
+window.streamBench = async function streamBench({ frames = 120, modes = BENCH_MODES, clock } = {}){
   if (clock === 'timer' && !timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
   const useTimer = clock ? clock === 'timer' : !!timerExt;
-  const saved = { auto, path: state.path, stencil: state.stencil, rayMiss: state.rayMiss }, rows = [];
+  const saved = { auto, path: state.path, stencil: state.stencil, rayMiss: state.rayMiss, occlusion: state.occlusion }, rows = [];
   auto = false;
   const median = a => { const s2 = [...a].sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : NaN; };
   const status = text => { benchHud.status = text; hud(); };
@@ -2312,10 +2561,14 @@ window.streamBench = async function streamBench({ frames = 120, modes = ['off', 
       // 'density' (they follow it, so nothing reconverges): the old ray
       // pass that discards its misses, and no stencil at all
       // (docs/stencil-pass.md §6).
+      // A '/occlusion' row follows its base row too, and times the view
+      // twice: occlusion off, then on (wallTime has why).
       const [path, pass] = mode.split('/');
       setPath(path);
       state.stencil = pass === 'full' ? false : saved.stencil;
       state.rayMiss = pass === 'discard' ? 'discard' : saved.rayMiss;
+      const occluding = pass === 'occlusion', revisit = saved.occlusion || OCCLUSION.REVISIT;
+      setOcclusion(0);
       const start = performance.now(), end = start + 120000;
       let shown = 0;
       for (let f = 0; performance.now() < end; f++){
@@ -2330,26 +2583,35 @@ window.streamBench = async function streamBench({ frames = 120, modes = ['off', 
         await sleep(8);
       }
       status(`<b>bench</b> ${i + 1}/${modes.length} ${benchLabel(mode)}: timing`);
-      let raster, rayMs, totalMs, submitMs = NaN, baseMs = NaN;
-      if (useTimer){
-        timers.samples.raster.length = 0; timers.samples.ray.length = 0;
-        for (let f = 0; f < frames + 10; f++){
-          draw(); pollTimers();
-          await new Promise(r => requestAnimationFrame(r));
+      const time = async oneAtATime => {
+        if (useTimer){
+          timers.samples.raster.length = 0; timers.samples.ray.length = 0;
+          for (let f = 0; f < frames + 10; f++){
+            draw(); pollTimers();
+            await new Promise(r => requestAnimationFrame(r));
+          }
+          for (let k = 0; k < 20 && timers.pending.length; k++){ pollTimers(); await sleep(16); }
+          const raster = median(timers.samples.raster), rayMs = Number.isFinite(median(timers.samples.ray)) ? median(timers.samples.ray) : 0;
+          return { raster, rayMs, totalMs: raster + rayMs, submitMs: NaN, baseMs: NaN };
         }
-        for (let k = 0; k < 20 && timers.pending.length; k++){ pollTimers(); await sleep(16); }
-        raster = median(timers.samples.raster); rayMs = median(timers.samples.ray);
-        if (!Number.isFinite(rayMs)) rayMs = 0;
-        totalMs = raster + rayMs;
-      } else {
         draw();   // size the canvas and count this mode's ray chunks
-        const base = wallTime('none'), r = wallTime('raster'), y = view.rayChunks ? wallTime('ray') : null, all = wallTime('both');
-        raster = Math.max(0, r.ms - base.ms);
-        rayMs = y ? Math.max(0, y.ms - base.ms) : 0;
-        totalMs = Math.max(0, all.ms - base.ms);
-        submitMs = all.submitMs; baseMs = base.ms;
+        const base = await wallTime('none', 300, oneAtATime), r = await wallTime('raster', 300, oneAtATime);
+        const y = view.rayChunks ? await wallTime('ray', 300, oneAtATime) : null, all = await wallTime('both', 300, oneAtATime);
         await new Promise(r2 => requestAnimationFrame(r2));
+        return { raster: Math.max(0, r.ms - base.ms), rayMs: y ? Math.max(0, y.ms - base.ms) : 0, totalMs: Math.max(0, all.ms - base.ms),
+                 submitMs: all.submitMs, baseMs: base.ms };
+      };
+      let without = null;
+      if (occluding){
+        without = await time(true);
+        // On, and given frames to find what's hidden: the first frame
+        // knows nothing, and each result is a frame or more late.
+        setOcclusion(revisit);
+        for (let f = 0; f < 12; f++){ draw(); await new Promise(r => requestAnimationFrame(r)); }
       }
+      const { raster, rayMs, totalMs, submitMs, baseMs } = await time(occluding);
+      // The counts are the timed views' (the mask below renders without occlusion).
+      const v = { ...view };
       // The share of the canvas the ray pass runs on: its own mask, read back.
       let maskShare = 0;
       if (view.rayChunks){
@@ -2359,13 +2621,14 @@ window.streamBench = async function streamBench({ frames = 120, modes = ['off', 
         maskShare = on / (canvas.width * canvas.height);
       }
       rows.push({ mode: benchLabel(mode), converged: isConverged(), rasterMs: raster, rayMs, totalMs, submitMs, baseMs, maskShare,
-                  cubes: view.instances, draws: view.drawn, rayChunks: view.rayChunks, marked: view.marked,
+                  cubes: v.instances, draws: v.drawn, rayChunks: v.rayChunks, marked: v.marked,
+                  withoutMs: without ? without.totalMs : NaN, occluded: v.occluded, occludedCubes: v.occludedCubes, queried: v.queried,
                   MB: streamer.S.cacheBytes / 1048576, bricks: ray.brickPool.size });
     }
   } finally {
     // Whatever happened, the page goes back to flying.
     benchHud.status = '';
-    setPath(saved.path); state.stencil = saved.stencil; state.rayMiss = saved.rayMiss; auto = saved.auto;
+    setPath(saved.path); state.stencil = saved.stencil; state.rayMiss = saved.rayMiss; setOcclusion(saved.occlusion); auto = saved.auto;
   }
   const report = { world: W.label, D: W.D, eye: cam.eye.map(Math.round), yaw: +cam.yaw.toFixed(3), pitch: +cam.pitch.toFixed(3), size: [canvas.width, canvas.height],
                    clock: useTimer ? 'timer' : 'wall', renderer: rendererName(), agent: navigator.userAgent, rows };
@@ -2375,6 +2638,9 @@ window.streamBench = async function streamBench({ frames = 120, modes = ['off', 
 
 // The streamer itself, for the console (its state while the bench runs).
 window.__streamer = streamer;
+// Occlusion culling, for the console: the screen's runner (its tracker's
+// states and stats), the probe, and the world's default view.
+window.__occlusion = { runner: occlusion, probe: occlusionProbe, set: setOcclusion, revisit: () => state.occlusion };
 // The CPU twin's view of the ray textures, for the console.
 window.__ray = {
   R: () => rayState(),
@@ -2407,6 +2673,10 @@ async function boot(){
       benchHud.text = `<b>bench</b> <span class="warn">failed: ${e && e.message || e}</span> (the console has the stack)`;
     }
     hud();
+  }
+  if (params.has('occlusiontest')){
+    const r = await occlusionSelftest();
+    console.log('occlusionSelftest', r);
   }
   if (params.has('raytest')){
     const r = await raySelftest();

@@ -123,28 +123,34 @@ test('raySelftest: classify exact, trace without bad rays, raster and ray draw t
    gets. The fallback also reports submitMs. */
 for (const clock of ['timer', 'wall']){
   test(`streamBench (${clock} clock) runs and reports every mode`, { skip, timeout: 900000 }, async t => {
-    const r = await browser.session.evaluate(`streamBench({ frames: 8, clock: '${clock}' })`);
+    // The seven rows from before occlusion: with its three rows (each timed
+    // twice) the run passed 15 min under SwiftShader. occlusion.test.js
+    // checks the occlusion pair on the caves, where it skips something.
+    const MODES = ['off', 'density', 'density/discard', 'density/full', '3', '1', '0'];
+    const r = await browser.session.evaluate(`streamBench({ frames: 8, clock: '${clock}', modes: ${JSON.stringify(MODES)} })`);
     if (r.error){ assert.equal(clock, 'timer', r.error); t.diagnostic(r.error); return; }
     t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms` +
       (Number.isFinite(x.submitMs) ? ` (submit ${x.submitMs.toFixed(2)})` : '') + ' (SwiftShader)').join('; '));
     assert.equal(r.clock, clock);
-    assert.equal(r.rows.length, 7);
-    assert.ok(r.rows[1].mode.startsWith('density'), r.rows[1].mode);
+    assert.equal(r.rows.length, MODES.length);
+    const row = Object.fromEntries(MODES.map((m, i) => [m, r.rows[i]]));
+    assert.ok(row.density.mode.startsWith('density'), row.density.mode);
     // The stencil (docs/stencil-pass.md): the density row marks its traced
     // chunks; the next two are the same view with the old discarding ray
     // pass, then with the full-screen pass, and each reports its mask.
-    assert.ok(r.rows[2].mode.includes('discarded'), r.rows[2].mode);
-    assert.ok(r.rows[3].mode.endsWith('full-screen ray pass'), r.rows[3].mode);
-    assert.equal(r.rows[3].marked, 0);
-    for (const i of [2, 3]) assert.equal(r.rows[i].rayChunks, r.rows[1].rayChunks, `row ${i} should trace what the density row traces`);
-    assert.ok(r.rows[1].rayChunks === 0 || r.rows[1].marked > 0, 'the density row traced chunks but marked none');
-    if (r.rows[1].rayChunks){
-      assert.equal(r.rows[3].maskShare, 1, 'the full-screen pass runs on every pixel');
-      assert.ok(r.rows[1].maskShare > 0 && r.rows[1].maskShare <= 1 && r.rows[2].maskShare === r.rows[1].maskShare, JSON.stringify(r.rows.map(x => x.maskShare)));
+    assert.ok(row['density/discard'].mode.includes('discarded'), row['density/discard'].mode);
+    assert.ok(row['density/full'].mode.endsWith('full-screen ray pass'), row['density/full'].mode);
+    assert.equal(row['density/full'].marked, 0);
+    for (const m of ['density/discard', 'density/full'])
+      assert.equal(row[m].rayChunks, row.density.rayChunks, `${m} should trace what the density row traces`);
+    assert.ok(row.density.rayChunks === 0 || row.density.marked > 0, 'the density row traced chunks but marked none');
+    if (row.density.rayChunks){
+      assert.equal(row['density/full'].maskShare, 1, 'the full-screen pass runs on every pixel');
+      assert.ok(row.density.maskShare > 0 && row.density.maskShare <= 1 && row['density/discard'].maskShare === row.density.maskShare, JSON.stringify(r.rows.map(x => x.maskShare)));
     }
-    assert.ok(r.rows[6].rayChunks > 0 && r.rows[6].cubes === 0 && r.rows[6].marked > 0, 'ray only should draw no cubes');
-    assert.ok(r.rows[0].rayChunks === 0 && r.rows[0].cubes > 0, 'raster only should trace nothing');
-    assert.ok(r.rows[0].rasterMs > 0 && r.rows[6].rayMs > 0, 'each pass should cost something');
+    assert.ok(row['0'].rayChunks > 0 && row['0'].cubes === 0 && row['0'].marked > 0, 'ray only should draw no cubes');
+    assert.ok(row.off.rayChunks === 0 && row.off.cubes > 0, 'raster only should trace nothing');
+    assert.ok(row.off.rasterMs > 0 && row['0'].rayMs > 0, 'each pass should cost something');
     assert.deepEqual(consoleErrors, []);
   });
 }
