@@ -85,6 +85,9 @@ for (const clock of ['timer', 'wall']){
   test(`streamBench (${clock} clock): the occlusion rows report their pairs`, { skip, timeout: 600000 }, async t => {
     // occlusionSelftest's last case leaves the caves at their default view.
     assert.equal(await browser.session.evaluate('window.__stream.world.id'), 'caves:1');
+    // The caves' default is the queries (docs/occlusion.md §7).
+    const before = await browser.session.evaluate('__occlusion.mode()');
+    assert.equal(before, 'queries');
     const r = await browser.session.evaluate(`streamBench({ frames: 8, clock: '${clock}', modes: ['off', 'off/queries', 'off/depth'] })`);
     if (r.error){ assert.equal(clock, 'timer', r.error); t.diagnostic(r.error); return; }
     t.diagnostic(r.rows.map(x => `${x.mode}: ${x.totalMs.toFixed(1)} ms, ${x.cubes} cubes` +
@@ -100,7 +103,7 @@ for (const clock of ['timer', 'wall']){
       assert.ok(o.occluded > 0 && o.cubes < base.cubes, `${o.mode} skipped nothing (${o.occluded}, ${o.cubes} of ${base.cubes} cubes)`);
       assert.equal(o.cubes + o.occludedCubes, base.cubes, `${o.mode}: drawn and skipped should add up to the base row`);
     }
-    assert.equal(await browser.session.evaluate('__occlusion.mode()'), 'off', 'the bench gives the mode back');
+    assert.equal(await browser.session.evaluate('__occlusion.mode()'), before, 'the bench gives the mode back');
     assert.deepEqual(consoleErrors, []);
   });
 }

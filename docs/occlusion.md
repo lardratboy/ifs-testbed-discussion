@@ -4,6 +4,8 @@ Asked for on 2026-11-04: "use WebGL2 occlusion queries so the viewer can find an
 
 *Update, the same day: your Safari bench (§6) found the queries losing, by 1.4–2.2 ms a frame, all of it CPU time spent asking for their results. Occlusion is now **off by default**. A second method, **the depth readback**, finds hidden chunks with two round trips a frame however many chunks there are, and `?bench` times both (§6).*
 
+*Update, later the same day: with half the round trips, your second bench (§7) has **the queries winning in the caves, 40% under the same view without them**, and density with queries the best row on a default path (1.44 ms). The depth readback wins too, by less. So the caves now default to the queries; the other worlds stay off until an open view is benched.*
+
 ## The short version
 
 - **Each raster chunk's box is tested against the frame's depth, and a chunk whose box showed nothing is skipped.** After the raster pass, the viewer draws each candidate chunk's box, grown by one of its cells, inside an occlusion query (`ANY_SAMPLES_PASSED_CONSERVATIVE`), depth-tested with every write off. If no sample passed, none of the chunk's cubes could have shown. Later frames skip its cubes and keep querying its box, so the chunk comes back once something stops hiding it.
@@ -193,7 +195,40 @@ Planted bugs in the depth readback:
 5. **Should the streamer know?** Hidden chunks still get jobs, memory and the cut's detail. Coarsening them, or putting their jobs last, would save work in the caves, where most of the cut is behind rock. But that's a streamer decision (the three places, like path-occupancy question 4), and a revealed chunk would then wait for a job, not a frame. Worth it only if jobs, not drawing, turn out to limit the caves.
 6. **Hierarchical queries, if the query count costs.** Today it's one query a candidate. A box over a group of hidden chunks (a parent in the cut, or neighbours) could stand for all of them, asking about each only when the group shows. That's the "hierarchical" in CHC, and it's worth building only if question 1 says queries cost.
 
-## Questions (2026-11-04, after your bench)
+## 7. Your second bench: the queries win in the caves (2026-11-04)
+
+The same view (caves, D = 12, the start chamber; Safari, wall clock), with batched polling and both methods:
+
+| row | ms | without, timed the same way | submit | of which poll | cubes left |
+|---|---|---|---|---|---|
+| raster | 1.96 | – | 0.31 | – | 553.7K |
+| raster + queries | **1.57** | 2.63 | 1.23 | 0.91 | 42.3K (144 chunks skipped) |
+| raster + depth readback | 1.84 | 2.63 | 0.63 | 0.25 | 61.4K (139 skipped) |
+| density | 1.70 | – | 0.33 | – | 468.2K |
+| density + queries | **1.44** | 2.37 | 1.13 | 0.73 | 42.3K (134 skipped) |
+| density + depth readback | 1.93 | 2.37 | 0.68 | 0.23 | 61.4K (129 skipped) |
+| ray ≥ lod 3 | 1.26 | – | 0.26 | – | 309.6K |
+
+(Misses discarded 2.52, full-screen 2.55, ray ≥ lod 1 1.62, ray 7.55.)
+
+- **The round trips were the cost.** Asking once a batch instead of once a query took the submit from 3.41 to 1.23 ms. What's left is almost all the poll: 0.91 ms for 147 results, about 6 µs each, one round trip a result.
+- **The queries now win.** Raster with them is 40% under its own *without* (1.57 against 2.63), and even under the plain raster row (1.96), which is timed four views at a time and so doesn't pay the per-view sync the occlusion rows do. Density with queries, at 1.44, is the best row on a default path: 15% under density, 27% under raster.
+- **The depth readback wins too, by less**: 30% under its *without*. Its poll is a quarter of the queries' (0.25 ms), but its tiles are coarser (61K cubes left against 42K), and its tile pass and readback take GPU time. In the caves, the queries' extra precision is worth more than the depth readback's cheaper poll. It stays as the experiment, for a view with more candidates than this one's ~150, where the queries' poll would grow and the readback's wouldn't.
+- **ray ≥ lod 3 is back at 1.26 ms** (1.31 in the first caves bench). The 2.58 of §6 was a one-off.
+- Still the best row overall is ray ≥ lod 3, as in path-occupancy.md §8, which isn't a default.
+
+### What changed
+
+**The caves default to the queries; every other world stays off** (`occlusionDefault`). Only the caves have been measured, and on an open view the queries are pure cost. A choice in the panel, or `?occlusion=off|queries|depth`, overrides the default, sticks across worlds, and goes into the link. The HUD says "(this world's default)" when it's the world's.
+
+A trap the tests caught: with the queries on from boot, `occlusion.test.js` timed out booting the caves. The HUD read `view.occlPollMs` before any frame had drawn (`?quiet` holds the draws until the cut converges), threw, and the page never finished booting. While occlusion was off, the HUD never read it. `view` now starts with every occlusion field.
+
+## Questions (2026-11-04, after your first bench)
 
 7. **Bench again** (`?world=caves:1&depth=12&bench`, the same eye). The question is whether either method now beats its *without*. If the depth readback wins in the caves, the next check is a view where it shouldn't (the kit's street or the terrain from high), to see what it costs when nothing hides anything. If the queries' *poll* is still most of a millisecond with half the round trips, that confirms the round-trip reading.
 8. **If one wins, on by default for which worlds?** The caves are the case for it; on open worlds it's pure cost. A rule could turn it on when the last frames skipped more than some share of the cubes. That would be a new decision, so it would go in occlusion-core.js with a test.
+
+## Questions (2026-11-04, after your second bench)
+
+9. **An open view with the occlusion rows**, to see what they cost when little is hidden: the kit's street (`?world=kit:1&kit=16,8.6.4.3.2,4,1,2&eye=1311,7864,1311&yaw=0.78&pitch=-0.05&bench`, path-occupancy.md §7) or the terrain from high. If the queries lose there by less than the poll's ~1 ms, a rule that turns them on when the last frames skipped enough cubes (question 8) could make them the default everywhere. If they lose by more, the caves keep them and the rest stay off.
+10. **Merge as it stands?** Queries on in the caves, off elsewhere, the depth readback as a selectable experiment. I'd merge this and take questions 8 and 9 as their own branch.

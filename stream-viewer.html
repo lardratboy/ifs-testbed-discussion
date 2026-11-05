@@ -746,16 +746,27 @@ const makeRunner = mode => mode === 'queries' ? queryRunner(createOcclusion({ re
 let occlusion = null;
 const occlusionOf = () => occlusion;
 /* Off, queries or depth. The runner starts empty every time: while off it
-   isn't told about frames, so a result it kept would look current. */
-function setOcclusion(mode){
+   isn't told about frames, so a result it kept would look current.
+   `chosen`: the panel's choice, which sticks across worlds and goes in
+   the link; otherwise it's the world's default (occlusionDefault). */
+function setOcclusion(mode, { chosen = false } = {}){
   state.occlusion = OCCLUSION_MODES.includes(mode) ? mode : 'off';
   if (occlusion) occlusion.dispose();
   occlusion = makeRunner(state.occlusion);
   $('occlusion').value = state.occlusion;
+  if (!chosen) return;
+  state.occlusionChosen = true;
   const q = new URLSearchParams(location.search);
-  if (state.occlusion === 'off') q.delete('occlusion'); else q.set('occlusion', state.occlusion);
+  q.set('occlusion', state.occlusion);
   history.replaceState(null, '', '?' + q);
 }
+/* By world, until a view says otherwise (docs/occlusion.md §7). Your
+   second Safari bench of the caves at D = 12: the queries 40% under the
+   same view without them (1.57 against 2.63 ms), and density with them
+   the best row on a default path (1.44). Nothing is measured elsewhere,
+   and on an open view every query is pure cost, so the other worlds stay
+   off. */
+const occlusionDefault = world => isCaves(world) ? 'queries' : 'off';
 
 /* The ray path's three textures, with CPU mirrors laid out word for word
    as the textures are, so ray-core's classifyPagesCPU and traceCPU read
@@ -943,10 +954,13 @@ const state = {
   // Occlusion culling (occlusion-core.js, docs/occlusion.md): raster
   // chunks whose boxes lie behind the frame's depth are skipped, found by
   // occlusion queries ('queries') or by testing the boxes against the
-  // depth read back in tiles ('depth'). Off by default since your Safari
-  // bench of the queries: they skipped 92% of the cubes and still made the
-  // frame 1.4–2 ms slower (§6 there).
-  occlusion: OCCLUSION_MODES.includes(params.get('occlusion')) ? params.get('occlusion') : 'off',
+  // depth read back in tiles ('depth'). ?occlusion= chooses; without it,
+  // each world's default (occlusionDefault): queries in the caves, off
+  // elsewhere. Off everywhere after your first Safari bench, where the
+  // queries' results cost 3 ms of round trips (§6 there); the caves' since
+  // the second (§7).
+  occlusion: OCCLUSION_MODES.includes(params.get('occlusion')) ? params.get('occlusion') : null,
+  occlusionChosen: OCCLUSION_MODES.includes(params.get('occlusion')),
   freeze: false,
   // The lattice world's descriptor (docs/lattice3d-plan.md): ?lattice=
   // R,nx,ny,nz,gap,turns,axes,align, the seed from the world id (lattice:<seed>).
@@ -1365,8 +1379,8 @@ function bindControls(){
     streamer.evict();
   });
   $('seams').addEventListener('change', () => { state.seams = $('seams').value === '1'; });
-  setOcclusion(state.occlusion);
-  $('occlusion').addEventListener('change', () => setOcclusion($('occlusion').value));
+  setOcclusion(state.occlusion ?? occlusionDefault(state.world));
+  $('occlusion').addEventListener('change', () => setOcclusion($('occlusion').value, { chosen: true }));
   $('freeze').addEventListener('change', () => { state.freeze = $('freeze').value === '1'; dirty = true; });
 }
 /* A new path only changes which kind each chunk wants: the chunks of the
@@ -1390,6 +1404,7 @@ function setPath(path){
    would install last. */
 let buildGen = 0, buildAbort = null;
 function loadWorld(resetView){
+  if (!state.occlusionChosen) setOcclusion(occlusionDefault(state.world));
   const gen = ++buildGen;
   if (buildAbort) buildAbort.abort();
   const ac = buildAbort = new AbortController();
@@ -1443,7 +1458,8 @@ function setBuilding(text, fraction, fresh = false){
 
 /* ---- the frame ------------------------------------------------------------- */
 let dirty = true, lastEye = [NaN, NaN, NaN], lastT = performance.now(), frameMs = 16, auto = true;
-const view = { culled: 0, instances: 0, drawn: 0, near: 1, clear: 0, voxels: 0 };
+const view = { culled: 0, instances: 0, drawn: 0, near: 1, clear: 0, voxels: 0,
+               occluded: 0, occludedCubes: 0, queried: 0, nearEye: 0, occlPollMs: 0, occlRunMs: 0 };
 const LOD_COLORS = Array.from({ length: 24 }, (_, l) => {
   const h = (l * 0.137 + 0.58) % 1, c = 0.5, x = c * (1 - Math.abs((h * 6) % 2 - 1)), m = 0.32;
   const k = Math.floor(h * 6);
@@ -1732,7 +1748,7 @@ function hud(){
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
     `<span class="sec">occlusion</span> ` + (occlusion ? `${state.occlusion === 'depth' ? 'depth readback' : 'queries'}: <b>${view.occluded}</b> chunks skipped as hidden (<b>${k(view.occludedCubes)}</b> cubes), ` +
       `${view.queried} boxes asked, ${occlusion.inFlight} in flight, ${view.nearEye} near the eye, poll ${view.occlPollMs.toFixed(2)} + ask ${view.occlRunMs.toFixed(2)} ms`
-      : 'off, every chunk drawn') + '\n' +
+      : 'off, every chunk drawn') + (state.occlusionChosen ? '' : '  (this world\'s default)') + '\n' +
     `<span class="sec">voxels</span> <b>${k(view.voxels)}</b> in view of ${k(W.voxels)} occupied (${pct(view.voxels, W.voxels)}), ` +
       `${k(W.side ** 3)} cells in the cube\n` +
     `<span class="sec">fallback</span> ${fr.up} coarser, ${fr.down} finer${fr.holes.length ? `  <span class="warn">${fr.holes.length} holes</span>` : ''}${fr.maxUp > 1 ? `  up to ${fr.maxUp} lods` : ''}\n` +
