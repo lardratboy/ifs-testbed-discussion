@@ -760,13 +760,14 @@ function setOcclusion(mode, { chosen = false } = {}){
   q.set('occlusion', state.occlusion);
   history.replaceState(null, '', '?' + q);
 }
-/* By world, until a view says otherwise (docs/occlusion.md §7). Your
-   second Safari bench of the caves at D = 12: the queries 40% under the
-   same view without them (1.57 against 2.63 ms), and density with them
-   the best row on a default path (1.44). Nothing is measured elsewhere,
-   and on an open view every query is pure cost, so the other worlds stay
-   off. */
-const occlusionDefault = world => isCaves(world) ? 'queries' : 'off';
+/* By world, until a view says otherwise (docs/occlusion.md §7–8). Your
+   Safari benches with the poll batched: in the caves at D = 12 the
+   queries are 40% under the same view without them (1.57 against 2.63
+   ms); in the kit's D = 16 street 20% (12.21 against 15.26), skipping a
+   quarter of the cubes behind its buildings. Nothing is measured on the
+   other worlds, and on an open view every query is pure cost, so they
+   stay off. */
+const occlusionDefault = world => isCaves(world) || isKit(world) ? 'queries' : 'off';
 
 /* The ray path's three textures, with CPU mirrors laid out word for word
    as the textures are, so ray-core's classifyPagesCPU and traceCPU read

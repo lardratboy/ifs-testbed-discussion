@@ -223,6 +223,31 @@ The same view (caves, D = 12, the start chamber; Safari, wall clock), with batch
 
 A trap the tests caught: with the queries on from boot, `occlusion.test.js` timed out booting the caves. The HUD read `view.occlPollMs` before any frame had drawn (`?quiet` holds the draws until the cut converges), threw, and the page never finished booting. While occlusion was off, the HUD never read it. `view` now starts with every occlusion field.
 
+## 8. The kit street: the queries win there too (2026-11-04)
+
+Your bench of the kit at D = 16 from its street (path-occupancy.md §7's view: eye 1311, 7864, 1311, yaw 0.78, pitch −0.05; Safari, wall clock, 2560 × 1357):
+
+| row | ms | without, timed the same way | chunks skipped (cubes) | poll |
+|---|---|---|---|---|
+| raster | 12.78 | – | – | – |
+| raster + queries | **12.21** | 15.26 (**−20%**) | 75 (1.06M of 3.95M) | 0.67 |
+| raster + depth readback | 13.58 | 15.26 (−11%) | 57 (819K) | 0.18 |
+| density | 12.13 | – | – | – |
+| density + queries | 13.00 | 15.21 (−15%) | 52 (712K) | 0.43 |
+| density + depth readback | 14.47 | 15.21 (−5%) | 40 (549K) | 0.10 |
+| ray ≥ lod 3 / ray ≥ lod 1 | **11.26** | – | – | – |
+
+(Misses discarded 14.60, full-screen 14.55, ray 11.43.)
+
+- **The street isn't an open view.** Its buildings hide buildings, and the queries skip a quarter of the cubes.
+- **The queries beat their *without* in both rows**, by 3.0 and 2.2 ms. Raster with queries is even under the plain raster row, which is timed the flattering way. Density with queries (13.00) is over the plain density row (12.13), but that comparison favours the plain row; I read it as about even.
+- **The depth readback comes second again**: its poll is a quarter of the queries', but it skips 819K cubes against 1.06M.
+- **Tracing still wins this view**: ray ≥ lod 3 and ≥ lod 1 at 11.26, as in path-occupancy.md §7.
+- **The whole view is faster than in that first kit bench** (raster 16.46 → 12.78, density 17.93 → 12.13, ray ≥ lod 3 14.23 → 11.26). Those rows run with occlusion off, so it isn't this work. I don't know why.
+- **The heap still fills**: 16 pages without words, as in §7 there.
+
+**So the kit defaults to the queries too.** Two views of two benches, both wins, and neither is open. The other worlds stay off until one that is (the terrain from high, the lattice from outside) has been benched.
+
 ## Questions (2026-11-04, after your first bench)
 
 7. **Bench again** (`?world=caves:1&depth=12&bench`, the same eye). The question is whether either method now beats its *without*. If the depth readback wins in the caves, the next check is a view where it shouldn't (the kit's street or the terrain from high), to see what it costs when nothing hides anything. If the queries' *poll* is still most of a millisecond with half the round trips, that confirms the round-trip reading.
