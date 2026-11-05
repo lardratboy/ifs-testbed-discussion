@@ -11,7 +11,7 @@ The Gamepad API's **standard mapping**, which Chrome and Safari report for Xbox 
 | Left stick | move: forward/back, strafe | WASD |
 | Right stick | look: yaw, pitch | drag, or the arrows |
 | RT / LT | up / down, analog | E / Q |
-| A (cross) or L3, held | ×4 | shift |
+| A (cross) or L3, held | ×8 | shift |
 | RB / LB | speed ×2 / ÷2 | the wheel |
 | Y (triangle) | freeze the cut | F |
 
