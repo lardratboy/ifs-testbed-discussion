@@ -84,3 +84,50 @@ How that compares on a real GPU needs your bench (question 4).
 5. **Ornaments.** At 4 (the default), specimens are a third of the bottom library and 45% of the kit's nodes. Up close they read as texture on the structure. Do you want more of them, or fewer?
 
 [BPT: I think it looks about right for now ]
+
+## 5. A larger set of ornaments (2026-11-04)
+
+You asked what it would cost to raise the ornaments from 0…16 to 1…2,048. Measured by [experiments/kit-ornaments.mjs](../experiments/kit-ornaments.mjs) (~1 min, prints only), which sets the descriptor past `KIT_LIMITS.ornaments`. Seed 1, default libraries unless given.
+
+**The short answer:** memory and streaming hardly notice, the build gets about 20 times slower, and at the default library sizes the kit loses its structure. Ornaments compete with the 8 structural parts for every slot that isn't a floor, so at 2,048 nearly every such slot holds a specimen.
+
+### The build
+
+| D | ornaments | libraries | nodes | Oh classes | build ms (parts + compose) | ornaments used | ornament share of non-floor level-1 slots |
+|---|---|---|---|---|---|---|---|
+| 14 | 0 | 8·6·4·3 | 3,449 | 226 | 20 (4 + 12) | 0 | 0% |
+| 14 | **4 (today)** | 8·6·4·3 | 6,261 | 353 | 63 (18 + 40) | 4 | 24% |
+| 14 | 16 (today's max) | 8·6·4·3 | 12,529 | 542 | 132 (20 + 104) | 16 | 58% |
+| 14 | 64 | 8·6·4·3 | 28,959 | 1,139 | 321 (49 + 267) | 55 | 83% |
+| 14 | 256 | 8·6·4·3 | 59,606 | 2,212 | 647 (105 + 530) | 125 | 97% |
+| 14 | 1,024 | 8·6·4·3 | 61,842 | 2,305 | 928 (356 + 560) | 160 | 98% |
+| 14 | 2,048 | 8·6·4·3 | 67,009 | 2,556 | 1,262 (641 + 601) | 166 | 98% |
+| 16 | 2,048 | 8·6·4·3·2 | 67,738 | 2,574 | 1,639 (679 + 947) | 166 | 98% |
+| 14 | 2,048 | **64**·6·4·3 | 350,079 | 12,944 | 2,505 (616 + 1,814) | 1,042 | 99% |
+| 14 | 2,048 | **256·16**·4·3 | 647,765 | — | 3,883 (630 + 3,074) | 1,948 | 99% |
+
+What the table says:
+- **Nodes level off.** At the default sizes the level-1 library has only 176 slots that aren't floors, so it can place at most about 166 different ornaments. The rest are generated and then pruned. From 256 to 2,048 ornaments the kit gains only 7,000 nodes. Nodes follow how many ornaments are *placed*, about 360 a placed ornament with its turns, not how many exist.
+- **Most of the cost is generating them.** 2,048 block-showroom specimens at R = 16 take 0.63 s to generate and intern: 76,270 nodes, 37 each before any turn. 2,033 are distinct, so 15 repeat, and every distinct one is its own Oh class. The build runs on the main thread, so a 1.3 s build is a 1.3 s freeze on every kit change, not just a new seed.
+- **Using them all needs a bigger level-1 library.** At 256 entries the kit places 1,948 ornaments, in 648K nodes and 3.9 s. That is still under the kit's 4M-node limit, but it is a build for workers, not the main thread.
+- **The look is the real cost.** The ornament share goes from 24% today to 58% at the current maximum and 98% at 2,048, leaving the structural parts about 2% of the slots that aren't floors. Only the floors stay structural, since they draw from the block, slab and step only. The sketch already showed where that ends: a kit of specimens alone "reads as coral, not structure" (kit-plan.md §1).
+
+### Streaming: unchanged
+
+The D = 14 street (detail 2, colour), as in kit-results.md §3:
+
+| ornaments | chunks | leaves | cubes | job ms median | jobs s | distinct records |
+|---|---|---|---|---|---|---|
+| 4 | 518 | 427 | 9.95M | 16.4 | 9.5 | 489 (94%) |
+| 16 | 518 | 427 | 9.48M | 18.3 | 10.1 | 489 (94%) |
+| 256 | 518 | 427 | 8.43M | 17.4 | 9.4 | 487 (94%) |
+| 2,048 | 518 | 427 | 7.60M | 16.3 | 8.9 | 488 (94%) |
+
+The cut is the same 518 chunks, because ornaments don't change where anything is, and the jobs cost the same. The view holds fewer cubes as ornaments grow, because specimens are sparser than slabs and blocks. Chunks were already 94% distinct, so a large set doesn't make the views more unique either. Each worker's copy of the store grows with the nodes, about 36 bytes a node: 0.2 MB today, 2.4 MB at 67K nodes, 23 MB at 648K, and the main thread holds one more copy. Not measured: the ray path's brick dedup, where more distinct ornaments would mean fewer shared bricks.
+
+### Questions
+
+1. **An ornament share, separate from the count?** A slot would draw "ornament or structure" first, at a fixed rate (say 25%, about today's default), then which one. A large set then adds variety without drowning the structure. It adds a draw, which moves every later choice, so the pinned kits (stream.test.js's D = 10 kit at seeds 1 and 2) would need new numbers from `buildKit`. My pick, if you want a big set.
+2. **Cache the ornaments by seed?** They depend only on the seed, so changing the libraries, the ground or D would reuse them and skip the 0.63 s.
+3. **Build the kit in a worker** when the level-1 library is large enough to place them all? Seconds, not milliseconds, as the lattice and the caves already are.
+4. **The cap.** 2,048, or a smaller set such as 256? Today's level-1 library places only about 125–166 ornaments, so past 256 a larger set buys nothing unless the library grows with it.
