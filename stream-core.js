@@ -755,7 +755,7 @@ export function createStreamer(options = {}){
       // words: how many attribute words came with the records (step 6);
       // one per record when the world has a colour (frameChecker).
       Object.assign(entry, { records: result.records, attrs: result.attrs || null, count: result.count, borderStart: result.borderStart,
-                             total: result.records.length, quads: result.quads, words: result.attrs ? result.attrs.length : 0 });
+                             total: result.records.length, quads: result.quads, openQuads: result.openQuads, words: result.attrs ? result.attrs.length : 0 });
     }
     entry.gpu = install(entry);
     if (!cfg.keepRecords){ entry.records = null; entry.attrs = null; if (entry.page) entry.page = { grid: entry.page.grid, count: entry.page.count }; }
@@ -885,11 +885,11 @@ export function createJobRunner(snap, colourOf = null, { meanDepth = MEAN_DEPTH 
       return { ...page, ms: performance.now() - t0 };
     }
     if (buried())
-      return { records: new Uint32Array(0), attrs: colour ? new Uint32Array(0) : null, count: 0, borderStart: 0, quads: 0,
+      return { records: new Uint32Array(0), attrs: colour ? new Uint32Array(0) : null, count: 0, borderStart: 0, quads: 0, openQuads: [0, 0, 0, 0, 0, 0],
                occupied: CHUNK_SIDE ** 3, recordCount: 0, buriedChunk: true, ms: performance.now() - t0 };
     const c = expandChunk(store, root, snap.D, { lod, cx, cy, cz },
                           { classes, counts, lodRule: job.lodRule, seams: true, colour, meanDepth });
-    return { records: c.records, attrs: c.attrs || null, count: c.count, borderStart: c.borderStart, quads: c.quads,
+    return { records: c.records, attrs: c.attrs || null, count: c.count, borderStart: c.borderStart, quads: c.quads, openQuads: c.openQuads,
              occupied: c.occupied, recordCount: c.count, ms: performance.now() - t0 };
   };
   /* Take an edit's tail (§4b): the new nodes, their counts and poses, and the ops

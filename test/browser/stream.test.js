@@ -190,6 +190,60 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.deepEqual(consoleErrors, []);
 });
 
+/* The wireframe (docs/wireframe.md). The page holds its lines to a projection of the
+   records, and its count to the records; see wireSelftest. */
+test('the wireframe: every line where the records say, the count, the frame unchanged', { skip, timeout: 300000 }, async t => {
+  consoleErrors.length = 0;
+  const s = browser.session;
+  const key = async (code, modifiers = 0) => {
+    await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: code, modifiers, windowsVirtualKeyCode: 0 });
+    await s.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: code, modifiers });
+  };
+  const seen = () => s.evaluate(`(() => ({ on: document.getElementById('wireToggle').classList.contains('on'), count: !document.getElementById('tris').hidden,
+    url: new URLSearchParams(location.search).get('wire') }))()`);
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155` });
+  await s.waitFor(`window.__stream && window.__stream.world.id === 'clay'`, { timeout: 60000, label: 'the viewer to boot' });
+  assert.deepEqual(await seen(), { on: false, count: false, url: null }, 'the wireframe should start off');
+  await key('KeyT');
+  assert.deepEqual(await seen(), { on: true, count: true, url: '1' }, 'T should turn it on');
+  await key('KeyT', 2);
+  assert.deepEqual(await seen(), { on: true, count: true, url: '1' }, 'ctrl-T is the browser\'s');
+  await key('KeyT');
+  assert.deepEqual(await seen(), { on: false, count: false, url: null }, 'T should turn it off');
+  const b = await s.evaluate(`(() => { const r = document.getElementById('wireToggle').getBoundingClientRect(); return [(r.left + r.right) / 2, (r.top + r.bottom) / 2]; })()`);
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await s.send('Input.dispatchMouseEvent', { type, x: b[0], y: b[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+  assert.deepEqual(await seen(), { on: true, count: true, url: '1' }, 'a click on the button should turn it on');
+
+  const r = await s.evaluate('wireSelftest()');
+  t.diagnostic(JSON.stringify(r));
+  assert.ok(r.converged && r.rayConverged, 'the view didn\'t converge');
+  assert.ok(r.raster.lit > 1000, `the wireframe drew almost nothing (${r.raster.lit})`);
+  assert.ok(r.raster.edges > 1000, 'too few edges to mean anything');
+  assert.equal(r.raster.stray, 0, 'lines where no front-facing shown face has an edge');
+  assert.equal(r.raster.missing, 0, 'an edge with no line');
+  assert.equal(r.raster.triangles, 2 * r.raster.faces, 'the count isn\'t what the records show');
+  assert.match(r.raster.text, /triangles/);
+  assert.equal(r.frameDiffers, 0, 'the wireframe changed the frame under it');
+  assert.ok(r.wireDiffersFromSolid > 0, 'the canvas shows the solid frame');
+  assert.equal(r.solidAgain, 0, 'turning it off didn\'t bring the same frame back');
+  assert.equal(r.ray.instances, 0);
+  assert.equal(r.ray.triangles, 0);
+  assert.ok(r.ray.rayChunks > 0 && r.ray.marked > 0 && r.ray.rayTriangle, 'ray only should trace');
+  assert.ok(r.ray.lit > 0, 'traced chunks drew no boxes');
+  assert.match(r.ray.text, new RegExp(`traced ${r.ray.rayChunks} chunks`));
+
+  // Seams between lods: faces only an open side shows must be counted too.
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=shape:sphere&depth=9&detail=1&workers=2` });
+  await s.waitFor(`window.__stream && window.__stream.world.id === 'shape:sphere'`, { timeout: 60000, label: 'the sphere' });
+  const c = await s.evaluate('wireSelftest({ countOnly: true })');
+  t.diagnostic(JSON.stringify(c));
+  assert.ok(c.converged, 'the sphere didn\'t converge');
+  assert.ok(c.opens > 0, 'no chunk has an open side, so this checks nothing');
+  assert.equal(c.triangles, 2 * c.faces, 'the count isn\'t what the records show under open sides');
+  assert.deepEqual(consoleErrors, []);
+});
+
 /* The HUD button (docs/hud-toggle.md): real keys and a real click, because the trap
    is input. A click on the button must land on it, and leave the keys flying. */
 test('the HUD button: hidden by default, the button and H, the link, benches open it', { skip, timeout: 120000 }, async () => {

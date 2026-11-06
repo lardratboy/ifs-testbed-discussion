@@ -11,11 +11,17 @@
   #hud{ position:fixed; right:10px; bottom:8px; text-align:right; white-space:pre;
         background:rgba(0,0,0,.55); padding:8px 12px; border-radius:6px;
         border:1px solid rgba(255,255,255,.07); pointer-events:none; }
-  /* The HUD button (docs/hud-toggle.md). Top right, the one corner neither panel
-     grows into. */
-  #hudToggle{ position:fixed; right:10px; top:8px; background:rgba(0,0,0,.55); color:#8a8a9e; font:inherit; letter-spacing:inherit;
+  /* The buttons that work with the panels hidden (docs/hud-toggle.md). Top right, the
+     one corner neither panel grows into. */
+  #corner{ position:fixed; right:10px; top:8px; display:flex; gap:4px; }
+  #corner button{ background:rgba(0,0,0,.55); color:#8a8a9e; font:inherit; letter-spacing:inherit;
               padding:2px 8px; border-radius:4px; border:1px solid rgba(255,255,255,.1); cursor:pointer; }
-  #hudToggle:hover{ color:#b8b8cc; border-color:rgba(255,255,255,.3); }
+  #corner button:hover{ color:#b8b8cc; border-color:rgba(255,255,255,.3); }
+  #corner button.on{ color:#c8c8d8; border-color:rgba(122,138,208,.8); }
+  /* The triangle count, while the wireframe is on (docs/wireframe.md). */
+  #tris{ position:fixed; left:10px; bottom:8px; background:rgba(0,0,0,.55); padding:2px 8px; border-radius:4px; color:#8a8a9e;
+         border:1px solid rgba(255,255,255,.07); pointer-events:none; white-space:pre; font-variant-numeric:tabular-nums; }
+  #tris b{ color:#c8c8d8; font-weight:normal; }
   /* What's left of the HUD when it's off (docs/hud-toggle.md). Same corner, same box.
      Tabular figures, so the box doesn't shiver as the number changes. */
   #fps{ position:fixed; right:10px; bottom:8px; background:rgba(0,0,0,.55); padding:2px 8px; border-radius:4px; color:#a0a0b2;
@@ -145,7 +151,7 @@
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×8   wheel: speed   F: freeze cut
-H: show or hide these panels
+H: show or hide these panels   T: wireframe
 [ / ]: seed − / +   R: a random seed
 drop .vdag files anywhere to open them
 B: edit mode, on clay and flat ground. Esc leaves
@@ -159,14 +165,15 @@ pad: L stick move, R stick look, RT/LT up/down
 ?world=kit:1&amp;kit=D,libs,ornaments,ground,colour
 ?world=caves:&lt;seed&gt;&amp;depth=10..12   (scatter:, lattice:, kit: the same)
 ?world=clay&amp;clay=D,lump,shape,ground   (lump 0: flat ground, or empty without ground)
-?hud=1 opens with the panels
+?hud=1 opens with the panels   ?wire=1 with the wireframe
 ?quiet draws once converged   ?selftest runs streamSelftest()
 ?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
 ?occlusion=queries|depth (off by default)   occlusionSelftest()</div>
 </div>
 <div id="hud" hidden></div>
 <div id="fps" hidden>– fps</div>
-<button id="hudToggle" title="show or hide the panels (H)">show HUD (H)</button>
+<div id="tris" hidden title="triangles are counted before the GPU culls the back-facing ones"></div>
+<div id="corner"><button id="wireToggle" title="draw the triangles as lines (T)">wireframe (T)</button><button id="hudToggle" title="show or hide the panels (H)">show HUD (H)</button></div>
 <div id="cross" hidden></div>
 <div id="editBar" hidden><div id="editSwatches"></div><div id="editNote"></div></div>
 <div id="dropHint" hidden>drop world files to open them</div>
@@ -226,7 +233,7 @@ pad: L stick move, R stick look, RT/LT up/down
    one step of edit-core's log, and the streamer's setRoot opens the
    transaction that shows it; the section "edit mode" below is the wiring. */
 import { createStore, createClasses, createCounts, prune, storeView, OH48, EMPTY } from './dag-core.js';
-import { mortonXYZ } from './chunk-core.js';
+import { mortonXYZ, shownMask, quadsShown } from './chunk-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
 import { createWorld, createStreamer, worldSnapshot, createTailer, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
 import { aimAt, aimInAir, pick, boxOf, boxEdges, reachOf, createEditLog, createBlockTable, editedField, replay, createRepeat, PALETTE, MAX_BLOCK_LEVEL, AIR_PER_SIDE } from './edit-core.js';
@@ -261,7 +268,7 @@ const FACE_OFF = [
   [.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5],[-.5,-.5,.5],   [-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5],[.5,-.5,-.5]];
 const glslVec3s = a => a.map(v => `vec3(${v.map(x => x.toFixed(1)).join(',')})`).join(',\n  ');
 
-const VS = `#version 300 es
+const rasterVS = hideAlso => `#version 300 es
 precision highp float;
 precision highp int;
 ${GLSL_DECODE}
@@ -289,8 +296,12 @@ void main(){
   vNormal = NORMAL[face];
   vPose = recPose(aRec);
   gl_Position = uViewProj * vec4(p, 1.0);
-  if (!faceShown(aRec, face)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  if (!faceShown(aRec, face)${hideAlso}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
+const VS = rasterVS('');
+/* The wireframe's: the same vertices, and lines have no CULL_FACE, so it drops the
+   back-facing faces itself. p is eye-relative. */
+const WIRE_VS = rasterVS(' || dot(NORMAL[face], p) >= 0.0');
 
 /* Shading both passes share, so a voxel looks the same drawn either way.
    Colour mode 5 writes the distance to the eye as a 24-bit number instead
@@ -455,8 +466,10 @@ function link(vs, fs){
 }
 const prog = link(VS, FS);
 const uniformsOf = (p, names) => Object.fromEntries(names.map(n => [n, gl.getUniformLocation(p, n)]));
-const U = uniformsOf(prog, ['uViewProj', 'uEyeN', 'uInvSide', 'uOrigin', 'uCellSize', 'uOpenSides',
-  'uColorMode', 'uChunkColor', 'uLodColor', 'uFog', 'uDepthScale', 'uDrawIndex']);
+const RASTER_UNIFORMS = ['uViewProj', 'uEyeN', 'uInvSide', 'uOrigin', 'uCellSize', 'uOpenSides',
+  'uColorMode', 'uChunkColor', 'uLodColor', 'uFog', 'uDepthScale', 'uDrawIndex'];
+const U = uniformsOf(prog, RASTER_UNIFORMS);
+const wireProg = link(WIRE_VS, FS), WU = uniformsOf(wireProg, RASTER_UNIFORMS);
 /* A miss writes transparent black, and the pass blends over the raster
    (ONE, ONE_MINUS_SRC_ALPHA): a hit's alpha is exactly 1, so it replaces
    the pixel, and a miss leaves it. The first ray pass discarded a miss,
@@ -962,10 +975,17 @@ function syncCoverTree(){
   texRows(ray.tree, ray.treeCPU.subarray(0, 4 * TREE_W * rows), 0, rows);
   ray.treeNodes = nodes;
 }
+const CUBE_TRIS = 36, CUBE_LINES = 60;
 const cubeIndex = gl.createBuffer();
 {
-  const idx = new Uint8Array(36);
-  for (let f = 0; f < 6; f++){ const b = 4 * f; idx.set([b, b+1, b+2, b, b+2, b+3], 6 * f); }
+  // The triangles, then their edges for the wireframe: five a face, the diagonal once.
+  // One buffer, because a chunk's VAO holds its binding, and an offset costs nothing.
+  const idx = new Uint8Array(CUBE_TRIS + CUBE_LINES);
+  for (let f = 0; f < 6; f++){
+    const b = 4 * f;
+    idx.set([b, b+1, b+2, b, b+2, b+3], 6 * f);
+    idx.set([b, b+1, b+1, b+2, b+2, b+3, b+3, b, b, b+2], CUBE_TRIS + 10 * f);
+  }
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cubeIndex);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
 }
@@ -1046,6 +1066,7 @@ const state = {
   color: +(params.get('color') ?? 8),
   cache: +(params.get('cache') ?? 256),
   seams: params.get('seams') !== '0',
+  wire: params.get('wire') === '1',
   // Which chunks are traced (pathOptions): 'density', the default, each
   // chunk by its records per pixel on screen (stream-core §2b,
   // docs/ray-depth-plan.md); 'off', raster only (step 4); a lod n, every
@@ -1780,15 +1801,28 @@ function showPanels(){
   // There's no pointer under the lock to use the controls or the button with, and
   // the controls cover a third of a small window.
   $('ctl').hidden = !hudOn || edit.locked;
-  $('hudToggle').hidden = edit.locked;
+  $('hudToggle').hidden = $('wireToggle').hidden = edit.locked;
   $('hudToggle').textContent = hudOn ? 'hide HUD (H)' : 'show HUD (H)';
 }
 function setHud(on){
   hudOn = on;
   showPanels();
+  linkFlag('hud', on);
+}
+function linkFlag(name, on){
   const q = new URLSearchParams(location.search);
-  if (on) q.set('hud', '1'); else q.delete('hud');
+  if (on) q.set(name, '1'); else q.delete(name);
   history.replaceState(null, '', '?' + q);
+}
+function setWire(on){
+  state.wire = on;
+  showWire();
+  linkFlag('wire', on);
+}
+function showWire(){
+  $('wireToggle').classList.toggle('on', state.wire);
+  $('tris').hidden = !state.wire;
+  showTriangles();
 }
 
 /* ---- input --------------------------------------------------------------- */
@@ -1799,6 +1833,7 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.code === 'KeyF') toggleFreeze();
   if (e.code === 'KeyH' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) setHud(!hudOn);
+  if (e.code === 'KeyT' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) setWire(!state.wire);
   // The seed keys leave modified presses alone (cmd-R reloads, and shouldn't roll a seed first).
   // In edit mode they do nothing: a new seed is a new world, and it would take your
   // edits with it (realtimecsg.md §11.6).
@@ -2051,6 +2086,79 @@ function showEdit(){
    frame's plane its outline wasn't there at all (§11.4's trap, which the test for
    the block itself didn't catch). x and y don't depend on near, so the outline
    still sits on the frame's cubes, and there's no depth test for it to disagree with. */
+/* The wireframe (docs/wireframe.md). A pass after the whole frame, on the canvas, like
+   the outline: renderView runs exactly as it would, so occlusion keeps its depth, the
+   streamer its choices and the tests their frames, and what's drawn here is what that
+   frame drew and no more. So the frame is paid for twice, and the fps says so.
+
+   Every triangle's edges, as gl.LINES, one pixel, seen through each other: WebGL2 has
+   no polygon mode. No depth test either, since nothing here is solid: the chunks go far
+   first (renderView sorted them near first), so near lines paint over far ones.
+
+   A traced chunk has no triangles of its own. It has the box the ray pass is stencilled
+   to, so it gets that box's outline, in the blue the path colour gives traced chunks. */
+let wireList = [];
+function drawWire(w, h){
+  if (!W) return;
+  const M = viewProj(w / h, view.near, view.far), planes = frustumPlanes(M), dpr = Math.min(devicePixelRatio || 1, 2);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.027, 0.027, 0.039, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND);
+  gl.useProgram(wireProg);
+  gl.uniformMatrix4fv(WU.uViewProj, false, M);
+  gl.uniform3f(WU.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
+  gl.uniform1f(WU.uInvSide, 1 / W.side);
+  gl.uniform1i(WU.uColorMode, state.color);
+  gl.uniform1f(WU.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(WU.uDepthScale, 1 / (8 * W.side));
+  for (let i = wireList.length - 1; i >= 0; i--){
+    const { d, e, rel, open, n } = wireList[i];
+    gl.uniform3f(WU.uOrigin, rel[0], rel[1], rel[2]);
+    gl.uniform1f(WU.uCellSize, e.cellSize);
+    gl.uniform1ui(WU.uOpenSides, open);
+    gl.uniform3fv(WU.uLodColor, LOD_COLORS[d.lod]);
+    gl.uniform3fv(WU.uChunkColor, chunkColor(d));
+    gl.bindVertexArray(e.gpu.vao);
+    gl.drawElementsInstanced(gl.LINES, CUBE_LINES, gl.UNSIGNED_BYTE, CUBE_TRIS, n);
+  }
+  const f = fwd(), near = view.near * 1.01, runs = [];
+  let words = 0;
+  for (const d of streamer.frame.draw){
+    if (streamer.entry(d.key)?.kind !== 'page') continue;
+    if (!boxVisible(planes, d.lo.map((v, a) => v - cam.eye[a]), d.size)) continue;
+    const edges = boxEdges(d.lo, d.lo.map(v => v + d.size), cam.eye, f, near);
+    runs.push(edges); words += edges.length;
+  }
+  if (words){
+    const all = new Float32Array(words);
+    let at = 0;
+    for (const r of runs){ all.set(r, at); at += r.length; }
+    gl.useProgram(lineProg);
+    gl.uniformMatrix4fv(LU.uViewProj, false, M);
+    gl.uniform2f(LU.uPixel, 2 / w, 2 / h);
+    gl.uniform1f(LU.uWidth, dpr);
+    gl.uniform3f(LU.uColour, 0.42, 0.66, 0.9);
+    gl.bindVertexArray(lineVAO);
+    gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, all, gl.STREAM_DRAW);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, words / 6);
+  }
+  gl.bindVertexArray(null);
+}
+/* The count beside it. A cube is 12 triangles to the GPU whatever it shows: the vertex
+   shader collapses a hidden face to a point after it's been sent. So the headline is what
+   can reach the screen, the exposed faces plus the traced chunks' stencil boxes and the
+   ray pass's one triangle, and "sent" is the raster's cost in vertices. Occlusion's
+   boxes aren't in it: they ask a question and draw nothing. */
+function showTriangles(){
+  if (!state.wire) return;
+  const boxes = 12 * view.marked, screen = view.rayTriangle ? 1 : 0;
+  $('tris').innerHTML = `<b>${k(view.triangles + boxes + screen)}</b> triangles\n` +
+    `raster ${k(view.triangles)} exposed of ${k(12 * view.instances)} sent` +
+    (view.rayChunks ? `\ntraced ${view.rayChunks} chunks: ${k(boxes)} in boxes, ${screen} full-screen` : '');
+}
 function drawOutline(w, h){
   const a = edit.aim;
   if (!a) return;
@@ -2102,7 +2210,9 @@ function saveView(){
 }
 function bindControls(){
   showPanels();
+  showWire();
   $('hudToggle').addEventListener('click', e => { e.currentTarget.blur(); setHud(!hudOn); });
+  $('wireToggle').addEventListener('click', e => { e.currentTarget.blur(); setWire(!state.wire); });
   $('detail').value = state.detail; $('detailV').textContent = state.detail;
   $('max').value = String(state.max); $('rule').value = state.rule; $('color').value = String(state.color);
   $('cache').value = String(state.cache); $('seams').value = state.seams ? '1' : '0';
@@ -2208,7 +2318,7 @@ function setBuilding(text, fraction, fresh = false){
 
 /* ---- the frame ------------------------------------------------------------- */
 let dirty = true, lastEye = [NaN, NaN, NaN], lastT = performance.now(), frameMs = 16, auto = true;
-const view = { culled: 0, instances: 0, drawn: 0, near: 1, clear: 0, voxels: 0,
+const view = { culled: 0, instances: 0, triangles: 0, rayTriangle: false, marked: 0, drawn: 0, near: 1, clear: 0, voxels: 0,
                occluded: 0, occludedCubes: 0, queried: 0, nearEye: 0, occlPollMs: 0, occlRunMs: 0 };
 const LOD_COLORS = Array.from({ length: 24 }, (_, l) => {
   const h = (l * 0.137 + 0.58) % 1, c = 0.5, x = c * (1 - Math.abs((h * 6) % 2 - 1)), m = 0.32;
@@ -2271,6 +2381,7 @@ function draw(){
   if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; streamer.setOptions(viewportOptions(w, h)); dirty = true; }
   canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
   renderView(w, h, state.color, true, undefined, 'both', null, occlusionOf());
+  if (state.wire) drawWire(w, h);
   if (edit.on){ updateAim(); drawOutline(w, h); }
 }
 
@@ -2359,7 +2470,8 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   // entry carries its DAG node.
   view.voxels = 0;
   for (const { d, rel } of list) if (boxVisible(planes, rel, d.size)) view.voxels += W.counts.of(d.id);
-  view.culled = 0; view.instances = 0; view.drawn = 0; view.drawList = [];
+  view.culled = 0; view.instances = 0; view.triangles = 0; view.rayTriangle = false; view.drawn = 0; view.drawList = [];
+  wireList = [];
   view.occluded = 0; view.occludedCubes = 0; view.queried = 0; view.nearEye = 0; view.occlPollMs = 0; view.occlRunMs = 0;
   view.rayChunks = list.filter(q => q.e.kind === 'page').length;
   const rayPass = view.rayChunks > 0 && doRay;
@@ -2400,7 +2512,8 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
       view.drawList[view.drawn] = d.key;
       gl.bindVertexArray(e.gpu.vao);
       gl.drawElementsInstanced(gl.TRIANGLES, 36, gl.UNSIGNED_BYTE, 0, n);
-      view.drawn++; view.instances += n;
+      view.drawn++; view.instances += n; view.triangles += 2 * quadsShown(e.quads, e.openQuads, open);
+      if (state.wire) wireList.push({ d, e, rel, open, n });
     }
     gl.bindVertexArray(null);
     if (occl){
@@ -2436,6 +2549,7 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     if (!discardMiss){ gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
     gl.bindVertexArray(emptyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    view.rayTriangle = true;
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
     gl.disable(gl.STENCIL_TEST);
@@ -2563,7 +2677,7 @@ function loop(now){
     // once-a-frame admission while the cut fills.
     const quiet = params.has('quiet') && !isConverged();
     frame({ draw: !quiet });
-    if (hudTick++ % 6 === 0){ hud(); showEdit(); }
+    if (hudTick++ % 6 === 0){ hud(); showEdit(); showTriangles(); }
   }
   requestAnimationFrame(loop);
 }
@@ -3871,6 +3985,102 @@ const EDIT_WORLDS = {
 };
 const EDIT_LOOK = { yaw: Math.atan2(0.02, 0.03), pitch: -1.5 };
 function mulberry(seed){ let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+/* The wireframe, held to the records (docs/wireframe.md). Open it on a block seen from a
+   corner, so most of what could go wrong lands on an empty pixel: a back face's lines,
+   a hidden face's, a wrong index. The oracle projects every front-facing shown face's
+   edges itself, in float64, from shownMask. Every lit pixel must be within a pixel of
+   one, every edge's middle within a pixel of a lit one, and the count must be what the
+   records say. Then a frame must be the same bytes with the wire on, after it has run,
+   and with only traced chunks there must be boxes and no raster. countOnly is for a big
+   view with seams between lods, which this block doesn't have: just the count, open
+   sides and all, since the oracle's pixels cost a lot there. */
+window.wireSelftest = async function wireSelftest({ countOnly = false } = {}){
+  const report = {}, saved = { path: state.path, color: state.color, wire: state.wire };
+  const W_ = canvas.width, H_ = canvas.height;
+  const settle = async () => {
+    const end = performance.now() + 120000;
+    for (let f = 0; performance.now() < end; f++){ if (f > 2 && isConverged()) return true; await sleep(16); }
+    return false;
+  };
+  // draw() and readPixels in one task: the canvas keeps nothing past it.
+  const canvasPixels = () => { draw(); const px = new Uint8Array(4 * W_ * H_); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, W_, H_, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const isLit = (px, i) => Math.abs(px[4 * i] - 7) > 2 || Math.abs(px[4 * i + 1] - 7) > 2 || Math.abs(px[4 * i + 2] - 10) > 2;
+  const same = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++; return n; };
+  try {
+    state.color = 4; state.wire = true; showWire();
+    streamer.setOptions({ keepRecords: true });
+    setPath('off');
+    await loadWorld('keep');
+    report.converged = await settle();
+    const px = canvasPixels(), M = viewProj(W_ / H_, view.near, view.far);
+    // The records' own count, as the shader decides what's shown.
+    let faces = 0, opens = 0;
+    const want = new Uint8Array(W_ * H_), mids = [];
+    const toPixel = p => {
+      const c = [0, 1, 2, 3].map(r => M[r] * p[0] + M[4 + r] * p[1] + M[8 + r] * p[2] + M[12 + r]);
+      return [(c[0] / c[3] + 1) / 2 * W_, (c[1] / c[3] + 1) / 2 * H_];
+    };
+    const mark = (x, y) => { const X = Math.floor(x), Y = Math.floor(y); if (X >= 0 && Y >= 0 && X < W_ && Y < H_) want[Y * W_ + X] = 1; };
+    const NORMALS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    for (const { e, rel, open, n } of wireList){
+      if (open) opens++;
+      for (let j = 0; j < n; j++){
+        const r = e.records[j], shown = shownMask(r, open), [x, y, z] = mortonXYZ(r & 0x3ffff);
+        const centre = [rel[0] + (x + 0.5) * e.cellSize, rel[1] + (y + 0.5) * e.cellSize, rel[2] + (z + 0.5) * e.cellSize];
+        for (let f = 0; f < 6; f++){
+          if (!(shown >> f & 1)) continue;
+          faces++;
+          if (countOnly) continue;
+          const pts = [0, 1, 2, 3].map(c => centre.map((v, a) => v + FACE_OFF[4 * f + c][a] * e.cellSize));
+          if (dot(NORMALS[f], pts[0]) >= 0) continue;
+          for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [0, 2]]){
+            const A = toPixel(pts[a]), B = toPixel(pts[b]), steps = Math.ceil(Math.hypot(B[0] - A[0], B[1] - A[1]) * 2) + 1;
+            for (let s = 0; s <= steps; s++) mark(A[0] + (B[0] - A[0]) * s / steps, A[1] + (B[1] - A[1]) * s / steps);
+            mids.push([(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]);
+          }
+        }
+      }
+    }
+    if (countOnly) return { converged: report.converged, chunks: wireList.length, opens, faces, triangles: view.triangles };
+    const near = (grid, X, Y) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){ const x = X + dx, y = Y + dy; if (x >= 0 && y >= 0 && x < W_ && y < H_ && grid(y * W_ + x)) return true; } return false; };
+    let lit = 0, stray = 0, missing = 0;
+    for (let Y = 0; Y < H_; Y++) for (let X = 0; X < W_; X++){
+      if (!isLit(px, Y * W_ + X)) continue;
+      lit++;
+      if (!near(i => want[i], X, Y)) stray++;
+    }
+    for (const [x, y] of mids){
+      const X = Math.floor(x), Y = Math.floor(y);
+      if (X >= 0 && Y >= 0 && X < W_ && Y < H_ && !near(i => isLit(px, i), X, Y)) missing++;
+    }
+    report.raster = { lit, stray, missing, edges: mids.length, chunks: wireList.length, opens, faces, triangles: view.triangles, instances: view.instances, text: $('tris').textContent };
+    // Off and on, the frame itself: the pass leaves nothing behind for the next one.
+    const withWire = renderPixels(160, 120, 8);
+    state.wire = false; showWire();
+    const solid = canvasPixels(), plain = renderPixels(160, 120, 8);
+    state.wire = true; showWire();
+    canvasPixels();
+    report.frameDiffers = same(withWire, plain);
+    report.wireDiffersFromSolid = same(px, solid);
+    state.wire = false; showWire();
+    report.solidAgain = same(canvasPixels(), solid);
+    state.wire = true; showWire();
+    // Only traced chunks: no raster, a box each.
+    streamer.setOptions({ keepRecords: false });
+    setPath('0');
+    report.rayConverged = await settle();
+    const rayPx = canvasPixels();
+    let rayLit = 0;
+    for (let i = 0; i < W_ * H_; i++) if (isLit(rayPx, i)) rayLit++;
+    showTriangles();
+    report.ray = { lit: rayLit, instances: view.instances, triangles: view.triangles, rayChunks: view.rayChunks, marked: view.marked, rayTriangle: view.rayTriangle, text: $('tris').textContent };
+  } finally {
+    streamer.setOptions({ keepRecords: false });
+    state.color = saved.color; state.wire = saved.wire; showWire();
+    setPath(saved.path);
+  }
+  return report;
+};
 window.editSelftest = async function editSelftest(opts = {}){
   const t0 = performance.now(), saved = { auto, path: state.path, clay: state.clay, max: state.max };
   auto = false;
