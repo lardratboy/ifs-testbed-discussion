@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createCounts, EMPTY, FULL, FIRST_NODE, isFull, COUNT_EXACT_LEVEL } from '../dag-core.js';
-import { place, pick, breakTarget, placeTarget, boxOf, enclosesEye, reachOf, aimAt, createBlockTable, editedField, createEditLog, replay, OP_WORDS, BREAK } from '../edit-core.js';
+import { place, pick, breakTarget, placeTarget, boxOf, enclosesEye, reachOf, aimAt, aimInAir, boxEdges, createRepeat, PALETTE, MAX_BLOCK_LEVEL, createBlockTable, editedField, createEditLog, replay, OP_WORDS, BREAK } from '../edit-core.js';
 import { expandChunk, keepCount } from '../chunk-core.js';
 import { worldSnapshot, createJobRunner } from '../stream-core.js';
 import { buildClay, clayDesc } from '../clay-core.js';
@@ -733,4 +733,95 @@ test('keepCount can\'t be fooled at the ends of the range', () => {
     assert.equal(keepCount('adaptive', 1, n, lod, 1), 0, `lod ${lod}, a speck`);
     assert.equal(keepCount('adaptive', 512, n, lod, 512), 0, `lod ${lod}, a speck in every cell`);
   }
+});
+
+/* ---- edit mode's small decisions (docs/edit-mode-log.md) ------------------------ */
+test('aimInAir: only an empty world, the right cell, never the eye, never outside', () => {
+  const store = createStore(), D = 10;
+  assert.equal(aimInAir(place(store, EMPTY, D, 0, 1, 2, 3, FULL), D, [5, 5, 5], [0, 0, 1], 0), null, 'a world with something in it');
+  const dir = [0, 0, 1];
+  assert.deepEqual(aimInAir(EMPTY, D, [100.5, 200.5, 300.5], dir, 0).placeAt, { level: 0, X: 100, Y: 200, Z: 316 });
+  assert.deepEqual(aimInAir(EMPTY, D, [100.5, 200.5, 300.5], [0, 0, 7], 0).placeAt, { level: 0, X: 100, Y: 200, Z: 316 }, "a direction's length doesn't matter");
+  assert.deepEqual(aimInAir(EMPTY, D, [100.5, 200.5, 300.5], dir, 3).placeAt, { level: 3, X: 12, Y: 25, Z: 53 });
+  assert.equal(aimInAir(EMPTY, D, [100, 200, 1020], dir, 0), null, 'past the far wall');
+  assert.equal(aimInAir(EMPTY, D, [100, 200, -40], dir, 0), null, 'short of the near wall');
+  assert.equal(aimInAir(EMPTY, D, [5, 5, 5], [0, 0, 0], 0), null, 'no direction');
+  const rand = mulberry(3);
+  for (let i = 0; i < 4000; i++){
+    const level = Math.floor(rand() * 7), eye = [rand() * 1024, rand() * 1024, rand() * 1024], d = [rand() - 0.5, rand() - 0.5, rand() - 0.5];
+    const a = aimInAir(EMPTY, D, eye, d, level);
+    if (!a) continue;
+    assert.ok(!enclosesEye(a.placeAt, eye), 'a block in the air held the eye');
+    assert.ok(a.breakAt === null && a.hit === null);
+    // A real place: the target must be inside the world, or place throws.
+    assert.notEqual(place(store, EMPTY, D, level, a.placeAt.X, a.placeAt.Y, a.placeAt.Z, store.solid(level)), EMPTY);
+  }
+});
+
+test('boxEdges: what a solid box would show, and nothing behind the eye', () => {
+  const lo = [10, 10, 10], hi = [12, 12, 12], fwd = [0, 0, 1], count = eye => boxEdges(lo, hi, eye, fwd, -Infinity).length / 6;
+  assert.equal(count([11, 11, 0]), 4, 'one face: its outline');
+  assert.equal(count([11, 0, 0]), 7, 'two faces');
+  assert.equal(count([0, 0, 0]), 9, 'three faces');
+  assert.equal(count([11, 11, 11]), 12, 'inside: all of it');
+  assert.equal(boxEdges(lo, hi, [11, 11, 11], fwd).length / 6, 8, 'inside, near plane at the eye: the 4 behind it go');
+  // The edge test against a brute force: an edge shows if the eye sees a point just
+  // off it on a face next to it, and from outside a convex box a face is seen or not whole.
+  // (A near plane of −∞ keeps this about which edges, not where the eye looks.)
+  const rand = mulberry(5);
+  for (let i = 0; i < 2000; i++){
+    const eye = [rand() * 24, rand() * 24, rand() * 24], inside = eye.every((v, a) => v >= lo[a] && v <= hi[a]);
+    const seen = [0, 1, 2].flatMap(a => [eye[a] < lo[a], eye[a] > hi[a]]);
+    const want = inside ? 12 : [4, 4, 7, 9][seen.filter(Boolean).length];
+    if (seen.some(Boolean) || inside) assert.equal(count(eye), want, JSON.stringify(eye));
+  }
+  // Ends are eye-relative and small, whatever the depth.
+  const far = boxEdges([2 ** 28, 2 ** 28, 2 ** 28], [2 ** 28 + 1, 2 ** 28 + 1, 2 ** 28 + 1], [2 ** 28 + 0.25, 2 ** 28 + 0.25, 2 ** 28 - 5], fwd);
+  for (const v of far) assert.ok(Math.abs(v) < 6, `${v}: not eye-relative`);
+  assert.ok(far.some(v => v === -0.25), 'a quarter of a voxel survives at 2^28');
+  // The near plane: every end in front of it, an edge wholly behind it gone, an edge
+  // crossing it cut where it crosses.
+  for (let i = 0; i < 2000; i++){
+    const eye = [rand() * 24, rand() * 24, rand() * 24], near = 0.1 + rand(), d = [rand() - 0.5, rand() - 0.5, rand() - 0.5], l = Math.hypot(...d), f = d.map(v => v / l);
+    const e = boxEdges(lo, hi, eye, f, near);
+    for (let j = 0; j < e.length; j += 3) assert.ok(e[j] * f[0] + e[j + 1] * f[1] + e[j + 2] * f[2] >= near - 1e-4, 'an end behind the near plane');
+  }
+  const cut = boxEdges([-1, -1, -1], [1, 1, 1], [0, 0, 0], [0, 0, 1], 0.5);
+  assert.equal(cut.length / 6, 8, 'inside a box looking along z: the 4 edges along z cut, the 4 at z = 1 whole, the 4 at z = -1 gone');
+  for (let j = 0; j < cut.length; j += 6) assert.ok(cut[j + 2] === 0.5 || cut[j + 2] === 1, `an end at z = ${cut[j + 2]}`);
+});
+
+test('createRepeat: one action per interval held, no burst after a stall, gone on release', () => {
+  const r = createRepeat(200);
+  r.press('break', 1000);
+  assert.deepEqual(r.due(1000), [], 'the press acted in its own event');
+  assert.deepEqual(r.due(1199), []);
+  assert.deepEqual(r.due(1200), ['break']);
+  assert.deepEqual(r.due(1201), [], 'not twice for one interval');
+  assert.deepEqual(r.due(1400), ['break']);
+  // A frame's late arrival doesn't slow the rate: next is still on the old grid.
+  assert.deepEqual(r.due(1610), ['break']);
+  assert.deepEqual(r.due(1800), ['break']);
+  // A stall gets one, then the count starts again.
+  assert.deepEqual(r.due(5000), ['break']);
+  assert.deepEqual(r.due(5000), []);
+  assert.deepEqual(r.due(5199), []);
+  assert.deepEqual(r.due(5200), ['break']);
+  r.press('place', 5200);
+  assert.deepEqual(r.held.sort(), ['break', 'place']);
+  assert.deepEqual(r.due(5400).sort(), ['break', 'place']);
+  r.release('break');
+  assert.deepEqual(r.due(5600), ['place']);
+  r.clear();
+  assert.deepEqual(r.due(9000), []);
+});
+
+test('PALETTE: colours the log takes, all different; MAX_BLOCK_LEVEL is a chunk', () => {
+  const store = createStore(), log = createEditLog(EMPTY);
+  assert.equal(new Set(PALETTE).size, PALETTE.length);
+  PALETTE.forEach((c, i) => assert.ok(log.place(store, 10, { level: 0, X: i, Y: 0, Z: 0 }, c)));
+  assert.equal(2 ** MAX_BLOCK_LEVEL, 64);
+  // The first swatch is what it says: r in the low byte, as rgb8 packs it.
+  assert.equal(PALETTE[0] & 255, 0xb5);
+  assert.equal(PALETTE[0] >> 16, 0x4f);
 });

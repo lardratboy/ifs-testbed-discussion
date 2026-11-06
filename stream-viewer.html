@@ -66,6 +66,23 @@
   #dropHint{ position:fixed; inset:12px; border:2px dashed #7a8ad0; border-radius:10px; background:rgba(10,10,20,.55);
              color:#b8b8cc; display:flex; align-items:center; justify-content:center; font-size:15px; pointer-events:none; }
   #dropHint[hidden]{ display:none; }
+  /* Edit mode (docs/edit-mode-log.md). Nothing here takes the pointer: in pointer
+     lock there isn't one. The crosshair inverts what's under it, so it shows on
+     every colour of clay, and it isn't on the canvas, so no frame the tests compare
+     holds it. */
+  #cross{ position:fixed; left:50%; top:50%; width:15px; height:15px; margin:-7px 0 0 -7px; pointer-events:none; mix-blend-mode:difference; }
+  #cross::before, #cross::after{ content:''; position:absolute; background:#fff; }
+  #cross::before{ left:7px; top:0; width:1px; height:15px; }
+  #cross::after{ left:0; top:7px; width:15px; height:1px; }
+  #cross[hidden], #editBar[hidden]{ display:none; }
+  #editBar{ position:fixed; left:50%; bottom:10px; transform:translateX(-50%); background:rgba(0,0,0,.65); padding:6px 10px; border-radius:6px;
+            border:1px solid rgba(255,255,255,.1); color:#b8b8cc; pointer-events:none; text-align:center; white-space:pre; }
+  #editSwatches{ margin-bottom:4px; }
+  #editSwatches i{ display:inline-block; width:18px; height:18px; line-height:18px; margin:0 2px; border-radius:3px; font-style:normal; font-size:9px;
+                   color:rgba(255,255,255,.75); text-shadow:0 0 2px #000; outline:1px solid rgba(255,255,255,.15); }
+  #editSwatches i.on{ outline:2px solid #fff; }
+  #editSwatches i[hidden]{ display:none; }
+  #editNote .warn{ color:#d08a5a; }
 </style>
 </head>
 <body>
@@ -96,6 +113,7 @@
     <label>shape <select id="clayShape"><option value="ball">a ball</option><option value="block">a block</option></select></label>
     <label>ground <select id="clayGround"><option value="0">none, it floats</option><option value="1">flat ground</option></select></label>
     <div id="clayInfo"></div>
+    <label>edit <button id="editToggle" title="edit mode: click to break and place blocks (B)">edit mode (B)</button></label>
   </div>
   <div id="fileCtl">
     <label>file <button id="fileOpen" title="open .vdag files (or drop them anywhere on the page)">open…</button><button id="fileExport" title="save the world on screen as one .vdag file">export this world</button></label>
@@ -120,6 +138,10 @@
 shift: ×8   wheel: speed   F: freeze cut
 [ / ]: seed − / +   R: a random seed
 drop .vdag files anywhere to open them
+B: edit mode, on clay and flat ground. Esc leaves
+  left: break   right: place   middle: take a colour
+  wheel or - =: block side   1-8: colour   Z / shift-Z: undo / redo
+  alt-wheel: speed
 pad: L stick move, R stick look, RT/LT up/down
      A or L3 ×8, RB/LB speed ×2/÷2, Y freeze cut
 ?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
@@ -132,6 +154,8 @@ pad: L stick move, R stick look, RT/LT up/down
 ?occlusion=queries|depth (off by default)   occlusionSelftest()</div>
 </div>
 <div id="hud"></div>
+<div id="cross" hidden></div>
+<div id="editBar" hidden><div id="editSwatches"></div><div id="editNote"></div></div>
 <div id="dropHint" hidden>drop world files to open them</div>
 <div id="toast" hidden><span id="toastSpin"></span><span id="toastText"></span><span id="toastTime"></span><div id="toastBar"><div></div></div></div>
 
@@ -183,11 +207,17 @@ pad: L stick move, R stick look, RT/LT up/down
    The stencil (docs/stencil-pass.md): the ray pass runs only on the
    pixels of the traced chunks. Their boxes are drawn into a stencil
    first (markTraced), and the full-screen pass is stencil-tested, so a
-   pixel whose ray meets no traced chunk never runs the march. */
-import { createStore, createClasses, createCounts, prune, storeView, OH48 } from './dag-core.js';
+   pixel whose ray meets no traced chunk never runs the march.
+
+   Edit mode (docs/edit-mode-log.md): B on clay or flat ground. A click is
+   one step of edit-core's log, and the streamer's setRoot opens the
+   transaction that shows it; the section "edit mode" below is the wiring. */
+import { createStore, createClasses, createCounts, prune, storeView, OH48, EMPTY } from './dag-core.js';
 import { mortonXYZ } from './chunk-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
-import { createWorld, createStreamer, worldSnapshot, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
+import { createWorld, createStreamer, worldSnapshot, createTailer, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
+import { aimAt, aimInAir, pick, boxOf, boxEdges, reachOf, createEditLog, createBlockTable, editedField, replay, createRepeat, PALETTE, MAX_BLOCK_LEVEL, AIR_PER_SIDE } from './edit-core.js';
+import { colourOf } from './colours.js';
 import { StreamPool } from './stream-pool.js';
 import { GLSL_RAY, GLSL_RAY_ATTR, TREE_TEXELS, TREE_W, BRICK_ROW } from './ray-glsl.js';
 import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KIND_RASTER, PAGE_WORDS, BRICK_WORDS,
@@ -430,6 +460,45 @@ const RAY_UNIFORMS = ['uTree', 'uPages', 'uBricks', 'uPageAttr', 'uAttrHeap', 'u
 const RAY_PASS_UNIFORMS = [...RAY_UNIFORMS, 'uEyeN', 'uInvSide', 'uLodColors', 'uColorMode', 'uFog', 'uDepthScale'];
 const RU = uniformsOf(rayProg, RAY_PASS_UNIFORMS), RUD = uniformsOf(rayProgDiscard, RAY_PASS_UNIFORMS);
 const emptyVAO = gl.createVertexArray();
+
+/* The block outline (edit-core's boxEdges): each edge an instance, a quad of six
+   vertices widened in pixels, because WebGL's own lines are one device pixel, a
+   hair on a retina screen. Eye-relative like everything raster. It goes on the
+   canvas after the frame's blit, with no depth test (the ray pass writes no depth
+   to test against), so it can show through a rim in front of it. */
+const LINE_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aA;
+layout(location = 1) in vec3 aB;
+uniform mat4 uViewProj;
+uniform vec2 uPixel;     // NDC per pixel
+uniform float uWidth;    // pixels
+const ivec2 QUAD[6] = ivec2[6](ivec2(0, -1), ivec2(1, -1), ivec2(1, 1), ivec2(0, -1), ivec2(1, 1), ivec2(0, 1));
+void main(){
+  vec4 a = uViewProj * vec4(aA, 1.0), b = uViewProj * vec4(aB, 1.0);
+  vec2 d = (b.xy / b.w - a.xy / a.w) / uPixel;
+  d = dot(d, d) > 1e-6 ? normalize(d) : vec2(1.0, 0.0);
+  ivec2 q = QUAD[gl_VertexID];
+  vec4 p = q.x == 0 ? a : b;
+  // Half a width past each end, so that corners meet.
+  p.xy += (vec2(-d.y, d.x) * float(q.y) + d * (q.x == 0 ? -1.0 : 1.0)) * 0.5 * uWidth * uPixel * p.w;
+  gl_Position = p;
+}`;
+const LINE_FS = `#version 300 es
+precision highp float;
+uniform vec3 uColour;
+out vec4 outColor;
+void main(){ outColor = vec4(uColour, 1.0); }`;
+const lineProg = link(LINE_VS, LINE_FS), LU = uniformsOf(lineProg, ['uViewProj', 'uPixel', 'uWidth', 'uColour']);
+const lineVAO = gl.createVertexArray(), lineBuf = gl.createBuffer();
+gl.bindVertexArray(lineVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+for (const [at, offset] of [[0, 0], [1, 12]]){
+  gl.enableVertexAttribArray(at);
+  gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 24, offset);
+  gl.vertexAttribDivisor(at, 1);
+}
+gl.bindVertexArray(null);
 
 /* The raster target (docs/ray-depth-plan.md, decision 2): a colour
    renderbuffer and a depth *texture*, one pair per size (the screen, and
@@ -1040,6 +1109,10 @@ const pathLabel = path => path === 'density' ? `by density > ${densityText()}` :
    field of view), and the pixel count, which caps a footprint. */
 const viewportOptions = (w, h) => ({ pxPerRadian: h / (2 * Math.tan(0.45)), screenPixels: w * h });
 const streamer = createStreamer({ install, dispose, detail: state.detail, maxChunks: state.max,
+  // An edit opens: the workers get its nodes and colour ops first, on the port
+  // its jobs will use (stream-core §4b). `gens` says which clicks this edit shows,
+  // for the latency numbers.
+  publish: ({ gen }) => { const E = W?.edit; if (!E) return; E.gens.set(gen, E.serial); pool.tail(E.tailer()); },
   cacheBytes: cacheBytes(state.cache), cacheMax: state.cache ? DEFAULTS.cacheMax : 1,
   lodRuleOf: lod => lod === 0 || state.rule === 'any' ? 'any' : 'adaptive', ...pathOptions(state.path),
   ...viewportOptions(Math.round(innerWidth * Math.min(devicePixelRatio || 1, 2)), Math.round(innerHeight * Math.min(devicePixelRatio || 1, 2))) });
@@ -1326,11 +1399,14 @@ function showFile(html = ''){
 }
 function fillShelf(){
   const onShelf = isFile(state.world);
-  $('shelfAdd').disabled = !W || !!W.file;
+  // Neither a file nor the shelf can hold edits yet (realtimecsg.md §11.8 step 9),
+  // and writing the shape without its block colours would look right and be wrong.
+  const edited = hasEdits();
+  $('shelfAdd').disabled = !W || !!W.file || edited;
   $('shelfRemove').disabled = !onShelf;
   $('shelfExport').disabled = !shelf.length;
   $('shelfExport').textContent = shelf.length ? `export all (${shelf.length})` : 'export all';
-  $('fileExport').disabled = !W;
+  $('fileExport').disabled = !W || edited;
 }
 const currentView = () => ({ eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch });
 const worldName = () => `${W.label}${isSeeded(W.id) ? `, seed ${seedOf(W.id)}` : ''}, D=${W.D}`;
@@ -1577,7 +1653,11 @@ async function buildWorld(signal, gen){
   const snap = worldSnapshot(store, root, D, { counts, classes, colour });
   const t2 = performance.now();
   W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root), counts,
-        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, clay, file, colour, source: sourceOf(), classes: classes ? classes.size : null };
+        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, clay, file, colour, source: sourceOf(), classes: classes ? classes.size : null,
+        // Made with the snapshot, as a tailer starts from what the snapshot holds.
+        // Only clay for now: its store is real, here, with an interner (step 5
+        // brings the rest). A clay world off the shelf is a read-only view.
+        edit: clay ? newEdit(store, root, counts) : null };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
@@ -1585,6 +1665,8 @@ async function buildWorld(signal, gen){
   if (kit) showKit();
   if (clay) showClay();
   fillShelf();
+  if (edit.on && !W.edit) setEditMode(false);
+  showEdit();
   return true;
 }
 /* Where the eye starts: outside the world's low corner for a row (they
@@ -1671,10 +1753,13 @@ function boxVisible(planes, lo, size){
 const keys = new Set();
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (editKey(e)) return;
   keys.add(e.code);
   if (e.code === 'KeyF') toggleFreeze();
   // The seed keys leave modified presses alone (cmd-R reloads, and shouldn't roll a seed first).
-  if (!e.metaKey && !e.ctrlKey && !e.altKey){
+  // In edit mode they do nothing: a new seed is a new world, and it would take your
+  // edits with it (realtimecsg.md §11.6).
+  if (!e.metaKey && !e.ctrlKey && !e.altKey && !edit.on){
     if (e.code === 'BracketLeft') stepSeed(-1);
     if (e.code === 'BracketRight') stepSeed(1);
     if (e.code === 'KeyR') setSeed(randomSeed());
@@ -1683,7 +1768,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 let drag = null;
-canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); canvas.focus(); });
+canvas.addEventListener('pointerdown', e => { if (edit.on) return; drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); canvas.focus(); });
 canvas.addEventListener('pointermove', e => {
   if (!drag) return;
   cam.yaw -= (e.clientX - drag[0]) * 0.004;
@@ -1692,7 +1777,12 @@ canvas.addEventListener('pointermove', e => {
 });
 canvas.addEventListener('pointerup', () => { drag = null; saveView(); });
 const setSpeed = m => { cam.speedMul = Math.max(1 / 64, Math.min(64, m)); };
-canvas.addEventListener('wheel', e => { e.preventDefault(); setSpeed(cam.speedMul * Math.exp(-e.deltaY * 0.002)); }, { passive: false });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (edit.on && !e.altKey) editWheel(e.deltaY);
+  // Alt-wheel on a Mac can arrive as deltaX.
+  else setSpeed(cam.speedMul * Math.exp(-(e.deltaY || e.deltaX) * 0.002));
+}, { passive: false });
 const toggleFreeze = () => { state.freeze = !state.freeze; $('freeze').value = state.freeze ? '1' : '0'; dirty = true; };
 /* A gamepad (pad-core.js decides what each stick and button does). The
    Gamepad API has no input events, only a snapshot to poll, so move()
@@ -1711,6 +1801,251 @@ function padInput(){
   padState.active = r.active;
   return r;
 }
+
+/* ---- edit mode -------------------------------------------------------------
+   Step 4 of realtimecsg.md §11.8 (docs/edit-mode-log.md): clicking on the clay.
+   Every decision is edit-core's or the streamer's, and this section is the wiring:
+   a click runs one step of the log, and setRoot opens the transaction that shows it.
+
+   **The aim reads the log's root, not the shown one.** The log is the truth, and the
+   frame catches up a few frames later. Picking against the shown root, a second
+   click before the flip would break the voxel you just broke, and do nothing. It
+   also means the outline moves at once, which is the first thing you see of a click.
+
+   **A press acts in its own event**, not at the next frame, so a click is in the
+   log before the next frame starts. Held buttons repeat from the frame loop. */
+const edit = { on: false, locked: false, noLock: params.has('nolock'), level: 0, slot: 0, colour: PALETTE[0],
+               aim: null, far: null, repeat: createRepeat(), held: new Map(), wheel: 0, note: '', noteUntil: 0 };
+const newEdit = (store, root, counts) => {
+  const log = createEditLog(root);
+  return { log, base: root, tailer: createTailer(store, { counts, log }), table: createBlockTable(), field: null,
+           serial: 0, pending: [], samples: [], gens: new Map(), shownGen: 0, flip: null, last: null };
+};
+const hasEdits = () => !!W?.edit && (W.edit.log.count > 0 || W.root !== W.edit.base);
+function updateAim(){
+  const E = W?.edit;
+  edit.aim = null; edit.far = null;
+  if (!edit.on || !E) return null;
+  const root = E.log.root, d = fwd();
+  edit.aim = aimAt(W.store, root, W.D, cam.eye, d, edit.level) || aimInAir(root, W.D, cam.eye, d, edit.level);
+  // Out of reach: say how far, or nothing happens and you can't tell why.
+  if (!edit.aim) edit.far = pick(W.store, root, W.D, cam.eye, d)?.t ?? null;
+  return edit.aim;
+}
+/* One step of the log, and the transaction that shows it. `kind`: break, place,
+   undo, redo. Returns true if the world changed. */
+function editStep(kind){
+  const E = W?.edit;
+  if (!E) return false;
+  const t0 = performance.now();
+  let step = null;
+  if (kind === 'undo') step = E.log.undo();
+  else if (kind === 'redo') step = E.log.redo();
+  else {
+    const a = updateAim();
+    if (kind === 'break' && a?.breakAt) step = E.log.erase(W.store, W.D, a.breakAt);
+    if (kind === 'place' && a?.placeAt) step = E.log.place(W.store, W.D, a.placeAt, edit.colour);
+  }
+  if (!step) return false;
+  const logged = performance.now();
+  E.serial++;
+  streamer.setRoot(E.log.root, step);
+  E.pending.push({ serial: E.serial, kind, t: t0, frame: frameTick, logMs: logged - t0, setRootMs: performance.now() - logged });
+  updateAim();
+  showEdit();
+  fillShelf();
+  return true;
+}
+/* Middle click: the colour under the crosshair, blocks included, since it reads
+   the same field the workers do (§11.5). The table is built here only when asked. */
+function takeColour(){
+  const E = W?.edit, a = updateAim();
+  if (!E || !a?.hit || !W.colour) return false;
+  E.field ||= editedField(colourOf(W.colour), E.table);
+  E.table.sync(E.log.delta(E.table.epoch, E.table.seen));
+  edit.colour = E.field(a.hit.x + 0.5, a.hit.y + 0.5, a.hit.z + 0.5);
+  edit.slot = -1;
+  showEdit();
+  return true;
+}
+const setSlot = i => { edit.slot = i; edit.colour = PALETTE[i]; showEdit(); };
+const setLevel = l => { edit.level = Math.max(0, Math.min(MAX_BLOCK_LEVEL, l)); updateAim(); showEdit(); };
+/* A trackpad sends many small deltas and a wheel a few large ones, so steps come
+   from what's added up, and a trackpad's flick doesn't jump through every size. */
+function editWheel(dy){
+  edit.wheel += dy;
+  if (Math.abs(edit.wheel) < 60) return;
+  setLevel(edit.level - Math.sign(edit.wheel));
+  edit.wheel = 0;
+}
+function say(html, ms = 2500){ edit.note = html; edit.noteUntil = performance.now() + ms; showEdit(); }
+function setEditMode(on, { lock = true } = {}){
+  if (on && !W?.edit){ say('<span class="warn">edit mode works on clay and flat ground so far</span>'); return false; }
+  edit.on = on;
+  edit.repeat.clear(); edit.held.clear(); edit.wheel = 0;
+  keys.clear();
+  $('cross').hidden = !on;
+  if (on){ canvas.focus(); edit.noLock = params.has('nolock') || !lock; lockPointer(); updateAim(); }
+  else { if (document.pointerLockElement === canvas) document.exitPointerLock(); edit.aim = null; saveView(); }
+  showEdit();
+  return on;
+}
+/* Pointer lock can be refused: no gesture, Chrome's second or so after Esc, a
+   browser without it. Then the click acts anyway, and looking is by moving the
+   mouse as far as the window lets you, or the arrow keys. */
+function lockPointer(){
+  if (edit.noLock || !canvas.requestPointerLock) return;
+  try { const p = canvas.requestPointerLock(); if (p?.catch) p.catch(() => {}); } catch { edit.noLock = true; }
+}
+document.addEventListener('pointerlockerror', () => { if (edit.on){ edit.noLock = true; say('no pointer lock: the arrow keys look'); } });
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas, lost = edit.locked && !locked;
+  edit.locked = locked;
+  // There's no pointer to use the panel with, and it covers a third of a small window.
+  $('ctl').hidden = locked;
+  // The browser's own Esc only tells us this way, and it means "let go of my mouse".
+  if (lost && edit.on) setEditMode(false);
+});
+function editKey(e){
+  const mod = e.metaKey || e.ctrlKey || e.altKey;
+  if (e.code === 'KeyB' && !mod && !e.repeat){ setEditMode(!edit.on); return true; }
+  if (!edit.on) return false;
+  if (e.code === 'Escape'){ setEditMode(false); return true; }
+  // Held Z repeats at the keyboard's rate: an edit that's waiting jumps to the latest.
+  if (e.code === 'KeyZ'){ e.preventDefault(); editStep(e.shiftKey ? 'redo' : 'undo'); return true; }
+  if (mod) return false;
+  const digit = /^Digit([1-8])$/.exec(e.code);
+  if (digit){ setSlot(+digit[1] - 1); return true; }
+  if (e.code === 'Minus'){ setLevel(edit.level - 1); return true; }
+  if (e.code === 'Equal'){ setLevel(edit.level + 1); return true; }
+  return false;
+}
+canvas.addEventListener('mousedown', e => {
+  if (!edit.on) return;
+  e.preventDefault();
+  if (!edit.locked && !edit.noLock){ lockPointer(); return; }   // this click only takes the mouse back
+  if (e.button === 1){ takeColour(); return; }
+  // Ctrl-click is a Mac's right click, and arrives as button 0.
+  const kind = e.button === 2 || (e.button === 0 && e.ctrlKey) ? 'place' : e.button === 0 ? 'break' : null;
+  if (!kind) return;
+  edit.held.set(e.button, kind);
+  edit.repeat.press(kind, performance.now());
+  editStep(kind);
+});
+addEventListener('mouseup', e => {
+  const kind = edit.held.get(e.button);
+  if (kind){ edit.held.delete(e.button); edit.repeat.release(kind); }
+});
+addEventListener('blur', () => { edit.repeat.clear(); edit.held.clear(); });
+canvas.addEventListener('contextmenu', e => { if (edit.on) e.preventDefault(); });
+canvas.addEventListener('mousemove', e => {
+  if (!edit.on) return;
+  cam.yaw -= e.movementX * 0.002;
+  cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch - e.movementY * 0.002));
+});
+/* After service: did the frame just move to a new root? This frame's draw shows
+   it. The near plane follows the distance to the nearest voxel, and a block placed
+   closer than that would be cut until the next read, so that's read here. In an
+   empty world it was infinite, and near was 64. */
+function editFlipped(){
+  const E = W?.edit, S = streamer.S;
+  if (!E || S.shownGen === E.shownGen) return;
+  E.shownGen = S.shownGen;
+  W.root = S.world.root; W.nodes = W.store.size; W.voxels = W.counts.of(W.root);
+  view.clear = clearance();
+  E.flip = { chunks: S.stats.lastFlipInstalls, bytes: S.stats.lastFlip, covered: E.gens.get(S.shownGen) ?? E.serial };
+  E.gens.delete(S.shownGen);
+  fillShelf();
+}
+/* After the draw: the first real latency number (§11.8 step 4). A click's time is
+   from its event to the end of the frame that submits it, in main-thread time. The
+   GPU and the display come after this, and can't be seen from here. */
+function editDrawn(){
+  const E = W?.edit;
+  if (!E?.flip) return;
+  const now = performance.now(), { chunks, bytes, covered } = E.flip;
+  E.flip = null;
+  while (E.pending.length && E.pending[0].serial <= covered){
+    const p = E.pending.shift();
+    E.last = { kind: p.kind, ms: now - p.t, frames: frameTick - p.frame, chunks, bytes, logMs: p.logMs, setRootMs: p.setRootMs };
+    E.samples.push(E.last);
+    if (E.samples.length > 512) E.samples.shift();
+  }
+}
+const medianOf = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : NaN; };
+/* The bar under the crosshair: what a click would do, and why it won't. */
+function showEdit(){
+  const bar = $('editBar'), E = W?.edit, now = performance.now(), note = now < edit.noteUntil ? edit.note : '';
+  $('editToggle').textContent = edit.on ? 'leave edit mode (B)' : 'edit mode (B)';
+  bar.hidden = !edit.on && !note;
+  if (bar.hidden) return;
+  const sw = $('editSwatches');
+  sw.hidden = !edit.on;
+  if (!sw.children.length){
+    const c = rgb => `rgb(${rgb & 255},${rgb >> 8 & 255},${rgb >> 16 & 255})`;
+    edit.swatch = c;
+    const taken = document.createElement('i');
+    taken.title = 'the colour you took (middle click)'; sw.append(taken);
+    PALETTE.forEach((rgb, i) => { const el = document.createElement('i'); el.textContent = i + 1; el.style.background = c(rgb); sw.append(el); });
+  }
+  [...sw.children].forEach((el, i) => el.classList.toggle('on', i - 1 === edit.slot));
+  sw.children[0].hidden = edit.slot >= 0;
+  if (edit.slot < 0) sw.children[0].style.background = edit.swatch(edit.colour);
+  if (!edit.on){ $('editNote').innerHTML = note; return; }
+  const side = 2 ** edit.level, ops = E ? E.log.count : 0;
+  const why = note ? note
+    : edit.aim?.hit ? ''
+    : edit.aim ? `nothing here yet: a block goes in the air, ${AIR_PER_SIDE * side} voxels on`
+    : edit.far !== null ? `<span class="warn">${Math.round(edit.far).toLocaleString()} voxels off, reach ${reachOf(edit.level).toLocaleString()}: fly closer, or a larger block</span>`
+    : 'nothing to click that way';
+  $('editNote').innerHTML = `block side ${side}   ${ops ? `${ops} edit${ops === 1 ? '' : 's'}, not saved: a link or a file can't hold them yet` : 'no edits'}` + (why ? `\n${why}` : '');
+}
+/* The outline, after the frame's blit: white for the block a left click breaks,
+   the colour you hold for the one a right click places. Each is drawn dark and
+   wide first, so it shows on anything.
+
+   It has a near plane of its own. The frame's follows the nearest voxel, and in an
+   empty world that's 64 voxels, past where the first block would go, so with the
+   frame's plane its outline wasn't there at all (§11.4's trap, which the test for
+   the block itself didn't catch). x and y don't depend on near, so the outline
+   still sits on the frame's cubes, and there's no depth test for it to disagree with. */
+function drawOutline(w, h){
+  const a = edit.aim;
+  if (!a) return;
+  const near = 0.05, M = viewProj(w / h, near, view.far), f = fwd(), dpr = Math.min(devicePixelRatio || 1, 2);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND);
+  gl.useProgram(lineProg);
+  gl.uniformMatrix4fv(LU.uViewProj, false, M);
+  gl.uniform2f(LU.uPixel, 2 / w, 2 / h);
+  gl.bindVertexArray(lineVAO);
+  gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
+  const box = (target, rgb) => {
+    const { lo, hi } = boxOf(target), edges = boxEdges(lo, hi, cam.eye, f, near * 1.01);
+    if (!edges.length) return;
+    gl.bufferData(gl.ARRAY_BUFFER, edges, gl.STREAM_DRAW);
+    for (const [width, colour] of [[3 * dpr, [0, 0, 0]], [1.25 * dpr, rgb]]){
+      gl.uniform1f(LU.uWidth, width);
+      gl.uniform3fv(LU.uColour, colour);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, edges.length / 6);
+    }
+  };
+  if (a.placeAt) box(a.placeAt, [(edit.colour & 255) / 255, (edit.colour >> 8 & 255) / 255, (edit.colour >> 16 & 255) / 255]);
+  if (a.breakAt) box(a.breakAt, [1, 1, 1]);
+  gl.bindVertexArray(null);
+}
+// For the console and the tests.
+window.__edit = {
+  mode: setEditMode, step: editStep, take: takeColour, aim: updateAim, slot: setSlot, level: setLevel,
+  look: (eye, yaw, pitch) => { cam.eye = eye.slice(); cam.yaw = yaw; cam.pitch = pitch; dirty = true; updateAim(); },
+  state: () => { const E = W?.edit; return { on: edit.on, locked: edit.locked, noLock: edit.noLock, level: edit.level, slot: edit.slot, colour: edit.colour,
+    held: edit.repeat.held, aim: edit.aim ? { breakAt: edit.aim.breakAt, placeAt: edit.aim.placeAt } : null, far: edit.far, editable: !!E,
+    ops: E ? E.log.count : null, canUndo: E ? E.log.canUndo : null, canRedo: E ? E.log.canRedo : null, root: E ? E.log.root : null, shownRoot: streamer.S.world?.root ?? null,
+    pending: E ? E.pending.length : null, last: E ? E.last : null, samples: E ? E.samples.length : null, editing: streamer.editing,
+    yaw: cam.yaw, pitch: cam.pitch, voxels: W?.voxels ?? null, exportDisabled: $('fileExport').disabled, addDisabled: $('shelfAdd').disabled,
+    cross: !$('cross').hidden, bar: $('editBar').hidden ? null : $('editBar').textContent }; },
+};
 
 /* ---- controls and permalink ---------------------------------------------- */
 function saveView(){
@@ -1731,6 +2066,7 @@ function bindControls(){
   $('ray').addEventListener('change', () => setPath($('ray').value));
   $('world').addEventListener('change', () => { state.world = $('world').value; state.depth = null; fillDepth(); loadWorld(true); });
   bindLattice(); bindKit(); bindClay(); bindSeed(); bindFiles();
+  $('editToggle').addEventListener('click', e => { e.currentTarget.blur(); setEditMode(!edit.on); });
   $('depth').addEventListener('change', () => {
     state.depth = +$('depth').value;
     if (isKit(state.world)){ const d = kitFromControls(state.depth); if (!d) return; state.kit = d; fillKit(); }
@@ -1881,7 +2217,9 @@ function frame({ draw: doDraw = true } = {}){
   }
   pool.dispatch();
   streamer.service();
+  editFlipped();
   if (doDraw) draw();
+  editDrawn();
 }
 function draw(){
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -1889,6 +2227,7 @@ function draw(){
   if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; streamer.setOptions(viewportOptions(w, h)); dirty = true; }
   canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
   renderView(w, h, state.color, true, undefined, 'both', null, occlusionOf());
+  if (edit.on){ updateAim(); drawOutline(w, h); }
 }
 
 /* GPU time per pass (EXT_disjoint_timer_query_webgl2, where the browser
@@ -2130,6 +2469,9 @@ function hud(){
     `<span class="sec">words</span> ${mb(4 * [...S.cache.values()].reduce((a, e) => a + (e.words || 0), 0))} of the cache${ray.pageCount ? `, heap ${mb(4 * ray.heapAlloc.used)} of ${mb(4 * ray.heapAlloc.capacity)}` : ''}${ray.heapFull ? `  <span class="warn">heap full: ${ray.heapFull} pages without words</span>` : ''}\n` +
     `<span class="sec">gpu</span> ${timerExt ? `raster ${Number.isFinite(timers.raster) ? timers.raster.toFixed(2) : '–'} ms  ray ${Number.isFinite(timers.ray) ? timers.ray.toFixed(2) : '–'} ms` : 'no timer extension'}\n` +
     `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms rAF interval  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB` +
+    (W.edit && W.edit.last ? `\n<span class="sec">edit</span> ${W.edit.last.kind}: <b>${W.edit.last.ms.toFixed(0)} ms</b> click to frame, ${W.edit.last.frames} frames, ` +
+      `${W.edit.last.chunks} chunks, ${(W.edit.last.bytes / 1024).toFixed(0)} KB, setRoot ${W.edit.last.setRootMs.toFixed(2)} ms  ` +
+      `median of ${W.edit.samples.length}: ${medianOf(W.edit.samples.map(x => x.ms)).toFixed(0)} ms` : '') +
     (benchHud.status || benchHud.text ? `\n<span class="bench">${benchHud.status || benchHud.text}</span>` : '');
   window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes, buildMs: W.buildMs,
       scatter: W.scatter ? { specimens: W.scatter.layout.cells.length, skipped: W.scatter.skipped, blocks: W.scatter.blocks,
@@ -2139,7 +2481,7 @@ function hud(){
       kit: W.kit ? { param: kitParam(W.kit.desc), seed: W.kit.desc.seed, nodes: W.kit.nodes, dropped: W.kit.dropped, classes: W.classes, ms: W.kit.totalMs } : null,
       caves: W.caves ? { desc: W.caves.desc, info: W.caves.info, threads: W.caves.threads, fellBack: W.caves.fellBack || null, ms: W.caves.ms } : null,
       file: W.file ? { name: W.file.name, fileName: W.file.fileName, colourStatus: W.file.colourStatus } : null },
-    eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
+    edit: window.__edit.state(), eye: cam.eye.slice(), view: { ...view }, gpu: { ...gpu },
     cut: sel ? { leaves: sel.leaves.length, nodes: sel.nodes.size, capped: sel.capped } : null,
     resident: S.cache.size, cacheBytes: S.cacheBytes, missing, drawn: fr.draw.length, holes: fr.holes.length,
     pending: S.pending.size, mode: pool.mode, stats: { ...S.stats },
@@ -2155,13 +2497,14 @@ function loop(now){
   frameMs = frameMs * 0.9 + dt * 0.1;
   if (auto){
     move(dt);
+    if (edit.on) for (const kind of edit.repeat.due(now)) editStep(kind);
     pollTimers();
     // ?quiet: don't draw until the view has converged, so that a slow GPU
     // (SwiftShader, in test/browser/stream-shots.mjs) doesn't hold up the
     // once-a-frame admission while the cut fills.
     const quiet = params.has('quiet') && !isConverged();
     frame({ draw: !quiet });
-    if (hudTick++ % 6 === 0) hud();
+    if (hudTick++ % 6 === 0){ hud(); showEdit(); }
   }
   requestAnimationFrame(loop);
 }
@@ -2186,7 +2529,7 @@ function loop(now){
    cubes per frame; a draw at the end of each phase must light pixels. */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const gensSeen = { revision: -1, flips: 0, of: new Map() };
-function invariants(phase, report, { noHoles }){
+function invariants(phase, report, { noHoles, oneRoot = false }){
   const S = streamer.S, fr = streamer.frame, drawn = new Set(fr.draw.map(d => d.key));
   const bad = msg => { if (report.violations.length < 20) report.violations.push(`${phase} frame ${report.frames}: ${msg}`); };
   // Edits (stream-core §2c, §3), as frameChecker holds them: an entry is never
@@ -2200,6 +2543,9 @@ function invariants(phase, report, { noHoles }){
     gensSeen.flips = S.stats.flips;
     for (const d of fr.draw) if (!streamer.current(d.key) && (S.failures.get(d.key) || 0) < 2) bad(`${d.key} drawn out of date after a flip`);
   }
+  // With a still, settled eye, on every frame: no frame mixes two roots, as
+  // frameChecker's oneRoot. editSelftest asks for it.
+  if (oneRoot) for (const d of fr.draw) if (!streamer.current(d.key) && (S.failures.get(d.key) || 0) < 2) bad(`${d.key} drawn out of date, the frame mixes roots`);
   for (const d of fr.draw){
     const e = S.cache.get(d.key);
     if (!e) bad(`${d.key} drawn, not resident`);
@@ -3442,6 +3788,286 @@ window.fileSelftest = async function fileSelftest(opts = {}){
 };
 
 /* ---- boot ------------------------------------------------------------------ */
+/* ---- edit mode, held to a twin -----------------------------------------------
+   editSelftest(): clicks through editStep, on the real streamer, pool and workers.
+   The Node tests hold the transaction, so this is the check that threads and
+   buffers agree with them: tails really reach a worker, in order, through a worker
+   dying mid-way, and the frame comes out right.
+
+   A world is edited, then has to draw **the same frame, byte for byte**, raster only
+   and ray only, as:
+     - itself before any edit, after undoing every step (root back to the first id);
+     - itself after redoing every step (the workers' tables rebuild on the epoch);
+     - a twin: a new store that replays the log, with workers that start with it,
+       so none of this edit's history is in it, only the ops.
+   Every frame between is held to invariants(), with oneRoot on: the eye is still,
+   so no frame may draw anything out of date. */
+const EDIT_WORLDS = {
+  lump: { over: {}, eye: c => [c + 3, c + 170, c + 5], clicks: 40 },
+  flat: { over: { lump: 0, ground: true }, eye: c => [c + 3, c + 35, c + 5], clicks: 14 },
+  ballOnGround: { over: { ground: true }, eye: c => [c + 400, c + 35, c + 5], clicks: 14 },
+};
+const EDIT_LOOK = { yaw: Math.atan2(0.02, 0.03), pitch: -1.5 };
+function mulberry(seed){ let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+window.editSelftest = async function editSelftest(opts = {}){
+  const t0 = performance.now(), saved = { auto, path: state.path, clay: state.clay, max: state.max };
+  auto = false;
+  const report = { worlds: [], violations: [], frames: 0, glError: 0 };
+  const W_ = 160, H_ = 120, settleMs = opts.settleMs ?? 300000;
+  const pump = async (n, phase, { oneRoot = true } = {}) => {
+    for (let f = 0; f < n; f++){
+      frame({ draw: false });
+      report.frames++;
+      invariants(phase, report, { noHoles: true, oneRoot });
+      await sleep(4);
+    }
+  };
+  const settle = async (phase, { oneRoot = true } = {}) => {
+    const end = performance.now() + settleMs;
+    for (let f = 0; performance.now() < end; f++){
+      await pump(1, phase, { oneRoot });
+      if (f > 2 && isConverged()) return true;
+    }
+    return false;
+  };
+  const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++; return n; };
+  const lit = a => { let n = 0; for (let i = 3; i < a.length; i += 4) if (a[i]) n++; return n; };
+  // Each path alone. The kinds come from the path, not from the flight's history.
+  const frames = async phase => {
+    const out = {};
+    for (const path of ['off', '0']){
+      setPath(path); dirty = true;
+      out['settled' + path] = await settle(phase + ' ' + path, { oneRoot: false });
+      view.clear = clearance();
+      out[path] = renderPixels(W_, H_, 8);
+    }
+    setPath('density'); dirty = true;
+    return out;
+  };
+  const compare = (r, name, a, b) => {
+    r[name] = { raster: differ(a.off, b.off), ray: differ(a['0'], b['0']), settled: a.settledoff && a.settled0 && b.settledoff && b.settled0 };
+  };
+  const open = async (name, over, eye) => {
+    state.world = 'clay'; state.clay = clayDesc(over); fillWorlds(); fillDepth();
+    await loadWorld(true);
+    const c = 2 ** (W.D - 1);
+    if (eye){ cam.eye = eye(c); cam.yaw = EDIT_LOOK.yaw; cam.pitch = EDIT_LOOK.pitch; }
+    setEditMode(true, { lock: false });
+    dirty = true;
+  };
+  const failedBefore = () => streamer.S.stats.failed;
+  try {
+    for (const name of opts.worlds ?? Object.keys(EDIT_WORLDS)){
+      const def = EDIT_WORLDS[name], rand = mulberry(11), r = { name };
+      await open(name, def.over, def.eye);
+      report.lock = edit.noLock;
+      r.param = clayParam(W.clay); r.mode = pool.mode;
+      const voxels0 = W.voxels, root0 = W.root, base = await frames(name + ' before');
+      await settle(name + ' density');
+      const rootsHeld = new Set([root0]), look = { yaw: cam.yaw, pitch: cam.pitch };
+      // One death, in the first world: a slot only restarts once (stream-pool.js).
+      const clicks = opts.clicks ?? def.clicks, killAt = pool.liveWorkers > 1 && !report.killed ? clicks >> 1 : -1;
+      let done = 0, misses = 0;
+      // Mixed sizes and colours, near the same spot, with no frames between some of
+      // them: clicks faster than jobs, so a later edit jumps over a waiting one.
+      for (let i = 0; i < clicks; i++){
+        cam.yaw = look.yaw + (rand() - 0.5) * 0.4; cam.pitch = look.pitch + (rand() - 0.5) * 0.15;
+        edit.level = [0, 0, 0, 1, 3, 6][Math.floor(rand() * 6)];
+        setSlot(Math.floor(rand() * PALETTE.length));
+        const kind = rand() < 0.6 ? 'place' : 'break';
+        if (editStep(kind)){ done++; rootsHeld.add(W.edit.log.root); } else misses++;
+        if (i === killAt){ const slot = pool.slots.find(s => !s.dead && s.ready); slot.fail('editSelftest: a worker died'); report.killed = name; r.killedAt = i; }
+        await pump(Math.floor(rand() * 4), name + ' clicks');
+        if (!rootsHeld.has(streamer.S.world.root)) report.violations.push(`${name}: showing root ${streamer.S.world.root}, which the log never held`);
+      }
+      // Place red, break it, place blue: the same root with another colour, §5's trap.
+      cam.yaw = look.yaw; cam.pitch = look.pitch; edit.level = 0;
+      setSlot(5); const a0 = editStep('place'), redRoot = W.edit.log.root;
+      await pump(2, name + ' recolour');
+      const b0 = editStep('break');
+      await pump(2, name + ' recolour');
+      setSlot(4); const c0 = editStep('place');
+      r.recolour = { steps: [a0, b0, c0], sameRoot: redRoot === W.edit.log.root };
+      // What's under the crosshair is that blue block, with no frame having shown it
+      // yet: taking its colour reads the log, not the screen, or the world's field.
+      setSlot(0);
+      r.taken = takeColour() && edit.colour === PALETTE[4];
+      // Two breaks with no frame between them take two voxels: the second aims at
+      // what the first left, not at what's on screen.
+      { const v0 = (W.counts.update(), W.counts.of(W.edit.log.root)), n0 = W.edit.log.count;
+        const twice = [editStep('break'), editStep('break')];
+        W.counts.update();
+        // (Past 2^53 a count can't feel a voxel: flat ground's says nothing.)
+        r.doubleBreak = { twice, ops: W.edit.log.count - n0, voxels: v0 < 2 ** 53 ? v0 - W.counts.of(W.edit.log.root) : 2 }; }
+      await settle(name + ' rest');
+      /* The same trap with nothing to rebuild it but the paint. Red is on screen, and
+         an edit two chunks away is open, so a break and a blue place both wait behind
+         it and the next edit jumps straight past them: that chunk's ids come out the
+         same, and only setRoot's paint says its colour moved. */
+      { const chunkOf = t => [t.X >> 6, t.Y >> 6, t.Z >> 6];
+        cam.yaw = look.yaw; cam.pitch = look.pitch; edit.level = 0; setSlot(5);
+        const red = editStep('place'), at = updateAim().breakAt, rootRed = W.edit.log.root;
+        await settle(name + ' paint');
+        let away = null;
+        for (let i = 0; i < 2048 && !away; i++){
+          cam.yaw = look.yaw + (i & 63) * Math.PI / 32; cam.pitch = -1.5 + (i >> 6) * 0.04;
+          const t = updateAim()?.placeAt, a = t && chunkOf(t), b = chunkOf(at);
+          if (a && Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) >= 2) away = t;
+        }
+        const opened = !!away && editStep('place');
+        cam.yaw = look.yaw; cam.pitch = look.pitch;
+        const hit = updateAim()?.breakAt, gone = editStep('break');
+        setSlot(4);
+        const blue = editStep('place'), again = updateAim()?.breakAt;
+        r.paintOnly = { red, opened, gone, blue, sameBlock: hit?.X === at.X && hit?.Y === at.Y && hit?.Z === at.Z && again?.X === at.X && again?.Y === at.Y && again?.Z === at.Z };
+        await settle(name + ' paint rest'); }
+      r.ops = W.edit.log.count; r.done = done; r.misses = misses; r.flips = streamer.S.stats.flips;
+      r.exportDisabled = $('fileExport').disabled && $('shelfAdd').disabled;
+      r.voxels = W.voxels; r.voxelsEqualLog = W.voxels === W.counts.of(W.edit.log.root);
+      r.samples = W.edit.samples.length;
+      const edited = await frames(name + ' edited');
+      await settle(name + ' density');
+      // Every step back, some of them in a burst.
+      const steps = W.edit.log.count;
+      for (let i = 0; i < steps; i++){ editStep('undo'); await pump(Math.floor(rand() * 3), name + ' undo'); }
+      await settle(name + ' undone');
+      r.undone = { root: W.root === root0, voxels: W.voxels === voxels0, exportEnabled: !$('fileExport').disabled && !$('shelfAdd').disabled, canRedo: W.edit.log.canRedo };
+      const undone = await frames(name + ' undone');
+      compare(r, 'undoneVsBase', undone, base);
+      await settle(name + ' density');
+      for (let i = 0; i < steps; i++){ editStep('redo'); await pump(Math.floor(rand() * 3), name + ' redo'); }
+      await settle(name + ' redone');
+      const redone = await frames(name + ' redone');
+      compare(r, 'redoneVsEdited', redone, edited);
+      r.failed = failedBefore();
+      // The twin: the log's ops in a store of their own, and workers given them
+      // once, with no history. It shares nothing with the world above but the ops.
+      { const E = W.edit, store = createStore(), { root: start } = buildClay(W.clay, store), root = replay(store, W.D, start, E.log.ops());
+        const counts = createCounts(store), snap = worldSnapshot(store, root, W.D, { counts, colour: W.colour }), delta = E.log.delta(-1, 0);
+        r.twinVoxels = counts.of(root) === W.voxels;
+        W = { ...W, store, root, counts, edit: null, voxels: counts.of(root) };
+        ray.frame = null;
+        streamer.setWorld(createWorld(store, root, W.D));
+        pool.setWorld(snap, ++worldEpoch);
+        pool.tail({ from: store.maxId + 1, keys: new Uint32Array(0), counts: new Float64Array(0), poses: null, edits: delta }); }
+      dirty = true;
+      const twin = await frames(name + ' twin');
+      compare(r, 'twinVsEdited', twin, edited);
+      r.lit = lit(edited.off); r.changed = differ(edited.off, base.off);
+      report.worlds.push(r);
+    }
+    // The empty world: the first block goes in the air, and breaking it empties
+    // the world again. Nothing can be drawn before it or after.
+    { const r = { name: 'empty' };
+      await open('empty', { lump: 0, ground: false });
+      await settle('empty');
+      r.clearBefore = (view.clear = clearance()) === Infinity ? 'infinite' : view.clear;
+      setEditMode(false);
+      r.before = litPixels();
+      setEditMode(true, { lock: false });
+      // Its outline is all there is on screen, 16 voxels off with the frame's near at 64.
+      r.aim = !!updateAim() && !updateAim().hit;
+      r.outline = litPixels();
+      r.breakRefused = !editStep('break');
+      edit.level = 2; setSlot(6);
+      r.placed = editStep('place');
+      await settle('first block');
+      r.clearAfter = view.clear;
+      r.voxels = W.voxels;
+      cam.yaw += 0;
+      r.lit = litPixels();
+      r.aimHit = !!updateAim()?.hit;
+      r.broke = editStep('break');
+      await settle('emptied again');
+      r.voxelsAfter = W.voxels; r.rootEmpty = W.root === EMPTY;
+      setEditMode(false);
+      r.after = litPixels();
+      report.worlds.push(r); }
+    // A miss on a world with something in it, and out of reach: nothing happens.
+    { const r = { name: 'misses' };
+      await open('misses', { lump: 64 }, null);
+      const ops0 = W.edit.log.count;
+      cam.yaw = Math.PI + 0.6; cam.pitch = 0.3;   // away from the lump
+      r.skyPlace = editStep('place'); r.skyBreak = editStep('break');
+      // The lump is ahead, and past a voxel's reach of 128.
+      const v = defaultView(), f0 = [Math.cos(v.pitch) * Math.sin(v.yaw), Math.sin(v.pitch), Math.cos(v.pitch) * Math.cos(v.yaw)];
+      cam.yaw = v.yaw; cam.pitch = v.pitch; cam.eye = v.eye.map((x, a) => x - 500 * f0[a]);
+      edit.level = 0; updateAim();
+      r.far = edit.far; r.reach = reachOf(0);
+      r.farPlace = editStep('place');
+      r.ops = W.edit.log.count - ops0;
+      report.worlds.push(r); }
+    // Off clay: refused, and the mode doesn't stick to a world that can't.
+    { state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
+      await loadWorld(true);
+      report.offClay = { leftMode: !edit.on, refused: setEditMode(true) === false, still: !edit.on, step: editStep('break') }; }
+  } finally {
+    setEditMode(false);
+    state.clay = saved.clay; setPath(saved.path);
+    auto = saved.auto;
+  }
+  report.glError = gl.getError();
+  report.mode = pool.mode;
+  report.liveWorkers = pool.liveWorkers;
+  report.ms = Math.round(performance.now() - t0);
+  window.__editSelftest = report;
+  return report;
+};
+
+/* ---- what a click costs, on this machine ---------------------------------------
+   editBench(), or ?editbench: the first real latency number (§11.8 step 4). The
+   page's own loop runs, drawing on your GPU, while clicks land at the rate of a held
+   button, on the three views experiments/edit-stream.mjs simulated. Each row's time
+   is from the click to the end of the frame that submits its flip. Paste the HUD's
+   text into docs/edit-mode-log.md §5. */
+window.editBench = async function editBench({ clicks = 16, gapMs = 200, worlds = Object.keys(EDIT_WORLDS) } = {}){
+  const savedClay = state.clay, rows = [], status = t => { benchHud.status = t; hud(); };
+  const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+  const until = async (test, ms) => { const end = performance.now() + ms; while (performance.now() < end){ if (test()) return true; await nextFrame(); } return false; };
+  const stat = a => ({ median: medianOf(a), most: a.length ? Math.max(...a) : NaN });
+  for (const name of worlds){
+    status(`edit bench: ${name}, loading`);
+    state.world = 'clay'; state.clay = clayDesc(EDIT_WORLDS[name].over); fillWorlds(); fillDepth();
+    await loadWorld(true);
+    cam.eye = EDIT_WORLDS[name].eye(2 ** (W.D - 1)); cam.yaw = EDIT_LOOK.yaw; cam.pitch = EDIT_LOOK.pitch; dirty = true;
+    const converged = await until(isConverged, 300000);
+    setEditMode(true, { lock: false });
+    for (const kind of ['place', 'break']){
+      status(`edit bench: ${name}, ${kind}`);
+      const E = W.edit, rand = mulberry(7);
+      E.samples.length = 0;
+      let misses = 0, late = 0;
+      for (let i = 0; i < clicks; i++){
+        cam.yaw = EDIT_LOOK.yaw + (rand() - 0.5) * 0.4; cam.pitch = EDIT_LOOK.pitch + (rand() - 0.5) * 0.15;
+        await nextFrame();
+        if (!editStep(kind)){ misses++; continue; }
+        const t = performance.now();
+        if (!await until(() => !E.pending.length, 15000)) late++;
+        await sleep(Math.max(0, gapMs - (performance.now() - t)));
+      }
+      const S = E.samples, frameIntervals = frameMs;
+      rows.push({ world: name, kind, clicks: S.length, misses, late, converged, cut: streamer.S.sel?.nodes.size ?? 0,
+                  ms: stat(S.map(x => x.ms)), frames: stat(S.map(x => x.frames)), chunks: stat(S.map(x => x.chunks)),
+                  kb: stat(S.map(x => x.bytes / 1024)), setRootMs: stat(S.map(x => x.setRootMs)), logMs: stat(S.map(x => x.logMs)), frameMs: frameIntervals });
+      // Back to the world as it was. The same view and seed would otherwise have
+      // the break row take back the blocks the place row just put there, 2 chunks
+      // in the air, and not the 14 of breaking the ground (my first run did).
+      while (E.log.canUndo) editStep('undo');
+      await until(isConverged, 120000);
+    }
+    setEditMode(false);
+  }
+  state.clay = savedClay;
+  benchHud.status = '';
+  return { renderer: rendererName(), size: [canvas.width, canvas.height], workers: pool.liveWorkers, mode: pool.mode, rows };
+};
+function editBenchText(r){
+  const two = s => `${s.median.toFixed(s.median < 10 ? 2 : 0)} / ${s.most.toFixed(s.most < 10 ? 2 : 0)}`;
+  return `<b>edit bench</b> ${r.renderer}, ${r.size.join('×')}, ${r.workers} workers; median / most\n` + r.rows.map(x =>
+    `  ${x.world} ${x.kind} (${x.clicks} clicks, cut ${x.cut}): <b>${two(x.ms)} ms</b>, ${two(x.frames)} frames, ${two(x.chunks)} chunks, ${two(x.kb)} KB, setRoot ${two(x.setRootMs)} ms, log ${two(x.logMs)} ms, rAF ${x.frameMs.toFixed(1)} ms` +
+    (x.misses ? `, ${x.misses} misses` : '') + (x.late ? ` <span class="warn">${x.late} late</span>` : '') + (x.converged ? '' : ' <span class="warn">not converged</span>')).join('\n');
+}
+
 async function boot(){
   bindControls();
   fillWorlds(); fillDepth();
@@ -3465,6 +4091,17 @@ async function boot(){
     } catch (e){
       console.error('streamBench failed', e);
       benchHud.text = `<b>bench</b> <span class="warn">failed: ${e && e.message || e}</span> (the console has the stack)`;
+    }
+    hud();
+  }
+  if (params.has('editbench')){
+    try {
+      const r = await editBench();
+      console.log('editBench', JSON.stringify(r, null, 1));
+      benchHud.text = editBenchText(r);
+    } catch (e){
+      console.error('editBench failed', e);
+      benchHud.text = `<b>edit bench</b> <span class="warn">failed: ${e && e.message || e}</span> (the console has the stack)`;
     }
     hud();
   }
