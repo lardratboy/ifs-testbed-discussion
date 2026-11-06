@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, createCounts, applyG, INV, OH48, FIRST_NODE } from '../dag-core.js';
 import { expandChunk, expandWorld, mortonOf, mortonXYZ, packRecord, cellOf, maskOf, poseOf,
-         cellBox, CELL_MASK, LOD_RULES, shownMask } from '../chunk-core.js';
+         cellBox, CELL_MASK, LOD_RULES, shownMask, quadsShown } from '../chunk-core.js';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 import { SHAPES, denseShape } from '../experiments/shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf, denseOf } from '../experiments/testbed-corpus.mjs';
@@ -506,6 +506,13 @@ test('seams: main records are unchanged, the tail is exactly the oracle\'s, and 
     const { N, main, tail, closed } = seamOracle(occ, R, l, rule);
     const gotMain = new Map(), gotTail = new Set(), gotClosed = new Map();
     seamed.forEach((c, i) => {
+      // The viewer's triangle count, against the mask the shader shows, on every set of open sides.
+      for (let open = 0; open < 64; open++){
+        let want = 0;
+        const n = open ? c.records.length : c.count;
+        for (let j = 0; j < n; j++){ const m = shownMask(c.records[j], open); for (let s = 0; s < 6; s++) want += m >> s & 1; }
+        assert.equal(quadsShown(c.quads, c.openQuads, open), want, `${label} chunk ${c.chunk}: faces shown under open sides ${open}`);
+      }
       assert.ok(bytesOf(c.records.subarray(0, c.borderStart)).equals(bytesOf(plain[i].records)), `${label} chunk ${c.chunk}: main records moved`);
       assert.equal(c.records.length, c.borderStart + c.borderCount);
       c.records.forEach((r, j) => {
