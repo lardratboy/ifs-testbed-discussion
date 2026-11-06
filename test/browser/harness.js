@@ -96,6 +96,10 @@ export async function launchChrome(chrome){
     '--no-first-run', '--no-default-browser-check', '--window-size=1200,800',
     '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`, 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // A script that crashes never reaches close(), and its Chrome would run on with no
+  // parent, spinning a page's loop for days: three of them once held about 7 cores,
+  // under every "load average about 20" in these notes (docs/edit-mode-log.md §5).
+  process.once('exit', () => proc.kill('SIGKILL'));
   // Chrome prints "DevTools listening on ws://..." to stderr once the port is chosen.
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = '';

@@ -187,6 +187,91 @@ export function aimAt(store, root, D, eye, dir, level){
   return { hit, breakAt: breakTarget(hit, level), placeAt: at && !enclosesEye(at, eye) ? at : null };
 }
 
+/* What a click means when the pick misses (docs/edit-mode-log.md §3). Nothing, on
+   a world with anything in it: a stray click at the sky shouldn't litter it. But
+   an empty world has no face to place against, so its first block goes in the air,
+   AIR_PER_SIDE block sides along the ray. §11.4 suggested a grid plane as well,
+   which is a question of feel; this much lets you start.
+
+   That's further than the block's diagonal, so the block can't hold the eye.
+   Outside the world there's nothing to place. */
+export const AIR_PER_SIDE = 16;
+export function aimInAir(root, D, eye, dir, level){
+  if (root !== EMPTY) return null;
+  const l = Math.hypot(dir[0], dir[1], dir[2]);
+  if (!(l > 0)) return null;
+  const S = 2 ** level, t = AIR_PER_SIDE * S / l, cell = [0, 0, 0], side = 2 ** (D - level);
+  for (let a = 0; a < 3; a++){
+    cell[a] = Math.floor((eye[a] + dir[a] * t) / S);
+    if (!(cell[a] >= 0 && cell[a] < side)) return null;
+  }
+  return { hit: null, breakAt: null, placeAt: { level, X: cell[0], Y: cell[1], Z: cell[2] } };
+}
+
+/* ---- what the page draws and when it repeats -------------------------------
+   Blocks run from one voxel to side 64, a chunk (§11.7): past that the wheel would
+   be choosing between things too big to aim. The palette is r | g << 8 | b << 16,
+   the log's colours. */
+export const MAX_BLOCK_LEVEL = 6;
+export const PALETTE = [0xb5784f, 0x8c8c94, 0xd9c28f, 0x5f8f4e, 0x4f7fb5, 0xb54f4f, 0xe0b040, 0xe8e8e8]
+  .map(rgb => (rgb >> 16 & 255) | (rgb & 0xff00) | (rgb & 255) << 16);
+
+/* The edges of a box as an eye sees it, eye-relative, six floats an edge, for
+   line drawing without a depth test: the ray pass writes no depth, so there's
+   none to test against. So this does what a solid box would: an edge shows if a
+   face next to it looks at the eye. 4 edges facing one face, 7 facing two, 9 facing
+   three. An eye inside the box (you can break the voxel you're in) sees all 12.
+
+   Each end is clipped to `near` along `fwd`, because an end behind the eye would
+   divide by a negative w and throw its line across the screen. `lo` and `hi` are
+   in doubles and the difference with the eye is taken here, so the float32 the GPU
+   gets holds a small number at any depth. */
+export function boxEdges(lo, hi, eye, fwd, near = 0){
+  const rel = [[lo[0] - eye[0], lo[1] - eye[1], lo[2] - eye[2]], [hi[0] - eye[0], hi[1] - eye[1], hi[2] - eye[2]]];
+  // faces[s][a]: does the low (s = 0) or high (s = 1) face of axis a look at the eye?
+  const faces = [[0, 1, 2].map(a => rel[0][a] > 0), [0, 1, 2].map(a => rel[1][a] < 0)];
+  const inside = ![0, 1, 2].some(a => faces[0][a] || faces[1][a]);
+  const out = [], f = a => a[0] * fwd[0] + a[1] * fwd[1] + a[2] * fwd[2];
+  for (let a = 0; a < 3; a++){
+    const b = (a + 1) % 3, c = (a + 2) % 3;
+    for (let sb = 0; sb < 2; sb++) for (let sc = 0; sc < 2; sc++){
+      if (!inside && !faces[sb][b] && !faces[sc][c]) continue;
+      let p = [0, 0, 0], q = [0, 0, 0];
+      p[a] = rel[0][a]; q[a] = rel[1][a]; p[b] = q[b] = rel[sb][b]; p[c] = q[c] = rel[sc][c];
+      const dp = f(p), dq = f(q);
+      if (dp < near && dq < near) continue;
+      if (dp < near || dq < near){
+        const t = (near - dp) / (dq - dp), m = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+        if (dp < near) p = m; else q = m;
+      }
+      out.push(p[0], p[1], p[2], q[0], q[1], q[2]);
+    }
+  }
+  return new Float32Array(out);
+}
+
+/* Holding a button repeats, at Minecraft's rate as I remember it (§11.1). A press
+   acts at once, in its own event, and this only says when the next one is due. A
+   long frame gets one repeat, not a burst of them: a stall shouldn't dig a hole. */
+export const REPEAT_MS = 200;
+export function createRepeat(interval = REPEAT_MS){
+  const next = new Map();
+  return {
+    press(button, now){ next.set(button, now + interval); },
+    release(button){ next.delete(button); },
+    clear(){ next.clear(); },
+    get held(){ return [...next.keys()]; },
+    due(now){
+      const out = [];
+      for (const [button, at] of next) if (now >= at){
+        out.push(button);
+        next.set(button, now - at < interval ? at + interval : now + interval);
+      }
+      return out;
+    },
+  };
+}
+
 /* ---- the colour table -----------------------------------------------------
    Whose colour is this voxel? The latest block covering it, or else the world's
    field. A block's colour wins over whatever it swallows (§11.5).
