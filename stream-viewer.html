@@ -16,6 +16,10 @@
   #hudToggle{ position:fixed; right:10px; top:8px; background:rgba(0,0,0,.55); color:#8a8a9e; font:inherit; letter-spacing:inherit;
               padding:2px 8px; border-radius:4px; border:1px solid rgba(255,255,255,.1); cursor:pointer; }
   #hudToggle:hover{ color:#b8b8cc; border-color:rgba(255,255,255,.3); }
+  /* What's left of the HUD when it's off (docs/hud-toggle.md). Same corner, same box.
+     Tabular figures, so the box doesn't shiver as the number changes. */
+  #fps{ position:fixed; right:10px; bottom:8px; background:rgba(0,0,0,.55); padding:2px 8px; border-radius:4px; color:#a0a0b2;
+        border:1px solid rgba(255,255,255,.07); pointer-events:none; font-variant-numeric:tabular-nums; }
   #hud b{ color:#a0a0b2; font-weight:normal; }
   #hud .sec{ color:#3e3e4c; }
   #hud .warn{ color:#d08a5a; }
@@ -161,6 +165,7 @@ pad: L stick move, R stick look, RT/LT up/down
 ?occlusion=queries|depth (off by default)   occlusionSelftest()</div>
 </div>
 <div id="hud" hidden></div>
+<div id="fps" hidden>– fps</div>
 <button id="hudToggle" title="show or hide the panels (H)">show HUD (H)</button>
 <div id="cross" hidden></div>
 <div id="editBar" hidden><div id="editSwatches"></div><div id="editNote"></div></div>
@@ -1771,6 +1776,7 @@ function boxVisible(planes, lo, size){
 let hudOn = params.get('hud') === '1' || ['bench', 'editbench', 'selftest'].some(p => params.has(p));
 function showPanels(){
   $('hud').hidden = !hudOn;
+  $('fps').hidden = hudOn;      // under the lock too: it asks nothing of the pointer
   // There's no pointer under the lock to use the controls or the button with, and
   // the controls cover a third of a small window.
   $('ctl').hidden = !hudOn || edit.locked;
@@ -2529,8 +2535,23 @@ function hud(){
     gpuMs: { raster: timers.raster, ray: timers.ray } };
 }
 
+/* The fps corner: frames counted over half a second, not 1000 / frameMs. frameMs clamps
+   each frame to 100 ms, which suits move() and would have this read 10 fps on a page
+   doing 2. A frame longer than the window counts as what it is, and only a tab coming
+   back restarts the count, because rAF stops while it's hidden and that isn't a slow frame. */
+const fps = { from: 0, frames: 0 };
+document.addEventListener('visibilitychange', () => { fps.from = 0; });
+function countFrame(now){
+  if (!fps.from){ fps.from = now; fps.frames = 0; return; }
+  fps.frames++;
+  if (now - fps.from < 500) return;
+  const rate = fps.frames * 1000 / (now - fps.from);
+  $('fps').textContent = `${rate.toFixed(rate < 10 ? 1 : 0)} fps`;
+  fps.from = now; fps.frames = 0;
+}
 let hudTick = 0;
 function loop(now){
+  countFrame(now);
   const dt = Math.min(100, now - lastT); lastT = now;
   frameMs = frameMs * 0.9 + dt * 0.1;
   if (auto){
