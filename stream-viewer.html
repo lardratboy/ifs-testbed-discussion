@@ -11,6 +11,11 @@
   #hud{ position:fixed; right:10px; bottom:8px; text-align:right; white-space:pre;
         background:rgba(0,0,0,.55); padding:8px 12px; border-radius:6px;
         border:1px solid rgba(255,255,255,.07); pointer-events:none; }
+  /* The HUD button (docs/hud-toggle.md). Top right, the one corner neither panel
+     grows into. */
+  #hudToggle{ position:fixed; right:10px; top:8px; background:rgba(0,0,0,.55); color:#8a8a9e; font:inherit; letter-spacing:inherit;
+              padding:2px 8px; border-radius:4px; border:1px solid rgba(255,255,255,.1); cursor:pointer; }
+  #hudToggle:hover{ color:#b8b8cc; border-color:rgba(255,255,255,.3); }
   #hud b{ color:#a0a0b2; font-weight:normal; }
   #hud .sec{ color:#3e3e4c; }
   #hud .warn{ color:#d08a5a; }
@@ -87,7 +92,7 @@
 </head>
 <body>
 <canvas id="gl" tabindex="0"></canvas>
-<div id="ctl">
+<div id="ctl" hidden>
   <label>world <select id="world"></select></label>
   <label id="depthL">depth <select id="depth"></select></label>
   <label id="seedL" hidden>seed <input id="seed" type="number" min="1" max="65535"><button id="seedDown" title="the previous seed ([)">−</button><button id="seedUp" title="the next seed (])">+</button><button id="seedRand" title="a random seed (R)">random</button></label>
@@ -136,6 +141,7 @@
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×8   wheel: speed   F: freeze cut
+H: show or hide these panels
 [ / ]: seed − / +   R: a random seed
 drop .vdag files anywhere to open them
 B: edit mode, on clay and flat ground. Esc leaves
@@ -149,11 +155,13 @@ pad: L stick move, R stick look, RT/LT up/down
 ?world=kit:1&amp;kit=D,libs,ornaments,ground,colour
 ?world=caves:&lt;seed&gt;&amp;depth=10..12   (scatter:, lattice:, kit: the same)
 ?world=clay&amp;clay=D,lump,shape,ground   (lump 0: flat ground, or empty without ground)
+?hud=1 opens with the panels
 ?quiet draws once converged   ?selftest runs streamSelftest()
 ?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
 ?occlusion=queries|depth (off by default)   occlusionSelftest()</div>
 </div>
-<div id="hud"></div>
+<div id="hud" hidden></div>
+<button id="hudToggle" title="show or hide the panels (H)">show HUD (H)</button>
 <div id="cross" hidden></div>
 <div id="editBar" hidden><div id="editSwatches"></div><div id="editNote"></div></div>
 <div id="dropHint" hidden>drop world files to open them</div>
@@ -1396,6 +1404,7 @@ const colourNote = status => ({
 })[status] ?? esc(status);
 function showFile(html = ''){
   $('fileInfo').innerHTML = html;
+  if (html.includes('class="warn"')) setHud(true);
 }
 function fillShelf(){
   const onShelf = isFile(state.world);
@@ -1471,6 +1480,7 @@ async function openFiles(fileList){
     state.world = added[0].id; state.depth = added[0].D;
     fillWorlds(); fillDepth();
     await loadWorld(true);
+    if (W?.file && colourNote(W.file.colourStatus).includes('class="warn"')) setHud(true);
   }
   return { added, problems };
 }
@@ -1749,6 +1759,32 @@ function boxVisible(planes, lo, size){
   return true;
 }
 
+/* ---- the panels ------------------------------------------------------------ */
+/* Both panels, the numbers and the controls, are one switch, and off by default:
+   the world gets the window (docs/hud-toggle.md). Off only hides them. hud() keeps
+   writing, because __stream is refreshed there and the tests read its text.
+
+   Whatever was asked for and only says so in a panel opens them, or it would seem
+   to do nothing: a bench or selftest report, a file that wouldn't open or write,
+   colour from a file that's wrong. The state lives in the link, like the rest of
+   the view, so a reload keeps it. */
+let hudOn = params.get('hud') === '1' || ['bench', 'editbench', 'selftest'].some(p => params.has(p));
+function showPanels(){
+  $('hud').hidden = !hudOn;
+  // There's no pointer under the lock to use the controls or the button with, and
+  // the controls cover a third of a small window.
+  $('ctl').hidden = !hudOn || edit.locked;
+  $('hudToggle').hidden = edit.locked;
+  $('hudToggle').textContent = hudOn ? 'hide HUD (H)' : 'show HUD (H)';
+}
+function setHud(on){
+  hudOn = on;
+  showPanels();
+  const q = new URLSearchParams(location.search);
+  if (on) q.set('hud', '1'); else q.delete('hud');
+  history.replaceState(null, '', '?' + q);
+}
+
 /* ---- input --------------------------------------------------------------- */
 const keys = new Set();
 addEventListener('keydown', e => {
@@ -1756,6 +1792,7 @@ addEventListener('keydown', e => {
   if (editKey(e)) return;
   keys.add(e.code);
   if (e.code === 'KeyF') toggleFreeze();
+  if (e.code === 'KeyH' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) setHud(!hudOn);
   // The seed keys leave modified presses alone (cmd-R reloads, and shouldn't roll a seed first).
   // In edit mode they do nothing: a new seed is a new world, and it would take your
   // edits with it (realtimecsg.md §11.6).
@@ -1901,8 +1938,7 @@ document.addEventListener('pointerlockerror', () => { if (edit.on){ edit.noLock 
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas, lost = edit.locked && !locked;
   edit.locked = locked;
-  // There's no pointer to use the panel with, and it covers a third of a small window.
-  $('ctl').hidden = locked;
+  showPanels();
   // The browser's own Esc only tells us this way, and it means "let go of my mouse".
   if (lost && edit.on) setEditMode(false);
 });
@@ -2059,6 +2095,8 @@ function saveView(){
   history.replaceState(null, '', '?' + q);
 }
 function bindControls(){
+  showPanels();
+  $('hudToggle').addEventListener('click', e => { e.currentTarget.blur(); setHud(!hudOn); });
   $('detail').value = state.detail; $('detailV').textContent = state.detail;
   $('max').value = String(state.max); $('rule').value = state.rule; $('color').value = String(state.color);
   $('cache').value = String(state.cache); $('seams').value = state.seams ? '1' : '0';
@@ -3447,6 +3485,7 @@ function benchText(r){
    your first bench: it isn't a default, and each row costs two timings. */
 const BENCH_MODES = ['off', 'off/queries', 'off/depth', 'density', 'density/queries', 'density/depth', 'density/discard', 'density/full', '3', '1', '0'];
 window.streamBench = async function streamBench({ frames = 120, modes = BENCH_MODES, clock } = {}){
+  setHud(true);   // its progress and report are read from the HUD
   if (clock === 'timer' && !timerExt) return { error: 'EXT_disjoint_timer_query_webgl2 is not available in this browser' };
   const useTimer = clock ? clock === 'timer' : !!timerExt;
   const saved = { auto, path: state.path, stencil: state.stencil, rayMiss: state.rayMiss, occlusion: state.occlusion }, rows = [], withoutOf = new Map();
@@ -3719,8 +3758,9 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       ['cut.vdag', all.bytes.subarray(0, all.bytes.length >> 1), /damaged/],
       ['flipped.vdag', (() => { const b = one.bytes.slice(), at = b.length - 3; b[at] ^= 0xff; return b; })(), /damaged/],
     ]){
+      setHud(false);
       const said = await opened(viaDrop, [[name, bytes]]);
-      report.bad.push({ name, said, matched: want.test(said), stayed: W.id === staying && shelf.length === shelfSize, warned: !!$('fileInfo').querySelector('.warn') });
+      report.bad.push({ name, said, matched: want.test(said), stayed: W.id === staying && shelf.length === shelfSize, warned: !!$('fileInfo').querySelector('.warn'), panels: !$('ctl').hidden });
     }
     // One good and one bad together: the good one still opens.
     report.mixed = await opened(viaDrop, [['bad.vdag', new Uint8Array(9)], [one.name, one.bytes]]);
@@ -3743,9 +3783,10 @@ window.fileSelftest = async function fileSelftest(opts = {}){
     { const s = createStore(), root = s.fromField(7, fieldOf(SHAPES.find(x => x.name === 'sphere'), 7)).root;
       const file = await core.writeVdag([{ keys: s.snapshot().keys, root, D: 7, name: '<img src=x onerror="window.__pwned=1">', colour: { kind: 'shape', name: 'sphere', D: 7 } }],
                                         { colourOf: () => () => 12345 });
+      setHud(false);
       await opened(viaDrop, [['<b>odd</b>.vdag', file]]);
       dirty = true; await settle(); frame({ draw: false }); hud(); await sleep(50);
-      report.stale = { status: W.file?.colourStatus, warned: /has changed since/.test($('hud').textContent), imgInHud: !!$('hud').querySelector('img, b b'), imgInInfo: !!$('fileInfo').querySelector('img, b'),
+      report.stale = { status: W.file?.colourStatus, panels: !$('hud').hidden, warned: /has changed since/.test($('hud').textContent), imgInHud: !!$('hud').querySelector('img, b b'), imgInInfo: !!$('fileInfo').querySelector('img, b'),
                        option: [...$('world').options].some(o => o.textContent.startsWith('<img')), pwned: !!window.__pwned, noUrl: !new URLSearchParams(location.search).has('world') }; }
     // 9. A D = 5 world can't be streamed, and an empty one has nothing to show.
     { const s = createStore(), small = s.solid(5);
@@ -4021,6 +4062,7 @@ window.editSelftest = async function editSelftest(opts = {}){
    is from the click to the end of the frame that submits its flip. Paste the HUD's
    text into docs/edit-mode-log.md §5. */
 window.editBench = async function editBench({ clicks = 16, gapMs = 200, worlds = Object.keys(EDIT_WORLDS) } = {}){
+  setHud(true);   // its progress and report are read from the HUD
   const savedClay = state.clay, rows = [], status = t => { benchHud.status = t; hud(); };
   const nextFrame = () => new Promise(r => requestAnimationFrame(r));
   const until = async (test, ms) => { const end = performance.now() + ms; while (performance.now() < end){ if (test()) return true; await nextFrame(); } return false; };

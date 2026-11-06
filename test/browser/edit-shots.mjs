@@ -34,7 +34,7 @@ await s.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 680, d
 const settled = label => s.waitFor(`window.__stream && window.__stream.cut && window.__stream.missing === 0 && window.__stream.pending === 0 && window.__stream.holes === 0 && !__edit.state().editing`,
                                    { timeout: 600000, label });
 for (const [name, def] of Object.entries(SHOTS)){
-  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${def.q}&nolock&quiet` });
+  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${def.q}&nolock&quiet&hud=1` });
   await s.waitFor('!!window.__edit && !!window.__stream && window.__stream.world.id === "clay"', { timeout: 60000, label: 'boot' });
   await s.evaluate(`(() => { __edit.look(${JSON.stringify(def.eye)}, ${def.yaw}, ${def.pitch}); __edit.mode(true, { lock: false }); return true; })()`);
   await settled(`${name} to stream`);

@@ -78,7 +78,7 @@ for (const [name, q] of Object.entries(SHOTS)){
   if (only && !only.test(name)) continue;
   // ?quiet: the page doesn't draw until converged, so admission isn't
   // held to SwiftShader's frame rate.
-  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${q}&quiet` });
+  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${q}&quiet&hud=1` });
   await s.waitFor('window.__stream && window.__stream.cut && window.__stream.missing === 0 && window.__stream.pending === 0 && window.__stream.holes === 0',
                   { timeout: 600000, label: `${name} to converge` });
   await new Promise(r => setTimeout(r, 1500));       // a few more frames, and the HUD

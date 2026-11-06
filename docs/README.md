@@ -28,6 +28,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **Clay** (2026-11-05): the first step toward block editing, flying only so far. A lump to carve at the centre of a deep world, the lump on flat ground, flat ground alone, or empty, all from one descriptor, with a measurement of where depth stops working in a real browser (D = 20 is fine; it drifts from D = 22). See [clay-log.md](clay-log.md).
 
+**The HUD button** (2026-11-06): the stream viewer opens with just the world and a button. The button or `H` shows the numbers and the controls, and `?hud=1` opens with them. See [hud-toggle.md](hud-toggle.md).
+
 **The edit core** (2026-11-05): step 2 toward block editing, still with nothing to click. `place`, `pick`, the colour table and an undo log in [edit-core.js](../edit-core.js), held to dense oracles, at about 10 µs a click. The test §11.4 asked for found that float64 counts did hide a real change from lod 12 up, so "is this node full?" now has an exact answer. See [edit-log.md](edit-log.md).
 
 **Edit mode** (2026-11-05): step 4 toward block editing, and the first thing to click. Press `B` on clay or flat ground: left breaks, right places, the wheel sets the block size, and undo and redo work. See [edit-mode-log.md](edit-mode-log.md).

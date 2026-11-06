@@ -206,10 +206,11 @@ test('real input: B, the mouse, the wheel, the keys, holding, Esc', { skip, time
    tested here, not any browser's lock, which only a real one can say. */
 test('the pointer lock: asked for, a click that only takes the mouse back, Esc leaves', { skip, timeout: 300000 }, async () => {
   consoleErrors.length = 0;
-  await open(`world=clay&clay=12,64,ball,0&workers=2&eye=2051,2120,2053&yaw=0.588&pitch=-1.5&ray=off`);
+  await open(`world=clay&clay=12,64,ball,0&workers=2&eye=2051,2120,2053&yaw=0.588&pitch=-1.5&ray=off&hud=1`);
   const s = browser.session;
   const st = () => s.evaluate('__edit.state()');
   const until = (expr, label) => s.waitFor(expr, { timeout: 60000, label });
+  const hiddenNow = () => s.evaluate(`['hud', 'ctl', 'hudToggle'].map(id => document.getElementById(id).hidden)`);
   await s.evaluate(`(() => {
     const canvas = document.getElementById('gl');
     window.__lock = { asked: 0, element: null, answer: 'grant' };
@@ -234,11 +235,13 @@ test('the pointer lock: asked for, a click that only takes the mouse back, Esc l
   // Granted: now a click acts.
   await s.evaluate(`__lockSet(document.getElementById('gl'))`);
   await until(`__edit.state().locked`, 'the lock');
+  assert.deepEqual(await hiddenNow(), [false, true, true], 'under the lock: the numbers stay, the controls and the button go');
   await left();
   await until(`__edit.state().ops === 1`, 'a click under the lock');
   // The browser's Esc: the lock goes, and edit mode with it.
   await s.evaluate(`__lockSet(null)`);
   await until(`!__edit.state().on`, 'losing the lock to leave edit mode');
+  assert.deepEqual(await hiddenNow(), [false, false, false], 'the panels didn\'t come back with the mouse');
   // Refused (Chrome does, just after an Esc): the mode still works, on the arrow keys.
   await s.evaluate(`__lock.answer = 'refuse'; ${ask}`);
   await until(`__edit.state().on && __edit.state().noLock`, 'a refusal');
