@@ -201,7 +201,7 @@ test('the HUD button: hidden by default, the button and H, the link, benches ope
   };
   const seen = () => s.evaluate(`(() => {
     const on = id => getComputedStyle(document.getElementById(id)).display !== 'none';
-    return { hud: on('hud'), ctl: on('ctl'), button: on('hudToggle'), says: document.getElementById('hudToggle').textContent,
+    return { hud: on('hud'), ctl: on('ctl'), fps: on('fps'), button: on('hudToggle'), says: document.getElementById('hudToggle').textContent,
              url: new URLSearchParams(location.search).get('hud') }; })()`);
   const key = async (code, modifiers = 0) => {
     await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: code, modifiers, windowsVirtualKeyCode: 0 });
@@ -209,13 +209,24 @@ test('the HUD button: hidden by default, the button and H, the link, benches ope
   };
   const box = id => s.evaluate(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })()`);
   const overlap = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
-  const OFF = { hud: false, ctl: false, button: true, says: 'show HUD (H)', url: null };
-  const ON = { hud: true, ctl: true, button: true, says: 'hide HUD (H)', url: '1' };
+  const OFF = { hud: false, ctl: false, fps: true, button: true, says: 'show HUD (H)', url: null };
+  const ON = { hud: true, ctl: true, fps: false, button: true, says: 'hide HUD (H)', url: '1' };
 
   await open('');
   assert.deepEqual(await seen(), OFF, 'the panels should start hidden');
   // Hidden doesn't stop the numbers: __stream and the tests read them.
   assert.match(await s.evaluate(`document.getElementById('hud').textContent`), /resident/);
+
+  // The corner counts frames, and doesn't stop at frameMs's clamp: 200 ms a frame must read
+  // about 5 fps, where 1000 / frameMs would say 10.
+  const reading = `parseFloat(document.getElementById('fps').textContent)`;
+  await s.waitFor(`/^\\d+(\\.\\d)? fps$/.test(document.getElementById('fps').textContent)`, { timeout: 30000, label: 'an fps reading' });
+  await s.evaluate(`(() => { window.__hog = true; (function hog(){ if (!__hog) return; const t = performance.now(); while (performance.now() - t < 200); requestAnimationFrame(hog); })(); return true; })()`);
+  await s.waitFor(`${reading} < 6`, { timeout: 30000, label: 'the corner to read a slow page' });
+  assert.ok(await s.evaluate(`${reading}`) > 0);
+  await s.evaluate(`window.__hog = false`);
+  const fpsBox = await box('fps'), view = await s.evaluate(`[innerWidth, innerHeight]`);
+  assert.ok(view[0] - fpsBox.r === 10 && view[1] - fpsBox.b === 8, 'the fps box isn\'t in the HUD\'s corner');
 
   const b = await box('hudToggle');
   for (const type of ['mousePressed', 'mouseReleased'])

@@ -210,7 +210,7 @@ test('the pointer lock: asked for, a click that only takes the mouse back, Esc l
   const s = browser.session;
   const st = () => s.evaluate('__edit.state()');
   const until = (expr, label) => s.waitFor(expr, { timeout: 60000, label });
-  const hiddenNow = () => s.evaluate(`['hud', 'ctl', 'hudToggle'].map(id => document.getElementById(id).hidden)`);
+  const hiddenNow = () => s.evaluate(`['hud', 'ctl', 'hudToggle', 'fps'].map(id => document.getElementById(id).hidden)`);
   await s.evaluate(`(() => {
     const canvas = document.getElementById('gl');
     window.__lock = { asked: 0, element: null, answer: 'grant' };
@@ -235,13 +235,18 @@ test('the pointer lock: asked for, a click that only takes the mouse back, Esc l
   // Granted: now a click acts.
   await s.evaluate(`__lockSet(document.getElementById('gl'))`);
   await until(`__edit.state().locked`, 'the lock');
-  assert.deepEqual(await hiddenNow(), [false, true, true], 'under the lock: the numbers stay, the controls and the button go');
+  assert.deepEqual(await hiddenNow(), [false, true, true, true], 'under the lock: the numbers stay, the controls and the button go');
+  // H under the lock: no pointer needed, and the corner takes over from the numbers.
+  const pressH = `dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyH' }))`;
+  await s.evaluate(pressH);
+  assert.deepEqual(await hiddenNow(), [true, true, true, false], 'the HUD off under the lock should leave the fps corner');
+  await s.evaluate(pressH);
   await left();
   await until(`__edit.state().ops === 1`, 'a click under the lock');
   // The browser's Esc: the lock goes, and edit mode with it.
   await s.evaluate(`__lockSet(null)`);
   await until(`!__edit.state().on`, 'losing the lock to leave edit mode');
-  assert.deepEqual(await hiddenNow(), [false, false, false], 'the panels didn\'t come back with the mouse');
+  assert.deepEqual(await hiddenNow(), [false, false, false, true], 'the panels didn\'t come back with the mouse');
   // Refused (Chrome does, just after an Esc): the mode still works, on the arrow keys.
   await s.evaluate(`__lock.answer = 'refuse'; ${ask}`);
   await until(`__edit.state().on && __edit.state().noLock`, 'a refusal');
