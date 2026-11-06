@@ -2185,9 +2185,21 @@ function loop(now){
    streamed, its colour field rebuilt in the workers from its descriptor. Frames don't draw, because SwiftShader can't draw a million
    cubes per frame; a draw at the end of each phase must light pixels. */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const gensSeen = { revision: -1, flips: 0, of: new Map() };
 function invariants(phase, report, { noHoles }){
   const S = streamer.S, fr = streamer.frame, drawn = new Set(fr.draw.map(d => d.key));
   const bad = msg => { if (report.violations.length < 20) report.violations.push(`${phase} frame ${report.frames}: ${msg}`); };
+  // Edits (stream-core §2c, §3), as frameChecker holds them: an entry is never
+  // replaced by an older build, and a flip leaves nothing drawn out of date.
+  if (gensSeen.revision !== S.revision){ gensSeen.revision = S.revision; gensSeen.flips = S.stats.flips; gensSeen.of.clear(); }
+  for (const e of S.cache.values()){
+    if (e.gen < (gensSeen.of.get(e.key) ?? 0)) bad(`${e.key} went back to generation ${e.gen}`);
+    gensSeen.of.set(e.key, e.gen);
+  }
+  if (S.stats.flips !== gensSeen.flips){
+    gensSeen.flips = S.stats.flips;
+    for (const d of fr.draw) if (!streamer.current(d.key) && (S.failures.get(d.key) || 0) < 2) bad(`${d.key} drawn out of date after a flip`);
+  }
   for (const d of fr.draw){
     const e = S.cache.get(d.key);
     if (!e) bad(`${d.key} drawn, not resident`);
@@ -2233,10 +2245,11 @@ function invariants(phase, report, { noHoles }){
     if (streamer.kindOf(c.key) !== k){ bad(`${c.key} wants ${streamer.kindOf(c.key)}, the rule says ${k}`); break; }
   }
 }
-// Converged: the whole cut resident, each chunk in the kind it wants.
+// Converged: the whole cut resident, each chunk in the kind it wants and up to
+// date, and no edit waiting.
 const isConverged = () => {
   const S = streamer.S, sel = streamer.sel;
-  return sel && S.pending.size === 0 && S.results.length === 0 && [...sel.nodes.keys()].every(key => S.cache.has(key) && !streamer.stale(key))
+  return sel && !streamer.editing && S.pending.size === 0 && S.results.length === 0 && [...sel.nodes.keys()].every(key => S.cache.has(key) && !streamer.stale(key))
       && streamer.frame.holes.length === 0;
 };
 function litPixels(){

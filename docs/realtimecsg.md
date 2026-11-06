@@ -280,6 +280,8 @@ Everything here reuses a mechanism already there. The closest precedent is §2b'
 - **Queue order.** Edit-stale chunks rank above kind switches (they're wrong, not just dear), near first. A far lod's chunk can wait, and the old one is nearly right at that distance.
 - **New frame invariants**, in `frameChecker` and the page's `invariants()`, per CLAUDE.md's rule: at rest, every drawn chunk's stamp matches the current root; a drawn stamp is never older than one drawn before it.
 
+*(As built, these three traps are gone by another route: an edit's chunks all install together, so no frame mixes two roots. See [edit-stream-log.md](edit-stream-log.md) §2.)*
+
 Then the traps. The first three are real problems for the cover rule, found by reading `coverOf`, none of them measured:
 
 - **Adding to an empty chunk makes a whole region pop coarse.** A chunk that was EMPTY now exists in the cut and isn't resident, so its parent's tiling is incomplete, and "complete beats finer" falls back to the parent: eight fine chunks replaced by one coarse, *old* chunk until the new one lands. For an edit, a missing new child should be treated as complete.
@@ -679,7 +681,7 @@ One-sided growth is free, but it only grows toward +x, +y, +z. Centred growth mo
 
 - **The ray pass takes the eye as float32 voxels** (`uEye`). Raster is eye-relative and doesn't care. At the centre of D = 20 the eye rounds to 1/16 of a voxel; at D = 24, to 1 voxel; at D = 26, to 4. By density the path would trace 116–170 chunks of a flat cut at D ≥ 20, so this does matter. **This is why I'd stop at D = 20 for now.** Going deeper means an eye-relative ray pass, which touches the GLSL and CPU twins, or `?ray=off`.
 - **The depth buffer is 24-bit.** Depth's step at distance z is about z² / (near × 2²⁴), and the cell drawn there is z/256 to z/128. So they're equal at about 65,000–131,000 voxels × near. With the eye 2 voxels off a surface, near is 1. A flat plane's coplanar tops won't fight, but far buildings on it might. Reversed Z on a 32-bit float buffer is the fix, and `rasterTMax` and its float64 copies would change with it.
-- **Counts are float64**, so a single voxel vanishes from a count above 2⁵³, meaning chunks at lod 12 and up. The buried-chunk shortcut could then call a chunk with a hole "full". By my reading that's harmless, since a hole that small moves no cell at that lod, and the sketch's byte-for-byte comparisons only covered lod 0. A test should hold it.
+- **Counts are float64**, so a single voxel vanishes from a count above 2⁵³, meaning chunks at lod 12 and up. The buried-chunk shortcut could then call a chunk with a hole "full". By my reading that's harmless, since a hole that small moves no cell at that lod, and the sketch's byte-for-byte comparisons only covered lod 0. A test should hold it. **The test said otherwise: the shortcut did differ from `expandChunk`, by 4 seam-tail records at lods 12–16, and it's fixed. See [edit-log.md](edit-log.md) §2.**
 
 From memory, Minecraft's world is about 60 million blocks wide, which is D = 26. D = 20 is 1/64 of that width, and it's still a very long flight.
 
@@ -761,8 +763,8 @@ The outline shows the block you'd affect, redrawn each frame from a pick. A plac
 This replaces §10.6. The first thing to look at arrives at step 1, and the first thing to click at step 4:
 
 1. **The flat and empty worlds, flying only.** New world kinds with `colourOf` fields and their `file.test.js` cases. It's small, and it's the first real look at depth in a browser: the far plane, the cap, and how the ray pass behaves at D = 20.
-2. **The pure core**: `place`, `pick`, the colour table and its log, with dense oracles from the sketch, and the test that a coarse job's float64 counts can't hide a real change.
-3. **`setRoot`, stamps with a colour revision, and tails in `stream-core.js`**, with frame invariants, simulated flights and the twin test, which must include break-and-recolour. The cover traps get fixed here, the empty-chunk one first.
+2. **The pure core**: `place`, `pick`, the colour table and its log, with dense oracles from the sketch, and the test that a coarse job's float64 counts can't hide a real change. *Done: [edit-log.md](edit-log.md).*
+3. **`setRoot`, stamps with a colour revision, and tails in `stream-core.js`**, with frame invariants, simulated flights and the twin test, which must include break-and-recolour. The cover traps get fixed here, the empty-chunk one first. *Done, by a different route from §3.4: an edit is a transaction, so `coverOf` didn't change at all. See [edit-stream-log.md](edit-stream-log.md).*
 4. **Edit mode in the flat and empty worlds**: crosshair, outline, place, break, a palette, block sizes, undo, whole jobs, on the main thread. **This is when you can feel it, and the first real latency measurement.**
 5. **Terrain and the kit**, with the brick test and the far lods waiting for a pause, and the shelf rule for leaving a world.
 6. **Lod-0 patches and their small LRU, only if step 4 or 5 shows they're needed.** §11.3 suggests they may not be urgent.

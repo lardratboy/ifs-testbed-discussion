@@ -16,7 +16,11 @@ import assert from 'node:assert/strict';
 import { createStore, createCounts, createClasses, OH48, EMPTY, FIRST_NODE } from '../dag-core.js';
 import { expandChunk } from '../chunk-core.js';
 import { createWorld, selectChunks, coverOf, childrenOf, keyOf, createStreamer, worldSnapshot,
-         createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH, chooseKinds, chunkFootprint } from '../stream-core.js';
+         createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH, chooseKinds, chunkFootprint,
+         stampOf, createPaint, createTailer } from '../stream-core.js';
+import { aimAt, boxOf, createEditLog, createBlockTable, editedField, BREAK, place } from '../edit-core.js';
+import { buildClay, clayDesc } from '../clay-core.js';
+import { attrOf8 } from '../attr-core.js';
 import { colourOf } from '../colours.js';
 import { createSim, line, still, after as waitThen, TEST_COST } from '../experiments/stream-sim.mjs';
 import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
@@ -379,19 +383,29 @@ function expectedKinds(sel, cache, cfg){
   }
   return want;
 }
+// A chunk's node by a walk that shares nothing with chunkNode.
+function walkTo(store, root, D, lod, x, y, z){
+  const levels = D - lod - 6;
+  if (levels < 0) return (x | y | z) === 0 ? root : EMPTY;
+  let id = root;
+  for (let b = levels - 1; b >= 0 && id >= FIRST_NODE; b--) id = store.child(id, (x >> b & 1) | (y >> b & 1) << 1 | (z >> b & 1) << 2);
+  return id;
+}
 /* One checker for every simulated frame. `evicted` is everything disposed
    during the frame; the cut's leaves are the same in update() and in
    service(), so a wanted leaf must never be among them. */
-function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, noHolesAfterTop = false, coloured = true } = {}){
-  let topSeen = false, frames = 0, replaced = 0, switches0 = null;
+function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, noHolesAfterTop = false, coloured = true, oneRoot = null } = {}){
+  let topSeen = false, frames = 0, replaced = 0, switches0 = null, flips = null;
+  const gens = new Map();
   return (row, { st }) => {
     frames++;
     // A streamer flown again (the path test) starts with switches counted.
-    switches0 ??= st.S.stats.switches - row.replaced.length;
+    switches0 ??= st.S.stats.switches + st.S.stats.refreshed - row.replaced.length;
     const S = st.S, fr = st.frame, sel = st.sel, at = `${label} frame ${frames}`;
     checkCover(sel, new Set(S.cache.keys()), fr, at);
     if (row.installs > 1) assert.ok(row.upload <= uploadBytes, `${at}: uploaded ${row.upload} > ${uploadBytes}`);
-    assert.ok(row.pending <= S.cfg.resultLimit, `${at}: ${row.pending} jobs out, limit ${S.cfg.resultLimit}`);
+    // An edit's held results don't count: see stream-core §3.
+    assert.ok(row.pending - row.held <= S.cfg.resultLimit, `${at}: ${row.pending - row.held} jobs out, limit ${S.cfg.resultLimit}`);
     // resultBytes reserves each in-flight job's estimate; one job always goes.
     assert.ok(row.inFlight <= Math.max(1, Math.floor(S.cfg.resultBytes / S.cfg.estimate)), `${at}: ${row.inFlight} in flight`);
     for (const k of row.evicted){
@@ -412,7 +426,25 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
     for (const e of S.cache.values()) bytes += e.bytes;
     assert.equal(S.cacheBytes, bytes, `${at}: cacheBytes ${S.cacheBytes}, entries hold ${bytes}`);
     replaced += row.replaced.length;
-    assert.equal(replaced, S.stats.switches - switches0, `${at}: ${S.stats.switches - switches0} switches, ${replaced} disposed`);
+    const swapped = S.stats.switches + S.stats.refreshed - switches0;
+    assert.equal(replaced, swapped, `${at}: ${swapped} replaced, ${replaced} disposed`);
+    /* Edits (stream-core §2c, §3). An entry is never replaced by an older build.
+       Its stamp is what its root really holds, by a walk of its own. A flip
+       leaves nothing drawn out of date (all of an edit's chunks land together),
+       and with a still, settled eye (`oneRoot`) that holds on every frame: no
+       frame ever mixes two roots. */
+    for (const e of S.cache.values()){
+      const g = gens.get(e.key) ?? 0;
+      assert.ok(e.gen >= g, `${at}: ${e.key} went from generation ${g} back to ${e.gen}`);
+      gens.set(e.key, e.gen);
+      assert.equal(e.stamp[0], walkTo(S.world.store, e.root, S.world.D, e.lod, e.x, e.y, e.z), `${at}: ${e.key}'s stamp isn't its root's node`);
+    }
+    flips ??= S.stats.flips - (row.flipped ? 1 : 0);    // a checker can join a flown streamer
+    if (S.stats.flips !== flips){
+      flips = S.stats.flips;
+      for (const d of fr.draw) if (!st.current(d.key) && (S.failures.get(d.key) || 0) < 2) assert.fail(`${at}: ${d.key} drawn out of date after a flip`);
+    }
+    if (oneRoot && oneRoot(row)) for (const d of fr.draw) if (!st.current(d.key)) assert.fail(`${at}: ${d.key} drawn out of date, the frame mixes roots`);
     // The path: every chunk of the cut wants the kind the rule gives it,
     // and every resident entry is one of the two kinds.
     if (sel){
@@ -424,8 +456,9 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
     if (noHolesAfterTop && topSeen) assert.equal(fr.holes.length, 0, `${at}: a hole after the top chunk arrived`);
   };
 }
-// Converged: the whole cut resident, each chunk in the kind it wants.
-const converged = log => log.findIndex(r => r.missingAll === 0 && r.holes === 0 && r.up === 0 && r.down === 0 && r.pending === 0 && r.stale === 0);
+// Converged: the whole cut resident, each chunk in the kind it wants and up to
+// date, and no edit waiting.
+const converged = log => log.findIndex(r => r.missingAll === 0 && r.holes === 0 && r.up === 0 && r.down === 0 && r.pending === 0 && r.stale === 0 && !r.editing);
 
 test('streamer: a still eye converges to exactly the cut, holes-first, without breaking an invariant', () => {
   const w = rowWorld(SEED_ROW, 8), { world, snap } = prep(w), eye = EYES(w.D)[4];
@@ -711,4 +744,681 @@ test('the scatter world: a flight low over the field, by density, keeps every in
   const kinds = st.frame.draw.map(d => st.entry(d.key).kind);
   assert.ok(kinds.includes('page') && kinds.includes('records'), `one kind only: ${kinds.filter(k => k === 'page').length} of ${kinds.length} traced`);
   assert.equal(st.S.stats.failed, 0);
+});
+
+/* ---- edits (stream-core §2c, §3, §4b; docs/edit-stream-log.md) ------------------
+   A world being edited: a real store, a log, a tailer, and what the log's steps do
+   to a streamer. Everything goes through the same calls a page will make. */
+function editWorld({ store, root, D, colour = null, classes = false }){
+  const counts = createCounts(store), cl = classes ? createClasses(store, OH48) : null;
+  const snap = worldSnapshot(store, root, D, { counts, classes: cl, colour });
+  const log = createEditLog(root), tailer = createTailer(store, { counts, classes: cl, log });
+  const sim = createSim({ world: createWorld(store, root, D), snap });
+  const publish = () => sim.tail(tailer());
+  const step = (st, change) => { if (change) st.setRoot(log.root, change); return change; };
+  return { store, root, D, counts, classes: cl, snap, log, sim, publish,
+           place: (st, t, c) => step(st, log.place(store, D, t, c)), erase: (st, t) => step(st, log.erase(store, D, t)),
+           undo: st => step(st, log.undo()), redo: st => step(st, log.redo()) };
+}
+const ballWorld = (D = 8, name = 'sphere') => {
+  const store = createStore(), { root } = store.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
+  return editWorld({ store, root, D, colour: { kind: 'shape', name, D } });
+};
+const seeded = seed => () => (seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296;
+const fillBox = (arr, R, t, v) => {
+  const { lo, hi } = boxOf(t);
+  for (let z = lo[2]; z < hi[2]; z++) for (let y = lo[1]; y < hi[1]; y++) for (let x = lo[0]; x < hi[0]; x++) arr[x + R * (y + R * z)] = v;
+};
+
+/* A dense copy of the same edits, kept with its own arithmetic. A voxel's colour
+   is the last place over it, broken or not, which is the table's rule stated on a
+   grid: a coarse cell's mean can sample a broken voxel's point. */
+function denseTwin(w){
+  const R = 2 ** w.D, field = colourOf(w.snap.colour);
+  let occ = w.store.expand(w.root, w.D), col = new Int32Array(R ** 3).fill(-1);
+  const undo = [], redo = [];
+  const change = fn => { undo.push([occ, col]); redo.length = 0; occ = occ.slice(); col = col.slice(); fn(); };
+  return {
+    place: (t, c) => change(() => { fillBox(occ, R, t, 1); fillBox(col, R, t, c); }),
+    erase: t => change(() => fillBox(occ, R, t, 0)),
+    undo(){ redo.push([occ, col]); [occ, col] = undo.pop(); },
+    redo(){ undo.push([occ, col]); [occ, col] = redo.pop(); },
+    /* The twin's own world in its own store. It has no poses, which depend on
+       interning order, so hold it to a world without them. */
+    build(){
+      const store = createStore(), { root } = store.fromDense(occ, R), counts = createCounts(store);
+      const at = (x, y, z) => { const c = col[Math.floor(x) + R * (Math.floor(y) + R * Math.floor(z))]; return c >= 0 ? c : field(x, y, z); };
+      const snap = worldSnapshot(store, root, w.D, { counts, colour: { kind: 'twin' } });
+      return { store, root, run: createJobRunner(snap, () => at), world: createWorld(store, root, w.D) };
+    },
+    get occ(){ return occ; },
+  };
+}
+/* Every chunk of the cut, byte for byte: records, words and pages. A page's node
+   ids belong to a store, so only what they mean is compared: bits and words. */
+function assertSameAsTwin(st, twin, eye, label){
+  const sel = selectChunks(twin.world, eye, st.S.cfg);
+  assert.deepEqual([...st.sel.nodes.keys()].sort(), [...sel.nodes.keys()].sort(), `${label}: the cut`);
+  assert.deepEqual(st.frame.draw.map(d => d.key).sort(), sel.leaves.map(l => l.key).sort(), `${label}: what's drawn`);
+  for (const c of sel.nodes.values()){
+    const e = st.entry(c.key), at = `${label}: ${c.key} (${e.kind})`;
+    const want = twin.run({ lod: c.lod, cx: c.x, cy: c.y, cz: c.z, lodRule: st.S.cfg.lodRuleOf(c.lod), kind: e.kind });
+    if (e.kind === 'page'){
+      const page = e.page;
+      assert.equal(page.count, want.count, `${at}: cells`);
+      assert.deepEqual(Array.from(page.bits), Array.from(want.bits), `${at}: bits`);
+      assert.deepEqual(Array.from(page.attr), Array.from(want.attr), `${at}: words`);
+      assert.deepEqual(Array.from(page.attrAt), Array.from(want.attrAt), `${at}: word index`);
+    } else {
+      assert.deepEqual(Array.from(e.records), Array.from(want.records), `${at}: records`);
+      assert.deepEqual(Array.from(e.attrs), Array.from(want.attrs), `${at}: words`);
+      assert.equal(e.count, want.count, `${at}: count`);
+      assert.equal(e.borderStart, want.borderStart, `${at}: seam tail`);
+    }
+    assert.ok(st.current(c.key), `${at}: not current at rest`);
+  }
+}
+const checkerKinds = c => ((c.x + c.y + c.z + c.lod) & 1) ? 'page' : 'records';
+const KEEP = { keepRecords: true };
+function settle(w, st, eye, label, frames = 600){
+  const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames, check: frameChecker(label) });
+  const c = converged(log);
+  assert.ok(c >= 0, `${label}: never settled`);
+  return log;
+}
+
+test('a view grown by tails is the store it follows, and a tail that skips a node throws', () => {
+  const D = 8, w = ballWorld(D);
+  const tailer = createTailer(w.store, { counts: w.counts, log: w.log }), view = createJobRunner(worldSnapshot(w.store, w.root, D, { counts: w.counts }));
+  w.log.place(w.store, D, { level: 2, X: 1, Y: 1, Z: 1 }, 7);
+  const a = tailer();
+  assert.ok(a.keys.length > 0 && a.keys.length % 9 === 0);
+  view.tail(a);
+  w.log.erase(w.store, D, { level: 0, X: 5, Y: 5, Z: 5 });
+  w.log.place(w.store, D, { level: 0, X: 200, Y: 200, Z: 200 }, 7);
+  const b = tailer();
+  w.log.place(w.store, D, { level: 0, X: 201, Y: 200, Z: 200 }, 7);
+  const c = tailer();
+  assert.throws(() => view.tail(c), /tail starts at/, 'a lost tail must not read as wrong nodes');
+  view.tail(b); view.tail(c);
+  // Empty when nothing new was interned: an undo's tail, which carries ops only.
+  assert.ok(w.log.undo());
+  const d = tailer();
+  assert.equal(d.keys.length, 0);
+  assert.ok(d.edits && d.edits.from === 0 && d.edits.epoch > 0);
+  view.tail(d);
+  const job = { lod: 0, cx: 0, cy: 0, cz: 0, lodRule: 'any', root: w.log.root };
+  const fresh = createJobRunner(worldSnapshot(w.store, w.root, D, { counts: w.counts }));
+  assert.deepEqual(Array.from(view(job).records), Array.from(fresh(job).records));
+});
+
+test('a runner fed tails equals a runner given a fresh snapshot, poses and words included', () => {
+  const D = 8, store = createStore(), { root } = store.fromField(D, fieldOf(SHAPES.find(x => x.name === 'torus'), D));
+  const desc = { kind: 'shape', name: 'torus', D }, counts = createCounts(store), classes = createClasses(store, OH48);
+  const log = createEditLog(root), tailer = createTailer(store, { counts, classes, log });
+  const fed = createJobRunner(worldSnapshot(store, root, D, { counts, classes, colour: desc }), colourOf);
+  const rand = seeded(5);
+  for (let i = 0; i < 40; i++){
+    const level = [0, 0, 1, 2, 6][Math.floor(rand() * 5)], side = 2 ** (D - level);
+    const t = { level, X: Math.floor(rand() * side), Y: Math.floor(rand() * side), Z: Math.floor(rand() * side) };
+    if (rand() < 0.6) log.place(store, D, t, Math.floor(rand() * 0xffffff)); else log.erase(store, D, t);
+    if (rand() < 0.15) log.undo();
+  }
+  fed.tail(tailer());
+  const table = createBlockTable();
+  table.sync(log.delta());
+  const fresh = createJobRunner(worldSnapshot(store, log.root, D, { counts, classes, colour: desc }), d => editedField(colourOf(d), table));
+  for (const lod of [0, 1, 2]) for (let z = 0; z < 2 ** (2 - lod); z++) for (let y = 0; y < 2 ** (2 - lod); y++) for (let x = 0; x < 2 ** (2 - lod); x++){
+    const job = { lod, cx: x, cy: y, cz: z, lodRule: lod ? 'adaptive' : 'any', root: log.root };
+    const a = fed(job), b = fresh(job), at = `lod ${lod} chunk ${x},${y},${z}`;
+    assert.deepEqual(Array.from(a.records), Array.from(b.records), `${at}: records, with their poses`);
+    assert.deepEqual(Array.from(a.attrs), Array.from(b.attrs), `${at}: words`);
+  }
+});
+
+test('createPaint: a chunk\'s revision is the latest block overlapping it, against a scan of every block', () => {
+  // A world smaller than a chunk sits in chunk (0, 0, 0)'s low corner.
+  const small = createPaint(4);
+  small.touch({ level: 0, X: 15, Y: 15, Z: 15 }, 3);
+  assert.equal(small.revOf(0, 0, 0, 0), 3);
+  assert.equal(small.revOf(0, 1, 0, 0), 0);
+  const D = 10, rand = seeded(77), blocks = [], paint = createPaint(D);
+  for (let rev = 1; rev <= 400; rev++){
+    const level = [0, 0, 1, 3, 5, 6, 7, 8][Math.floor(rand() * 8)], side = 2 ** (D - level);
+    // Crowded into one corner of the world, so blocks overlap each other.
+    const pick = () => Math.floor(rand() * Math.min(side, Math.ceil(side / 4)));
+    const b = { level, X: pick(), Y: pick(), Z: pick() };
+    blocks.push({ b, rev }); paint.touch(b, rev);
+    if (rev % 40) continue;
+    for (const lod of [0, 1, 2, 4]){
+      const S = 64 * 2 ** lod;
+      for (let i = 0; i < 300; i++){
+        const g = 2 ** (D - lod - 6), x = Math.floor(rand() * g / 2), y = Math.floor(rand() * g / 2), z = Math.floor(rand() * g / 2);
+        let want = 0;
+        for (const { b, rev } of blocks){
+          const { lo, hi } = boxOf(b);
+          if (lo[0] < (x + 1) * S && hi[0] > x * S && lo[1] < (y + 1) * S && hi[1] > y * S && lo[2] < (z + 1) * S && hi[2] > z * S) want = rev;
+        }
+        assert.equal(paint.revOf(lod, x, y, z), want, `lod ${lod} chunk ${x},${y},${z} after ${rev} blocks`);
+      }
+    }
+  }
+});
+
+/* The whole rule rests on this: if the stamp and the colour revision say an entry
+   is still right, its job would give the same bytes. Every chunk at every lod, both
+   kinds, through mixed edits, undos and redos, so a job that read outside its seven
+   nodes or a word that read outside its box would fail here. The second half checks
+   the test can fail: stamps must actually hold chunks back, and some must change. */
+test('same stamp, same bytes: on every chunk, through edits, undo and redo', () => {
+  const D = 8, w = ballWorld(D), tailer = createTailer(w.store, { counts: w.counts, log: w.log }), run = createJobRunner(w.snap, colourOf);
+  const paint = createPaint(D), rand = seeded(2024);
+  const chunks = [];
+  for (let lod = 0; lod <= 2; lod++){ const g = 2 ** (2 - lod); for (let z = 0; z < g; z++) for (let y = 0; y < g; y++) for (let x = 0; x < g; x++) chunks.push([lod, x, y, z]); }
+  const look = () => new Map(chunks.flatMap(([lod, x, y, z]) => ['records', 'page'].map(kind => {
+    const r = run({ lod, cx: x, cy: y, cz: z, lodRule: lod ? 'adaptive' : 'any', kind, root: w.log.root });
+    return [`${lod}:${x},${y},${z}/${kind}`, kind === 'page' ? [r.bits, r.attr, r.attrAt] : [r.records, r.attrs]];
+  })));
+  const stamps = () => new Map(chunks.map(([lod, x, y, z]) => [`${lod}:${x},${y},${z}`, stampOf(w.store, w.log.root, D, lod, x, y, z)]));
+  let before = look(), oldStamp = stamps(), rev = 0, heldBack = 0, changed = 0;
+  for (let i = 0; i < 24; i++){
+    const level = [0, 0, 0, 1, 2, 3, 6, 7][Math.floor(rand() * 8)], side = 2 ** (D - level);
+    const t = { level, X: Math.floor(rand() * side), Y: Math.floor(rand() * side), Z: Math.floor(rand() * side) };
+    const r = rand();
+    // A place often changes nothing here, so what's undone may be an older op.
+    const step = r < 0.5 ? w.log.place(w.store, D, t, Math.floor(rand() * 0xffffff)) : r < 0.75 ? w.log.erase(w.store, D, t) : r < 0.9 ? w.log.undo() : w.log.redo();
+    if (!step) continue;
+    if (step.paint.length) rev++;
+    for (const b of step.paint) paint.touch(b, rev);
+    run.tail(tailer());
+    const after = look(), newStamp = stamps();
+    for (const [lod, x, y, z] of chunks){
+      const key = `${lod}:${x},${y},${z}`, same = oldStamp.get(key).every((v, j) => v === newStamp.get(key)[j]) && (paint.revOf(lod, x, y, z) < rev || !step.paint.length);
+      for (const kind of ['records', 'page']){
+        const a = before.get(`${key}/${kind}`), b = after.get(`${key}/${kind}`);
+        const equal = a.every((v, j) => v.length === b[j].length && v.every((u, n) => u === b[j][n]));
+        if (same){ heldBack++; assert.ok(equal, `step ${i}: ${key} ${kind} has the same stamp and different bytes`); }
+        else if (!equal) changed++;
+      }
+    }
+    before = after; oldStamp = newStamp;
+  }
+  assert.ok(heldBack > 1000, `only ${heldBack} chunks were held back by their stamps`);
+  assert.ok(changed > 100, `only ${changed} chunks changed`);
+});
+
+test('an edit shows nothing until its chunks are all in, then shows them together', () => {
+  const D = 9, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02];
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'before');
+  const before = st.frame.draw.map(d => d.key).join(), rootBefore = st.S.world.root;
+  // One voxel on a chunk corner of the ball's surface, so several chunks change.
+  const hit = aimAt(w.store, w.log.root, D, eye, [0, 0, 1], 0).hit;
+  const t = { level: 0, X: hit.x, Y: hit.y, Z: hit.z };
+  assert.ok(w.erase(st, t));
+  assert.ok(st.editing);
+  assert.equal(st.frame.draw.map(d => d.key).join(), before, 'setRoot alone moved the view');
+  const jobs = []; for (let j; (j = st.nextJob());) jobs.push(j);
+  assert.ok(jobs.length >= 1, 'an edit that asked for nothing');
+  assert.equal(jobs[0].root, w.log.root);
+  // Nearest first, and only drawn chunks: nothing split, no far lods yet.
+  for (let i = 1; i < jobs.length; i++) assert.ok(st.S.edit.sel.nodes.get(jobs[i - 1].key).dist <= st.S.edit.sel.nodes.get(jobs[i].key).dist);
+  for (const j of jobs) assert.ok(st.S.edit.sel.leafKeys.has(j.key), `${j.key} isn't drawn, it can wait`);
+  // All but the last: still the old root, whole, and no installs.
+  const installs = st.S.stats.installs;
+  for (const j of jobs.slice(0, -1)) st.complete(j, w.sim.run(j));
+  st.service();
+  assert.equal(st.S.world.root, rootBefore, 'flipped early');
+  assert.equal(st.S.stats.installs, installs, 'installed early');
+  // The last one: all together, and everything drawn is right.
+  const last = jobs[jobs.length - 1];
+  st.complete(last, w.sim.run(last));
+  st.service();
+  assert.equal(st.S.world.root, w.log.root);
+  assert.equal(st.S.stats.lastFlipInstalls, jobs.length);
+  assert.equal(st.S.stats.lastInstalls, 0, 'a flip is not an ordinary admission');
+  for (const d of st.frame.draw) assert.ok(st.current(d.key), `${d.key} out of date`);
+  // Then the split chunks, which were left behind on purpose.
+  const after = []; for (let j; (j = st.nextJob());) after.push(j);
+  assert.ok(after.length > 0 && after.every(j => !st.S.sel.leafKeys.has(j.key)), 'only split chunks should still be out of date');
+});
+
+/* §3.4's first trap. Adding to an empty chunk must not pop the region coarse: the
+   sibling chunks stay drawn, the parent never comes back, and it appears at once. */
+test('adding to an empty chunk: no pop to the parent, and carving one empty: its neighbours change with it', () => {
+  const D = 9, store = createStore(), s = 2 ** D;
+  // Ground in the bottom half, nothing above.
+  const { root } = store.fromField(D, (k, x, y) => (y + 1) * 2 ** k <= 256 ? 1 : y * 2 ** k >= 256 ? 0 : -1);
+  const w = editWorld({ store, root, D, colour: { kind: 'clay', ...clayDesc({ D, lump: 0, ground: 1 }) } });
+  const eye = [s * 0.51, 300, s * 0.52], st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'ground');
+  const lodBefore = new Map(st.frame.draw.map(d => [d.key, d.lod]));
+  // In the air, in an empty chunk the cut has never held. A corner voxel, so the
+  // chunk's six same-lod neighbours are all that could be stale.
+  const cx = Math.floor(eye[0] / 64) * 64, cz = Math.floor(eye[2] / 64) * 64;
+  const air = { level: 0, X: cx, Y: 320, Z: cz }, key = keyOf(0, cx / 64, 5, cz / 64);
+  assert.ok(!st.sel.nodes.has(key), 'that chunk should be empty so far');
+  assert.ok(w.place(st, air, 0xff0000));
+  const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 60, check: frameChecker('adding',  { oneRoot: () => true }) });
+  assert.ok(st.frame.drawKeys.has(key), 'the new chunk never appeared');
+  for (const row of log) assert.equal(row.up, 0, 'a region fell back to its parent');
+  for (const [k, lod] of lodBefore) assert.ok(st.frame.drawKeys.has(k) || lod >= 3, `${k} stopped being drawn`);
+  // Carve a whole chunk of the ground out: the frame must never hide faces next
+  // to something gone. Its neighbours are stale with it, and the flip takes them all.
+  const pit = { level: 6, X: cx / 64, Y: 3, Z: cz / 64 }, pitKey = keyOf(0, cx / 64, 3, cz / 64);
+  assert.ok(st.frame.drawKeys.has(pitKey) || st.sel.nodes.has(pitKey), 'the pit should be in the cut');
+  assert.ok(w.erase(st, pit));
+  w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 200, check: frameChecker('carving', { oneRoot: () => true }) });
+  assert.ok(!st.frame.drawKeys.has(pitKey), 'the carved chunk is still drawn');
+  assert.ok(!st.sel.nodes.has(pitKey));
+  assert.ok(!st.editing);
+});
+
+/* §5's trap as a user would hit it. Place red, wait; break, place blue; the root is
+   back to red's, so ids say nothing changed. Rest must show blue. The step between
+   also rests, once, so every route is taken: seen red, unseen red. */
+test('break and recolour: the root comes back and the colour doesn\'t', () => {
+  for (const kind of ['records', 'page']){
+    const D = 8, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02], twin = denseTwin(w);
+    const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish, kindRule: () => kind });
+    settle(w, st, eye, 'start');
+    const { hit } = aimAt(w.store, w.log.root, D, eye, [0, 0, 1], 0);
+    const t = { level: 0, X: hit.x, Y: hit.y, Z: hit.z - 1 };
+    const place = c => { assert.ok(w.place(st, t, c)); twin.place(t, c); }, erase = () => { assert.ok(w.erase(st, t)); twin.erase(t); };
+    place(0xff0000);
+    settle(w, st, eye, 'red');
+    const red = w.log.root;
+    assert.equal(wordAt(st, t, D), attrOfRgb(0xff0000), `${kind}: red`);
+    erase(); place(0x0000ff);            // in one frame, unseen
+    assert.equal(w.log.root, red, 'the ids should say nothing changed');
+    settle(w, st, eye, 'blue');
+    assert.equal(wordAt(st, t, D), attrOfRgb(0x0000ff), `${kind}: blue`);
+    assertSameAsTwin(st, twin.build(), eye, `${kind} blue`);
+    erase(); settle(w, st, eye, 'gone');
+    place(0x00ff00); settle(w, st, eye, 'green');      // seen empty
+    assert.equal(wordAt(st, t, D), attrOfRgb(0x00ff00), `${kind}: green`);
+    assert.ok(w.undo(st)); twin.undo(); settle(w, st, eye, 'undone');
+    assert.ok(w.redo(st)); twin.redo(); settle(w, st, eye, 'redone');
+    assert.equal(wordAt(st, t, D), attrOfRgb(0x00ff00), `${kind}: green again`);
+    assertSameAsTwin(st, twin.build(), eye, `${kind} green`);
+    // The trap in its plainest form: both ops before the view hears of either, so
+    // only one setRoot, with the root it already shows. Nothing but the colour
+    // revision can tell. (Above, the break's own edit rebuilt the chunk on the way.)
+    const shown = st.S.world.root;
+    assert.ok(w.log.erase(w.store, D, t)); twin.erase(t);
+    assert.ok(w.log.place(w.store, D, t, 0x804020)); twin.place(t, 0x804020);
+    assert.equal(w.log.root, shown, 'the root should be the one on screen');
+    st.setRoot(w.log.root, { paint: [t] });
+    assert.ok(st.editing, 'the same root with paint is still an edit');
+    settle(w, st, eye, 'one step');
+    assert.equal(wordAt(st, t, D), attrOfRgb(0x804020), `${kind}: recoloured in one step`);
+    assertSameAsTwin(st, twin.build(), eye, `${kind} one step`);
+  }
+});
+
+/* An entry that left the cut comes back to a world where its ids are right and its
+   colour isn't. Nothing tells it, since there's no invalidation list: only the shown
+   root's colour index, which has to outlive the edit that wrote it. */
+test('a chunk off the cut while its colour changes comes back right', () => {
+  const D = 8, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02], far = [s * 0.5, s * 0.5, s * 40], twin = denseTwin(w);
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'near');
+  const { hit } = aimAt(w.store, w.log.root, D, eye, [0, 0, 1], 0), t = { level: 0, X: hit.x, Y: hit.y, Z: hit.z - 1 };
+  const key = keyOf(0, t.X >> 6, t.Y >> 6, t.Z >> 6);
+  assert.ok(w.place(st, t, 0xff0000)); twin.place(t, 0xff0000);
+  settle(w, st, eye, 'red');
+  const entry = st.entry(key);
+  settle(w, st, far, 'away');
+  assert.ok(!st.sel.nodes.has(key) && st.entry(key) === entry, 'the chunk should be off the cut and still in the cache');
+  assert.ok(w.erase(st, t)); twin.erase(t);
+  settle(w, st, far, 'broken, from away');
+  assert.ok(w.place(st, t, 0x0000ff)); twin.place(t, 0x0000ff);
+  settle(w, st, far, 'blue, from away');
+  assert.equal(st.entry(key), entry, 'nothing should have touched it');
+  assert.deepEqual(Array.from(entry.stamp), Array.from(stampOf(w.store, w.log.root, D, 0, t.X >> 6, t.Y >> 6, t.Z >> 6)), 'its ids should be right again');
+  settle(w, st, eye, 'back');
+  assert.notEqual(st.entry(key), entry, 'it came back without being rebuilt');
+  assert.equal(wordAt(st, t, D), attrOfRgb(0x0000ff));
+  assertSameAsTwin(st, twin.build(), eye, 'back');
+});
+
+/* A block larger than a chunk swallows solid chunks whose ids don't move, so a
+   step's paint is the only thing that says their words did: on the place, on its
+   undo, on its redo, and when it waits behind another edit with another op. */
+test('a block over solid chunks: paint alone repaints them, through undo, redo and a wait', () => {
+  const D = 9, store = createStore(), side = 2 ** D;
+  const { root } = store.fromField(D, (k, x, y) => (y + 1) * 2 ** k <= 200 ? 1 : y * 2 ** k >= 200 ? 0 : -1);
+  const w = editWorld({ store, root, D, colour: { kind: 'shape', name: 'half-space', D } });
+  const eye = [-24, 70, 5], st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  const wall = { level: 0, X: 0, Y: 70, Z: 5 }, key = keyOf(0, 0, 1, 0), big = { level: 8, X: 0, Y: 0, Z: 0 };
+  settle(w, st, eye, 'ground');
+  const baseWord = wordAt(st, wall, D), stampBefore = Array.from(st.entry(key).stamp);
+  // Something earlier in the log, so an undo that names the wrong op names this.
+  assert.ok(w.place(st, { level: 0, X: side - 1, Y: 250, Z: side - 1 }, 0x123456));
+  settle(w, st, eye, 'an earlier op');
+  assert.ok(w.place(st, big, 0xff0000));
+  settle(w, st, eye, 'big');
+  assert.deepEqual(Array.from(st.entry(key).stamp), stampBefore, 'the chunk\'s ids should not have moved');
+  assert.equal(wordAt(st, wall, D), attrOfRgb(0xff0000), 'the place');
+  assert.ok(w.undo(st)); settle(w, st, eye, 'undo');
+  assert.equal(wordAt(st, wall, D), baseWord, 'the undo');
+  assert.ok(w.redo(st)); settle(w, st, eye, 'redo');
+  assert.equal(wordAt(st, wall, D), attrOfRgb(0xff0000), 'the redo');
+  assert.ok(w.undo(st)); settle(w, st, eye, 'undo again');
+  // Waiting: an edit is open, and two more ops queue up behind it, this one first.
+  assert.ok(w.place(st, { level: 0, X: side - 1, Y: 251, Z: side - 1 }, 0x123456));
+  assert.ok(st.S.edit);
+  assert.ok(w.place(st, { level: 8, X: 0, Y: 0, Z: 0 }, 0x00ff00));
+  assert.ok(w.place(st, { level: 0, X: side - 1, Y: 252, Z: side - 1 }, 0x123456));
+  settle(w, st, eye, 'after the wait');
+  assert.equal(wordAt(st, wall, D), attrOfRgb(0x00ff00), 'paint lost while it waited');
+});
+
+/* Driven by hand, as the page's service runs every frame and its update only when
+   the eye moves: a flight calling update each frame would hide what's here. */
+const pump = (w, st, limit = 60) => {
+  for (let i = 0; i < limit && st.S.edit; i++){
+    for (let j; (j = st.nextJob());) st.complete(j, w.sim.run(j));
+    st.service();
+  }
+};
+const surface = (w, D, eye) => { const { hit } = aimAt(w.store, w.log.root, D, eye, [0, 0, 1], 0); return { level: 0, X: hit.x, Y: hit.y, Z: hit.z }; };
+test('edits by hand: the next edit opens at the flip, a failed job can\'t hold one up, nor can the job budgets', () => {
+  const D = 9, s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02];
+  { // With no update to open it, a waiting edit has to open at the flip.
+    const w = ballWorld(D), st = w.sim.makeStreamer({ publish: w.publish });
+    settle(w, st, eye, 'start');
+    const t = surface(w, D, eye);
+    assert.ok(w.erase(st, t));
+    const first = st.S.edit;
+    assert.ok(w.erase(st, { ...t, Y: t.Y + 3 }) || w.erase(st, { ...t, X: t.X + 3 }));
+    assert.equal(st.S.edit, first, 'an edit in progress keeps its root');
+    while (st.S.edit === first){ for (let j; (j = st.nextJob());) st.complete(j, w.sim.run(j)); st.service(); }
+    assert.ok(st.S.edit && st.S.edit.root === w.log.root, 'the waiting edit should have opened at the flip');
+    pump(w, st);
+    assert.equal(st.S.world.root, w.log.root);
+  }
+  { // A chunk that failed twice is given up on, as everywhere: the flip goes ahead.
+    const w = ballWorld(D), st = w.sim.makeStreamer({ publish: w.publish });
+    settle(w, st, eye, 'start');
+    assert.ok(w.erase(st, surface(w, D, eye)));
+    const job = st.nextJob();
+    st.fail(job, 'planted');
+    st.service();
+    const again = (() => { for (let j; (j = st.nextJob());){ if (j.key === job.key) return j; st.complete(j, w.sim.run(j)); } })();
+    assert.ok(again, 'one failure should be retried');
+    st.fail(again, 'planted');
+    pump(w, st);
+    assert.ok(!st.S.edit, 'a chunk that failed twice held the flip up');
+    assert.equal(st.S.world.root, w.log.root);
+    assert.ok(!st.current(job.key), 'that chunk really is out of date');
+  }
+  { // A group wider than the job budgets still finishes: held results don't count.
+    const w = ballWorld(D), st = w.sim.makeStreamer({ publish: w.publish });
+    settle(w, st, eye, 'start');
+    st.setOptions({ resultLimit: 2, resultBytes: DEFAULTS.estimate });
+    assert.ok(w.erase(st, surface(w, D, eye)));
+    pump(w, st);
+    assert.ok(!st.S.edit, 'the budgets starved the edit');
+    assert.ok(st.S.stats.lastFlipInstalls > 2, `a group of ${st.S.stats.lastFlipInstalls} doesn't test the budget`);
+  }
+});
+
+/* Leaves only, so a leaf waiting to merge is drawn as its children, which aren't in
+   the cut. An edit must ask for the leaf: a job for a child would be thrown away as
+   unwanted, and the edit would ask again for ever. */
+test('an edit under a merge asks for the leaf, not its fallback children', () => {
+  const D = 9, s = 2 ** D, w = ballWorld(D), st = w.sim.makeStreamer({ publish: w.publish, splitsResident: false });
+  const near = [s * 0.5, s * 0.5, s * 0.02], away = [s * 0.5, s * 0.5, -s * 0.2];
+  for (let i = 0; i < 200; i++){
+    st.update(near);
+    for (let j; (j = st.nextJob());) st.complete(j, w.sim.run(j));
+    st.service();
+  }
+  st.update(away);
+  const fallback = st.frame.draw.find(d => !st.sel.nodes.has(d.key));
+  assert.ok(fallback, 'the view from away should be drawing a merge\'s children');
+  // A voxel of that child.
+  let id = fallback.id, x = fallback.x, y = fallback.y, z = fallback.z;
+  for (let k = fallback.lod + 6; k > 0; k--){
+    const o = [0, 1, 2, 3, 4, 5, 6, 7].find(o => w.store.child(id, o) !== EMPTY);
+    id = w.store.child(id, o); x = 2 * x + (o & 1); y = 2 * y + (o >> 1 & 1); z = 2 * z + (o >> 2);
+  }
+  assert.ok(w.erase(st, { level: 0, X: x, Y: y, Z: z }));
+  pump(w, st);
+  assert.ok(!st.S.edit, 'the edit never flipped');
+  assert.ok(st.frame.drawKeys.has(fallback.parent.key), 'the leaf should have replaced its children');
+  assert.ok(st.current(fallback.parent.key));
+});
+const attrOfRgb = c => attrOf8(c & 255, c >> 8 & 255, c >> 16 & 255);
+// The word drawn for voxel t, from whichever kind holds it.
+function wordAt(st, t, D){
+  const key = keyOf(0, t.X >> 6, t.Y >> 6, t.Z >> 6), e = st.entry(key), cell = (t.X & 63) | (t.Y & 63) << 6 | (t.Z & 63) << 12;
+  assert.ok(e, `no chunk ${key} at D = ${D}`);
+  const morton = v => { let m = 0; for (let b = 0; b < 6; b++) m |= (v >> b & 1) << (3 * b); return m; };
+  const index = morton(t.X & 63) | morton(t.Y & 63) << 1 | morton(t.Z & 63) << 2;
+  if (e.kind === 'page'){
+    const brick = index >> 9, at = e.page.attrAt[brick], cellBit = index & 511, mask = e.page.attr.subarray(at, at + 16);
+    let n = 0;
+    for (let i = 0; i < cellBit; i++) if (mask[i >> 5] >> (i & 31) & 1) n++;
+    assert.ok(mask[cellBit >> 5] >> (cellBit & 31) & 1, `voxel ${cell} isn't shown`);
+    return e.page.attr[at + 16 + n];
+  }
+  for (let i = 0; i < e.count; i++) if ((e.records[i] & 0x3ffff) === index) return e.attrs[i];
+  assert.fail(`voxel ${cell} isn't drawn`);
+}
+
+/* Random clicks, undos and redos at 5 a second, with a flying eye and checkerboard
+   kinds, against a dense twin that shares no code path. Every frame is held to the
+   invariants, and at rest each chunk of the cut must be the twin's byte for byte. */
+test('the twin: random edits on a moving eye rest byte for byte equal to a world built from scratch', () => {
+  for (const [label, make, seed] of [['ball', () => ballWorld(8), 11], ['terrain', () => ballWorld(8, 'terrain'), 12], ['gyroid', () => ballWorld(8, 'gyroid'), 13]]){
+    const w = make(), D = w.D, s = 2 ** D, twin = denseTwin(w), rand = seeded(seed), eye0 = [s * 0.2, s * 0.6, s * 0.1], eye1 = [s * 0.7, s * 0.55, s * 0.4];
+    const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish, kindRule: checkerKinds });
+    settle(w, st, eye0, `${label} start`);
+    let ops = 0, picks = 0;
+    const click = eye => {
+      const r = rand();
+      if (r < 0.1){ if (w.undo(st)){ twin.undo(); ops++; } return; }
+      if (r < 0.17){ if (w.redo(st)){ twin.redo(); ops++; } return; }
+      const level = [0, 0, 0, 0, 1, 2, 3, 6][Math.floor(rand() * 8)], colour = Math.floor(rand() * 0xffffff);
+      const dir = [rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1], aim = aimAt(w.store, w.log.root, D, eye, dir, level);
+      let t = null, breaking = rand() < 0.4;
+      if (aim && rand() < 0.8){ picks++; t = breaking ? aim.breakAt : aim.placeAt; }
+      else { const side = 2 ** (D - level); t = { level, X: Math.floor(rand() * side), Y: Math.floor(rand() * side), Z: Math.floor(rand() * side) }; }
+      if (!t) return;
+      if (breaking ? w.erase(st, t) : w.place(st, t, colour)){
+        breaking ? twin.erase(t) : twin.place(t, colour);
+        ops++;
+      }
+    };
+    const path = waitThen(0, eye0, eye1, 0.1 * s);
+    const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path, frames: 900,
+                                before: (f, _, eye) => { if (f % 12 === 0) click(eye); if (f % 200 === 100){ click(eye); click(eye); } },
+                                check: frameChecker(label, { noHolesAfterTop: true }) });
+    assert.ok(ops > 40 && picks > 20, `${label}: only ${ops} edits, ${picks} from a pick`);
+    assert.ok(log[log.length - 1].flips > 20, `${label}: ${log[log.length - 1].flips} flips`);
+    const eye = path(1e9);
+    settle(w, st, eye, `${label} rest`, 1200);
+    assert.equal(w.log.root, st.S.world.root);
+    assert.equal(createCounts(w.store).of(w.log.root), twin.occ.reduce((a, v) => a + v, 0), `${label}: voxels`);
+    assertSameAsTwin(st, twin.build(), eye, label);
+    assert.equal(st.S.stats.failed, 0);
+  }
+});
+
+test('a still eye never sees two roots at once, through a burst of clicks, and every flip is a root the log held', () => {
+  const D = 9, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02], rand = seeded(9);
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'start');
+  const held = new Set([w.log.root]);
+  const checker = frameChecker('burst', { oneRoot: () => true });
+  w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 400, jobScale: 4,
+    before: f => {
+      if (f > 200) return;
+      const aim = aimAt(w.store, w.log.root, D, eye, [rand() - 0.5, rand() - 0.5, 1], 0);
+      if (!aim) return;
+      if (rand() < 0.5 && aim.placeAt) w.place(st, aim.placeAt, Math.floor(rand() * 0xffffff)); else w.erase(st, aim.breakAt);
+      held.add(w.log.root);
+    },
+    check: (row, ctx) => {
+      checker(row, ctx);
+      assert.ok(held.has(st.S.world.root), 'a flip showed a root the log never held');
+    } });
+  assert.equal(st.S.world.root, w.log.root);
+});
+
+/* Clicks every frame against slow jobs: requiring the latest root would never flip
+   (§3.4). Flips must keep landing and the view must end exact, without a flush. */
+test('clicking faster than jobs land doesn\'t starve the view, and the jobs are not lost', () => {
+  const D = 9, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02], rand = seeded(3);
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'start');
+  const revision = st.revision;
+  const flips0 = st.S.stats.flips;
+  // One flight, clicks and then rest, as a flight's workers end with the flight.
+  const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 900, jobMs: 40,
+    before: f => { if (f >= 300) return; const aim = aimAt(w.store, w.log.root, D, eye, [rand() - 0.5, rand() - 0.5, 1], 0); if (aim) w.erase(st, aim.breakAt); },
+    check: frameChecker('fast clicks', { noHolesAfterTop: true }) });
+  assert.ok(log[299].flips - flips0 >= 10, `only ${log[299].flips - flips0} flips in 5 s of clicking`);
+  assert.ok(w.log.count > 100, `only ${w.log.count} clicks took`);
+  assert.equal(st.revision, revision, 'an edit flushed the cache');
+  assert.ok(log.every(r => r.drawn > 1), 'fell back to the top chunk');
+  assert.ok(converged(log.slice(300)) >= 0, 'never caught up');
+  assert.equal(st.S.world.root, w.log.root);
+});
+
+test('the queue after a flip: holes, drawn out-of-date chunks nearest first, missing, other out-of-date, then kinds', () => {
+  const D = 9, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02];
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'start');
+  const { hit } = aimAt(w.store, w.log.root, D, eye, [0, 0, 1], 0);
+  w.erase(st, { level: 0, X: hit.x, Y: hit.y, Z: hit.z });
+  for (let i = 0; i < 40 && st.S.edit; i++){
+    for (let j; (j = st.nextJob());) st.complete(j, w.sim.run(j));
+    st.service();
+  }
+  assert.ok(!st.S.edit, 'the edit never flipped');
+  // Everything drawn is right, so what's left out of date is split. Force one
+  // drawn chunk into the wrong kind, which must land behind those.
+  const firstOld = st.S.queue.findIndex(c => !st.current(c.key));
+  assert.ok(firstOld >= 0, 'nothing is out of date: the mip chain should be');
+  const old = st.S.queue[firstOld].key, drawn = st.frame.draw[0].key;
+  assert.ok(st.current(drawn));
+  st.setOptions({ kindRule: c => c.key === drawn ? 'page' : 'records' });
+  st.update(eye);
+  const order = st.S.queue.map(c => c.key);
+  assert.ok(order.includes(old) && order.includes(drawn) && order.indexOf(old) < order.indexOf(drawn), 'an out-of-date chunk should go before a kind switch');
+  // And a chunk that's drawn and out of date goes first of all. Off the cut and
+  // back would do it; so does the entry's stamp going wrong, which is what that is.
+  const entry = st.entry(drawn);
+  entry.stamp = entry.stamp.map(v => v ^ 1);
+  st.update(eye);
+  assert.equal(st.S.queue[0].key, drawn, 'the drawn out-of-date chunk should go first');
+});
+
+test('an undo while jobs are out: the view goes back with no work, and a wasted result never replaces a right entry', () => {
+  const D = 9, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02];
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'start');
+  const { hit } = aimAt(w.store, w.log.root, D, eye, [0, 0, 1], 0);
+  const t = { level: 0, X: hit.x, Y: hit.y, Z: hit.z };
+  const start = w.log.root, gens = new Map([...st.S.cache].map(([k, e]) => [k, e.gen]));
+  // A break, flipped, leaving its split chunks out of date with jobs for them out.
+  w.erase(st, t);
+  for (let i = 0; i < 40 && st.S.edit; i++){
+    for (let j; (j = st.nextJob());) st.complete(j, w.sim.run(j));
+    st.service();
+  }
+  const out = []; for (let j; (j = st.nextJob());) out.push(j);
+  assert.ok(out.length && out.every(j => j.root === w.log.root && j.root !== start), 'the far jobs should name the new root');
+  const untouched = out[0].key;
+  w.undo(st);
+  assert.equal(w.log.root, start);
+  for (let i = 0; i < 40 && st.S.edit; i++){
+    for (let j; (j = st.nextJob());){ if (j.key !== untouched) st.complete(j, w.sim.run(j)); }
+    st.service();
+  }
+  assert.ok(!st.S.edit, 'the undo never flipped');
+  // The split chunk was never replaced, so the undo left it right, and the far
+  // job's result (for the root that's gone) must not go over it.
+  assert.equal(st.entry(untouched).gen, gens.get(untouched));
+  assert.ok(st.current(untouched));
+  const job = out[0];
+  st.complete(job, w.sim.run(job));
+  st.service();
+  assert.equal(st.entry(untouched).gen, gens.get(untouched), 'a wasted result replaced a right entry');
+  assert.ok(st.S.stats.discarded > 0);
+});
+
+test('edit edges: setRoot before the first update, no paint and no change, emptying the world, and a new world mid-edit', () => {
+  const D = 8, w = ballWorld(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02], st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  // Before any eye: nothing happens until update() has one to cut for.
+  assert.ok(w.place(st, { level: 0, X: 1, Y: 1, Z: 1 }, 5));
+  assert.equal(st.S.edit, null);
+  assert.ok(st.editing);
+  settle(w, st, eye, 'first');
+  assert.equal(st.S.world.root, w.log.root);
+  // The same root with no paint is nothing at all.
+  const flips = st.S.stats.flips;
+  st.setRoot(w.log.root);
+  assert.ok(!st.editing);
+  settle(w, st, eye, 'nothing');
+  assert.equal(st.S.stats.flips, flips);
+  // Everything gone: the cut is empty, nothing drawn, nothing pinned. Then back.
+  const full = { level: D, X: 0, Y: 0, Z: 0 };
+  assert.ok(w.erase(st, full));
+  w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 30, check: frameChecker('emptied') });
+  assert.equal(st.S.world.root, EMPTY);
+  assert.equal(st.frame.draw.length, 0);
+  assert.equal(st.S.pinned, null);
+  assert.ok(w.place(st, { level: 3, X: 4, Y: 4, Z: 4 }, 9));
+  settle(w, st, eye, 'from nothing');
+  assert.ok(st.frame.draw.length > 0);
+  assert.ok(st.S.pinned);
+  // A new world in the middle of an edit forgets it.
+  assert.ok(w.erase(st, { level: 3, X: 4, Y: 4, Z: 4 }));
+  assert.ok(st.editing);
+  const next = ballWorld(D);
+  st.setWorld(createWorld(next.store, next.root, D));
+  assert.ok(!st.editing);
+  assert.equal(st.S.world.root, next.root);
+  assert.throws(() => createStreamer({ now: () => 0 }).setRoot(1), /no world/);
+});
+
+/* Clay at the real depth: chunks up to lod 14, a held result per edit, and every
+   count past where a double can feel a voxel. The twin is a world built from the log
+   in a store of its own, since a dense copy is out of the question. */
+test('clay at D = 20: clicks rest equal to a fresh build, with few chunks in each flip', () => {
+  const desc = clayDesc(), D = desc.D, store = createStore(), built = buildClay(desc, store), s = 2 ** D;
+  const w = editWorld({ store, root: built.root, D, colour: { kind: 'clay', ...desc } });
+  const eye = [s / 2 + 1, s / 2 + 3, s / 2 - 200], dir = [0.01, 0.02, 1], rand = seeded(21);
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'clay', 2000);
+  const flipSizes = [], checker = frameChecker('clay', { oneRoot: () => true });
+  w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 240,
+    before: f => {
+      if (f % 12) return;
+      const aim = aimAt(store, w.log.root, D, eye, [dir[0] + (rand() - 0.5) * 0.2, dir[1] + (rand() - 0.5) * 0.2, 1], 0);
+      assert.ok(aim, 'the lump should be in reach');
+      if (rand() < 0.5 && aim.placeAt) w.place(st, aim.placeAt, Math.floor(rand() * 0xffffff)); else w.erase(st, aim.breakAt);
+    },
+    check: (row, ctx) => { checker(row, ctx); if (row.flipped) flipSizes.push(row.flipped); } });
+  settle(w, st, eye, 'clay rest', 2000);
+  assert.ok(flipSizes.length >= 10, `${flipSizes.length} flips`);
+  // The cut is about 1,000 chunks: a click should move a handful of them.
+  assert.ok(Math.max(...flipSizes) <= 40, `a flip of ${Math.max(...flipSizes)} chunks`);
+  // A world built only from the log, in its own store, with its own table.
+  const other = createStore(), base = buildClay(desc, other);
+  let root = base.root;
+  const ops = w.log.ops();
+  for (let i = 0; i < w.log.count; i++){
+    const j = i * 5, l = ops[j];
+    root = place(other, root, D, l, ops[j + 1], ops[j + 2], ops[j + 3], ops[j + 4] === BREAK ? EMPTY : other.solid(l));
+  }
+  const counts = createCounts(other), table = createBlockTable();
+  table.sync(w.log.delta());
+  const field = editedField(colourOf({ kind: 'clay', ...desc }), table);
+  const twin = { world: createWorld(other, root, D), run: createJobRunner(worldSnapshot(other, root, D, { counts, colour: { kind: 'twin' } }), () => field) };
+  assertSameAsTwin(st, twin, eye, 'clay');
 });
