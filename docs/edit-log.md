@@ -138,4 +138,4 @@ The sketch stays as it is: its numbers are §10's and §11's, and nothing import
 
 **§11.8 step 3** is done: [edit-stream-log.md](edit-stream-log.md). The log's steps now return what `setRoot` needs instead of a boolean.
 
-**Next is step 4. Left for it, on purpose:** what a click does when `pick` misses. §11.4 suggested a grid plane in an empty world, and a block at reach distance in the air. Your lump gives you something to click, so this only matters when you empty the lump setting, and it's a question of feel.
+**Next is step 4. Left for it, on purpose:** what a click does when `pick` misses. §11.4 suggested a grid plane in an empty world, and a block at reach distance in the air. Your lump gives you something to click, so this only matters when you empty the lump setting, and it's a question of feel. *Decided for now in [edit-mode-log.md](edit-mode-log.md) §3.*

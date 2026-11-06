@@ -135,7 +135,7 @@ So I added tests for each one. The other ten:
 
 ## 8. What's next
 
-**§11.8 step 4**: edit mode in the flat and empty worlds. It'll wire `publish` to the pool, send `root` with a job, replay tails to a restarted worker, and apply them in the main-thread fallback. Then a crosshair, an outline, place, break, a palette, block sizes and undo, and the first real latency number.
+**§11.8 step 4** ([edit-mode-log.md](edit-mode-log.md), done): edit mode in the flat and empty worlds. It'll wire `publish` to the pool, send `root` with a job, replay tails to a restarted worker, and apply them in the main-thread fallback. Then a crosshair, an outline, place, break, a palette, block sizes and undo, and the first real latency number.
 
 **Questions step 4 should answer:**
 
