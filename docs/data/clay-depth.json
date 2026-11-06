@@ -1,0 +1,317 @@
+[
+ {
+  "name": "ball 256",
+  "D": 12,
+  "eye": [
+   1787.2999922763634,
+   2201.0051750836797,
+   1666.9358553071304
+  ],
+  "lit": 14744,
+  "hitOnly": 4,
+  "colour": 145,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "ball 256",
+  "D": 16,
+  "eye": [
+   32507.299992276363,
+   32921.00517508368,
+   32386.93585530713
+  ],
+  "lit": 14744,
+  "hitOnly": 4,
+  "colour": 146,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "ball 256",
+  "D": 20,
+  "eye": [
+   524027.29999227636,
+   524441.0051750836,
+   523906.93585530715
+  ],
+  "lit": 14744,
+  "hitOnly": 4,
+  "colour": 157,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "ball 256",
+  "D": 22,
+  "eye": [
+   2096891.2999922764,
+   2097305.005175084,
+   2096770.9358553072
+  ],
+  "lit": 14745,
+  "hitOnly": 10,
+  "colour": 248,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "ball 256",
+  "D": 24,
+  "eye": [
+   8388347.299992276,
+   8388761.005175084,
+   8388226.935855307
+  ],
+  "lit": 14762,
+  "hitOnly": 34,
+  "colour": 636,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "ball 256",
+  "D": 26,
+  "eye": [
+   33554171.29999228,
+   33554585.005175084,
+   33554050.935855307
+  ],
+  "lit": 14941,
+  "hitOnly": 285,
+  "colour": 2617,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "ball 256",
+  "D": 28,
+  "eye": [
+   134217467.29999228,
+   134217881.00517508,
+   134217346.93585531
+  ],
+  "lit": 15438,
+  "hitOnly": 886,
+  "colour": 2493,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "block 256",
+  "D": 12,
+  "eye": [
+   1704.9736740478465,
+   2249.322598794315,
+   1546.5998096146452
+  ],
+  "lit": 16560,
+  "hitOnly": 6,
+  "colour": 1,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "block 256",
+  "D": 16,
+  "eye": [
+   32424.973674047847,
+   32969.322598794315,
+   32266.599809614647
+  ],
+  "lit": 16560,
+  "hitOnly": 6,
+  "colour": 1,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "block 256",
+  "D": 20,
+  "eye": [
+   523944.97367404785,
+   524489.3225987944,
+   523786.59980961465
+  ],
+  "lit": 16560,
+  "hitOnly": 6,
+  "colour": 3,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "block 256",
+  "D": 22,
+  "eye": [
+   2096808.9736740477,
+   2097353.3225987945,
+   2096650.5998096147
+  ],
+  "lit": 16560,
+  "hitOnly": 5,
+  "colour": 3,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "block 256",
+  "D": 24,
+  "eye": [
+   8388264.973674048,
+   8388809.322598794,
+   8388106.599809615
+  ],
+  "lit": 16575,
+  "hitOnly": 42,
+  "colour": 22,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "block 256",
+  "D": 26,
+  "eye": [
+   33554088.973674048,
+   33554633.32259879,
+   33553930.599809613
+  ],
+  "lit": 16641,
+  "hitOnly": 211,
+  "colour": 111,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "block 256",
+  "D": 28,
+  "eye": [
+   134217384.97367404,
+   134217929.3225988,
+   134217226.59980962
+  ],
+  "lit": 16769,
+  "hitOnly": 628,
+  "colour": 430,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "flat ground",
+  "D": 12,
+  "eye": [
+   2048.5,
+   2112,
+   2048.5
+  ],
+  "lit": 52104,
+  "hitOnly": 8,
+  "colour": 471,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "flat ground",
+  "D": 16,
+  "eye": [
+   32768.5,
+   32832,
+   32768.5
+  ],
+  "lit": 54400,
+  "hitOnly": 0,
+  "colour": 1008,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "flat ground",
+  "D": 20,
+  "eye": [
+   524288.5,
+   524352,
+   524288.5
+  ],
+  "lit": 54400,
+  "hitOnly": 0,
+  "colour": 951,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "flat ground",
+  "D": 22,
+  "eye": [
+   2097152.5,
+   2097216,
+   2097152.5
+  ],
+  "lit": 54400,
+  "hitOnly": 0,
+  "colour": 1314,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "flat ground",
+  "D": 24,
+  "eye": [
+   8388608.5,
+   8388672,
+   8388608.5
+  ],
+  "lit": 54400,
+  "hitOnly": 0,
+  "colour": 551,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "flat ground",
+  "D": 26,
+  "eye": [
+   33554432.5,
+   33554496,
+   33554432.5
+  ],
+  "lit": 54400,
+  "hitOnly": 0,
+  "colour": 6012,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ },
+ {
+  "name": "flat ground",
+  "D": 28,
+  "eye": [
+   134217728.5,
+   134217792,
+   134217728.5
+  ],
+  "lit": 54400,
+  "hitOnly": 0,
+  "colour": 15060,
+  "width": 320,
+  "height": 240,
+  "converged": true
+ }
+]

@@ -27,7 +27,7 @@
    the chunk's shown cells (Q13: only shown voxels get a word). See
    cellAttr for the coarse mean.
    ===================================================================== */
-import { EMPTY, FIRST_NODE } from './dag-core.js';
+import { EMPTY, FIRST_NODE, isFull } from './dag-core.js';
 import { attrOf8 } from './attr-core.js';
 
 export const CHUNK_LEVELS = 6, CHUNK_SIDE = 64;
@@ -389,11 +389,11 @@ export function expandChunk(store, root, D, chunk, opts = {}){
   const records = new Uint32Array(n), attrs = colour ? new Uint32Array(n) : null;
   let count = 0, quads = 0, tail = null, tailAttrs = null, tn = 0;
   if (opts.seams){ tail = new Uint32Array(Math.min(n, 6 * 64 * 64)); if (colour) tailAttrs = new Uint32Array(tail.length); }
-  const fullCount = 8 ** (lod + 1), X0 = cx * 64, Y0 = cy * 64, Z0 = cz * 64;
+  const X0 = cx * 64, Y0 = cy * 64, Z0 = cz * 64;
   const cs = 2 ** lod, attrAt = (i, x, y, z) => cellAttr(store, counts, colour, ids[i], lod, meanDepth, (X0 + x) * cs, (Y0 + y) * cs, (Z0 + z) * cs);
   const coarseFull = (x, y, z) => {
     const id = nodeAt(store, root, D, lod + 1, (X0 + x) >> 1, (Y0 + y) >> 1, (Z0 + z) >> 1);
-    return id !== EMPTY && counts.of(id) === fullCount;
+    return id !== EMPTY && isFull(store, counts, id, lod + 1);
   };
   for (let i = 0; i < n; i++){
     const p = xyz[i], x = p & 255, y = p >> 8 & 255, z = p >> 16;

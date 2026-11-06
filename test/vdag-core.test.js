@@ -16,6 +16,7 @@ import { createStore, createCounts, storeView, EMPTY, FULL, FIRST_NODE } from '.
 import { encodeGraph, decodeGraph, writeVdag, readVdag, printVoxels, colourPrint, resolveColour } from '../vdag-core.js';
 import { colourOf } from '../colours.js';
 import { kitDesc, buildKit } from '../kit-core.js';
+import { clayDesc, buildClay } from '../clay-core.js';
 import { caveDesc, buildCaves } from '../cave-core.js';
 import { scatterDesc, buildScatter } from '../scatter-core.js';
 import { latticeDesc, buildLattice } from '../lattice-core.js';
@@ -140,6 +141,7 @@ const KINDS = [
   ['caves', () => { const d = caveDesc({ D: 8, G: 48 }), b = buildCaves(d); return { store: b.store, root: b.root, D: 8, colour: d }; }],
   ['scatter', () => { const d = scatterDesc({ D: 9 }), b = buildScatter(d); return { store: b.store, root: b.root, D: 9, colour: { kind: 'scatter', ...d, table: b.table }, voxels: 55656241, nodes: 29773 }; }],
   ['lattice', () => { const d = latticeDesc({ R: 11, n: [6, 5, 4], rotate: true }), b = buildLattice(d); return { store: b.store, root: b.root, D: b.D, colour: { ...d, table: b.table }, voxels: 24412, nodes: 3184 }; }],
+  ['clay', () => { const d = clayDesc({ D: 12, lump: 64, ground: true }), b = buildClay(d); return { store: b.store, root: b.root, D: 12, colour: d }; }],
   ['shape', () => { const s = createStore(), shape = SHAPES.find(x => x.name === 'sphere'), { root } = s.fromField(8, fieldOf(shape, 8)); return { store: s, root, D: 8, colour: { kind: 'shape', name: 'sphere', D: 8 } }; }],
 ];
 for (const [kind, make] of KINDS) test(`${kind}: the same world, table and colour come back`, async () => {

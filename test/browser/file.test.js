@@ -1,7 +1,7 @@
 /* World files through the viewer's real controls (docs/binaryoutput.md §11).
 
    stream-viewer.html carries fileSelftest(). It builds a kit, a scatter, a
-   lattice, the caves, a shape and a row, keeps each with the real button,
+   lattice, the caves, clay on the ground, a shape and a row, keeps each with the real button,
    saves the shelf, empties it and opens the file through the real input. Each
    world must come back with the same counts (Node's, where stream.test.js
    pins them) and draw the frame its original drew, **byte for byte**, raster
@@ -46,7 +46,7 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   for (const w of r.worlds) t.diagnostic(JSON.stringify(w));
   assert.equal(r.shelfDirect.differ, 0, 'a world on the shelf drew another frame');
   assert.equal(r.allFile.shelfBefore, r.worlds.length);
-  assert.match(r.allFile.name, /^worlds-6\.vdag$/);
+  assert.match(r.allFile.name, /^worlds-7\.vdag$/);
   assert.equal(r.afterEmpty.select, r.afterEmpty.world, 'the dropdown lost the world after the shelf emptied');
   assert.ok(r.afterEmpty.removeDisabled && r.afterEmpty.exportDisabled, 'shelf buttons stayed on with an empty shelf');
   assert.equal(r.opened, r.worlds.length);

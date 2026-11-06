@@ -438,3 +438,42 @@ test('prune keeps what the roots reach, in order, and the same voxels', () => {
   }
   assert.ok(prune(keys, [root]).keys.length < keys.length, 'the graft left garbage to prune');
 });
+
+/* An edit's nodes reach a worker as a tail (stream-core §4b): the view must read as
+   the store does after any number of them, past its first capacity, and refuse one
+   that doesn't start where it stopped. */
+test('storeView.grow follows a store through tails, and refuses a gap', () => {
+  const store = createStore(), rand = (seed => () => (seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296)(7);
+  const D = 6, R = 2 ** D, occ = new Uint8Array(R ** 3).map(() => rand() < 0.3 ? 1 : 0);
+  let { root } = store.fromDense(occ, R);
+  const view = storeView(store.snapshot());
+  let next = store.maxId + 1, keysBefore = view.snapshot().keys.length;
+  assert.equal(view.maxId, store.maxId);
+  for (let round = 0; round < 40; round++){
+    for (let i = 0; i < 400; i++) occ[Math.floor(rand() * occ.length)] ^= 1;
+    root = store.fromDense(occ, R).root;
+    if (round === 20) assert.throws(() => view.grow(next + 1, store.keysFrom(next + 1)), /tail starts at/);
+    view.grow(next, store.keysFrom(next));
+    next = store.maxId + 1;
+    assert.equal(view.maxId, store.maxId);
+    assert.equal(view.size, store.size);
+    for (let id = FIRST_NODE; id <= store.maxId; id += 97){
+      assert.equal(view.levelOf(id), store.levelOf(id));
+      for (let o = 0; o < 8; o++) assert.equal(view.child(id, o), store.child(id, o), `id ${id} octant ${o}`);
+    }
+    // What's read through it is what's there.
+    const at = Math.floor(rand() * occ.length), x = at % R, y = (at >> D) % R, z = at >> 2 * D;
+    assert.equal(view.query(root, D, x, y, z), occ[at]);
+  }
+  assert.ok(view.snapshot().keys.length > keysBefore);
+  assert.deepEqual(Array.from(view.snapshot().keys), Array.from(store.snapshot().keys), 'its snapshot holds no slack');
+  assert.deepEqual(Array.from(view.keysFrom(FIRST_NODE + 3)), Array.from(store.keysFrom(FIRST_NODE + 3)));
+  // Counts over a grown view: createCounts reads maxId, so it must see the growth.
+  const counts = createCounts(view);
+  assert.equal(counts.of(root), occ.reduce((a, v) => a + v, 0));
+  const first = store.maxId + 1;
+  occ[0] ^= 1; root = store.fromDense(occ, R).root;
+  view.grow(first, store.keysFrom(first));
+  counts.update();
+  assert.equal(counts.of(root), occ.reduce((a, v) => a + v, 0), 'incremental across a grow');
+});
