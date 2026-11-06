@@ -189,3 +189,70 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);
 });
+
+/* The HUD button (docs/hud-toggle.md): real keys and a real click, because the trap
+   is input. A click on the button must land on it, and leave the keys flying. */
+test('the HUD button: hidden by default, the button and H, the link, benches open it', { skip, timeout: 120000 }, async () => {
+  consoleErrors.length = 0;
+  const s = browser.session;
+  const open = async q => {
+    await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=shape:sphere&depth=6&workers=2${q}` });
+    await s.waitFor(`window.__stream && window.__stream.world.id === 'shape:sphere'`, { timeout: 60000, label: 'the viewer to boot' });
+  };
+  const seen = () => s.evaluate(`(() => {
+    const on = id => getComputedStyle(document.getElementById(id)).display !== 'none';
+    return { hud: on('hud'), ctl: on('ctl'), button: on('hudToggle'), says: document.getElementById('hudToggle').textContent,
+             url: new URLSearchParams(location.search).get('hud') }; })()`);
+  const key = async (code, modifiers = 0) => {
+    await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: code, modifiers, windowsVirtualKeyCode: 0 });
+    await s.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: code, modifiers });
+  };
+  const box = id => s.evaluate(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; })()`);
+  const overlap = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+  const OFF = { hud: false, ctl: false, button: true, says: 'show HUD (H)', url: null };
+  const ON = { hud: true, ctl: true, button: true, says: 'hide HUD (H)', url: '1' };
+
+  await open('');
+  assert.deepEqual(await seen(), OFF, 'the panels should start hidden');
+  // Hidden doesn't stop the numbers: __stream and the tests read them.
+  assert.match(await s.evaluate(`document.getElementById('hud').textContent`), /resident/);
+
+  const b = await box('hudToggle');
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await s.send('Input.dispatchMouseEvent', { type, x: (b.l + b.r) / 2, y: (b.t + b.b) / 2, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
+  assert.deepEqual(await seen(), ON, 'a click on the button should show them');
+  assert.notEqual(await s.evaluate(`document.activeElement.id`), 'hudToggle', 'the button kept the focus, so Space would press it again');
+  const on = await box('hudToggle');
+  assert.ok(!overlap(on, await box('ctl')) && !overlap(on, await box('hud')), 'the button is under a panel');
+
+  await key('KeyH');
+  assert.deepEqual(await seen(), OFF, 'H should hide them');
+  await key('KeyH', 2);
+  assert.deepEqual(await seen(), OFF, 'ctrl-H is the browser\'s');
+  await key('KeyH');
+  assert.deepEqual(await seen(), ON, 'H should show them');
+  // Over the panel's own inputs, H isn't ours. (The seed box is hidden on this
+  // world, and focusing a hidden input does nothing: the slider is always there.)
+  await s.evaluate(`document.getElementById('detail').focus()`);
+  assert.equal(await s.evaluate(`document.activeElement.id`), 'detail');
+  await key('KeyH');
+  assert.deepEqual(await seen(), ON, 'H on an input hid the panels');
+  await s.evaluate(`document.activeElement.blur()`);
+
+  // The link keeps it, through saveView too, and a reload honours it.
+  await s.evaluate(`document.getElementById('gl').dispatchEvent(new PointerEvent('pointerup'))`);
+  assert.equal((await seen()).url, '1', 'saveView dropped it');
+  await open('&hud=1');
+  assert.deepEqual(await seen(), ON, '?hud=1 should open with them');
+  await key('KeyH');
+  assert.deepEqual(await seen(), OFF);
+
+  // A bench is read from the HUD. Its progress must be on screen, called from the console too.
+  await s.evaluate(`streamBench({ modes: [] })`);
+  assert.deepEqual(await seen(), ON, 'streamBench ran with the HUD hidden');
+  await key('KeyH');
+  await s.evaluate(`editBench({ worlds: [] })`);
+  assert.deepEqual(await seen(), ON, 'editBench ran with the HUD hidden');
+
+  assert.deepEqual(consoleErrors, []);
+});

@@ -1,0 +1,40 @@
+# The HUD button
+
+Asked for on 2026-11-06: a button to show and hide the HUD, perhaps hidden by default. It's hidden by default.
+
+## What it does
+
+- A button at the top right of `stream-viewer.html`, and the `H` key, show and hide **both panels**: the numbers (`#hud`) and the controls (`#ctl`). The request said "HUD displays", and the controls cover more of the window than the numbers do. If you want the two apart, that's a small change.
+- The crosshair, the edit bar and the build toast stay. They aren't readouts: edit mode and a long build need them.
+- `?hud=1` opens with the panels. The switch writes that parameter itself, so a reload keeps your choice and a link carries it.
+
+## Decisions
+
+1. **Top right.** It's the one corner neither panel grows into: the controls fill the left from the top, the numbers fill the right from the bottom. The test checks that the button is clear of both, at 800 × 600.
+2. **Hidden in the markup.** `#ctl` and `#hud` start with the `hidden` attribute. Module scripts run late, so starting them visible would flash the panels on every load.
+3. **Hiding doesn't stop the writing.** `hud()` still runs every 6th frame, because `__stream` is refreshed there and the tests read the HUD's text. It isn't a saving worth having: `#hud` is `display:none`, so writing it costs no layout.
+4. **A click gives the focus back**, as `editToggle` does. Otherwise Space or Enter would press the button again.
+5. **The lock.** Under pointer lock the controls and the button go, since there's no pointer to use them with, and the numbers stay if they were on. `showPanels` is the only place that sets these three, so the lock and the switch can't disagree.
+
+## What opens the panels by itself
+
+Anything you asked for that only answers in a panel would otherwise seem to do nothing with the panels hidden:
+
+| Trigger | Why |
+| --- | --- |
+| `?bench`, `?editbench`, `?selftest` | their reports are in the HUD (`?bench` is how a real GPU's numbers reach the notes) |
+| `streamBench()`, `editBench()` from the console | their progress and reports are in the HUD too |
+| a file that won't open or write | the message is in `#fileInfo`, in the controls |
+| a file whose colour is wrong or can't be made | the warning is in the HUD, and the picture alone won't tell you |
+
+The warnings the HUD shows about the view itself (`capped`, `holes`, `heap full`, `tiny cache`) don't open it. They're for someone already reading the numbers, and they'd come back every time you closed it.
+
+## Tests
+
+- `stream.test.js`, "the HUD button": real keys and a real click. Default hidden, click, `H`, ctrl-`H` left alone, `H` over an input left alone, the link, `?hud=1`, both benches.
+- `file.test.js`: each bad file and the stale colour, opened with the panels hidden, must open them.
+- `edit.test.js`, the pointer lock: the three states under the lock and after it.
+
+Mutants, each caught: the lock leaving the controls up; the button keeping the focus; `H` taking ctrl-`H`.
+
+`stream-shots.mjs` and `edit-shots.mjs` pass `hud=1`, so new shots stay comparable with the ones already in `docs/images`.

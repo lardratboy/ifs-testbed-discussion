@@ -74,6 +74,7 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   assert.ok(r.textDragIgnored, 'a drag of text was taken');
   assert.ok(r.fileDragTaken && r.hintLeaves, 'the drop hint');
   for (const b of r.bad){
+    assert.ok(b.panels, `${b.name}: the error was said in a hidden panel`);
     assert.ok(b.matched, `${b.name}: said "${b.said}"`);
     assert.ok(b.stayed, `${b.name}: the world or the shelf changed`);
     assert.ok(b.warned, `${b.name}: no warning shown`);
@@ -88,6 +89,7 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   assert.equal(r.bare.failed, 0);
   assert.equal(r.stale.status, 'changed');
   assert.ok(r.stale.warned, 'stale colour wasn\'t said in the HUD');
+  assert.ok(r.stale.panels, 'stale colour was said in a hidden HUD');
   assert.ok(!r.stale.imgInHud && !r.stale.imgInInfo && !r.stale.pwned, 'a name from a file reached the page as markup');
   assert.ok(r.stale.option, 'the name should still show, as text');
   assert.ok(r.stale.noUrl, 'a world with no source should link nowhere');
