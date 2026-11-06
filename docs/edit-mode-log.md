@@ -88,7 +88,29 @@ What I read from it:
 
 **The machine wasn't idle.** While doing this I found headless test Chromes left running from earlier days, with no parent, using about 7 cores between them, and one of my own from today's crashed screenshot script. A script that dies never reaches `close()`. `launchChrome` now kills its browser when Node exits. If they've been there during earlier runs, they may be part of why these notes keep saying "load average about 20".
 
-**Please run `?editbench` on your GPU** and paste the HUD's text here. It takes about a minute plus loading. It answers the question step 3 left: does a break at 6–7 frames feel slow? §11.3 guessed 1–3 frames, and step 3 said to reach for the brick test first if it does.
+### Your GPU
+
+Your `?editbench` on 2026-11-05: Apple GPU, 2560 × 1357, 4 workers, 16 clicks a row, median / most. The timers here tick in whole milliseconds and there's no GPU timer extension, so small times are rounded, and the frame's GPU cost isn't in it.
+
+| world, D = 20 | edit | cut | click to frame, ms | frames | chunks | KB | `setRoot` ms |
+|---|---|---:|---|---|---|---|---|
+| clay ball | place | 171 | 29 / 42 | 2 / 3 | 2 / 7 | 33 / 144 | 1 / 1 |
+| | break | 169 | 43 / 45 | 3 / 3 | 6 / 6 | 144 / 145 | 1 / 1 |
+| flat ground | place | 1,179 | 31 / 45 | 2 / 3 | 2 / 2 | 32 / 32 | 3 / 3 |
+| | break | 1,165 | 72 / 101 | 5 / 6 | 14 / 14 | 192 / 192 | 2 / 3 |
+| ball on ground | place | 1,216 | 31 / 47 | 2 / 3 | 2 / 2 | 32 / 32 | 3 / 3 |
+| | break | 1,213 | 73 / 74 | 5 / 5 | 11 / 11 | 160 / 160 | 3 / 3 |
+
+What I read from it:
+
+- **A place is 2 frames, about 30 ms**, everywhere. So is anything that only touches a chunk or two. That's inside §11.3's estimate of 1 to 3 frames.
+- **A break on the ground is 5 to 6 frames, 72 to 101 ms**, above that estimate, because it waits for all 11 to 14 chunks. These are the only rows above 50 ms at the median.
+- **The chunk counts are the simulation's**: 14 and 11 on a break, 2 on a place. So it was a fair guide to this, and step 5's estimates can lean on it.
+- **Your GPU and software GL in a tiny window took about the same** on each row, 72 against 101 ms on the slow one. So the wait is jobs and the frames between them, not drawing, which is what the brick test goes after. That's a comparison across very different machines and loads, so it's a hint.
+- **`setRoot` is 1 to 3 ms**, not step 3's 7. Whether your machine was idle I don't know, but this is small enough for now, so §6 of [edit-stream-log.md](edit-stream-log.md)'s question is answered: it doesn't need profiling yet.
+- **The frame interval held at about 14.3 ms through every row**, even with 192 KB landing in one frame. That number is a smoothed average, so it could hide a single long frame, and the bench doesn't report the worst one.
+
+**Still open: does a break feel slow?** The bench says how long, and only you can say whether that's too long. If it is, the brick test comes first in step 5.
 
 ## 6. Tests
 
@@ -127,7 +149,7 @@ The mutation harness was a throwaway, not in the repo.
 ## 7. What hasn't been tested
 
 - **Real pointer lock.** Headless Chrome refuses it, so only the stand-in has run. Safari's behaviour, which you use, is entirely untried.
-- **A real GPU**: the upload, the frame, and whether anything swims.
+- **The frame's GPU cost**: your bench has no timer extension, so only the frame interval is known, and whether anything swims hasn't been looked at. The bench itself runs without pointer lock.
 - **Feel**: mouse speed (0.002 rad a pixel, half the drag's, a guess), the repeat rate, the outlines, whether a break feels slow.
 - **A long session**: nothing here clicked for hours. The store and the pool's tails both only grow.
 - **A trackpad**: the wheel adds up to 60 of delta a step, a guess, tested only with a wheel's 120.
@@ -135,11 +157,12 @@ The mutation harness was a throwaway, not in the repo.
 
 ## 8. What's next
 
-Questions only you can answer:
+**Your answers (2026-11-05):**
 
-1. How does it feel? In particular a break on flat ground.
-2. What does `?editbench` say on your GPU?
-3. Does a click in the sky or an empty world do what you'd want (§3.2)?
-4. Are two outlines right, or one (§3.4)?
+- **A click in space:** the empty world stays the special case. You haven't thought of a second case where clicking in space works without an input guide, which is to say something showing you where the block would go. So on any other world a miss still does nothing, and placing in the air would need that guide designed first.
+- **Two outlines:** fine for now.
+- **The bench:** in §5.
+
+**Still only you can answer:** how does it feel, in particular a break on flat ground? And does real pointer lock behave in your browser?
 
 **§11.8 step 5** is terrain and the kit, with the brick test and far lods waiting for a pause, and the shelf rule for leaving a world. If a break feels slow, the brick test is where I'd start.
