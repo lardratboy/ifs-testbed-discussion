@@ -91,6 +91,12 @@
     <label>colour frame <select id="kitColourLevel"></select></label>
     <div id="kitInfo"></div>
   </div>
+  <div id="clayCtl" hidden>
+    <label>lump <select id="clayLump"></select></label>
+    <label>shape <select id="clayShape"><option value="ball">a ball</option><option value="block">a block</option></select></label>
+    <label>ground <select id="clayGround"><option value="0">none, it floats</option><option value="1">flat ground</option></select></label>
+    <div id="clayInfo"></div>
+  </div>
   <div id="fileCtl">
     <label>file <button id="fileOpen" title="open .vdag files (or drop them anywhere on the page)">open…</button><button id="fileExport" title="save the world on screen as one .vdag file">export this world</button></label>
     <label>shelf <button id="shelfAdd" title="keep the world on screen, and this view of it, on the shelf">add this world</button><button id="shelfRemove" title="take the world on screen off the shelf">remove</button><button id="shelfExport" title="save every world on the shelf in one .vdag file">export all</button></label>
@@ -120,6 +126,7 @@ pad: L stick move, R stick look, RT/LT up/down
 ?world=lattice:1&amp;lattice=R,nx,ny,nz,gap,turns,axes,align
 ?world=kit:1&amp;kit=D,libs,ornaments,ground,colour
 ?world=caves:&lt;seed&gt;&amp;depth=10..12   (scatter:, lattice:, kit: the same)
+?world=clay&amp;clay=D,lump,shape,ground   (lump 0: flat ground, or empty without ground)
 ?quiet draws once converged   ?selftest runs streamSelftest()
 ?ray=density|off|0..6   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
 ?occlusion=queries|depth (off by default)   occlusionSelftest()</div>
@@ -195,6 +202,7 @@ import { buildScatterInWorkers, buildKitInWorkers, ornamentsKept, isAbort } from
 import { latticeDesc, latticeFromParam, latticeParam, budgetOf, maxCube, stackOf, gapOf } from './lattice-core.js';
 import { kitDesc, kitFromParam, kitParam, sideOf, KIT_LIMITS } from './kit-core.js';
 import { caveDesc } from './cave-core.js';
+import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS } from './clay-core.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
@@ -1007,6 +1015,10 @@ state.kit = (() => {
   try { return params.has('kit') ? kitFromParam(params.get('kit'), seed) : kitDesc({ seed }); }
   catch (e){ console.warn('?kit refused:', e.message); return kitDesc({ seed }); }
 })();
+state.clay = (() => {
+  try { return params.has('clay') ? clayFromParam(params.get('clay')) : clayDesc(); }
+  catch (e){ console.warn('?clay refused:', e.message); return clayDesc(); }
+})();
 const workerCount = params.has('workers') ? +params.get('workers') : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1));
 // The lattice's build threads: short-lived, so up to 8 (a 128³ lattice is
 // ~3 min of work on one thread; docs/lattice3d-log.md §5). ?workers sets both.
@@ -1059,6 +1071,7 @@ const catalogue = () => {
   out.push({ id: 'lattice:' + state.lattice.seed, label: 'specimen lattice (any R, nx × ny × nz)', group: 'block-showroom specimens' });
   out.push({ id: 'kit:' + state.kit.seed, label: 'kit: nested 4³ assemblies of parts', group: 'kit world' });
   out.push({ id: isCaves(state.world) ? state.world : 'caves:1', label: 'caves under mountains (water, lava)', group: 'natural' });
+  out.push({ id: 'clay', label: 'clay, flat ground or empty', group: 'to sculpt' });
   for (const e of shelf) out.push({ id: e.id, label: e.name, group: 'shelf' });
   return out;
 };
@@ -1073,11 +1086,14 @@ function fillWorlds(){
   fillShelf();
 }
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
-const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id);
+const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id), isClay = id => id === 'clay';
 // The kit: 12, 14 and 16 as planned (decision 7), and 10, small enough for the self-test.
 const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: `L=${L} (${(4 ** L).toLocaleString()}³)` }))
   : isKit(id) ? [10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
   : isCaves(id) ? [10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }))
+  // Clay stops at 20 here, though its descriptor goes on: the ray pass holds
+  // the eye as float32 voxels (docs/clay-log.md §3). ?clay= asks for more.
+  : isClay(id) ? [12, 14, 16, 18, 20].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }))
   : isScatter(id) ? [9, 10, 11, 12].map(D => ({ v: D, label: `D=${D} (${((2 ** D / 128) ** 2).toLocaleString()} specimens)` }))
   : [8, 9, 10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }));
 function fillDepth(){
@@ -1085,6 +1101,7 @@ function fillDepth(){
   // The lattice has no depth to pick: its controls show instead.
   $('depthL').hidden = isLattice(state.world) || isFile(state.world); $('latticeCtl').hidden = !isLattice(state.world);
   $('kitCtl').hidden = !isKit(state.world);
+  $('clayCtl').hidden = !isClay(state.world);
   // A world on the shelf is the depth it is.
   if (isFile(state.world)){ state.depth = shelfEntry(state.world)?.D ?? state.depth; return; }
   if (isLattice(state.world)){ state.depth = state.lattice.D; fillLattice(); return; }
@@ -1092,6 +1109,12 @@ function fillDepth(){
   for (const c of depthChoices(state.world)) sel.add(new Option(c.label, c.v));
   // The kit's depth is its descriptor's.
   if (isKit(state.world)){ state.depth = state.kit.D; sel.value = String(state.depth); fillKit(); return; }
+  // So is clay's, and a depth past the menu's (?clay=) gets a line of its own.
+  if (isClay(state.world)){
+    state.depth = state.clay.D;
+    if (!depthChoices(state.world).some(c => c.v === state.depth)) sel.add(new Option(`D=${state.depth} (from the link)`, state.depth));
+    sel.value = String(state.depth); fillClay(); return;
+  }
   if (state.depth === null || !depthChoices(state.world).some(c => c.v === state.depth))
     state.depth = isRow(state.world) ? 8 : isScatter(state.world) || isCaves(state.world) ? 12 : (state.world === 'shape:gyroid' ? 9 : 10);
   sel.value = String(state.depth);
@@ -1189,6 +1212,31 @@ function bindKit(){
   for (const id of ['kitLibs', 'kitOrn', 'kitShare', 'kitGround', 'kitColourLevel']) $(id).addEventListener('change', scheduleKit);
 }
 
+/* ---- clay's controls (docs/clay-log.md) -----------------------------------
+   One descriptor, four worlds: a lump, a lump on the ground, the ground alone,
+   and nothing. A change rebuilds, and the eye stays, as the kit's controls do:
+   the largest build is about 265 ms, and most are a few. A new depth moves
+   the lump (it sits at the centre), so that one resets the view. */
+function showClay(){
+  const d = state.clay;
+  $('clayInfo').textContent = d.lump ? (W && W.clay && clayParam(W.clay) === clayParam(d) ? `${W.nodes.toLocaleString()} nodes, ${Math.round(W.buildMs)} ms` : '')
+    : d.ground ? 'half the world is solid, so there\'s no floor to reach' : 'empty: nothing to draw';
+}
+function fillClay(){
+  const d = state.clay, sel = $('clayLump');
+  sel.innerHTML = '';
+  for (const n of CLAY_LIMITS.lumps) if (n <= 2 ** (d.D - 1)) sel.add(new Option(n ? `side ${n.toLocaleString()} voxels` : 'none', n));
+  sel.value = String(d.lump); $('clayShape').value = d.shape; $('clayGround').value = d.ground ? '1' : '0';
+  showClay();
+}
+function bindClay(){
+  for (const id of ['clayLump', 'clayShape', 'clayGround']) $(id).addEventListener('change', () => {
+    state.clay = clayDesc({ D: state.clay.D, lump: +$('clayLump').value, shape: $('clayShape').value, ground: $('clayGround').value === '1' });
+    fillClay();
+    loadWorld('keep').catch(e => console.error('clay build failed', e));
+  });
+}
+
 /* ---- the seed (asked for 2026-11-04) -------------------------------------
    Four worlds take a seed: the scatter, the lattice, the kit and the
    caves. It was always the number after the colon in the world id
@@ -1262,8 +1310,9 @@ const mbOf = n => n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e4 ? `${(n / 1
 // What a link or a file should say this world was built from.
 function sourceOf(){
   if (isFile(state.world)) return shelfEntry(state.world)?.source ?? null;
-  return { world: state.world, depth: isLattice(state.world) || isKit(state.world) ? null : state.depth,
-           lattice: isLattice(state.world) ? latticeParam(state.lattice) : null, kit: isKit(state.world) ? kitParam(state.kit) : null };
+  return { world: state.world, depth: isLattice(state.world) || isKit(state.world) || isClay(state.world) ? null : state.depth,
+           lattice: isLattice(state.world) ? latticeParam(state.lattice) : null, kit: isKit(state.world) ? kitParam(state.kit) : null,
+           clay: isClay(state.world) ? clayParam(state.clay) : null };
 }
 const colourNote = status => ({
   same: 'colour as written',
@@ -1397,6 +1446,7 @@ function goToSource(src){
   try {
     if (src.lattice) state.lattice = latticeFromParam(src.lattice, seedOf(id));
     if (src.kit) state.kit = kitFromParam(src.kit, seedOf(id));
+    if (src.clay) state.clay = clayFromParam(src.clay);
   } catch { /* a link that no longer parses: the current controls stand */ }
 }
 function removeFromShelf(){
@@ -1433,7 +1483,7 @@ let W = null;                    // the current world: { id, store, root, D, sid
 const CLASSES_MAX = 300000;
 async function buildWorld(signal, gen){
   const t0 = performance.now();
-  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, classes = null, file = null;
+  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, clay = null, classes = null, file = null;
   if (isFile(state.world)){
     // Already data: the file's worker read it, or it was added from a world
     // built here. Nothing to build but the counts and the snapshot below.
@@ -1486,6 +1536,13 @@ async function buildWorld(signal, gen){
     ({ store, root, D } = kit);
     label = `kit: ${desc.L} levels of 4³ assemblies${desc.ground ? ' on the ground' : ', floating'}`;
     colour = desc;
+  } else if (isClay(state.world)){
+    // Here, not in workers: it keeps the real store edit mode will add to.
+    // A few ms by default (docs/clay-log.md §2).
+    clay = state.clay;
+    ({ store, root, D } = buildClay(clay));
+    label = !clay.lump ? (clay.ground ? 'flat ground' : 'empty') : `clay: a ${clay.shape} of side ${clay.lump}${clay.ground ? ' on flat ground' : ''}`;
+    colour = clay;
   } else if (isRow(state.world)){
     const row = ROWS[+state.world.slice(4)], a = automatonOf(CORE, row.cfgFor(state.depth));
     ({ root, D } = store.fromRadix4(state.depth, a.start, a.step, a.accept, a.keyOf));
@@ -1513,17 +1570,20 @@ async function buildWorld(signal, gen){
   // Poses for the kit too while it's small: 6,261 nodes by default, but
   // libraries in the hundreds make hundreds of thousands.
   // A file of a world that skips them skips them too.
-  const poseless = scatter || lattice || caves || (file && ['scatter', 'lattice', 'caves'].includes(file.colour?.kind));
+  // Clay skips them for what's coming: createClasses is the slowest thing in an
+  // edit's path, for one debug colour mode (realtimecsg.md §4.2).
+  const poseless = scatter || lattice || caves || clay || (file && ['scatter', 'lattice', 'caves', 'clay'].includes(file.colour?.kind));
   if (!poseless && store.size <= CLASSES_MAX) classes = createClasses(store, OH48);
   const snap = worldSnapshot(store, root, D, { counts, classes, colour });
   const t2 = performance.now();
   W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root), counts,
-        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, file, colour, source: sourceOf(), classes: classes ? classes.size : null };
+        buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, clay, file, colour, source: sourceOf(), classes: classes ? classes.size : null };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
   dirty = true;
   if (kit) showKit();
+  if (clay) showClay();
   fillShelf();
   return true;
 }
@@ -1549,6 +1609,18 @@ function defaultView(){
   if (W.kit) return { eye: [-0.35 * s, 0.9 * s, -0.45 * s], yaw: 0.68, pitch: -0.5 };
   // Inside the start chamber, facing its first tunnel (cave-core's caveInfo).
   if (W.caves && W.caves.info.view) return W.caves.info.view;
+  // The lump fills about half the view, seen from a little above. Flat ground:
+  // low over it, looking out across it. Empty: where the default lump's view
+  // would be, looking at the centre. The first try put the eye at the centre
+  // itself, so asking for a lump in place (which keeps the eye) buried it, and
+  // the frame went black (stream.test.js's "a lump from nothing").
+  if (W.clay){
+    const { c, centre } = clayPlace(W.clay), yaw = 0.6, pitch = -0.32;
+    if (!W.clay.lump && W.clay.ground) return { eye: [c + 0.5, c + 64, c + 0.5], yaw, pitch: -0.2 };
+    // A block's corners reach √3 further than a ball of the same side.
+    const d = (W.clay.lump && W.clay.shape === 'block' ? 2.5 : 1.9) * (W.clay.lump || CLAY_DEFAULTS.lump), f = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)];
+    return { eye: centre.map((v, a) => v - d * f[a]), yaw, pitch };
+  }
   if (/terrain|half-space/.test(W.id)) return { eye: [0.5 * s, 0.78 * s, 0.08 * s], yaw: 0, pitch: -0.35 };
   return { eye: [0.5 * s, 0.55 * s, -0.12 * s], yaw: 0, pitch: -0.08 };
 }
@@ -1645,7 +1717,7 @@ function saveView(){
   const q = new URLSearchParams(location.search);
   // A shelf world's link is what it was built from: a link can't hold the file.
   const src = sourceOf();
-  for (const [k, v] of [['world', src?.world], ['depth', src?.depth], ['lattice', src?.lattice], ['kit', src?.kit]])
+  for (const [k, v] of [['world', src?.world], ['depth', src?.depth], ['lattice', src?.lattice], ['kit', src?.kit], ['clay', src?.clay]])
     if (v == null) q.delete(k); else q.set(k, v);
   q.set('eye', cam.eye.map(v => Math.round(v)).join(','));
   q.set('yaw', cam.yaw.toFixed(3)); q.set('pitch', cam.pitch.toFixed(3));
@@ -1658,10 +1730,11 @@ function bindControls(){
   $('ray').value = state.path;
   $('ray').addEventListener('change', () => setPath($('ray').value));
   $('world').addEventListener('change', () => { state.world = $('world').value; state.depth = null; fillDepth(); loadWorld(true); });
-  bindLattice(); bindKit(); bindSeed(); bindFiles();
+  bindLattice(); bindKit(); bindClay(); bindSeed(); bindFiles();
   $('depth').addEventListener('change', () => {
     state.depth = +$('depth').value;
     if (isKit(state.world)){ const d = kitFromControls(state.depth); if (!d) return; state.kit = d; fillKit(); }
+    if (isClay(state.world)){ state.clay = clayDesc({ ...state.clay, D: state.depth }); fillClay(); }
     loadWorld(true);
   });
   $('detail').addEventListener('input', () => { state.detail = +$('detail').value; $('detailV').textContent = state.detail; streamer.setOptions({ detail: state.detail }); dirty = true; });
@@ -1705,6 +1778,7 @@ function loadWorld(resetView){
   const ac = buildAbort = new AbortController();
   setBuilding('building ' + (isLattice(state.world) ? `the lattice, R=${state.lattice.R}, ${state.lattice.n.join('×')}`
     : isKit(state.world) ? `the kit, D=${state.kit.D}` : isCaves(state.world) ? `the caves, D=${state.depth}`
+    : isClay(state.world) ? `clay, D=${state.clay.D}`
     : isFile(state.world) ? shelfEntry(state.world)?.name ?? state.world : state.world) + ' …', null, true);
   // Let the message paint before a multi-second fromField. The scatter
   // and lattice worlds build in workers, so the page keeps drawing the
@@ -2263,6 +2337,26 @@ window.streamSelftest = async function streamSelftest(opts = {}){
   report.caves = { nodes: W.nodes, voxels: W.voxels, D: W.D, threads: W.caves.threads, fellBack: W.caves.fellBack || null,
                    chambers: W.caves.info.chambers, eye: cam.eye.map(Math.round), clear: clearance(), buildMs: Math.round(W.buildMs),
                    words: [...streamer.S.cache.values()].reduce((a, e) => a + (e.words || 0), 0) };
+  // 8. Clay (docs/clay-log.md): built here, at the menu's deepest. The ball
+  // and the flat ground are held to Node's numbers; the empty world has
+  // nothing to draw and nothing to wait for, and mustn't trip on that.
+  const savedClay = state.clay;
+  report.clay = {};
+  for (const [name, over] of [['lump', {}], ['flat', { lump: 0, ground: true }], ['empty', { lump: 0, ground: false }]]){
+    state.world = 'clay'; state.clay = clayDesc(over); fillWorlds(); fillDepth();
+    await loadWorld(true);
+    await run('switch to ' + name, { until: isConverged });
+    report.clay[name] = { param: clayParam(W.clay), nodes: W.nodes, voxels: W.voxels, D: W.D, label: W.label, cut: streamer.S.sel?.nodes.size ?? 0, select: $('world').value,
+                          ctlShown: !$('clayCtl').hidden, url: new URLSearchParams(location.search).get('clay'), buildMs: Math.round(W.buildMs),
+                          words: [...streamer.S.cache.values()].reduce((a, e) => a + (e.words || 0), 0), near: view.near };
+  }
+  // 8b. Back from nothing: a lump through the real control, keeping the eye.
+  { const eye = cam.eye.slice();
+    $('clayLump').value = '64'; $('clayLump').dispatchEvent(new Event('change'));
+    for (let i = 0; i < 2000 && !(W.clay?.lump === 64 && !buildAbort); i++) await sleep(10);
+    await run('a lump from nothing', { until: isConverged });
+    report.clay.fromNothing = { voxels: W.voxels, eyeKept: eye.every((v, a) => v === cam.eye[a]) }; }
+  state.clay = savedClay;
   report.glError = gl.getError();
   report.mode = pool.mode; report.completed = pool.completed; report.discarded = streamer.S.stats.discarded;
   report.gpu = { ...gpu };
@@ -3094,6 +3188,35 @@ window.__ray = {
   classifyPagesCPU, traceCPU, classifyProbe, traceProbe, attrProbe, boundProbe, maskProbe, hitAttrCPU,
 };
 
+/* ---- raster against ray, on the world on screen ------------------------------
+   The same view through each path alone, with no flight history to pick kinds.
+   hitOnly: a pixel one path hit and the other didn't, the silhouette and any
+   hole. colour: both hit, and a channel differs by more than `tolerance` (the
+   shading's normals and the words should agree, so a few are grazes). It's how
+   docs/clay-log.md §3 measures where the ray pass's float32 eye stops being good
+   enough (experiments/clay-depth.mjs). */
+window.rasterVsRay = async function rasterVsRay({ width = 320, height = 240, tolerance = 8, settleMs = 180000 } = {}){
+  const savedAuto = auto, savedPath = state.path;
+  auto = false;
+  const settle = async () => {
+    const end = performance.now() + settleMs;
+    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) return true; await sleep(8); }
+    return false;
+  };
+  const shot = async path => { setPath(path); dirty = true; const converged = await settle(); return { converged, pixels: renderPixels(width, height, 8) }; };
+  const raster = await shot('off'), traced = await shot('0');
+  let lit = 0, hitOnly = 0, colour = 0;
+  const a = raster.pixels, b = traced.pixels;
+  for (let i = 0; i < a.length; i += 4){
+    const hitA = a[i + 3] > 0, hitB = b[i + 3] > 0;
+    if (hitA || hitB) lit++;
+    if (hitA !== hitB){ hitOnly++; continue; }
+    if (hitA && Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > tolerance) colour++;
+  }
+  setPath(savedPath); auto = savedAuto; dirty = true;
+  return { eye: cam.eye.slice(), lit, hitOnly, colour, width, height, converged: raster.converged && traced.converged };
+};
+
 /* ---- fileSelftest: world files through the real controls ------------------
    Real clicks, a real file input and a real drop, with only the browser's
    download replaced by a capture. Every world built here is saved, the shelf
@@ -3102,7 +3225,7 @@ window.__ray = {
    no flight history can pick different kinds (test/browser/file.test.js holds
    the report). The words reach the screen, so that's the colour too. */
 window.fileSelftest = async function fileSelftest(opts = {}){
-  const t0 = performance.now(), savedAuto = auto, savedPath = state.path, savedLattice = state.lattice, savedKit = state.kit;
+  const t0 = performance.now(), savedAuto = auto, savedPath = state.path, savedLattice = state.lattice, savedKit = state.kit, savedClay = state.clay;
   auto = false;
   const report = { worlds: [], glError: 0 };
   const W_ = 160, H_ = 120, settleMs = opts.settleMs ?? 180000;
@@ -3167,6 +3290,7 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       { world: 'scatter:1', depth: 9, pin: [55656241, 29773] },
       { world: 'lattice:1', lattice: latticeDesc({ R: 11, n: [6, 5, 4], rotate: true }), pin: [24412, 3184] },
       { world: 'caves:1', depth: 10, pin: [386153834, 83692] },
+      { world: 'clay', clay: clayDesc({ D: 20, lump: 64, ground: true }) },
       { world: 'shape:sphere', depth: 8 },
       { world: 'row:146', depth: 6 },
     ];
@@ -3175,6 +3299,7 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       state.world = c.world; state.depth = c.depth ?? null;
       if (c.kit) state.kit = c.kit;
       if (c.lattice) state.lattice = c.lattice;
+      if (c.clay) state.clay = c.clay;
       fillWorlds(); fillDepth();
       await loadWorld(true);
       c.voxels = W.voxels; c.nodes = W.nodes; c.source = W.source; c.eye = cam.eye.slice(); c.yaw = cam.yaw; c.pitch = cam.pitch;
@@ -3296,7 +3421,7 @@ window.fileSelftest = async function fileSelftest(opts = {}){
     HTMLAnchorElement.prototype.click = anchorClick;
     URL.createObjectURL = makeUrl;
     setPath(savedPath); auto = savedAuto;
-    state.lattice = savedLattice; state.kit = savedKit;
+    state.lattice = savedLattice; state.kit = savedKit; state.clay = savedClay;
   }
   report.ms = Math.round(performance.now() - t0);
   window.__fileSelftest = report;

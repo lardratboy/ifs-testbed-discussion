@@ -99,7 +99,9 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.deepEqual(r.violations, []);
   for (const p of r.phases){
     if (!/flight/.test(p.phase)) assert.ok(p.converged, `${p.phase} didn't converge`);
-    assert.ok(p.lit > 500, `${p.phase}: the frame drew almost nothing (${p.lit} pixels)`);
+    // The empty world is the one frame meant to be blank.
+    if (p.phase === 'switch to empty') assert.equal(p.lit, 0, 'an empty world drew something');
+    else assert.ok(p.lit > 500, `${p.phase}: the frame drew almost nothing (${p.lit} pixels)`);
   }
   assert.ok(r.tinyResident <= r.tinyProtected, 'the tiny cache kept an unprotected chunk');
   // The scatter world (docs/scatter-plan.md) built in its own workers, and
@@ -154,7 +156,24 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.ok(!r.kitSeed.fellBack, `the seed-2 kit was built on the main thread: ${r.kitSeed.fellBack}`);
   assert.equal(r.kitSeed.builtRanges, 0, 'a new seed rebuilt ornaments it already had');
   assert.equal(r.kitSeed.keptRanges, 1);
-  // The caves (docs/caves-plan.md): the page's D = 10 caves, built in
+  // Clay (docs/clay-log.md), at the deepest the menu offers: the page's worlds
+  // equal to Node's (buildClay), with their colour made in the workers from
+  // the descriptor. Empty has nothing to draw and mustn't trip on that.
+  t.diagnostic(`clay: ${JSON.stringify(r.clay)}`);
+  assert.equal(r.clay.lump.param, '20,256,ball,0');
+  assert.equal(r.clay.lump.voxels, 8783848, 'not the voxels Node builds (buildClay, clayDesc())');
+  assert.equal(r.clay.lump.nodes, 12985, 'not the nodes Node builds (buildClay, clayDesc())');
+  assert.equal(r.clay.lump.select, 'clay', 'the world dropdown lost clay');
+  assert.ok(r.clay.lump.ctlShown, 'clay\'s controls are hidden');
+  assert.equal(r.clay.lump.url, '20,256,ball,0', 'the permalink lost the descriptor');
+  assert.ok(r.clay.lump.words > 0, 'the clay streamed without colour words');
+  assert.equal(r.clay.flat.voxels, 2 ** 59, 'flat ground isn\'t half the world');
+  assert.equal(r.clay.flat.nodes, 20, 'flat ground isn\'t one node a level');
+  assert.ok(r.clay.flat.words > 0, 'the ground streamed without colour words');
+  assert.equal(r.clay.empty.voxels, 0);
+  assert.equal(r.clay.empty.cut, 0, 'an empty world has chunks');
+  assert.equal(r.clay.fromNothing.voxels, 137376, 'not a ball of side 64');
+  assert.ok(r.clay.fromNothing.eyeKept, 'a lump asked for in place moved the eye');
   // column parts by the workers, equal to Node's (buildCavesInParts,
   // caveDesc({ D: 10 }), pruned), opening inside the start chamber (the
   // nearest voxel is a wall, not the eye's own cell), with colour words.

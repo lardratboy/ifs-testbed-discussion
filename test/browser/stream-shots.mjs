@@ -53,6 +53,11 @@ export const SHOTS = {
   'kit-street':        'world=kit:1&kit=14,8.6.4.3,4,1,2&eye=328,1966,328&yaw=0.78&pitch=-0.05',
   'kit-floating':      'world=kit:1&kit=14,8.6.4.3,4,0,2',
   'kit-d16':           'world=kit:1&kit=16,8.6.4.3.2,4,1,2',
+  // Clay (docs/clay-log.md), at D = 20: the default lump, a block, on the ground, the ground alone.
+  'clay-default':      'world=clay&clay=20,256,ball,0',
+  'clay-block':        'world=clay&clay=20,256,block,0',
+  'clay-on-ground':    'world=clay&clay=20,256,ball,1',
+  'clay-flat':         'world=clay&clay=20,0,ball,1',
   // The caves (docs/caves-log.md), D = 12, seed 1: the start chamber (the
   // default view), the range from outside, a lava pool and a water pool
   // from their chambers, and a mouth from the slope outside it (the

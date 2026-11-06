@@ -26,6 +26,10 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **Binary output** (2026-11-05): how a billion potential voxels sit in the graph, a measured `.vdag` file format, byte by byte, and open, export and drag and drop in the stream viewer, several whole worlds to a file (§11). See [binaryoutput.md](binaryoutput.md); numbers in [binaryoutput-results.md](binaryoutput-results.md) (`node experiments/binaryoutput.mjs`).
 
+**Clay** (2026-11-05): the first step toward block editing, flying only so far. A lump to carve at the centre of a deep world, the lump on flat ground, flat ground alone, or empty, all from one descriptor, with a measurement of where depth stops working in a real browser (D = 20 is fine; it drifts from D = 22). See [clay-log.md](clay-log.md).
+
+**Real-time CSG** (a what-if, 2026-11-05): adding and subtracting voxels while you fly, and whether we can do CSG (yes). An edit is a new root; the graph's cost follows the brush, and the chunk jobs are the real cost. See [realtimecsg.md](realtimecsg.md): booleans, field brushes, an exact plane through a whole world, editing a part everywhere, what the streamer and colour would need, and a build order. Its §10 redoes the plan for what you want it for, sculpting with sphere, ellipsoid and cube brushes and extending blocks: a real brick patch, picking, and colour for adds. Its §11 narrows that to Minecraft-style block editing, with a crosshair and clicks, in the kit, terrain, caves and new flat and empty worlds: why a deep world doesn't need to expand, what a click costs, a colour hash for snapped blocks, the current build order, and two questions. Numbers from [experiments/csg-sketch.mjs](../experiments/csg-sketch.mjs), which touches no engine code.
+
 **A seed for every seeded world** (2026-11-04): the scatter, lattice, kit and caves have a seed box in the viewer's panel, `[` / `]` to step it and `R` for a random one. See [world-seed.md](world-seed.md).
 
 **A gamepad** (2026-11-03): the stream viewer flies with a joypad too (left stick moves, right stick looks, triggers up/down). See [gamepad.md](gamepad.md).
