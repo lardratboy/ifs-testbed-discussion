@@ -28,6 +28,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **Clay** (2026-11-05): the first step toward block editing, flying only so far. A lump to carve at the centre of a deep world, the lump on flat ground, flat ground alone, or empty, all from one descriptor, with a measurement of where depth stops working in a real browser (D = 20 is fine; it drifts from D = 22). See [clay-log.md](clay-log.md).
 
+**The renderer explainer** (2026-11-06): `renderer-explainer.html`, the big picture of the renderer as an interactive page: a map of every function by thread and rate, then each part running live on the real cores and real workers, ending in a reading order for the code. See [renderer-explainer.md](renderer-explainer.md).
+
 **The wireframe** (2026-11-06): `T` or a button draws every triangle as lines, with a count in the lower left. A traced chunk has no triangles, so it shows as the box its ray pass is stencilled to. The count separates what's exposed from what's sent, about one in six on a test block. See [wireframe.md](wireframe.md).
 
 **The HUD button** (2026-11-06): the stream viewer opens with just the world and a button. The button or `H` shows the numbers and the controls, and `?hud=1` opens with them. With them off, the lower right corner shows the frame rate. See [hud-toggle.md](hud-toggle.md).
