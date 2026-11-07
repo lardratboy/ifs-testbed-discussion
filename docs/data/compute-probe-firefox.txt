@@ -1,0 +1,52 @@
+The page's log, pasted from Firefox 159 on the M2 Max, 2026-11-07. Exact everywhere; its times are not usable, because the fence reads Firefox's 100 ms poll (docs/computedags.md §4). Taken before the page had the long pass and the floors.
+
+UA: Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:159.0) Gecko/20100101 Firefox/159.0
+Features: timestamp-query, shader-f16, indirect-first-instance. Binding 2 GiB, 1,024 invocations, 9 storage buffers. Device in a worker: yes.
+
+world        kernel            fence ms  first pass ms  JS            bad
+hills D=12   point (64M walks)      100            110  52 ns each      0
+             job (256 chunks)       100             41  8.97 ms each    0
+             intern cas L1           85            162  10.4 M/s        0
+             intern cas L3           91             46  10.3 M/s        0
+             intern exch L1          83            153  10.4 M/s        0
+             intern exch L3          91             38  10.3 M/s        0
+gyroid D=11  point                  100            110  57 ns           0
+             job                    100             37  4.05 ms         0
+             intern cas L1           84            171  10.3 M/s        0
+             intern cas L3           91             63  9.8 M/s         0
+             intern exch L1          83            143  10.2 M/s        0
+             intern exch L3          91             17  9.8 M/s         0
+kit D=14     point                  100             70  72.5 ns         0
+             job                    100            108  2.66 ms         0
+             intern cas L1           84            167  10.1 M/s        0
+             intern cas L3           94             12  9.9 M/s         0
+             intern exch L1          84            140  10.2 M/s        0
+             intern exch L3          95             14  9.9 M/s         0
+kit D=16     point                  100            107  85.5 ns         0
+             job                    100             22  2.65 ms         0
+             intern cas L1           84             96  10.3 M/s        0
+             intern cas L3           94             55  10.1 M/s        0
+             intern exch L1          83            146  10.2 M/s        0
+             intern exch L3          94            110  10.0 M/s        0
+caves D=12   point                  100             42  74.5 ns         0
+             job                    100             54  7.16 ms         0
+             intern cas L1           86            162  10.4 M/s        0
+             intern cas L3           91             93  10.0 M/s        0
+             intern exch L1          83            143  10.4 M/s        0
+             intern exch L3          94             84  9.6 M/s         0
+
+Readback: 102 ms for 1.9 MB, 105 for 6.2 MB, 129 and 128 for 46 MB, 102 for 3.6 MB.
+GPU timestamps read 0 on all but two passes (first pass, 1.96 ms and 0.97 ms).
+
+Second run, same machine and day, with the page's floors and long pass. Exact everywhere again.
+
+Fence on an empty pass: 99 ms; after waiting 37 ms, 63 ms; with an empty submit every 2 ms, 4 ms.
+
+world        long pass (64 batches of 256)  chunks/s  JS ms/chunk
+hills D=12                        1,386 ms    11,821         9.23
+gyroid D=11                         679 ms    24,130         4.25
+kit D=14                            520 ms    31,508         2.67
+kit D=16                            535 ms    30,624         2.71
+caves D=12                        1,193 ms    13,733         7.18
+
+Readback without the empty submits: 102, 105, 139, 133 and 102 ms.
