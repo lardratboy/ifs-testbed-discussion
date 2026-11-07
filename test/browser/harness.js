@@ -88,11 +88,13 @@ class Session {
   }
 }
 
-/* Launch headless Chrome with software WebGL and connect to its first page. */
-export async function launchChrome(chrome){
+/* Launch headless Chrome with software WebGL and connect to its first page.
+   `gpuFlags` replaces the software-GL flags, for a probe that wants a real GPU
+   (experiments/compute-sketch.mjs). */
+export async function launchChrome(chrome, gpuFlags = ['--headless=new', '--disable-gpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']){
   const userDataDir = mkdtempSync(join(tmpdir(), 'testbed-chrome-'));
   const proc = spawn(chrome, [
-    '--headless=new', '--disable-gpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+    ...gpuFlags,
     '--no-first-run', '--no-default-browser-check', '--window-size=1200,800',
     '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`, 'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
