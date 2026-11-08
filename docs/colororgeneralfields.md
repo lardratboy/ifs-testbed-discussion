@@ -121,6 +121,51 @@ These are conservative mode, which keeps the claws, horns and hair strands at D 
 
 The script also writes `-front.png` and `-side.png` beside each file. Each is the voxels seen along an axis, every voxel coloured as a baked word would be: the nearest triangle, its UV, and the texture box-filtered over the voxel's footprint (§5's filtering, done). Hair strands, horns, cloth wraps and claws all come through at D = 10, and the texture lands where it should. They stay in the gitignored folder with the asset rather than going into docs/images, since the asset isn't ours to publish.
 
+### A stress test: a whole level
+
+Your second asset, `test-3d-models/bbr2-tiki-temple/` (gitignored), is a game level: *SwampB* from BBR Vector Studio. It's 49 meshes placed 371 times, which comes to 280,253 triangles in 1,519 pieces once the placements are expanded. It has 43 materials, each with its own texture (128² to 1,024²), vertex colours, and two alpha-cutout foliage materials.
+
+| D | side | build (one thread) | nodes | solid voxels | file |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 256 | 0.9 s | 7,780 | 127K | 34 KB |
+| 10 | 1,024 | 2.6 s | 86,781 | 2.13M | 460 KB |
+| 12 | 4,096 | 15.7 s | 703,281 | 38.3M | 5.2 MB |
+
+**Three things the script now does, because this level needed them:**
+
+- **Alpha cutouts** (§5). A `MASK` material's triangle makes a surface voxel only where the texture's alpha reaches its cutoff. Mesh-core's build and its dense oracle ask the same `M.keep`, so the D = 8 check covers it. Without it, the treeline cards came out as black rectangles.
+- **Vertex colours** multiply the base colour, as glTF says.
+- **A top-down preview** (`-top.png`), and a saved view placed from the asset's bounds. At the character's distance the level was a speck, drawn entirely at coarse lods.
+
+**Checks:**
+
+- D = 8 equals the dense oracle.
+- Each file reads back to identical bytes.
+- D = 10 and D = 12 open in the stream viewer with no failed jobs, in gamut.
+
+**What it shows:**
+
+- **Scale is fine.** 13× the character's triangles builds D = 12 in 15.7 s, twice as long, into twice the nodes. Again it's the surface that costs, not the triangle count.
+- **Most of a level isn't closed.** Only 529 of the 1,519 pieces pass the solid test, for 189K of the 280K triangles. The ground, the cliff faces and much of the temple are open sheets, so they voxelize one voxel thick.
+- **That collides with the coarse lods.** Under the adaptive rule (Q6's decision), a one-voxel sheet is a small fraction of each coarse cell. The level drew as a speckled lattice, the temple included. Under `?rule=any` the same file drew whole. A closed asset like the character never meets this, because its coarse cells are full. Two ways out:
+  - *asset side:* make sheets solid when importing. Fill below a ground sheet, or thicken a sheet to the voxel size of the coarsest lod it should survive.
+  - *renderer side:* revisit the rule for thin content, the "dust" question coverage-findings parked.
+
+  The first keeps the renderer as it is and gives actors ground to stand on. That's my lean, but it's a question for you (§9).
+- **The previews cost more than the build.** About 28 s a depth, mostly the nearest-triangle search through a dense level. It's a preview, so I left it.
+
+### A third: an AI-generated character
+
+`test-3d-models/armored-knight-character/` comes from Tripo: one mesh of 48,558 triangles with a 2,048² base colour, stored as **JPEG**. Node has no JPEG decoder, so `mesh-vdag.mjs` now converts JPEGs through the platform (`sips` on macOS, or `ffmpeg`). Tripo names the file by a UUID, so the outputs take the folder's name instead (`--name=` overrides).
+
+| D | side | build | nodes | solid voxels | file |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 256 | 0.4 s | 10,725 | 1.55M | 50 KB |
+| 10 | 1,024 | 2.5 s | 100,314 | 93.8M | 677 KB |
+| 12 | 4,096 | 24.2 s | 905,073 | 5.91G | 8.0 MB |
+
+The mesh is nearly watertight, with 8 open edges in 4 tiny loops. Capped, it's one solid, so it draws whole at every lod, unlike the level. It's the most nodes of the three at D = 12, since a big, bumpy, closed surface has little to share. The model faces +x, not glTF's +z, so the saved view and the "front" preview show its side. An import-time turn would fix that if it matters.
+
 ## 4. Baked words: a node is shared, a colour belongs to a place
 
 This is binaryoutput §6's problem, now with a real source. Node 5 of the kit stands in 8,519 places, so it can't carry a colour. Words must be addressed by **place**, and the graph gives a place an address: **its rank**, its position among the voxels in Morton order. The rank is read off per-node counts on the way down, adding the counts of the octants before the one taken.
@@ -178,7 +223,7 @@ At D = 10 the rock is 1.29M shown voxels: 5 MB of words at one a shown voxel, 15
 
 Each word comes from the nearest triangle to the unit's centre, chosen among the nearest ancestor's candidates. The bake takes the closest point on that triangle (Ericson §5.1.5), its barycentric coordinates and UV, then the texel. At D = 10 that's 1–3.6 s for 4.9–19M words. Three things a real importer must add:
 
-- **Alpha cutouts.** Game foliage draws a leaf as an opaque patch on a transparent card. A voxelizer that ignores alpha turns every card into a solid square. The occupancy should test the texel's alpha, so the texture decides geometry as well as colour.
+- **Alpha cutouts.** Game foliage draws a leaf as an opaque patch on a transparent card. A voxelizer that ignores alpha turns every card into a solid square. The occupancy should test the texel's alpha, so the texture decides geometry as well as colour. *Done in `mesh-vdag.mjs` (§3, the level): `M.keep`, the filtered alpha at the voxel's nearest point on the card against the material's cutoff.*
 - **Texture filtering.** At D ≤ 10 a voxel covers about a texel, so point sampling at the nearest point is fair. At D = 8 a voxel covers many texels, and the bake should average over its footprint. `mesh-vdag.mjs`'s previews do this: each triangle's texels per voxel come from the ratio of its UV area to its world area, and the bake averages that square of texels, up to 32 a side. It works in sRGB, which is slightly off.
 - **The nearest triangle can lie outside the ancestor's list:** a triangle just outside a box can be nearer than any inside it. Fine for colour, wrong for a distance. A bake that also writes distances or normals needs a wider search.
 
@@ -229,6 +274,8 @@ To argue with:
 4. **Normals or more colour?** The 14 reserved bits can hold a smooth normal, or 8-bit colour plus a material byte, but not both. Would you rather voxel meshes look smooth or keep the cube look? Smooth is the bigger visual change.
 5. **A label DAG for materials.** Is a second DAG per world, for water, lava and what an actor can pass through, worth building? It would also settle the caves' sea.
 6. **Procedural colour stays named?** I'd keep today's worlds on named fields and bake only items. Or do you want the procedural worlds baked too, near the eye, as a cache, to cut colour's share of a job?
+
+7. **Open sheets at coarse lods** (§3, the level). A level is mostly one-voxel sheets, and the adaptive rule breaks them into a lattice at coarse lods. Should the importer make them solid (fill below ground, thicken sheets)? Or should the lod rule change for thin content?
 
 ## How far to trust this
 
