@@ -2,7 +2,7 @@
 
 *A discussion starter, 2026-11-07. You chose living worlds over faster ones, with several actors from the start ("once you go > 1 then you can handle any N"), and said types could come later. This opens the types talk with a default to argue with, plus a sketch that measures what it would cost.*
 
-*Since then: §9 steps 1 and 2 are built, following your answers in §10. That's [actor-core.js](../actor-core.js) with its oracle as a test, and fliers in the stream viewer (`?actors=N`). What changed from the sketch is in [actors-log.md](actors-log.md).*
+*Since then: §9 steps 1 to 3 are built, following your answers in §10. That's [actor-core.js](../actor-core.js) with its oracle as a test, fliers in the stream viewer (`?actors=N`), and their bodies, specimens of R = 3 to 11 ([body-core.js](../body-core.js)). A flier an edit traps is spawned again nearby. What changed from the sketch is in [actors-log.md](actors-log.md).*
 
 *When this was written, nothing in the engine had changed. [experiments/actor-sketch.mjs](../experiments/actor-sketch.mjs) checks every move against a dense grid before it measures anything. Speculation is marked as such. §10 is questions.*
 
@@ -183,7 +183,7 @@ Each step leaves the world, the streamer and today's frames alone:
 
 1. **`actor-core.js`, pure:** the sketch's motion, the grid and the hashes, with the oracle as `test/actor-core.test.js`. That's the dense replay, shuffle and rooms on and off, plus the mutants as a mutation check. **Done** ([actors-log.md](actors-log.md) step 1): with a box per actor, an easing wander, the leash and the fast forward from your answers, and 13 mutants made from the core's text.
 2. **Fliers in the stream viewer, `?actors=N`:** ticked on the main thread at small N, and drawn in the raster slot. With no actors the frame must stay byte for byte today's: a case in `stream.test.js`, like occlusion's rule. **Done** ([actors-log.md](actors-log.md) step 2): as boxes, with a leash, a regather, and a fast-forward button.
-3. **Bodies:** kit parts and specimens, turned, one buffer per type.
+3. **Bodies:** kit parts and specimens, turned, one buffer per type. **Done** ([actors-log.md](actors-log.md) step 3): 64 specimens of R = 3 to 11 that fill their R and are one piece, a fixed turn each, one buffer per body turned in the shader. With it, trapped fliers (under a block, or sealed in) are spawned again nearby.
 4. **Behaviours:** follow and flee the eye, then flock.
 5. **An actor worker** when N passes a few hundred. Workers already get every node and every tail, so it's the chunk worker's plumbing.
 6. **Walkers,** with claim-then-resolve, and navigation from computedags.md §7.
@@ -195,7 +195,7 @@ Each step leaves the world, the streamer and today's frames alone:
 - **Q1:** fliers to start.
 - **Q2, Q3: little block-showroom specimens, R = 3 to 11.** These are smaller than the sketch's 16³ parts.
   - A body is a specimen's occupancy, padded into a 16³ node so `transform` can turn it. Its box is R³, not 16³.
-  - specimen-core.js builds any R, but the lattice's recipe sampler starts at R = 5, so R = 3 and 4 need a check.
+  - specimen-core.js builds any R, but the lattice's recipe sampler starts at R = 5, so R = 3 and 4 need a check. *Checked in step 3: they build, but most are dust, so bodies are filtered (actors-log.md step 3).*
 - **Q2, smooth movement:** positions are already 1/256 of a voxel, so drawing each actor at its exact position gives smooth motion with no change to collision.
   - *My reading:* "smooth" is about moving, not turning. Turns stay 90° steps, and a turn could be eased on screen over a few frames while collision uses the new turn at once. Say if you meant smooth turning too.
 - **Q4: wander, keeping outside the geometry.** That's the sketch's flier: the sweeps already keep it out.

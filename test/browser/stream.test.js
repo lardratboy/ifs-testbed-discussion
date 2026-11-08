@@ -244,11 +244,14 @@ test('the wireframe: every line where the records say, the count, the frame unch
   assert.deepEqual(consoleErrors, []);
 });
 
-/* Actors (docs/actors-log.md step 2): fliers ticked on the page by actor-core.js,
-   drawn as boxes into the raster target. With none the frame is the one before
-   any were made, byte for byte, both paths; with them some are drawn; no box at
-   rest in rock on any tick; the leash holds them near the eye; and a population
-   the core ticks alone gives the page's bytes. Then ?actors=100 from a link. */
+/* Actors (docs/actors-log.md steps 2 and 3): fliers ticked on the page by
+   actor-core.js, drawn as specimen bodies (body-core.js) into the raster target.
+   With none the frame is the one before any were made, byte for byte, both
+   paths; with them some are drawn; no box at rest in rock on any tick; the leash
+   holds them near the eye; a population the core ticks alone gives the page's
+   bytes; a lopsided body in all 24 turns lands where a CPU cast of rotateOcc
+   says; a flier under a block and one sealed in a room are rescued. Then
+   ?actors=100 from a link. */
 test('actors: the frame without them unchanged, drawn with them, leashed, the core\'s bytes', { skip, timeout: 300000 }, async t => {
   consoleErrors.length = 0;
   const s = browser.session;
@@ -267,6 +270,15 @@ test('actors: the frame without them unchanged, drawn with them, leashed, the co
   assert.ok(r.twin, 'the page\'s actors aren\'t the core\'s bytes');
   assert.ok(r.leash.near >= 0.9 * r.leash.alive, `the leash: only ${r.leash.near} of ${r.leash.alive} near the eye`);
   assert.ok(Math.abs(r.nearFlier.dist - r.nearFlier.want) < 0.05, `a flier 8 voxels ahead isn't what the centre shows (${JSON.stringify(r.nearFlier)})`);
+  const T = r.turns;
+  assert.equal(T.turns, 24);
+  assert.equal(T.bad, 0, `a turned body isn't where rotateOcc puts it: ${JSON.stringify(T.first)}`);
+  assert.ok(T.covered > 24 * 40 && T.edge < 0.2 * T.covered, `the turns' probe proves little (${JSON.stringify(T)})`);
+  const P = r.trapped;
+  assert.ok(P.ran && P.clearBefore && P.placedOver && P.shell === 26, `the trap probe didn't set up (${JSON.stringify(P)})`);
+  assert.ok(P.rescued >= 2, `only ${P.rescued} rescued`);
+  for (const [i, a] of P.after.entries()) assert.ok(a.alive && a.trap === null, `flier ${i} after the rescue: ${JSON.stringify(a)}`);
+  assert.ok(P.outOfRoom && P.undone, `the sealed flier is still in its room, or the blocks weren't undone (${JSON.stringify(P)})`);
   assert.equal(r.glError, 0);
 
   await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155&actors=100` });
