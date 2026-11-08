@@ -250,8 +250,8 @@ An attribute is anything the renderer or the simulation reads per voxel. The que
 |---|---|---|---|---|
 | colour (procedural worlds) | smoothly | named | count-weighted mean | computed into the word |
 | colour (meshes) | per texel | baked | mean, from prefix sums | words by rank |
-| **normal** (meshes) | per voxel, smoothly | baked | mean, then renormalize | the 14 reserved bits hold an octahedral normal at 7 + 7 bits |
-| **material** (rock, wood, water, lava) | in large regions | named or baked | majority, not mean | **a label DAG**, below; or the A byte |
+| ~~**normal** (meshes)~~ | per voxel, smoothly | baked | mean, then renormalize | *dropped (§10): the blocky look stays, and the bits go to colour and material* |
+| **material** (rock, wood, water, lava) | in large regions | named or baked | majority, not mean | **the A byte** for how a voxel looks (§10); a label DAG, below, for what fills a volume |
 | emission, roughness | per material, mostly | via the material | per material | a table indexed by material |
 | physics: solid, liquid, passable | in large regions | with the material | any solid → solid | the label DAG |
 | ownership, damage, temperature | in regions, changing | overlay | depends | the label DAG, edited |
@@ -278,19 +278,70 @@ To argue with:
 | 3 | Words by rank in the chunk job: lod 0 by counter, coarse by prefix sums, against a dense oracle of the same means | byte for byte with the oracle; job time vs named fields |
 | 4 | Library placements in a world (a scatter of items), turned | frames byte for byte through both paths, as other worlds are |
 | 5 | glTF and textures. **Done for shape** in `experiments/mesh-vdag.mjs`: GLB and PNG are read in Node with `zlib`, and the holes are capped (§3, *A real asset*). JPEG textures would need a decoder, or the bake moves to the browser (`createImageBitmap`) | one real asset end to end: shape done, colour waits on step 3 |
-| 6 | Normals in the reserved bits, shaded | your eye |
-| 7 | The label DAG: material, then the caves' water | actors swim |
+| 6 | ~~Normals in the reserved bits, shaded~~ **The word, version 2: RGB888 + Material8** (§10): `attr-core.js`, `GLSL_ATTR`, the reductions and their oracles together | `chunk.test.js` and `attrs.test.js` exact |
+| 7 | ~~The label DAG: material, then the caves' water~~ *moved to the multiple-DAG and attribute discussion (§10)* | |
 
 ## 9. Questions for you
 
 1. **Which assets?** *Partly answered: the Yorukai asset (§3). One organic character, so a boxy prop and something with alpha cards would cover the other cases.* Real files would replace guesses fastest. A few game assets you care about (OBJ or glTF, with their textures) would tell us about triangle density, holes, alpha cards and texture sizes. Do you have some, or should I pick freely licensed ones?
+
+[BPT: freely licensed - I think we have enough for now ]
+
 2. **Item resolution.** Would you take §4's guideline, D = 8–10 per item matched to texture density and D = 12 only for hero assets? Or do you want D = 12 throughout and the memory it costs (80–240 MB of words per item, extrapolated)?
+
+[BPT: still working with you to figure out how to efficiently store color (or generalized attributes) ]
+
 3. **Flat patches.** K = 1 shows 5–9% of a boxy asset's shown voxels as one colour per 4³ or larger block. Is that acceptable to start, or should step 2's exact index come first?
+
+[BPT: still noodling on colors ]
+
 4. **Normals or more colour?** The 14 reserved bits can hold a smooth normal, or 8-bit colour plus a material byte, but not both. Would you rather voxel meshes look smooth or keep the cube look? Smooth is the bigger visual change.
+
+[BPT: color - I kike and want the blocky voxel look, how about bit RGB333, and 5 bits material?  ]
+
 5. **A label DAG for materials.** Is a second DAG per world, for water, lava and what an actor can pass through, worth building? It would also settle the caves' sea.
+
+[BPT: I've been thinking a lot about multiple DAG's per scene, this is a whole discussion topic for the future ]
+
 6. **Procedural colour stays named?** I'd keep today's worlds on named fields and bake only items. Or do you want the procedural worlds baked too, near the eye, as a cache, to cut colour's share of a job?
 
+[BPT: I would like to continue supporting named fields/colors, seems like we can't escape having baked procedural worlds.. ]
+
 7. **Open sheets at coarse lods** (§3, the level). A level is mostly one-voxel sheets, and the adaptive rule breaks them into a lattice at coarse lods. Should the importer make them solid (fill below ground, thicken sheets)? Or should the lod rule change for thin content?
+
+[BPT: the lod holes with very dense/thin content is another thing to figure out]
+
+
+## 10. Decisions, 2026-11-08
+
+Your answers to §9 (inline above), and what followed from them.
+
+**The word, version 2: RGB888 + Material8.** Decided (question 4, in place of your first idea of RGB333 + 5 bits). The 14 reserved bits are the low 2 of each colour byte plus the A byte, so this split follows the bytes:
+
+| byte | now | version 2 |
+|---|---|---|
+| R, G, B | colour in the high 6 bits, low 2 reserved | colour, all 8 bits |
+| A | reserved | material id, 0–255 |
+
+- **The word becomes a plain RGBA8 texel**, and the shader reads it as one. RGB333 would have split each channel across two bytes, against Q14's one channel per byte, for precision no 8-bit texture has.
+- **Words baked so far stay valid.** Their low bits are 0, so they read as 6-bit colour, and their material is 0.
+- **The material is how a voxel looks:** a palette entry, shininess, glow. A word exists only for a shown voxel, so what fills a volume (water, lava, what an actor can pass through) can't live here. That's the multiple-DAG topic below.
+- **Coarse lods, approximately** (your answer 1). Colour keeps the count-weighted mean, now at 8 bits. The material takes the count-weighted plurality of the materials at the points `cellAttr` already samples for the colour mean. That's one more tally over the same points, and an approximation: exact plurality would need a histogram per node, and the prefix sums of §4 can't give a mode. An exact rule can come with generalized 3D attribute fields, if we find them.
+- **The rest of the rule** (attributes-q13 §3): the A byte must be stored losslessly. A lossy image codec that nudges colour is fine; one that nudges an id swaps materials. Q6's parked coverage level now has only the record's 2 spare bits left.
+- **Not built.** `attr-core.js`, `GLSL_ATTR`, `chunk.test.js` and `attrs.test.js` change together (CLAUDE.md). That's strawman step 6, in place of normals.
+
+**The blocky look stays** (question 4). Normals are dropped.
+
+**Named colour fields stay**, beside baked ones (question 6). Procedural worlds will end up baked as well, since some fields are too slow to evaluate per job, so a world can carry either or both.
+
+**Assets: enough for now** (question 1). Five real ones went through §3: an organic character (Yorukai), a whole level, two Tripo characters (the knight and the undead walker) and an FBX prop pack. If more are needed, freely licensed ones.
+
+**Moved to a new discussion: multiple DAGs and attribute research.** Questions 2, 3, 5 and 7 all come down to how a scene holds more than one field:
+
+- several DAGs per scene: occupancy, labels for what fills a volume, items;
+- storing baked colour and attributes efficiently: item resolution, K = 1's flat patches, the per-occurrence index;
+- generalized 3D attribute fields, with exact coarse reductions;
+- holes at coarse lods in dense or thin content (question 7).
 
 ## How far to trust this
 
