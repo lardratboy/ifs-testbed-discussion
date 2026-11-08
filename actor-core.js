@@ -111,7 +111,56 @@ export function dagWorld(store, root, D){
       }
       noRoom(out, o);
     },
+    /* The box [lo, hi) as a dense grid, x fastest, 1 where solid: the trap
+       test's flood (sealedAt) reads it. Outside the world is solid, as in
+       `solid`. One walk over the nodes the box touches. */
+    fill(lo, hi){
+      const out = solidOutside(side, lo, hi);
+      const walk = (id, k, x, y, z) => {
+        if (id === EMPTY) return;
+        const s = 2 ** k;
+        if (x >= hi[0] || y >= hi[1] || z >= hi[2] || x + s <= lo[0] || y + s <= lo[1] || z + s <= lo[2]) return;
+        if (id === FULL){ fillBox(out, lo, hi, [x, y, z], [x + s, y + s, z + s]); return; }
+        const h = s / 2;
+        for (let o = 0; o < 8; o++) walk(store.child(id, o), k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h);
+      };
+      walk(root, D, 0, 0, 0);
+      return out;
+    },
+    store,
   };
+}
+// A dense grid of the box [lo, hi), with the voxels outside [0, side)³ set.
+function solidOutside(side, lo, hi){
+  const n0 = hi[0] - lo[0], n1 = hi[1] - lo[1], n2 = hi[2] - lo[2], out = new Uint8Array(n0 * n1 * n2);
+  if (lo.every(v => v >= 0) && hi.every(v => v <= side)) return out;
+  for (let z = 0; z < n2; z++) for (let y = 0; y < n1; y++){
+    const row = n0 * (y + n1 * z), Y = lo[1] + y, Z = lo[2] + z;
+    if (Y < 0 || Y >= side || Z < 0 || Z >= side){ out.fill(1, row, row + n0); continue; }
+    if (lo[0] < 0) out.fill(1, row, row + Math.min(n0, -lo[0]));
+    if (hi[0] > side) out.fill(1, row + Math.max(0, side - lo[0]), row + n0);
+  }
+  return out;
+}
+// Set the part of [a, b) inside the grid's box [lo, hi).
+function fillBox(out, lo, hi, a, b){
+  const n0 = hi[0] - lo[0], n1 = hi[1] - lo[1];
+  const x0 = Math.max(a[0], lo[0]) - lo[0], x1 = Math.min(b[0], hi[0]) - lo[0];
+  for (let z = Math.max(a[2], lo[2]); z < Math.min(b[2], hi[2]); z++)
+    for (let y = Math.max(a[1], lo[1]); y < Math.min(b[1], hi[1]); y++){
+      const row = n0 * (y - lo[1] + n1 * (z - lo[2]));
+      out.fill(1, row + x0, row + x1);
+    }
+}
+// Any world as a dense grid: its own fill if it has one, else a voxel at a time.
+export function fillOf(world, lo, hi){
+  if (typeof world.fill === 'function') return world.fill(lo, hi);
+  const n0 = hi[0] - lo[0], n1 = hi[1] - lo[1], n2 = hi[2] - lo[2], out = new Uint8Array(n0 * n1 * n2), a = [0, 0, 0], b = [0, 0, 0];
+  for (let z = 0, i = 0; z < n2; z++) for (let y = 0; y < n1; y++) for (let x = 0; x < n0; x++, i++){
+    a[0] = lo[0] + x; a[1] = lo[1] + y; a[2] = lo[2] + z; b[0] = a[0] + 1; b[1] = a[1] + 1; b[2] = a[2] + 1;
+    out[i] = world.solid(a, b) ? 1 : 0;
+  }
+  return out;
 }
 const noRoom = (out, o) => { out[o] = 1; out[o + 3] = 0; };     // lo > hi: holds nothing
 
@@ -199,11 +248,16 @@ function moveAxis(world, A, i, a, dv, rooms, log, stats){
 
 /* Is actor i's box at rest in something solid? Never, after a spawn or a
    tick in one world. An edit can put it there (a block placed over it), and
-   then every sweep hits and it can't move: the viewer has to refuse such a
-   block, as it refuses one over the eye, or move the actor out. */
+   then every sweep hits and it can't move: `rescue` moves it out. */
 export function restHits(world, A, i){
   sweptBox(A, i, 0, 0, LO, HI);
   return world.solid(LO, HI);
+}
+// The voxels actor i's box covers at rest, as new arrays.
+export function restBox(A, i){
+  const lo = [0, 0, 0], hi = [0, 0, 0];
+  sweptBox(A, i, 0, 0, lo, hi);
+  return [lo, hi];
 }
 
 /* ---- the grid ------------------------------------------------------------------
@@ -279,7 +333,7 @@ export function pushOf(A, grid, i, sep, push, out){
    was off the world's edge. Now they start at the edge facing the eye, and
    the leash brings them along when it comes in. */
 export const inside = (world, centre) => centre.map(v => Math.max(0, Math.min(world.side - 1, Math.floor(v))));
-export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64){
+export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64, trap = 0){
   for (let a = 0; a < 3; a++) A.size[3 * i + a] = size[a];
   A.alive[i] = 0;
   const c = inside(world, centre);
@@ -292,6 +346,9 @@ export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64){
     }
     if (!ok) break;
     if (restHits(world, A, i)) continue;
+    // Not into a sealed pocket either (the kit has millions): it would live
+    // there pressed against the wall nearest the eye.
+    if (trap > 0){ const [lo, hi] = restBox(A, i); if (sealedAt(world, lo, hi, trap)) continue; }
     A.alive[i] = 1;
     A.old.set(A.pos.subarray(3 * i, 3 * i + 3), 3 * i);
     A.vel.fill(0, 3 * i, 3 * i + 3);
@@ -321,7 +378,7 @@ export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64){
    All speeds are in 1/256 voxel a tick: vmax 384 is 1.5 voxels a tick, 90 a
    second at 60 Hz, and wander 128 is a goal of up to half a voxel a tick on
    each axis. These are the sketch's speeds; the viewer will tune them. */
-export const FLIER = Object.freeze({ seed: 1, vmax: 384, wander: 128, ease: 3, spanMin: 64, spanMask: 127, push: 6, sep: 2, leash: null });
+export const FLIER = Object.freeze({ seed: 1, vmax: 384, wander: 128, ease: 3, spanMin: 64, spanMask: 127, push: 6, sep: 2, leash: null, trap: 32 });
 
 const PUSH_OUT = new Int32Array(3);
 export function tickFliers(world, A, params = FLIER, { order = null, log = null, stats = null, rooms = true, grid = true } = {}){
@@ -377,7 +434,7 @@ export function tickFliers(world, A, params = FLIER, { order = null, log = null,
    Per actor, from the eye and its own state: order-free like a tick. The
    seed takes the clock in, so a slot that failed tries new places next
    time. Returns how many it spawned. */
-export function regather(world, A, seed, centre, radius, far, tries = 8){
+export function regather(world, A, seed, centre, radius, far, tries = 8, trap = 0){
   let n = 0;
   centre = inside(world, centre);
   for (let i = 0; i < A.N; i++){
@@ -388,7 +445,7 @@ export function regather(world, A, seed, centre, radius, far, tries = 8){
       if (!out) continue;
     }
     const size = [A.size[3 * i], A.size[3 * i + 1], A.size[3 * i + 2]];
-    if (spawnNear(world, A, i, size, mix(seed, A.t, 0x5eed), centre, radius, tries)) n++;
+    if (spawnNear(world, A, i, size, mix(seed, A.t, 0x5eed), centre, radius, tries, trap)) n++;
   }
   return n;
 }
@@ -397,4 +454,114 @@ export function regather(world, A, seed, centre, radius, far, tries = 8){
    because it is n calls. */
 export function advanceFliers(world, A, n, params = FLIER, opts = {}){
   for (let k = 0; k < n; k++) tickFliers(world, A, params, opts);
+}
+
+/* ---- trapped ----------------------------------------------------------------------
+   Asked for 2026-11-07: "if a block is placed over a flier (or a flier is
+   somehow completely surrounded or inside the boundary) it should respawn
+   nearby". Two ways to be trapped, and both only an edit can cause, since a
+   tick never moves a box into rock and a spawn checks both:
+
+     rock     the box at rest is in something solid (a block placed over it)
+     sealed   the air it's in is closed: a flood of air from its box, through
+              voxels that share a face, never reaches the outer layer of the
+              box grown by `reach` voxels. So a hollow room up to about 2·reach
+              across, built round a flier, traps it, and a room with a hole of
+              one voxel doesn't, even if the flier can't fit through it: that
+              is "completely surrounded", read literally. A larger sealed room
+              isn't a trap, it's somewhere to live.
+
+   The flood is the slow part, so two shortcuts come first, each exact:
+   the whole grown box is empty (one probe), or one of the six slabs from the
+   box's faces straight out to the grown box's edge is (one probe each).
+   Only a flier in a corner with walls on every side pays for the flood: a
+   dense grid of the grown box and a breadth-first search over its air. */
+export function sealedAt(world, lo, hi, reach){
+  const RL = lo.map(v => v - reach), RH = hi.map(v => v + reach);
+  if (!world.solid(RL, RH)) return false;
+  const a = [0, 0, 0], b = [0, 0, 0];
+  for (let ax = 0; ax < 3; ax++) for (const up of [0, 1]){
+    for (let c = 0; c < 3; c++){ a[c] = lo[c]; b[c] = hi[c]; }
+    if (up){ a[ax] = hi[ax]; b[ax] = RH[ax]; } else { a[ax] = RL[ax]; b[ax] = lo[ax]; }
+    if (a[ax] < b[ax] && !world.solid(a, b)) return false;
+  }
+  const n0 = RH[0] - RL[0], n1 = RH[1] - RL[1], n2 = RH[2] - RL[2], grid = fillOf(world, RL, RH);
+  const queue = new Int32Array(n0 * n1 * n2);
+  let head = 0, tail = 0;
+  for (let z = reach; z < n2 - reach; z++) for (let y = reach; y < n1 - reach; y++) for (let x = reach; x < n0 - reach; x++){
+    const i = x + n0 * (y + n1 * z);
+    if (grid[i]) continue;                // the caller's box should be air; any rock in it is just rock
+    grid[i] = 2; queue[tail++] = i;
+  }
+  const step = [1, -1, n0, -n0, n0 * n1, -n0 * n1];
+  while (head < tail){
+    const i = queue[head++], x = i % n0, y = Math.floor(i / n0) % n1, z = Math.floor(i / (n0 * n1));
+    if (x === 0 || y === 0 || z === 0 || x === n0 - 1 || y === n1 - 1 || z === n2 - 1) return false;
+    for (let k = 0; k < 6; k++){
+      const j = i + step[k];
+      if (grid[j]) continue;
+      grid[j] = 2; queue[tail++] = j;
+    }
+  }
+  return true;
+}
+// 'rock', 'sealed' or null.
+export function trapped(world, A, i, reach){
+  const [lo, hi] = restBox(A, i);
+  if (world.solid(lo, hi)) return 'rock';
+  return reach > 0 && sealedAt(world, lo, hi, reach) ? 'sealed' : null;
+}
+
+/* What two roots of one store disagree on: the bounding box of every voxel
+   that differs, or null. Hash-consing makes it cheap: equal subtrees are
+   equal ids, so the walk only goes down where the ids differ, which after an
+   edit is the path to the block and the block itself. Undo and redo are the
+   same question. A node already inside the box found so far isn't entered. */
+export function diffBox(store, a, b, D){
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  const kid = (id, o) => id === EMPTY ? EMPTY : store.child(id, o);
+  const walk = (p, q, k, x, y, z) => {
+    if (p === q) return;
+    const s = 2 ** k;
+    if (x >= lo[0] && y >= lo[1] && z >= lo[2] && x + s <= hi[0] && y + s <= hi[1] && z + s <= hi[2]) return;
+    if (k === 0 || p === FULL || q === FULL){
+      lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); lo[2] = Math.min(lo[2], z);
+      hi[0] = Math.max(hi[0], x + s); hi[1] = Math.max(hi[1], y + s); hi[2] = Math.max(hi[2], z + s);
+      return;
+    }
+    const h = s / 2;
+    for (let o = 0; o < 8; o++) walk(kid(p, o), kid(q, o), k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h);
+  };
+  walk(a, b, D, 0, 0, 0);
+  return lo[0] <= hi[0] ? { lo, hi } : null;
+}
+
+/* Every trapped actor respawned nearby: within reach + its size of where it
+   was, then twice and four times that, never into rock or a sealed pocket.
+   If there's nowhere, the slot dies, and the regather tries again near the
+   eye. Call it with the new world after an edit; `changed` (diffBox) skips
+   every actor whose grown box the edit didn't touch, since nothing it
+   could be trapped by changed. Per actor, from its own state and the world,
+   and the seed takes the clock in: order-free like a tick. Returns the
+   slots it moved, with why. */
+export function rescue(world, A, params = FLIER, { changed = null } = {}){
+  const reach = params.trap ?? 0, out = [];
+  for (let i = 0; i < A.N; i++){
+    if (!A.alive[i]) continue;
+    if (changed){
+      const [lo, hi] = restBox(A, i);
+      let touches = true;
+      for (let a = 0; a < 3; a++) if (lo[a] - reach >= changed.hi[a] || hi[a] + reach <= changed.lo[a]) touches = false;
+      if (!touches) continue;
+    }
+    const why = trapped(world, A, i, reach);
+    if (!why) continue;
+    const size = [A.size[3 * i], A.size[3 * i + 1], A.size[3 * i + 2]];
+    const centre = [0, 1, 2].map(a => Math.floor((A.pos[3 * i + a] + size[a] * (ONE >> 1)) / ONE));
+    let r = reach + Math.max(...size);
+    for (let k = 0; k < 3; k++, r *= 2)
+      if (spawnNear(world, A, i, size, mix(params.seed, A.t, i, 0x7e5c0e + k), centre, r, 16, reach)) break;
+    out.push({ i, why, alive: !!A.alive[i] });
+  }
+  return out;
 }

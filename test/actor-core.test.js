@@ -16,6 +16,11 @@
      time, and the dense twin updated by hand. A room from the old world must
      never be trusted in the new one.
    - Spawning, the leash, the fast forward.
+   - Trapped actors (asked for 2026-11-07): the sealed test against a flood
+     of its own on the dense twin, shells built at every distance round a
+     box with and without a hole, the edit's changed box against a dense
+     diff, and rescue moving exactly the trapped ones out. The edit suite
+     now places blocks over actors too, and rescues them.
    - **The mutants.** The sketch broke itself through a global switch; the core
      has none, so this file breaks the core's text instead: each mutant is one
      replaced string, written beside a copy, imported, and run through the
@@ -234,35 +239,173 @@ function gridSuite(M){
 function editSuite(M, rooms = true){
   const desc = clayDesc({ D: 8, lump: 64, ground: true }), c = buildClay(desc), D = 8, n = 256;
   const store = c.store, occ = denseOf(store, c.root, D);
-  let root = c.root, dense = denseWorld(occ, D), placed = 0;
-  const r = mulberry(9);
+  let root = c.root, dense = denseWorld(occ, D), placed = 0, over = 0, rescued = 0;
+  const r = mulberry(9), params = { ...M.FLIER, seed: 5, trap: 8 };
+  /* Every fourth block lands on an actor (actor-core's rescue, asked for
+     2026-11-07); the rest go where actors are heading. After each batch the
+     new world rescues whoever is trapped, told only what the edit changed,
+     and the replay holds every box at rest clear of the twin's rock. */
   const between = (A, t, world) => {
     if (t === 0 || t % 4) return world;
+    const from = root;
     for (let k = 0; k < 6; k++){
       const i = Math.floor(r() * A.N);
       if (!A.alive[i]) continue;
-      const level = 1 + Math.floor(r() * 2), s = 2 ** level, ahead = 4 + Math.floor(r() * 16);
+      const onIt = k % 4 === 3, level = 1 + Math.floor(r() * 2), s = 2 ** level, ahead = onIt ? 0 : 4 + Math.floor(r() * 16);
       const p = [0, 1, 2].map(a => Math.floor((A.pos[3 * i + a] + A.size[3 * i + a] * ONE / 2 + A.vel[3 * i + a] * ahead) / ONE / s));
       if (p.some(v => v < 0 || v >= n / s)) continue;
       const lo = p.map(v => v * s), hi = lo.map(v => v + s);
-      let over = false;
-      for (let j = 0; j < A.N && !over; j++){
+      let hits = false;
+      for (let j = 0; j < A.N && !hits; j++){
         if (!A.alive[j]) continue;
         const [l, h] = moveBox(A.pos, A.size, j, 0, 0);
-        over = [0, 1, 2].every(a => l[a] < hi[a] && lo[a] < h[a]);
+        hits = [0, 1, 2].every(a => l[a] < hi[a] && lo[a] < h[a]);
       }
-      if (over) continue;
+      if (hits && !onIt) continue;
       root = place(store, root, D, level, p[0], p[1], p[2], store.solid(level));
       for (let z = lo[2]; z < hi[2]; z++) for (let y = lo[1]; y < hi[1]; y++) occ.fill(1, lo[0] + n * (y + n * z), hi[0] + n * (y + n * z));
-      placed++;
+      placed++; over += hits;
     }
     dense = denseWorld(occ, D);
-    return M.dagWorld(store, root, D);
+    const next = M.dagWorld(store, root, D);
+    for (const q of M.rescue(next, A, params, { changed: M.diffBox(store, from, root, D) })){
+      rescued++;
+      if (q.alive && denseSealed(dense, ...moveBox(A.pos, A.size, q.i, 0, 0), params.trap)) throw new Error(`edits t=${t}: actor ${q.i} rescued into a sealed pocket`);
+    }
+    return next;
   };
   const out = flight(M, M.dagWorld(store, root, D), { T: 160, rooms, between,
     check: (A, before, log, t) => before && checkTick(dense, A, before, log, `edits t=${t}`, rooms) });
   if (placed < 100) throw new Error(`only ${placed} blocks placed`);
+  if (over < 10 || rescued < over) throw new Error(`${over} blocks placed over actors, ${rescued} rescued`);
   return out;
+}
+
+/* ---- trapped ------------------------------------------------------------------------
+   The sealed rule stated plainly: a flood of air from the box's voxels,
+   through shared faces, asking the dense twin one voxel at a time, that
+   reaches the grown box's outer layer or doesn't. */
+function denseSealed(Wd, lo, hi, reach){
+  const RL = lo.map(v => v - reach), RH = hi.map(v => v + reach), n = RH.map((v, a) => v - RL[a]);
+  const key = v => (v[0] - RL[0]) + n[0] * ((v[1] - RL[1]) + n[1] * (v[2] - RL[2]));
+  const seen = new Uint8Array(n[0] * n[1] * n[2]), stack = [];
+  const air = v => !Wd.solid(v, v.map(c => c + 1));
+  for (let z = lo[2]; z < hi[2]; z++) for (let y = lo[1]; y < hi[1]; y++) for (let x = lo[0]; x < hi[0]; x++)
+    if (air([x, y, z])){ seen[key([x, y, z])] = 1; stack.push([x, y, z]); }
+  while (stack.length){
+    const v = stack.pop();
+    if (v.some((c, a) => c === RL[a] || c === RH[a] - 1)) return false;
+    for (let a = 0; a < 3; a++) for (const d of [-1, 1]){
+      const w = v.slice(); w[a] += d;
+      if (seen[key(w)] || !air(w)) continue;
+      seen[key(w)] = 1; stack.push(w);
+    }
+  }
+  return true;
+}
+/* A 64³ world holding a hollow cube: its air is the box [lo, hi) grown by
+   `gap`, its wall one voxel thick, and `hole` (an axis and a side) a voxel
+   missing from one face, off the face's middle so no straight slab sees it. */
+function shellWorld(lo, hi, gap, hole = null){
+  const n = 64, occ = new Uint8Array(n ** 3), a = lo.map(v => v - gap - 1), b = hi.map(v => v + gap + 1);
+  for (let z = a[2]; z < b[2]; z++) for (let y = a[1]; y < b[1]; y++) for (let x = a[0]; x < b[0]; x++){
+    const v = [x, y, z], wall = v.some((c, k) => c === a[k] || c === b[k] - 1);
+    if (wall) occ[x + n * (y + n * z)] = 1;
+  }
+  let at = null;
+  if (hole){
+    const [ax, up] = hole;
+    at = [0, 1, 2].map(k => k === ax ? (up ? b[k] - 1 : a[k]) : a[k] + 1);
+    occ[at[0] + n * (at[1] + n * at[2])] = 0;
+  }
+  const store = createStore(), { root } = store.fromDense(occ, n);
+  return { store, root, occ, at, dense: denseWorld(occ, 6) };
+}
+function trapSuite(M){
+  // The sealed test against the plain flood, on the four worlds, in air boxes.
+  for (const W of worlds()){
+    const world = M.dagWorld(W.store, W.root, 8), r = mulberry(11);
+    let asked = 0, sealed = 0;
+    for (let k = 0; k < 4000 && asked < 160; k++){
+      const s = [0, 1, 2].map(() => 3 + Math.floor(r() * 9)), lo = s.map(v => Math.floor(r() * (256 - v))), hi = lo.map((v, a) => v + s[a]);
+      if (W.dense.solid(lo, hi)) continue;
+      const reach = [2, 4, 8][asked % 3];
+      const got = M.sealedAt(world, lo, hi, reach), want = denseSealed(W.dense, lo, hi, reach);
+      if (got !== want) throw new Error(`${W.name}: sealedAt(${lo}, ${hi}, ${reach}) is ${got}, the flood says ${want}`);
+      if (M.sealedAt(W.dense, lo, hi, reach) !== want) throw new Error(`${W.name}: sealedAt on the dense twin disagrees`);
+      asked++; sealed += want;
+    }
+    if (asked < 160) throw new Error(`${W.name}: only ${asked} air boxes`);
+  }
+  // Shells at every gap round a box: sealed while the wall is inside the grown
+  // box, open from gap = reach on, open with a hole in any face.
+  const lo = [28, 30, 29], hi = [32, 35, 33], reach = 6;
+  for (let gap = 0; gap <= reach + 1; gap++){
+    const S = shellWorld(lo, hi, gap), world = M.dagWorld(S.store, S.root, 6);
+    const want = gap < reach;
+    if (denseSealed(S.dense, lo, hi, reach) !== want) throw new Error(`the oracle is wrong about a shell at gap ${gap}`);
+    if (M.sealedAt(world, lo, hi, reach) !== want) throw new Error(`a shell at gap ${gap}: sealedAt says ${!want}`);
+    if (gap === 3) for (let ax = 0; ax < 3; ax++) for (const up of [0, 1]){
+      const H = shellWorld(lo, hi, gap, [ax, up]);
+      if (M.sealedAt(M.dagWorld(H.store, H.root, 6), lo, hi, reach)) throw new Error(`a shell with a hole on ${'xyz'[ax]}${up ? '+' : '−'} counts as sealed`);
+    }
+  }
+  // Rescue: a flier in a shell whose last hole an edit closes, away from its
+  // box; one under a block; one in the open. Only the first two move, and the
+  // changed box alone must be enough to find the sealed one.
+  const H = shellWorld(lo, hi, 3, [0, 1]), store = H.store, A = M.createActors(3), params = { ...M.FLIER, seed: 3, trap: reach };
+  const open = M.dagWorld(store, H.root, 6);
+  for (let a = 0; a < 3; a++){ A.size[a] = hi[a] - lo[a]; A.pos[a] = lo[a] * ONE; }
+  for (let a = 0; a < 3; a++){ A.size[3 + a] = 3; A.pos[3 + a] = [6, 50, 50][a] * ONE; A.size[6 + a] = 3; A.pos[6 + a] = [50, 6, 50][a] * ONE; }
+  A.alive.fill(1); A.old.set(A.pos);
+  if (M.trapped(open, A, 0, reach) || M.trapped(open, A, 1, reach) || M.trapped(open, A, 2, reach)) throw new Error('trapped before the edits');
+  // Two edits, a rescue after each, each told only what its own edit changed.
+  const r1 = place(store, H.root, 6, 0, ...H.at, store.solid(0)), r2 = place(store, r1, 6, 1, 3, 25, 25, store.solid(1));
+  const both = M.dagWorld(store, r2, 6), root = r2;
+  if (M.trapped(both, A, 0, reach) !== 'sealed' || M.trapped(both, A, 1, reach) !== 'rock' || M.trapped(both, A, 2, reach)) throw new Error('trapped() is wrong after the edits');
+  const held = A.pos.slice(6, 9);
+  const got = [...M.rescue(M.dagWorld(store, r1, 6), A, params, { changed: M.diffBox(store, H.root, r1, 6) }),
+               ...M.rescue(both, A, params, { changed: M.diffBox(store, r1, r2, 6) })];
+  if (got.map(q => `${q.i}:${q.why}`).join() !== '0:sealed,1:rock') throw new Error(`rescue moved ${got.map(q => `${q.i}:${q.why}`)}`);
+  const Wd = denseWorld(denseOf(store, root, 6), 6);
+  for (const i of [0, 1]){
+    if (!A.alive[i]) throw new Error(`actor ${i} wasn't rescued`);
+    const [l, h] = moveBox(A.pos, A.size, i, 0, 0);
+    if (Wd.solid(l, h) || denseSealed(Wd, l, h, reach)) throw new Error(`actor ${i} was rescued into a trap`);
+  }
+  if (A.pos.slice(6, 9).some((v, k) => v !== held[k])) throw new Error('rescue moved the one in the open');
+  // A changed box that doesn't come within reach of an actor leaves it alone,
+  // even a trapped one: nothing it could be trapped by changed.
+  const B = M.createActors(1);
+  for (let a = 0; a < 3; a++){ B.size[a] = 3; B.pos[a] = 10 * ONE; }
+  B.alive[0] = 1;
+  if (M.rescue(M.dagWorld(createStore(), EMPTY, 6), B, params, { changed: { lo: [40, 40, 40], hi: [41, 41, 41] } }).length) throw new Error('rescue moved an actor the edit was nowhere near');
+  // Spawns never land in a sealed pocket. With a reach of 12 the whole inside
+  // of a shell at gap 3 is sealed, so spawns asked for there all fail, and
+  // spawns from a wider radius land outside it.
+  const T = shellWorld(lo, hi, 3), tw = M.dagWorld(T.store, T.root, 6), C = M.createActors(40);
+  for (let i = 0; i < 40; i++){
+    if (!M.spawnNear(tw, C, i, [3, 3, 3], 9, [30, 32, 31], i < 20 ? 3 : 14, 64, 12)) continue;
+    const [l, h] = moveBox(C.pos, C.size, i, 0, 0);
+    if (denseSealed(T.dense, l, h, 12)) throw new Error(`actor ${i} spawned in a sealed pocket`);
+  }
+  if (C.alive.subarray(20).reduce((s, v) => s + v, 0) < 10) throw new Error('too few spawned round the shell');
+  // diffBox against a dense diff, after breaks and places of every size, on hills at D = 6.
+  const hs = createStore(), r = mulberry(13);
+  let a0 = hs.fromField(6, fieldOf(SHAPES.find(q => q.name === 'hills'), 6)).root;
+  for (let k = 0; k < 80; k++){
+    const level = Math.floor(r() * 4), m = 64 >> level, X = Math.floor(r() * m), Y = Math.floor(r() * m), Z = Math.floor(r() * m);
+    const a1 = place(hs, a0, 6, level, X, Y, Z, r() < 0.5 ? EMPTY : hs.solid(level));
+    const d0 = denseOf(hs, a0, 6), d1 = denseOf(hs, a1, 6), want = { lo: [64, 64, 64], hi: [-1, -1, -1] };
+    for (let i = 0; i < d0.length; i++) if (d0[i] !== d1[i]){
+      const v = [i & 63, i >> 6 & 63, i >> 12];
+      for (let c = 0; c < 3; c++){ want.lo[c] = Math.min(want.lo[c], v[c]); want.hi[c] = Math.max(want.hi[c], v[c] + 1); }
+    }
+    const got = M.diffBox(hs, a0, a1, 6);
+    const same = want.hi[0] < 0 ? got === null : got && got.lo.join() === want.lo.join() && got.hi.join() === want.hi.join();
+    if (!same) throw new Error(`diffBox ${JSON.stringify(got)}, the dense diff ${JSON.stringify(want)}`);
+    a0 = r() < 0.5 ? a1 : a0;
+  }
 }
 
 function spawnSuite(M){
@@ -356,6 +499,7 @@ test('spawning is clear and in reach, or the slot stays dead', () => spawnSuite(
 test('the leash brings a hundred fliers to the eye and keeps them', () => leashSuite(core));
 test('regathering brings the far ones back and leaves the near ones be', () => regatherSuite(core));
 test('a fast forward gives the bytes of the ticks watched', () => forwardSuite(core));
+test('trapped actors: sealed against a flood, shells, rescue, the changed box', () => trapSuite(core));
 
 /* Each mutant: [name, the text, what replaces it]. */
 const MUTANTS = [
@@ -375,19 +519,27 @@ const MUTANTS = [
   ['regather: far from the raw centre', '  centre = inside(world, centre);\n', ''],
   ['regather: the near ones too', 'if (!out) continue;', 'if (false) continue;'],
   ['leash: pushes away', 'if (over > 0) goal += Math.sign(d)', 'if (over > 0) goal -= Math.sign(d)'],
+  ['slab: stops a voxel short', 'if (up){ a[ax] = hi[ax]; b[ax] = RH[ax]; } else { a[ax] = RL[ax]; b[ax] = lo[ax]; }', 'if (up){ a[ax] = hi[ax]; b[ax] = RH[ax] - 1; } else { a[ax] = RL[ax] + 1; b[ax] = lo[ax]; }'],
+  ['flood: never along z', 'const step = [1, -1, n0, -n0, n0 * n1, -n0 * n1];', 'const step = [1, -1, n0, -n0, n0, -n0];'],
+  ['sealed: rock only', "return reach > 0 && sealedAt(world, lo, hi, reach) ? 'sealed' : null;", 'return null;'],
+  ['diff: air to rock is no change', 'if (p === q) return;\n    const s = 2 ** k;\n    if (x >= lo[0]', 'if (p === q || p === EMPTY) return;\n    const s = 2 ** k;\n    if (x >= lo[0]'],
+  ['changed: forgets the reach', 'if (lo[a] - reach >= changed.hi[a] || hi[a] + reach <= changed.lo[a]) touches = false;', 'if (lo[a] >= changed.hi[a] || hi[a] <= changed.lo[a]) touches = false;'],
+  ['spawn: into a sealed pocket', 'if (trap > 0){ const [lo, hi] = restBox(A, i); if (sealedAt(world, lo, hi, trap)) continue; }', ''],
 ];
 test('every mutant of the core is caught', async t => {
   const src = readFileSync(new URL('../actor-core.js', import.meta.url), 'utf8');
   const dag = pathToFileURL(new URL('../dag-core.js', import.meta.url).pathname).href;
   const dir = mkdtempSync(join(tmpdir(), 'actor-mutants-'));
   try {
-    for (const [name, from, to] of MUTANTS){
+    for (const [k, [name, from, to]] of MUTANTS.entries()){
       assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in actor-core.js`);
-      const file = join(dir, `${name.split(':')[0]}.mjs`);
+      // Numbered: two mutants named alike once shared a file, and the import
+      // cache handed the second the first one's module.
+      const file = join(dir, `${k}-${name.split(':')[0]}.mjs`);
       writeFileSync(file, src.replace(from, to).replace("from './dag-core.js'", `from '${dag}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [movesSuite, gridSuite, () => editSuite(M), spawnSuite, leashSuite, regatherSuite, forwardSuite]){
+      for (const suite of [movesSuite, gridSuite, spawnSuite, leashSuite, regatherSuite, forwardSuite, trapSuite, () => editSuite(M)]){
         try { suite(M); } catch (e) { caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);
