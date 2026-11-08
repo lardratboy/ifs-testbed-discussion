@@ -352,6 +352,11 @@ So, with half a frame of one worker (8 ms), estimated from these:
 | simple walker or flier | 16 point probes | ~1.6 µs | **~5,000** |
 | GPU swarm | 16 probes a tick | 5 ms of GPU | **millions on paper** |
 
+*Measured since, in [actors.md](actors.md) §5:*
+- The walker estimate held. Walkers with exact swept boxes cost 15–32 µs, so 250–530 fit in 8 ms.
+- The flier estimate was 3–8× too high. A flier whose moves are swept exactly needs box probes at 3–6 µs each, not points at 100 ns. It costs 6–14 µs a tick (2–14 with a room cache), so 600–1,500 fit in 8 ms.
+- Point probes stay right for things that really are points.
+
 The swarm's limit isn't collision. It's getting a million positions into WebGL2: 32 bytes each is 32 MB a frame, about 7 ms of readback in Chrome and 16 ms in Safari, and four times the upload budget. Under plan A, I'd guess around 100K. Past that is where plan B would start to earn its keep.
 
 ### Drawing them: there's a slot for it

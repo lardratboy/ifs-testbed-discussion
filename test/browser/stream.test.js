@@ -244,6 +244,39 @@ test('the wireframe: every line where the records say, the count, the frame unch
   assert.deepEqual(consoleErrors, []);
 });
 
+/* Actors (docs/actors-log.md step 2): fliers ticked on the page by actor-core.js,
+   drawn as boxes into the raster target. With none the frame is the one before
+   any were made, byte for byte, both paths; with them some are drawn; no box at
+   rest in rock on any tick; the leash holds them near the eye; and a population
+   the core ticks alone gives the page's bytes. Then ?actors=100 from a link. */
+test('actors: the frame without them unchanged, drawn with them, leashed, the core\'s bytes', { skip, timeout: 300000 }, async t => {
+  consoleErrors.length = 0;
+  const s = browser.session;
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155` });
+  await s.waitFor(`window.__stream && window.__stream.world.id === 'clay'`, { timeout: 60000, label: 'the viewer to boot' });
+  const r = await s.evaluate('actorSelftest()');
+  t.diagnostic(JSON.stringify(r));
+  for (const [path, p] of Object.entries(r.paths)){
+    assert.ok(p.converged, `${path}: the view didn't converge`);
+    assert.equal(p.differsAfter, 0, `${path}: the frame without actors isn't the one before them`);
+    assert.ok(p.drawn > 0 && p.differsWith > 0, `${path}: no actor was drawn (${p.drawn} in view, ${p.differsWith} pixels)`);
+    assert.ok(p.alive >= 90, `${path}: only ${p.alive} of 100 spawned`);
+    assert.equal(p.rock, 0, `${path}: an actor at rest in rock`);
+    assert.equal(p.wrongRoot, 0, `${path}: actors moved in another root's world`);
+  }
+  assert.ok(r.twin, 'the page\'s actors aren\'t the core\'s bytes');
+  assert.ok(r.leash.near >= 0.9 * r.leash.alive, `the leash: only ${r.leash.near} of ${r.leash.alive} near the eye`);
+  assert.ok(Math.abs(r.nearFlier.dist - r.nearFlier.want) < 0.05, `a flier 8 voxels ahead isn't what the centre shows (${JSON.stringify(r.nearFlier)})`);
+  assert.equal(r.glError, 0);
+
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155&actors=100` });
+  await s.waitFor(`window.__stream && window.__stream.world.id === 'clay' && window.__stream.actors.t > 30`, { timeout: 60000, label: 'actors from the link to tick' });
+  const v = await s.evaluate(`({ a: window.__stream.actors, select: document.getElementById('actors').value, url: new URLSearchParams(location.search).get('actors') })`);
+  t.diagnostic(JSON.stringify(v));
+  assert.equal(v.a.n, 100); assert.ok(v.a.alive >= 90); assert.equal(v.select, '100'); assert.equal(v.url, '100');
+  assert.deepEqual(consoleErrors, []);
+});
+
 /* The HUD button (docs/hud-toggle.md): real keys and a real click, because the trap
    is input. A click on the button must land on it, and leave the keys flying. */
 test('the HUD button: hidden by default, the button and H, the link, benches open it', { skip, timeout: 120000 }, async () => {
