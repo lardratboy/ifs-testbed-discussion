@@ -16,6 +16,11 @@
      time, and the dense twin updated by hand. A room from the old world must
      never be trusted in the new one.
    - Spawning, the leash, the fast forward.
+   - Personal space (asked for 2026-11-07): fliers round a still eye never
+     come inside it, an eye charging the nearest flier faster than they fly
+     never overlaps one (and does without the space, so the test can tell),
+     a flier dead ahead backs straight off, and spawns keep out of it unless
+     there's nowhere else.
    - Trapped actors (asked for 2026-11-07): the sealed test against a flood
      of its own on the dense twin, shells built at every distance round a
      box with and without a hole, the edit's changed box against a dense
@@ -162,7 +167,8 @@ function flight(M, world, { N = 80, T = 200, seed = 5, order = 'ident', rooms = 
   const alive = A.alive.reduce((s, v) => s + v, 0);
   if (alive < N / 2) throw new Error(`only ${alive} of ${N} spawned`);
   if (check) check(A, null, []);
-  const params = { ...M.FLIER, seed, leash: { at: [0, 0, 0], radius: 12, shift: 6, max: 96 } };
+  // With a personal space, so the dense replay and the shuffles go through it too.
+  const params = { ...M.FLIER, seed, leash: { at: [0, 0, 0], radius: 12, shift: 6, max: 96, inner: 6, innerShift: 2, innerMax: 96 } };
   // Fast: up to 16 voxels a tick, past every box's side. Slower than its box,
   // a move's swept box is just the union of where it starts and ends, so a
   // sweep that tested only the end would pass (the 'dest' mutant did).
@@ -453,6 +459,70 @@ function leashSuite(M){
   if (off > 5) throw new Error(`no leash: ${off} of 100 went there anyway`);
 }
 
+/* Personal space. The gap is the test's own: floats from the centre, not the
+   core's doubled integers. */
+const gapOf = (A, i, e) => Math.max(...[0, 1, 2].map(a => Math.abs(A.pos[3 * i + a] / ONE + A.size[3 * i + a] / 2 - e[a]) - A.size[3 * i + a] / 2));
+function spaceSuite(M){
+  const world = M.dagWorld(createStore(), EMPTY, 10), N = 100;
+  const leash = (e, inner) => ({ at: e.map(v => Math.round(v * ONE)), radius: 48, shift: 4, max: 256, inner, innerShift: 2, innerMax: 192 });
+  const spawn = (e, inner) => {
+    const A = M.createActors(N);
+    for (let i = 0; i < N; i++) M.spawnNear(world, A, i, sizeOf(8, i), 8, e, 48, 32, 0, leash(e, inner));
+    return A;
+  };
+  // A still eye: born outside it, never inside it, still near.
+  {
+    const e = [512, 512, 512], A = spawn(e, 16), P = { ...M.FLIER, leash: leash(e, 16) };
+    for (let i = 0; i < N; i++) if (!A.alive[i] || gapOf(A, i, e) < 16) throw new Error(`space: actor ${i} spawned inside it (gap ${gapOf(A, i, e)})`);
+    let least = Infinity;
+    for (let t = 0; t < 600; t++){ M.tickFliers(world, A, P); for (let i = 0; i < N; i++) least = Math.min(least, gapOf(A, i, e)); }
+    if (least < 8) throw new Error(`space: a flier came within ${least} of a still eye`);
+    let near = 0;
+    for (let i = 0; i < N; i++) if ([0, 1, 2].every(a => Math.abs(A.pos[3 * i + a] / ONE + A.size[3 * i + a] / 2 - e[a]) < 48 + 24)) near++;
+    if (near < 95) throw new Error(`space: only ${near} of ${N} stayed near`);
+  }
+  // An eye charging the nearest flier at 2 voxels a tick (they fly 1.5).
+  const charge = inner => {
+    const e = [512, 512, 512], A = spawn(e, inner), P = { ...M.FLIER, leash: leash(e, inner) };
+    let over = 0, dir = [1, 0, 0];
+    for (let t = 0; t < 900; t++){
+      if (t % 30 === 0){
+        let best = Infinity;
+        for (let i = 0; i < N; i++){
+          const c = [0, 1, 2].map(a => A.pos[3 * i + a] / ONE + A.size[3 * i + a] / 2 - e[a]), d = Math.hypot(...c);
+          if (d > 0 && d < best){ best = d; dir = c.map(v => v / d); }
+        }
+      }
+      for (let a = 0; a < 3; a++) e[a] += 2 * dir[a];
+      P.leash.at = e.map(v => Math.round(v * ONE));
+      M.tickFliers(world, A, P);
+      for (let i = 0; i < N; i++) if (gapOf(A, i, e) <= 0) over++;
+    }
+    return over;
+  };
+  const without = charge(0), with_ = charge(16);
+  if (without < 20) throw new Error(`space: the charge overlapped only ${without} times without a space: the test can't tell`);
+  if (with_ > 0) throw new Error(`space: the charge overlapped ${with_} times`);
+  // Dead ahead on x, off centre on y and z by less than a voxel: straight back.
+  {
+    const A = M.createActors(1), out = [0, 0, 0];
+    A.size.set([4, 4, 4]); A.pos.set([108 * ONE, 98 * ONE + 40, 98 * ONE - 30]);
+    M.spaceOf(leash([100, 100, 100], 16), A, 0, out);
+    if (!(out[0] > 0) || Math.abs(out[1]) > out[0] / 8 || Math.abs(out[2]) > out[0] / 8) throw new Error(`space: dead ahead pushed ${out}`);
+    A.pos.set([98 * ONE, 98 * ONE, 98 * ONE]);
+    M.spaceOf(leash([100, 100, 100], 16), A, 0, out);
+    if (out[0] || out[2] || !(out[1] > 0)) throw new Error(`space: on the centre pushed ${out}, not up`);
+    A.pos.set([200 * ONE, 98 * ONE, 98 * ONE]);
+    M.spaceOf(leash([100, 100, 100], 16), A, 0, out);
+    if (out.some(v => v)) throw new Error(`space: pushed from ${98} voxels away`);
+  }
+  // Nowhere outside it (every place within 4 of the eye): spawn anyway.
+  {
+    const A = M.createActors(10);
+    for (let i = 0; i < 10; i++) if (!M.spawnNear(world, A, i, [3, 3, 3], 8, [512, 512, 512], 4, 16, 0, leash([512, 512, 512], 16))) throw new Error('space: a spawn with nowhere outside it failed');
+  }
+}
+
 function forwardSuite(M){
   const W = worlds()[0], world = M.dagWorld(W.store, W.root, 8);
   const make = () => { const A = M.createActors(40); for (let i = 0; i < 40; i++) M.spawnNear(world, A, i, sizeOf(4, i), 4, [128, 128, 128], 128); return A; };
@@ -499,6 +569,7 @@ test('spawning is clear and in reach, or the slot stays dead', () => spawnSuite(
 test('the leash brings a hundred fliers to the eye and keeps them', () => leashSuite(core));
 test('regathering brings the far ones back and leaves the near ones be', () => regatherSuite(core));
 test('a fast forward gives the bytes of the ticks watched', () => forwardSuite(core));
+test('personal space: near the eye but never on it, spawns outside it', () => spaceSuite(core));
 test('trapped actors: sealed against a flood, shells, rescue, the changed box', () => trapSuite(core));
 
 /* Each mutant: [name, the text, what replaces it]. */
@@ -524,6 +595,10 @@ const MUTANTS = [
   ['sealed: rock only', "return reach > 0 && sealedAt(world, lo, hi, reach) ? 'sealed' : null;", 'return null;'],
   ['diff: air to rock is no change', 'if (p === q) return;\n    const s = 2 ** k;\n    if (x >= lo[0]', 'if (p === q || p === EMPTY) return;\n    const s = 2 ** k;\n    if (x >= lo[0]'],
   ['changed: forgets the reach', 'if (lo[a] - reach >= changed.hi[a] || hi[a] + reach <= changed.lo[a]) touches = false;', 'if (lo[a] >= changed.hi[a] || hi[a] <= changed.lo[a]) touches = false;'],
+  ['space: pulls in', 'for (let a = 0; a < 3; a++) out[a] = Math.trunc(out[a] * s / far);', 'for (let a = 0; a < 3; a++) out[a] = -Math.trunc(out[a] * s / far);'],
+  ['space: a sign per axis', 'for (let a = 0; a < 3; a++) out[a] = Math.trunc(out[a] * s / far);', 'for (let a = 0; a < 3; a++) out[a] = Math.sign(out[a]) * s;'],
+  ['space: spawn inside it', 'if (away && away.inner > 0 && 2 * k < tries && gapTo', 'if (false && gapTo'],
+  ['space: never spawn in a tunnel', 'if (away && away.inner > 0 && 2 * k < tries && gapTo', 'if (away && away.inner > 0 && gapTo'],
   ['spawn: into a sealed pocket', 'if (trap > 0){ const [lo, hi] = restBox(A, i); if (sealedAt(world, lo, hi, trap)) continue; }', ''],
 ];
 test('every mutant of the core is caught', async t => {
@@ -539,7 +614,7 @@ test('every mutant of the core is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace("from './dag-core.js'", `from '${dag}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [movesSuite, gridSuite, spawnSuite, leashSuite, regatherSuite, forwardSuite, trapSuite, () => editSuite(M)]){
+      for (const suite of [movesSuite, gridSuite, spawnSuite, leashSuite, spaceSuite, regatherSuite, forwardSuite, trapSuite, () => editSuite(M)]){
         try { suite(M); } catch (e) { caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);

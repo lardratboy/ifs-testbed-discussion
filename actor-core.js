@@ -331,9 +331,15 @@ export function pushOf(A, grid, i, sep, push, out){
    (`inside`). The viewer opens rows, the lattice and the kit with the eye
    outside, and the first version spawned nothing there: every place it drew
    was off the world's edge. Now they start at the edge facing the eye, and
-   the leash brings them along when it comes in. */
+   the leash brings them along when it comes in.
+
+   `away` (the leash, when it has an `inner`): the first half of the tries
+   also turn down places inside the eye's personal space (spaceOf), so a
+   flier isn't born in the camera. Only the first half: in a tunnel narrower
+   than the space every place is inside it, and a slot left dead would be
+   worse than one pushed out in a fifth of a second. */
 export const inside = (world, centre) => centre.map(v => Math.max(0, Math.min(world.side - 1, Math.floor(v))));
-export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64, trap = 0){
+export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64, trap = 0, away = null){
   for (let a = 0; a < 3; a++) A.size[3 * i + a] = size[a];
   A.alive[i] = 0;
   const c = inside(world, centre);
@@ -346,6 +352,7 @@ export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64, t
     }
     if (!ok) break;
     if (restHits(world, A, i)) continue;
+    if (away && away.inner > 0 && 2 * k < tries && gapTo(A, i, away.at) < away.inner * ONE) continue;
     // Not into a sealed pocket either (the kit has millions): it would live
     // there pressed against the wall nearest the eye.
     if (trap > 0){ const [lo, hi] = restBox(A, i); if (sealedAt(world, lo, hi, trap)) continue; }
@@ -377,10 +384,54 @@ export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64, t
 
    All speeds are in 1/256 voxel a tick: vmax 384 is 1.5 voxels a tick, 90 a
    second at 60 Hz, and wander 128 is a goal of up to half a voxel a tick on
-   each axis. These are the sketch's speeds; the viewer will tune them. */
+   each axis. These are the sketch's speeds; the viewer will tune them.
+
+   **Personal space** (asked for 2026-11-07: "they want to be near the
+   player but not overlap"): with `leash.inner` > 0, a flier whose box comes
+   within `inner` voxels of the eye is pushed away from it, so the leash's
+   box is a shell: pulled in past `radius`, pushed out inside `inner`, free
+   in between. See spaceOf for why it's a force and not a goal. */
 export const FLIER = Object.freeze({ seed: 1, vmax: 384, wander: 128, ease: 3, spanMin: 64, spanMask: 127, push: 6, sep: 2, leash: null, trap: 32 });
 
-const PUSH_OUT = new Int32Array(3);
+/* The push away from the eye on actor i, into out[0..2], in 1/256 voxel per
+   tick per tick. The distance is from the eye (`leash.at`, a point) to the
+   actor's box, the largest gap on any axis (so a box, integer, like the
+   leash), and the push grows by one unit per 2^innerShift of depth inside
+   `inner`, up to `innerMax`. Its direction is the eye-to-centre offset scaled
+   so its longest axis gets the whole push: a flier dead ahead backs straight
+   off instead of sliding off diagonally, as a per-axis sign would make it.
+   An eye exactly on the centre pushes up.
+
+   A force (added to the velocity, like the neighbours' pushes), not a goal:
+   the velocity eases toward its goal by an eighth a tick, so a goal reacts in
+   about eight ticks and a flier the eye flies at is reached first. A force
+   held for a tick moves the equilibrium by 2^ease times itself, so innerMax
+   48 is already vmax. Read from the eye and the actor's own position only:
+   order-free. */
+export function spaceOf(L, A, i, out){
+  out[0] = out[1] = out[2] = 0;
+  if (!L || !(L.inner > 0)) return;
+  const deep = L.inner * ONE - gapTo(A, i, L.at);
+  if (deep <= 0) return;
+  let far = 0;
+  for (let a = 0; a < 3; a++){
+    out[a] = A.pos[3 * i + a] + A.size[3 * i + a] * (ONE >> 1) - L.at[a];
+    far = Math.max(far, Math.abs(out[a]));
+  }
+  const s = Math.min(L.innerMax, 1 + Math.floor(deep / 2 ** L.innerShift));
+  if (far === 0){ out[0] = 0; out[1] = s; out[2] = 0; return; }
+  for (let a = 0; a < 3; a++) out[a] = Math.trunc(out[a] * s / far);
+}
+
+// The gap from a point (fixed point) to actor i's box, in 1/256 voxel: the
+// largest on any axis, negative with the point inside the box.
+export function gapTo(A, i, at){
+  let gap = -Infinity;
+  for (let a = 0; a < 3; a++) gap = Math.max(gap, Math.abs(2 * (A.pos[3 * i + a] - at[a]) + A.size[3 * i + a] * ONE) - A.size[3 * i + a] * ONE);
+  return gap / 2;
+}
+
+const PUSH_OUT = new Int32Array(3), SPACE_OUT = new Int32Array(3);
 export function tickFliers(world, A, params = FLIER, { order = null, log = null, stats = null, rooms = true, grid = true } = {}){
   const P = params, t = A.t, L = P.leash;
   const useRooms = rooms && typeof world.room === 'function';
@@ -389,7 +440,7 @@ export function tickFliers(world, A, params = FLIER, { order = null, log = null,
     A.roomWorld = world;
   }
   A.old.set(A.pos);
-  const g = grid ? buildGrid(A, world.D, P.sep) : null, push = PUSH_OUT;
+  const g = grid ? buildGrid(A, world.D, P.sep) : null, push = PUSH_OUT, space = SPACE_OUT;
   const n = order ? order.length : A.N;
   for (let k = 0; k < n; k++){
     const i = order ? order[k] : k;
@@ -399,6 +450,7 @@ export function tickFliers(world, A, params = FLIER, { order = null, log = null,
       A.until[i] = t + P.spanMin + (mix(P.seed, i, A.epoch[i], 1) & P.spanMask);
     }
     pushOf(A, g, i, P.sep, P.push, push);
+    spaceOf(L, A, i, space);                       // before any axis moves: one offset for all three
     for (let a = 0; a < 3; a++){
       let goal = mix(P.seed, i, A.epoch[i], 2 + a) % (2 * P.wander + 1) - P.wander;
       if (L){
@@ -407,7 +459,7 @@ export function tickFliers(world, A, params = FLIER, { order = null, log = null,
       }
       let v = A.vel[3 * i + a];
       v += (goal - v) >> P.ease;
-      v += push[a];
+      v += push[a] + space[a];
       v = Math.max(-P.vmax, Math.min(P.vmax, v));
       const m = moveAxis(world, A, i, a, v, useRooms, log, stats);
       if (m !== v){
@@ -434,7 +486,7 @@ export function tickFliers(world, A, params = FLIER, { order = null, log = null,
    Per actor, from the eye and its own state: order-free like a tick. The
    seed takes the clock in, so a slot that failed tries new places next
    time. Returns how many it spawned. */
-export function regather(world, A, seed, centre, radius, far, tries = 8, trap = 0){
+export function regather(world, A, seed, centre, radius, far, tries = 8, trap = 0, away = null){
   let n = 0;
   centre = inside(world, centre);
   for (let i = 0; i < A.N; i++){
@@ -445,7 +497,7 @@ export function regather(world, A, seed, centre, radius, far, tries = 8, trap = 
       if (!out) continue;
     }
     const size = [A.size[3 * i], A.size[3 * i + 1], A.size[3 * i + 2]];
-    if (spawnNear(world, A, i, size, mix(seed, A.t, 0x5eed), centre, radius, tries, trap)) n++;
+    if (spawnNear(world, A, i, size, mix(seed, A.t, 0x5eed), centre, radius, tries, trap, away)) n++;
   }
   return n;
 }
@@ -560,7 +612,7 @@ export function rescue(world, A, params = FLIER, { changed = null } = {}){
     const centre = [0, 1, 2].map(a => Math.floor((A.pos[3 * i + a] + size[a] * (ONE >> 1)) / ONE));
     let r = reach + Math.max(...size);
     for (let k = 0; k < 3; k++, r *= 2)
-      if (spawnNear(world, A, i, size, mix(params.seed, A.t, i, 0x7e5c0e + k), centre, r, 16, reach)) break;
+      if (spawnNear(world, A, i, size, mix(params.seed, A.t, i, 0x7e5c0e + k), centre, r, 16, reach, params.leash)) break;
     out.push({ i, why, alive: !!A.alive[i] });
   }
   return out;
