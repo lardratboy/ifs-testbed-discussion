@@ -135,7 +135,105 @@ The HUD's actors line shows the tick's time and probes. Under SwiftShader on the
 
 ### Not done, and open
 
-- **Bodies (step 3).** These are boxes of the specimens' size, with no specimen in them yet.
-- **A block placed over a flier** still traps it (step 1's open question). In practice the leash makes it rare, and the regather doesn't free it, because it isn't far.
+- **Bodies (step 3).** These are boxes of the specimens' size, with no specimen in them yet. *Done in step 3.*
+- **A block placed over a flier** still traps it (step 1's open question). In practice the leash makes it rare, and the regather doesn't free it, because it isn't far. *Done in step 3: it's spawned again nearby.*
 - **Fliers don't avoid the eye.** You can fly through them; they're drawn, not felt. The player as an actor (Q9) is its own step.
 - **No real-GPU numbers yet.** `?actors=1000` on your Mac would show what the main thread can take before the worker of step 5 is needed.
+
+## Step 3: bodies, and trapped fliers (2026-11-07)
+
+You asked for two things: "if a block is placed over a flier (or a flier is somehow completely surrounded or inside the boundary) it should respawn nearby", and step 3. Both are built. Fliers are now little block-showroom specimens, turned. A flier an edit traps is spawned again nearby on its next tick.
+
+![fliers with bodies by the clay block](images/actors-bodies-clay.png)
+![fliers with bodies in the kit, D = 12](images/actors-bodies-kit.png)
+![fliers with bodies in the caves, D = 10](images/actors-bodies-caves.png)
+
+*(`node test/browser/actor-shots.mjs`; SwiftShader, so the frame rates in the corner mean nothing.)* In the caves at D = 10 a tunnel is a few bodies wide, and the leash keeps all 100 within 48 voxels of you, so they crowd round the eye. In a cave world the leash's radius may want to follow the clearance rather than stay fixed.
+
+### Trapped fliers
+
+[actor-core.js](../actor-core.js) has the rule, and the page only calls it. A flier is **trapped** in one of two ways:
+
+| way | what it means | what finds it |
+|---|---|---|
+| **rock** | its box at rest is in something solid: a block placed over it | `restHits`, one probe |
+| **sealed** | the air it's in is closed. A flood of air from its box, through voxels sharing a face, never reaches the outer layer of its box grown by `reach` voxels (32 in the viewer) | `sealedAt` |
+
+- **"Sealed" is read literally as "completely surrounded".** A room with a hole of one voxel isn't sealed, even if the flier can't fit through the hole. A closed room bigger than about 2 × reach (64 voxels) across isn't a trap either: it's somewhere to live, and the flood would cost too much to prove it closed.
+- **Only an edit can trap a flier.** A tick never moves a box into rock, and every spawn now checks both ways (`spawnNear`'s new `trap` argument). So the check runs when the world changes, not every tick.
+- **`rescue(world, A, params, { changed })`** spawns each trapped flier again. It tries within reach + its size of where it was, then twice and four times that, never into rock or a sealed pocket. If there's nowhere, the slot dies, and the regather tries again near the eye. It's per actor, from its own state, with the clock in the seed, so it's order-free like a tick.
+- **`diffBox(store, a, b, D)`** is what an edit changed: the bounding box of every voxel where two roots differ. Hash-consing makes it cheap. Equal subtrees have equal ids, so the walk only goes down where they differ: the path to the block, and the block. Undo and redo are the same question. `rescue` skips every flier whose grown box doesn't touch it, since nothing that could trap it changed.
+- **The page:** when `actorWorld()` sees a new root on the same store, it takes the diff and rescues. The HUD's actors line counts rescues and shows the last one's time.
+
+**The flood is the slow part, so two exact shortcuts come first.** The whole grown box is empty (one probe). Or one of the six slabs from the box's faces straight out to the grown box's edge is empty (one probe each). Only a flier walled in on every side pays for a dense grid of the grown box and a breadth-first search over its air. I measured what the check costs on spawns, since every spawn now pays it. These are random spawns at R = 3 to 11 on one thread of the M2 Max:
+
+| world | spawns | sealed | mean | worst |
+|---|---:|---:|---:|---:|
+| kit D=14 | 400 | 0 | 0.03 ms | 8 ms |
+| caves D=12 | 214 | 0 | 0.9 ms | 20 ms |
+| clay D=20 | 392 | 0 | 0.01 ms | 0.0 ms |
+
+None of the 1,006 spawns landed sealed. The kit's millions of sealed pockets (computedags.md) are smaller than a flier. In the caves the shortcuts often fail in tunnels, so the flood runs: 100 spawns there cost about 90 ms when a world loads.
+
+### Bodies
+
+[body-core.js](../body-core.js) is new, pure, and decides everything about a body:
+
+- **The library.** Body k has R = 3 + k % 9, so each R gets its share. It's the first recipe in its own run of the sampler that makes a **good body**: one that fills its R on every axis and is one piece, counting voxels that share a corner. There are 64 bodies, built lazily and the same for every world and seed. The seed picks which bodies the actors get, not what the bodies are, like the kit's ornament library.
+- **Why the filter.** Most specimens make poor creatures at this size. On 400 recipes at each R:
+
+  | R | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | fill R on every axis | 137 | 82 | 115 | 105 | 122 | 119 | 152 | 126 | 160 |
+  | one piece | 328 | 299 | 251 | 263 | 236 | 235 | 199 | 220 | 219 |
+  | both (kept) | 106 | 31 | 43 | 57 | 55 | 46 | 48 | 60 | 74 |
+
+  Without it, R = 3 specimens have a median of 3 voxels, and some at R = 4 are empty. With it, a body's box is R³ in every turn, so "a specimen of R" means what it says.
+- **R = 3 and 4** (step 1's open check): specimen-core builds them with stacks [3] and [2, 2]. They pass the filter at 26% and 8%, so each body at those R takes about 4 and 13 tries of 0.1 ms.
+- **The turn** is one of the 24 rotations (scatter-core's `PROPER`), fixed at spawn from a hash of the slot. `turnMap(e, R)` is the map on points of the R³ box that `rotateOcc` applies to voxels, and the test holds the two together. The actor's box is the turned body's tight box (`turnedBox`).
+- **The draw.** Each body is padded into a 16³ world and expanded once at lod 0 by `expandChunk`, about 0.06 ms. The records and their attribute words go in one buffer, like a chunk's. The vertex shader turns each cube, and its normal, about the body's box (`uTurn`, `uShift`), so **one buffer holds all 24 turns**. Each actor in the frustum is one draw call. All 64 bodies take 90 ms to build, at 6 to 656 voxels and 6 to 576 cubes each.
+- **The colour** is the scatter world's gamut in the body's own frame, lifted off black, so a body keeps its colours as it turns.
+- **Collision is still the box's** (actors.md §6). For library bodies the box is R³, which is what step 2 already used. No question needs the body's voxels yet.
+- **Turns don't change in flight.** A flier that turned to face where it's going would change its box. That needs a check that the new box fits, and a decision about how a turn is eased on screen (your "smooth movement", Q2). That's a behaviour, so it belongs to step 4.
+
+### The tests
+
+**Node:**
+- **[test/body-core.test.js](../test/body-core.test.js)** (~0.2 s):
+  - the library: each body fills its R and is one piece, by a flood of the test's own, and is its recipe's specimen;
+  - the turns: `turnMap` against `rotateOcc` on six bodies in all 24 turns; the 24 are rotations and all different; the turned box is tight; a lopsided body takes all six axis orders;
+  - the draw: on all 64 bodies and two made by hand, every record is a voxel with an empty neighbour, its mask is exactly its open faces, its word is the voxel's colour, and no shown voxel lacks a record;
+  - an actor's body is a function of (seed, slot).
+- **The trap suite in [test/actor-core.test.js](../test/actor-core.test.js)** (~1 s):
+  - `sealedAt` against a plain flood that asks the dense twin one voxel at a time, on 160 air boxes in each of the four worlds, through both the DAG and the dense twin;
+  - hollow shells at every gap from 0 to reach + 1: sealed exactly while the gap is under reach, and a hole in any one of the six faces opens them;
+  - rescue after two edits, each told only its own change: the flier sealed in by the last voxel of a shell, an edit away from its box; one under a block; one in the open, which isn't moved;
+  - spawns never land sealed;
+  - `diffBox` against a dense diff after 80 random breaks and places on hills at D = 6.
+- **The edit suite** now puts every fourth block on an actor, and rescues after each batch with the changed box alone. The replay still holds every box at rest clear of the twin's rock, and no rescued actor may land sealed.
+- **Six new mutants**, all caught. That makes 22:
+
+  | mutant | caught by |
+  |---|---|
+  | slab: stops a voxel short | a shell at gap 5: called open |
+  | flood: never along z | a shell with a hole: called sealed |
+  | sealed: rock only | trapped() is wrong after the edits |
+  | diff: air to rock is no change | diffBox ≠ the dense diff |
+  | changed: forgets the reach | the sealed flier isn't rescued |
+  | spawn: into a sealed pocket | a spawn lands sealed |
+
+**A trap in the mutation test itself.** Each mutant was written to a temporary file named after its name up to the colon. `spawn: in rock` and the new `spawn: into a sealed pocket` both became `spawn.mjs`, and Node's import cache handed the second the first one's module. So the second "was caught" by the first one's bug. The two `regather:` mutants of step 2 had shared a file the same way. Run separately, the second regather mutant is genuinely caught, with the same message. Files are now numbered. The sealed-spawn mutant then really survived: its test spawned in a radius where almost every first try landed outside the shell. The test now spawns inside a shell with a reach that seals all of it, so every slot must stay dead.
+
+**In the browser**, `actorSelftest()` gains two checks (stream.test.js, "actors"):
+- **turns:** a lopsided body (arms of 4, 3 and 2 voxels from one corner, so no turn looks like another) in each of the 24 turns, 12 voxels ahead. Every pixel's distance is checked against a CPU ray cast of `rotateOcc` at the actor's box. A pixel the cast hits must show its distance. One it misses must show the frame without the actor, byte for byte. **0 bad pixels in 21,857 covered.** 36 differ only on the cast's own silhouette, where the pixel centre grazes an edge.
+- **trapped:** a block of 16 over one flier, and another sealed in by the 26 blocks of 16 round its cell, all through the edit log and `setRoot`, as clicks would. After the next tick both are alive and clear, and the sealed one has left its room. Then every block is undone.
+- **The near check's flier** now has a solid cube of 4 as its body, so the centre pixel still meets its face.
+
+Two mutants of the page, each caught: the turn handed to GL untransposed (the turns check) and no rescue on a new root ("only 0 rescued").
+
+### Not done, and open
+
+- **Turning in flight**, and easing it on screen (Q2). See above: it's step 4's.
+- **One draw an actor.** 100 actors is 100 small draws. At 1,000 that may be the cost to watch. Instancing per body, with each actor's turn and place read from a texture, would make it one draw per body. No real-GPU numbers yet.
+- **Rooms bigger than 2 × reach aren't traps.** A hollow house of 100 voxels built round a flier keeps it, pressed against the wall nearest you. Raising reach costs cubically, and only when the shortcuts fail.
+- **Bodies don't collide as bodies** (§6's voxel test isn't wired in). For library bodies the box is the whole R³, so a flier can't slip a thin arm through a gap its box doesn't fit.

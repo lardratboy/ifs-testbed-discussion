@@ -1,5 +1,7 @@
 /* Screenshots of fliers in stream-viewer.html for docs/actors-log.md.
    node test/browser/actor-shots.mjs [outdir] [filter]   (default docs/images)
+   Since step 3 they have bodies, and the files are actors-bodies-*.png; step 2's
+   actors-*.png (boxes) are kept for its log.
    Each shot opens the viewer with ?actors=100, lets the view converge, then
    lets the fliers fly another 60 ticks before the capture. */
 import { writeFileSync } from 'node:fs';
@@ -27,7 +29,7 @@ for (const [name, q] of Object.entries(SHOTS)){
   const t0 = await s.evaluate('window.__stream.actors.t');
   await s.waitFor(`window.__stream.actors.t > ${t0 + 60}`, { timeout: 300000, label: `${name}'s fliers to fly` });
   const { data } = await s.send('Page.captureScreenshot', { format: 'png' });
-  writeFileSync(join(out, `actors-${name}.png`), Buffer.from(data, 'base64'));
+  writeFileSync(join(out, `actors-bodies-${name}.png`), Buffer.from(data, 'base64'));
   console.log(name, JSON.stringify((await s.evaluate('window.__stream')).actors));
 }
 await browser.close(); await server.close();
