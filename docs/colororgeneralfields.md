@@ -166,6 +166,21 @@ Your second asset, `test-3d-models/bbr2-tiki-temple/` (gitignored), is a game le
 
 The mesh is nearly watertight, with 8 open edges in 4 tiny loops. Capped, it's one solid, so it draws whole at every lod, unlike the level. It's the most nodes of the three at D = 12, since a big, bumpy, closed surface has little to share. The model faces +x, not glTF's +z, so the saved view and the "front" preview show its side. An import-time turn would fix that if it matters.
 
+### Two more: a prop pack and another character
+
+**A Halloween prop pack** (`test-3d-models/stylized-halloween-asset/`) arrived as a zip holding an **FBX**. The FBX ships its 1,254² gradient atlas beside it, with the material's colour left unwired. `experiments/fbx-to-glb.py` runs Blender headless to make the GLB: it puts each mesh's first UV map, the atlas one, first, and links the atlas to any material with nothing in Base Color. The pack is 28 meshes, 135K triangles, 485 pieces. A gradient atlas suits a voxel bake well, since each face samples one flat swatch.
+
+**The undead walker** (`test-3d-models/undead-walker-stylized-halloween-asset/`) is another Tripo character, 47K triangles. It's perfectly closed: no open edges at all. Like the knight, it faces +x.
+
+| asset | D = 12 build | nodes | solid voxels | file |
+|---|---:|---:|---:|---:|
+| Halloween pack | 15.7 s | 720,781 | 276M | 5.8 MB |
+| undead walker | 14.7 s | 571,789 | 2.92G | 4.9 MB |
+
+D = 8 equals the oracle for both. The files read back to identical bytes and open in the viewer with no failed jobs.
+
+The pack shows the level's problem in miniature. The closed characters draw solid, but the big tree, the pack's largest piece, has openings whose caps would be 26% of its area. So it stays a one-voxel surface and speckles at coarse lods. Question 7 again: a stylized prop like that wants to be solid.
+
 ## 4. Baked words: a node is shared, a colour belongs to a place
 
 This is binaryoutput §6's problem, now with a real source. Node 5 of the kit stands in 8,519 places, so it can't carry a colour. Words must be addressed by **place**, and the graph gives a place an address: **its rank**, its position among the voxels in Morton order. The rank is read off per-node counts on the way down, adding the counts of the octants before the one taken.
