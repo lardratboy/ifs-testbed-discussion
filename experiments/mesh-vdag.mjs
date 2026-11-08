@@ -1,7 +1,7 @@
 /* A real game asset (glTF binary) to world files: docs/colororgeneralfields.md
    §3, with an asset in place of the sketch's stand-ins. Not the engine.
 
-     node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir]
+     node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir] [--name=…]
 
    Writes <out>/<name>-d<D>.vdag for each D (one world each, shape only) and
    <out>/<name>-d<D>-front.png, -side.png: the voxels seen along −z and −x,
@@ -36,6 +36,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { createCounts, prune, EMPTY } from '../dag-core.js';
 import { writeVdag, readVdag } from '../vdag-core.js';
 import { voxelize, denseOracle, closestOnTri } from './mesh-core.mjs';
@@ -45,7 +47,10 @@ const file = args.find(a => !a.startsWith('--'));
 if (!file){ console.error('usage: node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir]'); process.exit(1); }
 const DEPTHS = opt('D', '8,10,12').split(',').map(Number), MODE = opt('mode', 'conservative');
 const dir = path.dirname(path.resolve(file)), OUT = path.resolve(opt('out', path.basename(dir) === 'source' ? path.dirname(dir) : dir));
-const NAME = path.basename(file).replace(/\.glb$/i, '');
+// A generator's hash or UUID for a file name (Tripo's) says nothing: the
+// asset's folder names it instead. --name= overrides both.
+const BASE = path.basename(file).replace(/\.glb$/i, ''), HASHY = /^[0-9a-f-]{16,}$/i.test(BASE);
+const NAME = opt('name', HASHY ? path.basename(OUT) : BASE);
 const SLUG = NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const fmt = (x, d = 0) => x.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
 const say = s => console.log(s);
@@ -85,6 +90,20 @@ function decodePng(buf){
     else { out[o] = px[s]; out[o + 1] = px[s + 1]; out[o + 2] = px[s + 2]; out[o + 3] = ch === 4 ? px[s + 3] : 255; }
   }
   return { w, h, rgba: out };
+}
+/* JPEG: no decoder here. The platform converts it to PNG: sips on macOS,
+   ffmpeg wherever it's installed. Neither present, the image is skipped and
+   its materials use their factor. (The third asset, from Tripo, was JPEG.) */
+function decodeJpeg(bytes){
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-vdag-')), jpg = path.join(dir, 'in.jpg'), png = path.join(dir, 'out.png');
+  try {
+    fs.writeFileSync(jpg, bytes);
+    const tries = [['sips', ['-s', 'format', 'png', jpg, '--out', png]], ['ffmpeg', ['-loglevel', 'error', '-y', '-i', jpg, '-pix_fmt', 'rgb24', png]]];
+    for (const [cmd, a] of tries){
+      try { execFileSync(cmd, a, { stdio: 'ignore' }); if (fs.existsSync(png)) return decodePng(fs.readFileSync(png)); } catch {}
+    }
+    throw new Error('no JPEG converter (sips or ffmpeg) found');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 const CRC = new Int32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c; });
 function encodePng(w, h, rgb){
@@ -129,25 +148,33 @@ function readGlb(fileName){
   };
   const images = (J.images ?? []).map((im, i) => {
     try {
+      const bytes = im.bufferView != null ? Buffer.from(viewBytes(im.bufferView)) : fs.readFileSync(path.join(path.dirname(fileName), decodeURIComponent(im.uri)));
+      if (bytes[0] === 0xff && bytes[1] === 0xd8) return decodeJpeg(bytes);
       if (im.mimeType && im.mimeType !== 'image/png') throw new Error(`${im.mimeType} isn't decoded here`);
-      return decodePng(im.bufferView != null ? Buffer.from(viewBytes(im.bufferView)) : fs.readFileSync(path.join(path.dirname(fileName), decodeURIComponent(im.uri))));
+      return decodePng(bytes);
     } catch (e){ say(`- image ${i} (${im.name ?? im.uri ?? ''}) skipped: ${e.message}; its materials use their factor`); return null; }
   });
   const materials = (J.materials ?? []).map(m => {
     const p = m.pbrMetallicRoughness ?? {}, t = p.baseColorTexture;
-    return { name: m.name, factor: p.baseColorFactor ?? [1, 1, 1, 1], image: t ? images[J.textures[t.index].source] ?? null : null };
+    return { name: m.name, factor: p.baseColorFactor ?? [1, 1, 1, 1], image: t ? images[J.textures[t.index].source] ?? null : null,
+             mask: m.alphaMode === 'MASK', cutoff: m.alphaCutoff ?? 0.5 };
   });
-  const P = [], UV = [], MAT = [];
+  const P = [], UV = [], MAT = [], CO = [];
+  let coloured = false;
   const visit = (ni, M) => {
     const n = J.nodes[ni], W = mul(M, mat4(n));
     if (n.mesh != null) for (const pr of J.meshes[n.mesh].primitives){
       if ((pr.mode ?? 4) !== 4) continue;
       const pos = accessor(pr.attributes.POSITION), uv = pr.attributes.TEXCOORD_0 != null ? accessor(pr.attributes.TEXCOORD_0) : null;
       const idx = pr.indices != null ? accessor(pr.indices) : Float64Array.from({ length: pos.length / 3 }, (_, i) => i);
+      // COLOR_0 multiplies the base colour (glTF 2.0 §3.9.2), RGB or RGBA.
+      const col = pr.attributes.COLOR_0 != null ? accessor(pr.attributes.COLOR_0) : null, cw = col ? (J.accessors[pr.attributes.COLOR_0].type === 'VEC4' ? 4 : 3) : 0;
+      if (col) coloured = true;
       for (const i of idx){
         const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2];
         P.push(W[0] * x + W[4] * y + W[8] * z + W[12], W[1] * x + W[5] * y + W[9] * z + W[13], W[2] * x + W[6] * y + W[10] * z + W[14]);
         UV.push(uv ? uv[2 * i] : 0, uv ? uv[2 * i + 1] : 0);
+        CO.push(col ? col[cw * i] : 1, col ? col[cw * i + 1] : 1, col ? col[cw * i + 2] : 1, col && cw === 4 ? col[cw * i + 3] : 1);
       }
       for (let t = 0; t < idx.length / 3; t++) MAT.push(pr.material ?? -1);
     }
@@ -155,7 +182,8 @@ function readGlb(fileName){
   };
   const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   for (const ni of J.scenes[J.scene ?? 0].nodes) visit(ni, I);
-  return { P: Float64Array.from(P), UV: Float64Array.from(UV), MAT: Int32Array.from(MAT), materials, images, generator: J.asset?.generator };
+  return { P: Float64Array.from(P), UV: Float64Array.from(UV), MAT: Int32Array.from(MAT), CO: coloured ? Float32Array.from(CO) : null,
+           materials, images, generator: J.asset?.generator, instances: J.nodes.filter(n => n.mesh != null).length, meshes: J.meshes.length };
 }
 
 /* ---- the asset, prepared ---------------------------------------------------------------
@@ -232,15 +260,23 @@ function place(G, A, D){
   const put = (i, a, b, d) => { for (let k = 0; k < 3; k++){ V0[3 * i + k] = a[k]; E1[3 * i + k] = b[k] - a[k]; E2[3 * i + k] = d[k] - a[k]; } };
   tris.forEach(({ t, closed: cl }, i) => { put(i, ...[0, 1, 2].map(e => X([A.V[3 * A.tv[3 * t + e]], A.V[3 * A.tv[3 * t + e] + 1], A.V[3 * A.tv[3 * t + e] + 2]]))); closed[i] = cl; src[i] = t; });
   caps.forEach(({ T, closed: cl }, j) => { const i = tris.length + j; put(i, ...T.map(X)); closed[i] = cl; cap[i] = 1; });
-  return { n, V0, E1, E2, closed, cap, src, side, scale: s };
+  const at = [lo.map((v, a) => v * s + off[a]), hi.map((v, a) => v * s + off[a])];
+  return { n, V0, E1, E2, closed, cap, src, side, scale: s, lo: at[0], hi: at[1] };
 }
 
-/* ---- the bake, for the previews ---------------------------------------------------------
+/* ---- the bake: colour, and alpha for cutouts ---------------------------------------------
    A voxel's colour: the nearest asset triangle (caps have no texture) to its
    centre, the UV there, and the texture averaged over the voxel's footprint
    in texels (a box filter: one texel per voxel would alias at D = 8, where a
-   voxel covers ~16 texels of a 4K map). Nearest is found in a grid of
-   triangles, searched in growing shells. */
+   voxel covers ~16 texels of a 4K map), times the vertex colour and the
+   material's factor. Nearest is found in a grid of triangles, searched in
+   growing shells.
+
+   Alpha cutouts (colororgeneralfields §5): a MASK material's triangle makes a
+   surface voxel only where that same filtered alpha reaches its cutoff, so a
+   foliage card voxelizes as its leaves, not its quad. That's M.keep, which
+   mesh-core's build and its dense oracle both ask. Without it the level's
+   treeline cards came out as black rectangles. */
 function texelsPerVoxel(G, M){
   const out = new Float64Array(M.n);
   for (let i = 0; i < M.n; i++){
@@ -264,8 +300,43 @@ function triangleGrid(M, cell){
   }
   return { g, cell, bins };
 }
-function baker(G, M){
-  const tpv = texelsPerVoxel(G, M), grid = triangleGrid(M, Math.max(8, M.side / 64)), bary = [0, 0, 0], best = [0, 0, 0];
+// [r, g, b] in 0–255 (sRGB) and alpha in 0–1, for triangle i at barycentrics b.
+function sampler(G, M){
+  const tpv = texelsPerVoxel(G, M), toSrgb = v => Math.pow(Math.max(0, v), 1 / 2.2);
+  return (i, b) => {
+    const t = M.src[i], m = G.materials[G.MAT[t]], f = m?.factor ?? [1, 1, 1, 1];
+    const vc = [1, 1, 1, 1];
+    if (G.CO) for (let k = 0; k < 4; k++) vc[k] = b[0] * G.CO[12 * t + k] + b[1] * G.CO[12 * t + 4 + k] + b[2] * G.CO[12 * t + 8 + k];
+    // Factors and vertex colours are linear, texels sRGB: the product is taken in sRGB, near enough here.
+    const mulRGB = [0, 1, 2].map(k => toSrgb(f[k] * vc[k])), mulA = f[3] * vc[3];
+    if (!m?.image) return [255 * mulRGB[0], 255 * mulRGB[1], 255 * mulRGB[2], mulA];
+    const u = b[0] * G.UV[6 * t] + b[1] * G.UV[6 * t + 2] + b[2] * G.UV[6 * t + 4];
+    const v = b[0] * G.UV[6 * t + 1] + b[1] * G.UV[6 * t + 3] + b[2] * G.UV[6 * t + 5];
+    const { w, h, rgba } = m.image, n = Math.max(1, Math.min(32, Math.round(tpv[i])));
+    // At most 6 × 6 texels, spread evenly over the footprint: all n² of them
+    // (up to 1,024) made the level's previews 10× slower for no visible gain.
+    const cx = Math.floor((u - Math.floor(u)) * w), cy = Math.floor((v - Math.floor(v)) * h), sum = [0, 0, 0, 0];
+    const ns = Math.min(n, 6), st = n / ns;
+    for (let j = 0; j < ns; j++) for (let q = 0; q < ns; q++){
+      const X = ((cx + Math.floor((q + 0.5) * st) - (n >> 1)) % w + w) % w, Y = ((cy + Math.floor((j + 0.5) * st) - (n >> 1)) % h + h) % h, o = 4 * (X + w * Y);
+      sum[0] += rgba[o]; sum[1] += rgba[o + 1]; sum[2] += rgba[o + 2]; sum[3] += rgba[o + 3];
+    }
+    const nn = ns * ns;
+    return [sum[0] / nn * mulRGB[0], sum[1] / nn * mulRGB[1], sum[2] / nn * mulRGB[2], sum[3] / nn / 255 * mulA];
+  };
+}
+function cutouts(G, M, sample){
+  if (!G.materials.some(m => m.mask)) return null;
+  const bary = [0, 0, 0];
+  return (i, p) => {
+    const t = M.src[i]; if (t < 0) return true;
+    const m = G.materials[G.MAT[t]]; if (!m?.mask) return true;
+    closestOnTri(M, i, p, bary);
+    return sample(i, bary)[3] >= m.cutoff;
+  };
+}
+function baker(G, M, sample){
+  const grid = triangleGrid(M, Math.max(8, M.side / 64)), bary = [0, 0, 0], best = [0, 0, 0];
   return (x, y, z) => {
     const p = [x + 0.5, y + 0.5, z + 0.5], c = p.map(v => Math.floor(v / grid.cell));
     let bi = -1, bd = Infinity;
@@ -275,23 +346,14 @@ function baker(G, M){
         const X = c[0] + dx, Y = c[1] + dy, Z = c[2] + dz;
         if (X < 0 || Y < 0 || Z < 0 || X >= grid.g || Y >= grid.g || Z >= grid.g) continue;
         for (const i of grid.bins.get(X + grid.g * (Y + grid.g * Z)) ?? []){
+          // A cutout card's clear texels made no voxel, so they don't colour one either.
+          if (M.keep && !M.keep(i, p)) continue;
           const d = closestOnTri(M, i, p, bary);
           if (d < bd){ bd = d; bi = i; best[0] = bary[0]; best[1] = bary[1]; best[2] = bary[2]; }
         }
       }
     }
-    if (bi < 0) return [255, 0, 255];
-    const t = M.src[bi], m = G.materials[G.MAT[t]], f = m?.factor ?? [1, 1, 1, 1];
-    if (!m?.image) return f.slice(0, 3).map(v => 255 * Math.pow(v, 1 / 2.2));
-    const u = best[0] * G.UV[6 * t] + best[1] * G.UV[6 * t + 2] + best[2] * G.UV[6 * t + 4];
-    const v = best[0] * G.UV[6 * t + 1] + best[1] * G.UV[6 * t + 3] + best[2] * G.UV[6 * t + 5];
-    const { w, h, rgba } = m.image, n = Math.max(1, Math.min(32, Math.round(tpv[bi])));
-    const cx = Math.floor((u - Math.floor(u)) * w), cy = Math.floor((v - Math.floor(v)) * h), sum = [0, 0, 0];
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++){
-      const X = ((cx + i - (n >> 1)) % w + w) % w, Y = ((cy + j - (n >> 1)) % h + h) % h, o = 4 * (X + w * Y);
-      sum[0] += rgba[o]; sum[1] += rgba[o + 1]; sum[2] += rgba[o + 2];
-    }
-    return sum.map((s, k) => s / (n * n) * f[k]);
+    return bi < 0 ? [255, 0, 255] : sample(bi, best);
   };
 }
 
@@ -315,12 +377,16 @@ function firstAlong(store, root, D, ax, u, v, U, Vax){
   };
   return walk(root, D, 0);
 }
+// Each view: the axis looked down (from its high end), the image's right and
+// down axes, and whether they run against the world's. front: from +z, right
+// +x, up +y. side: from +x, right −z, up +y. top: from +y, right +x, down +z.
+const VIEWS = { front: { ax: 2, U: 0, Vax: 1, flipU: false, flipV: true }, side: { ax: 0, U: 2, Vax: 1, flipU: true, flipV: true },
+                top: { ax: 1, U: 0, Vax: 2, flipU: false, flipV: false } };
 function preview(store, root, D, bake, view){
-  // front: from +z toward −z, right = +x, up = +y. side: from +x toward −x, right = −z, up = +y.
-  const ax = view === 'front' ? 2 : 0, U = view === 'front' ? 0 : 2, Vax = 1, flipU = view === 'side';
+  const { ax, U, Vax, flipU, flipV } = VIEWS[view];
   const side = 2 ** D, step = Math.max(1, 2 ** (D - 10)), R = side / step, depth = new Float64Array(R * R).fill(-1), rgb = new Uint8Array(3 * R * R);
   for (let j = 0; j < R; j++) for (let i = 0; i < R; i++){
-    const u = (flipU ? R - 1 - i : i) * step + (step >> 1), v = (R - 1 - j) * step + (step >> 1);
+    const u = (flipU ? R - 1 - i : i) * step + (step >> 1), v = (flipV ? R - 1 - j : j) * step + (step >> 1);
     depth[i + R * j] = firstAlong(store, root, D, ax, u, v, U, Vax);
   }
   for (let j = 0; j < R; j++) for (let i = 0; i < R; i++){
@@ -329,8 +395,9 @@ function preview(store, root, D, bake, view){
     const at = (a, b) => { const e = depth[Math.min(R - 1, Math.max(0, a)) + R * Math.min(R - 1, Math.max(0, b))]; return e < 0 ? d : e; };
     const gx = (at(i + 1, j) - at(i - 1, j)) / (2 * step), gy = (at(i, j - 1) - at(i, j + 1)) / (2 * step);
     const n = [-gx, -gy, 1], l = Math.hypot(...n), lambert = Math.max(0, (-0.35 * n[0] + 0.45 * n[1] + 0.82 * n[2]) / l);
-    const u = (flipU ? R - 1 - i : i) * step + (step >> 1), v = (R - 1 - j) * step + (step >> 1);
-    const p = ax === 2 ? [u, v, d] : [d, v, u], c = bake(p[0], p[1], p[2]), k = 0.45 + 0.6 * lambert;
+    const u = (flipU ? R - 1 - i : i) * step + (step >> 1), v = (flipV ? R - 1 - j : j) * step + (step >> 1);
+    const p = [0, 0, 0]; p[ax] = d; p[U] = u; p[Vax] = v;
+    const c = bake(p[0], p[1], p[2]), k = 0.45 + 0.6 * lambert;
     for (let q = 0; q < 3; q++) rgb[o + q] = Math.max(0, Math.min(255, Math.round(c[q] * k)));
   }
   return encodePng(R, R, rgb);
@@ -339,27 +406,40 @@ function preview(store, root, D, bake, view){
 /* ---- run ------------------------------------------------------------------------------------ */
 const t0 = performance.now(), G = readGlb(file), A = analyse(G);
 say(`# ${NAME}\n`);
-say(`${fmt(A.nt)} triangles, ${fmt(A.nv)} vertices after welding, ${A.comps.length} components${G.generator ? ` (${G.generator})` : ''}. Materials: ${G.materials.map(m => `${m.name} ${m.image ? `${m.image.w}×${m.image.h} texture` : 'factor only'}`).join(', ')}.\n`);
+say(`${fmt(A.nt)} triangles (${G.meshes} meshes, ${G.instances} placed), ${fmt(A.nv)} vertices after welding, ${fmt(A.comps.length)} components${G.generator ? ` (${G.generator})` : ''}${G.CO ? ', vertex colours' : ''}.`);
+say(`${G.materials.length} materials, ${G.materials.filter(m => m.image).length} textured (${[...new Set(G.materials.filter(m => m.image).map(m => `${m.image.w}²`))].join(', ')}), ${G.materials.filter(m => m.mask).length} alpha cutouts${G.materials.some(m => m.mask) ? ` (${G.materials.filter(m => m.mask).map(m => m.name).join(', ')})` : ''}.\n`);
 say('| component | triangles | open edges | non-manifold | boundary loops | caps | cap area / area | volume / box | kind |');
 say('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
-A.comps.forEach((c, i) => {
+// The largest dozen, then the rest in a line: a level has thousands.
+A.comps.slice(0, 12).forEach((c, i) => {
   const box = c.hi.reduce((p, h, k) => p * Math.max(h - c.lo[k], 1e-12), 1);
   say(`| ${i + 1} | ${fmt(c.tris.length)} | ${c.open} | ${c.nonManifold} | ${c.loops} | ${c.caps.length} | ${fmt(100 * c.capArea / c.area, 2)}% | ${fmt(Math.abs(c.vol) / box, 3)} | ${c.solid ? (c.sign < 0 ? 'solid (inside out)' : 'solid') : 'surface'} |`);
 });
+if (A.comps.length > 12){
+  const rest = A.comps.slice(12), solid = rest.filter(c => c.solid);
+  say(`| ${fmt(rest.length)} more | ${fmt(rest.reduce((a, c) => a + c.tris.length, 0))} | ${fmt(rest.reduce((a, c) => a + c.open, 0))} | ${fmt(rest.reduce((a, c) => a + c.nonManifold, 0))} | | | | | ${fmt(solid.length)} solid, ${fmt(rest.length - solid.length)} surface |`);
+}
+say(`\nIn all: ${fmt(A.comps.filter(c => c.solid).length)} solid components (${fmt(A.comps.filter(c => c.solid).reduce((a, c) => a + c.tris.length, 0))} triangles), ${fmt(A.comps.filter(c => !c.solid).length)} surface only.`);
 say(`\nMode: ${MODE}. Out: ${OUT}\n`);
 say('| D | side | build s | nodes (pruned) | solid voxels | file | written s | read back | previews s |');
 say('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 for (const D of DEPTHS){
-  const M = place(G, A, D), b = voxelize(M, D, MODE);
+  const M = place(G, A, D), sample = sampler(G, M);
+  M.keep = cutouts(G, M, sample);
+  const b = voxelize(M, D, MODE);
   if (D === 8){
     const want = denseOracle(M, 8, MODE), got = b.store.expand(b.root, 8);
     let diff = 0; for (let i = 0; i < want.length; i++) if (want[i] !== got[i]) diff++;
     if (diff) throw new Error(`D = 8: ${diff} voxels differ from the dense oracle`);
   }
   const { keys, map } = prune(b.store.snapshot().keys, [b.root]), root = map[b.root];
-  const side = M.side, h = 0.92 * side, c = [side / 2, 0.04 * side + 0.5 * h, side / 2];
-  // In front of the asset, looking back along −z at its middle, far enough to see all of it.
-  const view = { eye: [c[0], c[1] + 0.08 * h, c[2] + 1.55 * h], yaw: Math.PI, pitch: -0.05 };
+  // In front of the asset (+z), looking back along −z at the middle of its
+  // box, far enough to see all of it: level with a tall asset, from above
+  // (0.45 rad) a flat one such as a level.
+  const side = M.side, e = M.hi.map((v, a) => v - M.lo[a]), c = M.lo.map((v, a) => v + e[a] / 2);
+  // (A level at the tall asset's distance was a speck on screen, all coarse lods.)
+  const tall = e[1] >= 0.5 * Math.max(e[0], e[2]), elev = tall ? 0.05 : 0.5, dist = tall ? 1.55 * Math.max(e[0], e[1]) + e[2] / 2 : 0.8 * Math.max(e[0], e[2]);
+  const view = { eye: [c[0], c[1] + dist * Math.sin(elev), c[2] + dist * Math.cos(elev)], yaw: Math.PI, pitch: -elev };
   const t1 = performance.now();
   const bytes = await writeVdag([{ keys, root, D, name: `${NAME} (D = ${D})`, colour: null, view, source: null }]);
   const out = path.join(OUT, `${SLUG}-d${D}.vdag`);
@@ -369,8 +449,8 @@ for (const D of DEPTHS){
   const t2 = performance.now(), { worlds: [back] } = await readVdag(bytes);
   const again = await writeVdag([{ keys: back.keys, root: back.root, D, name: back.name, colour: null, view: back.view, source: null }]);
   const voxels = createCounts(b.store).of(b.root), same = back.voxels === voxels && Buffer.compare(Buffer.from(again), Buffer.from(bytes)) === 0;
-  const bake = baker(G, M), store = b.store;
-  for (const v of ['front', 'side']) fs.writeFileSync(path.join(OUT, `${SLUG}-d${D}-${v}.png`), preview(store, b.root, D, bake, v));
+  const bake = baker(G, M, sample), store = b.store;
+  for (const v of Object.keys(VIEWS)) fs.writeFileSync(path.join(OUT, `${SLUG}-d${D}-${v}.png`), preview(store, b.root, D, bake, v));
   const t3 = performance.now();
   say(`| ${D} | ${side} | ${fmt(b.ms / 1000, 1)} | ${fmt(keys.length / 9)} | ${fmt(voxels)} | ${fmt(bytes.length / 1024, 0)} KB | ${fmt((t2 - t1) / 1000, 1)} | ${same ? 'same' : '**differs**'} | ${fmt((t3 - t2) / 1000, 1)} |`);
 }

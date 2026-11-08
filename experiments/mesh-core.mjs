@@ -9,7 +9,10 @@
      closed   0 an open sheet (surface only), ±1 a closed shell's orientation
      cap      optional: 1 for a triangle that closes a hole (mesh-vdag.mjs). It
               counts toward inside like any closed triangle, but it is not the
-              asset's surface, so conservative mode never draws it. */
+              asset's surface, so conservative mode never draws it.
+     keep     optional: keep(i, p), whether triangle i makes the surface voxel
+              centred at p (mesh-vdag.mjs: an alpha-cutout card's texel alpha
+              there against its cutoff). Absent, every touching triangle does. */
 import { createStore } from "../dag-core.js";
 
 /* Akenine-Möller's triangle-box overlap: the 13 separating axes. The box is
@@ -84,7 +87,7 @@ export function voxelize(M, D, mode, store = createStore()){
       if (inside) return 1;
       // Open sheets are always conservative; closed shells only in that mode,
       // and a hole's cap never (it isn't the asset's surface).
-      for (let j = 0; j < len; j++){ const i = out[j]; if (!M.closed[i] || (mode === 'conservative' && !M.cap?.[i])) return 1; }
+      for (let j = 0; j < len; j++){ const i = out[j]; if ((!M.closed[i] || (mode === 'conservative' && !M.cap?.[i])) && (!M.keep || M.keep(i, c))) return 1; }
       return 0;
     }
     return 2;
@@ -132,7 +135,7 @@ export function denseOracle(M, D, mode){
     const [x0, x1] = b(xs), [y0, y1] = b(ys), [z0, z1] = b(zs);
     for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++){
       c[0] = x + 0.5; c[1] = y + 0.5; c[2] = z + 0.5;
-      if (triBox(M, i, c, 0.5 * (1 + 1e-9) + 1e-9)) occ[x + R * (y + R * z)] = 1;
+      if (triBox(M, i, c, 0.5 * (1 + 1e-9) + 1e-9) && (!M.keep || M.keep(i, c))) occ[x + R * (y + R * z)] = 1;
     }
   }
   return occ;
