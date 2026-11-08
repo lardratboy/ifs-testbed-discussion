@@ -87,7 +87,11 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   assert.ok(r.bare.converged, 'the bare file didn\'t converge');
   assert.ok(r.bare.lit > 500, `the bare file drew almost nothing (${r.bare.lit})`);
   assert.equal(r.bare.failed, 0);
+  // No colour, and no mode picked: gamut, in the menu too (attribute drew it almost black).
+  assert.equal(r.bare.colourMode, 3);
+  assert.equal(r.bare.menu, '3');
   assert.equal(r.stale.status, 'changed');
+  assert.equal(r.stale.colourMode, 8, 'a world with a colour went back to attribute');
   assert.ok(r.stale.warned, 'stale colour wasn\'t said in the HUD');
   assert.ok(r.stale.panels, 'stale colour was said in a hidden HUD');
   assert.ok(!r.stale.imgInHud && !r.stale.imgInInfo && !r.stale.pwned, 'a name from a file reached the page as markup');
