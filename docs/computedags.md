@@ -502,7 +502,7 @@ To argue with. Each step can stop the whole thing.
 | # | step | gate |
 |---:|---|---|
 | 0 | ~~The probe in Safari~~ **Done: rates level with Chrome, device in a worker works.** Any other machine you have is still worth a run | Passed on this Mac |
-| 1 | CPU quick wins: solid-brick skip, boundary walk, memoized kept masks (§5) | They help everyone, so the GPU's real margin gets measured against a faster JS |
+| 1 | ~~CPU quick wins: solid-brick skip, boundary walk, memoized kept masks (§5)~~ **Built 2026-11-07** ([job-speed-log.md](job-speed-log.md)): shells for full nodes, masks per node, a cached seam test; 4–12× uncoloured, exact. With colour, colour is now most of the job | They help everyone, so the GPU's real margin gets measured against a faster JS |
 | 2 | `gpu-core`: the full colourless job in WGSL (frontier, `'adaptive'` through masks, seams, poses, scan), held to `expandChunk` **byte for byte**, every lod, every world | Still ≥ 10× |
 | 3 | The GPU worker, `?gpu=1`, real flights with colour left to JS | **Frame time holds while jobs run.** Measure `bufferData`, raise budgets |
 | 4 | Colour on the GPU, where fields allow, under a ±1-step oracle | Your call on giving up exact words |
