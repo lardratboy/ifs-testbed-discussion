@@ -60,6 +60,42 @@ Two readings:
 - The edited field is a hash of the log.
 - Shape fields use `Math.sin` in float64 and WGSL has float32, so words won't match exactly. With only 6 bits a channel most will, which suggests an oracle of ±1 step rather than byte equality. That would be the first inexact twin in this repo.
 
+### Colour in float32: how different, measured (2026-11-07, for Q6)
+
+*You asked what ±1 means and on what scale.*
+
+**The scale is 0–63.** A word keeps 6 bits each of red, green and blue (`attr-core.js`), and the shader shows `rgb / 63`. So one step is 1/63 of the range, about 1.6%, or about 4 levels of a screen's 0–255. **That's smaller than the jitter some worlds paint on purpose.** The rows vary brightness ±12% per 4³ block, about ±4 steps. Clay varies ±5% per voxel, about ±2 steps.
+
+**How often.** There's no WGSL colour yet, so [experiments/colour-f32.mjs](../experiments/colour-f32.mjs) emulates one. It runs each world's own field (`colourOf`, unchanged) with Math's transcendentals patched, and compares the 6-bit channels with the plain run's, on 200,000 random voxels a world (D = 12, the caves at D = 10). There are two settings:
+
+- **f32**: each `sin`, `cos`, `atan2`, `sqrt`… result rounded to float32, about what good hardware gives.
+- **worst**: that plus the error WGSL allows, as I remember the spec: sin and cos ±2⁻¹¹ absolute, atan2 4096 ulp. The fetch never reached the spec's accuracy section (§15.7.4), so check this before relying on it.
+
+| world | words differing, f32 | words differing, worst | largest, steps |
+|---|---:|---:|---:|
+| sphere | 0.0005% | 4.3% | 1 |
+| shell | 0.001% | 2.7% | 1 |
+| torus | 0 | 4.8% | 1 |
+| half-space | 0.0005% | 0.8% | 1 |
+| **gyroid** | 0 | 0.34% | **32** |
+| box, blob, terrain, hills | 0 | 0 | 0 |
+| rows, kit, caves, clay | 0 | 0 | 0, *but see below* |
+
+Reading it:
+
+- **Drift is how many words differ, never how far.** The hardware's error sets the share that differ. Each of them is a value sitting on a rounding edge that tips to the next step, so it stays one step. Good hardware gives about 1 word in 100,000. Hardware at WGSL's limit gives a few in 100.
+- **A branch on a float breaks the ±1 bound.** The gyroid is warm on one side of its sheet's middle (`g ≥ 0`) and cool on the other, so a tiny error at `g = 0` picks the other side: 32 steps. Those voxels are mostly buried inside the sheet, but a ±1 oracle still fails on them. The caves' "is this water?" test (`caveF(...) <= 0`) is the same kind of switch, and no sample here landed on it.
+- **The zeros on the last row prove nothing.** The emulation keeps plain arithmetic in float64, and those four fields use only that: integer hashes (`Math.imul` is a u32 multiply in WGSL too), the kit's integer walk of its plan, ramps and a few multiplies. They look portable byte for byte, perhaps with care at a rounding edge (`188 · n` in clay, the ramps' `u`). WGSL's `round` may also differ from `Math.round` at exact halves, so a port would use `floor(x + 0.5)`. Only a WGSL port with its oracle can say.
+- **Coarse cells should drift less.** Their word is the count-weighted mean of the voxels under them, so per-voxel tips mostly average out. This table is lod 0 only.
+
+**What it means for Q6.** It isn't really "give up exact colour". The choice is three ways:
+
+- **rows, kit, caves (outside the water test), clay, box, blob, terrain, hills**: exact on the GPU, held byte for byte like every other twin, if the port bears that out;
+- **the sin and cos shapes**: a ±1 oracle, or kept in JS;
+- **fields with a float switch** (gyroid, the caves' water): kept in JS, or rewritten so the switch reads integers.
+
+That leaves the cost question pointing the right way. The kit, where colour cost the most (kit-core.js: colour once made a D = 14 street job 30 ms against 6.4 without, before its frame cache), looks like the exact case: its cached maps hold "an integer or a half" and its test already compares colours exactly. The shape fields, which matter least, are the inexact ones.
+
 **A field build gives up exact worlds.** The same float32 problem means a GPU-built gyroid is a slightly different gyroid, so `stream.test.js`'s pinned counts would no longer hold. The width of each dispatch is real work, though. Here's a build level by level, cells asked / nodes interned / nodes kept:
 
 | level | hills D=12 (5.4 s on one thread) | gyroid D=11 (20.7 s) |
@@ -495,7 +531,7 @@ The rest stand. Q5 (do they walk?) is part of the types talk.
 3. *Answered above.* **Which first: faster worlds or living ones?** Compute jobs make flight and edits faster. Actors make a different kind of thing. They don't depend on each other.
 4. **What is an actor, for you?** A few characters with behaviour, a flock or swarm in the thousands, a crowd of millions, or diggers and builders that change the world? These have very different costs (§7, §8). Are they voxel-bodied (kit parts, specimens), and do they turn freely or in 90° steps?
 5. **Do they walk?** Your edit mode decided on flying, no gravity. A walker needs gravity and step-up, and a world with floors: kit streets, caves, flat ground. Fliers need none of that, and are a smaller first step.
-6. **Would you give up exact colour words** for GPU colour, under a ±1-step oracle? Or keep colour on the CPU, at the price of the job's largest remaining cost?
+6. **Would you give up exact colour words** for GPU colour, under a ±1-step oracle? Or keep colour on the CPU, at the price of the job's largest remaining cost? *You asked how different they'd be. §2, "Colour in float32", measures it: one step is 1/63 of a channel, about 1 word in 100,000 on good hardware, and most worlds' fields look exact. So the question is now narrower: a ±1 oracle for the sin and cos shapes, or keep them in JS?*
 7. **Do diggers matter?** That reopens the paused editor work (realtimecsg.md §11.8), and changes the streamer's transaction. I wouldn't start there, but if the vision is a world that its inhabitants reshape, it should steer early choices.
 8. **Does this replace universekit's question,** or join it? A universe with regions changes §7's "every worker holds every node", and a universe with actors is a bigger idea than either.
 9. **WebGPU as a requirement or an accelerator?** Plan A keeps it an accelerator: no adapter, same world, slower. A swarm in the millions would make it a requirement. So would plan B.
@@ -509,6 +545,7 @@ The rest stand. Q5 (do they walk?) is part of the types talk.
 | **Measured, one machine** | all GPU times: Chrome 156 and Safari 27.2, M2 Max, 30-core GPU, load average 2–5, median of 7 passes; JS on one thread, load 2–5, except §2's two build times, taken at a load near 10 |
 | **Under the clock's floor** | anything under about 1 ms on the fence, which has a floor near 0.7 ms and counts intern's table clear. Short passes' stamps run well under it, so I've quoted fence times where it matters |
 | **Estimates, mine** | 40–100 ms for the part sweep, actors per worker and the N tiers in §7, ~100K in a swarm, 1.5 GB an hour |
+| **Emulated, not run on a GPU** | §2's colour in float32: transcendentals rounded or perturbed in JS, plain arithmetic left float64, WGSL's error bounds from memory |
 | **Not checked by anyone else** | the exchange protocol's correctness argument (§4) |
 | **Not read** | Firefox's short passes, intern and point walks, which sit behind its 100 ms poll. Its job rates come from a long pass, so they're floors |
 | **Not run** | any other GPU, a frame being drawn during jobs, a dispatch from a worker, any real viewer integration |
@@ -545,6 +582,7 @@ node experiments/compute-sketch.mjs                 # a–f, ~6 min, oracle firs
 node experiments/compute-sketch.mjs --only=a        # the oracle, ~5 s
 node experiments/compute-sketch.mjs --gpu --only=z  # the probe in headless Chrome, ~2 min
 node experiments/compute-sketch.mjs --gpu --only=z --swiftshader   # software adapter, ~15 s
+node experiments/colour-f32.mjs                     # §2's colour in float32, ~3 s
 ```
 
 For Safari, `npm run serve`, open `/experiments/compute-probe.html` and press run.
