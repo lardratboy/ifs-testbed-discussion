@@ -2346,6 +2346,13 @@ function setBuilding(text, fraction, fresh = false){
    **The leash and the regather** (actors.md §10, Q8): the core pulls each
    flier toward the eye past LEASH voxels, and twice a second the page asks
    for anything past 16 × LEASH back, for when the eye jumps or outruns them.
+   **Personal space** (asked for 2026-11-07, "near the player but not
+   overlap"): inside SPACE voxels of the eye a flier is pushed away
+   (actor-core's spaceOf), so they keep to a shell round the eye, between
+   SPACE and LEASH. Charging the nearest flier at 120 voxels a second, faster
+   than they fly, a simulated eye overlapped 78 to 111 actor-ticks in 20 s
+   without it and none with it (docs/actors-log.md, step 3b). Spawns and
+   rescues avoid it too when they can.
 
    **Bodies (step 3)**: slot i is a block-showroom specimen of R = 3 to 11,
    turned one of 24 ways, both from hashes of the slot (body-core's
@@ -2359,7 +2366,7 @@ function setBuilding(text, fraction, fresh = false){
    ray content in front of it overwrites it, like any raster surface. With
    no actors the pass doesn't run at all: the frame is today's, call for call
    (actorSelftest holds it byte for byte). */
-const TICK_MS = 1000 / 60, LEASH = 48, ACTORS_MAX = 4096;
+const TICK_MS = 1000 / 60, LEASH = 48, SPACE = 16, ACTORS_MAX = 4096;
 const actors = {
   n: Math.max(0, Math.min(ACTORS_MAX, Math.floor(+params.get('actors') || 0))), seed: 1,
   A: null, of: null, world: null, acc: 0, alpha: 1, bodies: [],
@@ -2456,8 +2463,9 @@ function actorWorld(){
 const eyeVoxel = () => cam.eye.map(v => Math.floor(v));
 // Slot i's body, turn and box (body-core), the same for the page and its twin.
 const bodyOfSlot = i => actorBody(actors.seed, i);
-// Every spawn: at the slot's body's box, within LEASH of `at`, never in rock or a sealed pocket.
-const spawnSlot = (world, A, i, at) => spawnNear(world, A, i, actors.bodies[i].size, actors.seed, at, LEASH, 32, FLIER.trap);
+// Every spawn: at the slot's body's box, within LEASH of `at`, never in rock or a sealed pocket,
+// and outside the eye's personal space when there's room.
+const spawnSlot = (world, A, i, at) => spawnNear(world, A, i, actors.bodies[i].size, actors.seed, at, LEASH, 32, FLIER.trap, actorLeash());
 // The population for this world: made on the first tick after a world or N
 // changes, spawned within LEASH of the eye. Slots with nowhere to go (the eye
 // in rock, or outside the world) stay dead until the regather finds a place.
@@ -2472,11 +2480,12 @@ function ensureActors(){
   actors.A = A; actors.of = W; actors.acc = 0; actors.alpha = 1;
   return A;
 }
-const actorParams = () => ({ ...FLIER, seed: actors.seed, leash: { at: cam.eye.map(v => Math.round(v * ACTOR_ONE)), radius: LEASH, shift: 4, max: 256 } });
+const actorLeash = () => ({ at: cam.eye.map(v => Math.round(v * ACTOR_ONE)), radius: LEASH, shift: 4, max: 256, inner: SPACE, innerShift: 2, innerMax: 192 });
+const actorParams = () => ({ ...FLIER, seed: actors.seed, leash: actorLeash() });
 function tickActorsOnce(){
   const A = actors.A, world = actorWorld();
   tickFliers(world, A, actorParams(), { stats: actors.stats });
-  if (A.t % 30 === 0) actors.regathered += regather(world, A, actors.seed, eyeVoxel(), LEASH, 16 * LEASH, 8, FLIER.trap);
+  if (A.t % 30 === 0) actors.regathered += regather(world, A, actors.seed, eyeVoxel(), LEASH, 16 * LEASH, 8, FLIER.trap, actorLeash());
 }
 function stepActors(dt){
   if (!actors.n || !W || !ensureActors()) return;
@@ -4302,13 +4311,13 @@ window.actorSelftest = async function actorSelftest({ n = 100 } = {}){
     setActors(n);
     stepActors(TICK_MS);
     const twin = createActors(n), world = actorWorld(), at = eyeVoxel();
-    for (let i = 0; i < n; i++) spawnNear(world, twin, i, actorBody(actors.seed, i).size, actors.seed, at, LEASH, 32, FLIER.trap);
+    for (let i = 0; i < n; i++) spawnNear(world, twin, i, actorBody(actors.seed, i).size, actors.seed, at, LEASH, 32, FLIER.trap, actorLeash());
     tickFliers(world, twin, actorParams());
-    if (twin.t % 30 === 0) regather(world, twin, actors.seed, at, LEASH, 16 * LEASH, 8, FLIER.trap);
+    if (twin.t % 30 === 0) regather(world, twin, actors.seed, at, LEASH, 16 * LEASH, 8, FLIER.trap, actorLeash());
     forwardActors(600);
     for (let k = 0; k < 600; k++){
       tickFliers(world, twin, actorParams());
-      if (twin.t % 30 === 0) regather(world, twin, actors.seed, at, LEASH, 16 * LEASH, 8, FLIER.trap);
+      if (twin.t % 30 === 0) regather(world, twin, actors.seed, at, LEASH, 16 * LEASH, 8, FLIER.trap, actorLeash());
     }
     report.twin = hashOf(twin) === hashOf(actors.A);
     const A = actors.A;

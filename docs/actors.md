@@ -204,7 +204,7 @@ Each step leaves the world, the streamer and today's frames alone:
   - So every actor ticks, at every distance. With 100 that's affordable at full rate (about 1 ms a tick).
   - "Advance time" means running many ticks at once, such as a fast-forward key. It's the same order-free tick in a loop. Ticks are exact, so a skip of 1,000 ticks gives the same bytes as watching them all.
 - **Q7:** for now, staying outside the voxels is enough. Water stays solid, so fliers avoid it like rock.
-- **Q8: 100, keeping themselves within viewing distance of the camera.** That's a new behaviour: wander with a leash, a pull toward the eye that grows with distance. The leash reads the camera's last position like any other neighbour, so order still can't matter.
+- **Q8: 100, keeping themselves within viewing distance of the camera.** That's a new behaviour: wander with a leash, a pull toward the eye that grows with distance. The leash reads the camera's last position like any other neighbour, so order still can't matter. **Since 2026-11-07 it has an inner edge** too: a personal space of 16 voxels round the eye pushes them out, so they keep near without overlapping you ([actors-log.md](actors-log.md) step 3b).
 - **Q9: an invisible actor in first-person mode, a specimen in third person.** So the eye gets a body and a box. First person is today's fly camera with collision. Third person is a new camera mode, with the eye behind and above the player's specimen. That's new viewer work: a camera that has to stay out of the geometry too.
 
 ### The questions

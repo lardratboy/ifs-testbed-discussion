@@ -237,3 +237,56 @@ Two mutants of the page, each caught: the turn handed to GL untransposed (the tu
 - **One draw an actor.** 100 actors is 100 small draws. At 1,000 that may be the cost to watch. Instancing per body, with each actor's turn and place read from a texture, would make it one draw per body. No real-GPU numbers yet.
 - **Rooms bigger than 2 × reach aren't traps.** A hollow house of 100 voxels built round a flier keeps it, pressed against the wall nearest you. Raising reach costs cubically, and only when the shortcuts fail.
 - **Bodies don't collide as bodies** (§6's voxel test isn't wired in). For library bodies the box is the whole R³, so a flier can't slip a thin arm through a gap its box doesn't fit.
+
+## Step 3b: personal space (2026-11-07)
+
+Asked for: *"let the actors stay at a comfortable distance away from our view origin (like a force field pushing them or something). They want to be near the player but not overlap."*
+
+The leash already did "near": a pull toward the eye past LEASH = 48 voxels, and nothing inside that. Now there's an inner edge too. Inside `leash.inner` voxels of the eye a flier is pushed away, so the leash's box becomes a shell: pulled in past 48, pushed out inside 16, free to wander in between. The viewer's constant is `SPACE = 16`.
+
+### How it works (`spaceOf`, actor-core.js)
+
+- **The distance** is from the eye (a point) to the actor's box. It is the largest gap on any axis, so it's a box like the leash, and integer (`gapTo`, in doubled fixed point like the grid's centres). A body's face is what has to keep away, not its centre: a body of 11 at 16 from the eye is as far off as one of 3.
+- **The strength** grows by one unit a tick per 2^`innerShift` (1/256 voxel) of depth inside the space, up to `innerMax`. The viewer uses shift 2 and a cap of 192, so the cap is reached 3 voxels in.
+- **The direction** is the eye-to-centre offset, scaled so its longest axis gets the whole push. A flier dead ahead backs straight off. A per-axis sign, like the leash's, would have sent it off at 45° whenever it was a fraction of a voxel off-axis (the `a sign per axis` mutant). An eye exactly on a centre pushes up.
+- **It's a force, not a goal.** It's added to the velocity like the neighbours' pushes. The velocity eases toward its goal by an eighth a tick, so a goal takes about eight ticks to act, and an eye flying at a flier gets there first. A force held for a tick moves the balance by 2^ease = 8 times itself.
+- **It's order-free**: it reads only the eye (the same for everyone in a tick) and the actor's own position.
+
+**Spawns keep out of it**: `spawnNear` takes the leash as `away`, and so do `regather` and `rescue` (from `params.leash`). Only the first half of the tries refuse a place inside the space. In a tunnel narrower than the space, every place is inside it, and a dead slot is worse than a flier pushed out in a fifth of a second. Without this, about 7% of a fresh population (the space's share of the spawn box) would appear in the camera and be shoved out.
+
+### Tuning (a scratch sim, empty world, 100 fliers)
+
+The eye charges the nearest flier, re-aimed every half second, for 20 s. Overlaps are actor-ticks with the eye inside a box:
+
+| inner | shift, max | 20 vox/s | 60 vox/s | 120 vox/s |
+|---|---|---|---|---|
+| none | — | 78 overlaps, min gap −1.7 | 111, −5.0 | 108, −4.2 |
+| 12 | 4, 48 | 0, 8.9 | 0, 8.4 | 4, −0.8 |
+| 12 | 2, 192 | 0, 10.8 | 0, 10.0 | 0, 4.6 |
+| 16 | 3, 96 | 0, 13.9 | 0, 12.0 | 0, 4.4 |
+| **16** | **2, 192** | **0, 14.7** | **0, 14.2** | **0, 8.1** |
+
+120 voxels a second is faster than a flier's top speed (vmax, 90). With the eye still, the chosen setting let a flier inside 15 voxels for 3 actor-ticks in 13 s.
+
+**Does a stiff field make them shudder?** Counting turns (the sign of velocity · offset changing) for fliers within 24 voxels of a still eye: 0.95 a second with no space, about 1.5 with each of the stiff settings. They bounce off it and turn away. There's no fast buzz, which would be tens a second.
+
+### The tests
+
+- `spaceSuite` (`test/actor-core.test.js`): a still eye with 100 fliers born outside the space, never closer than 8 in 600 ticks, and at least 95 still near. An eye charging at 2 voxels a tick overlaps 0 times, and at least 20 times without the space, so the test can tell. A flier dead ahead backs straight off, an eye on the centre pushes up, and one far off isn't pushed. With every place inside the space, a spawn still succeeds.
+- The dense-replay flights now run with a small space (inner 6), so it goes through the rock replay, the shuffles, the rooms and the brute-force pushes too.
+- **Four new mutants**, all caught (26 in all):
+
+  | mutant | caught by |
+  |---|---|
+  | space: pulls in | a flier at −4.5 from a still eye |
+  | space: a sign per axis | dead ahead pushed (192, 192, −192) |
+  | space: spawn inside it | actor 9 spawned at gap 10.6 |
+  | space: never spawn in a tunnel | the spawn with nowhere outside it fails |
+
+- `actorSelftest()` passes unchanged in the browser: its twin spawns and regathers with the same leash, and the bytes agree. Its own placed fliers (the near check at 8, the turns at 12) are placed by hand and drawn without a tick, so the space never moves them.
+
+### Open
+
+- **The numbers are a sim's, not an eye's.** 16 voxels and the stiffness want a try on screen. Both are one constant in the viewer (`SPACE`, and `innerShift` / `innerMax` in `actorLeash`).
+- **Against a wall** a flier can be pinned between the rock and an eye flying at it. It bounces a little, and the eye can reach it. The near plane (`actorClearance`) still keeps it drawn.
+- **Edit mode's aim** doesn't know about fliers. A block placed where one hovers traps it and rescue moves it, as before.
