@@ -1,0 +1,356 @@
+/* The actors' pure core (actor-core.js) against plain answers. The oracle of
+   experiments/actor-sketch.mjs §a, promoted with the core.
+
+   - Every move against a dense grid of prefix sums, with its own box
+     arithmetic (division and ceil, not the core's >> and − 1): the swept box
+     was clear, a move cut short would have hit with 1/256 more, the box at
+     rest is clear, and every cached room is an aligned, empty cube holding the
+     actor's box. On four worlds at D = 8, with boxes of 3 to 11 voxels on
+     each axis (the specimens' R, actors.md §10 Q3) and the leash pulling them
+     past the world's ceiling, so they press on its edge too.
+   - The same bytes five ways: in order, shuffled every tick, rooms off, the
+     dense grid as the probe, and the brute force's pushes for the grid's.
+   - The grid's pushes against the brute force, crowded, with dead slots, at
+     D = 8 and past D = 17, where the cells have to grow.
+   - Edits between ticks: blocks placed in the actors' way, a new world each
+     time, and the dense twin updated by hand. A room from the old world must
+     never be trusted in the new one.
+   - Spawning, the leash, the fast forward.
+   - **The mutants.** The sketch broke itself through a global switch; the core
+     has none, so this file breaks the core's text instead: each mutant is one
+     replaced string, written beside a copy, imported, and run through the
+     suite above, which must throw. An anchor that no longer matches exactly
+     once fails here, so a refactor can't quietly retire a mutant. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import * as core from '../actor-core.js';
+import { createStore, EMPTY, FULL } from '../dag-core.js';
+import { kitDesc, buildKit } from '../kit-core.js';
+import { caveDesc, buildCaves } from '../cave-core.js';
+import { clayDesc, buildClay } from '../clay-core.js';
+import { place } from '../edit-core.js';
+import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
+
+const ONE = 256;
+function mulberry(seed){ let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+/* ---- the dense twin ----------------------------------------------------------- */
+function denseOf(store, root, D){
+  const n = 2 ** D, occ = new Uint8Array(n ** 3);
+  const walk = (id, k, x, y, z) => {
+    if (id === EMPTY) return;
+    const s = 2 ** k;
+    if (id === FULL){
+      for (let zz = z; zz < z + s; zz++) for (let yy = y; yy < y + s; yy++) occ.fill(1, x + n * (yy + n * zz), x + s + n * (yy + n * zz));
+      return;
+    }
+    const h = s / 2;
+    for (let o = 0; o < 8; o++) walk(store.child(id, o), k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h);
+  };
+  walk(root, D, 0, 0, 0);
+  return occ;
+}
+function denseWorld(occ, D){
+  // Prefix sums one axis at a time (three adds a voxel, not seven): the edit
+  // test rebuilds this forty times.
+  const n = 2 ** D, n1 = n + 1, S = new Int32Array(n1 ** 3), at = (x, y, z) => (z * n1 + y) * n1 + x;
+  for (let z = 0; z < n; z++) for (let y = 0; y < n; y++){
+    const o = at(1, y + 1, z + 1), q = n * (y + n * z);
+    for (let x = 0; x < n; x++) S[o + x] = S[o + x - 1] + occ[q + x];
+  }
+  for (let z = 1; z <= n; z++) for (let y = 2; y <= n; y++){ const o = at(0, y, z); for (let x = 1; x <= n; x++) S[o + x] += S[o + x - n1]; }
+  for (let z = 2; z <= n; z++) for (let y = 1; y <= n; y++){ const o = at(0, y, z); for (let x = 1; x <= n; x++) S[o + x] += S[o + x - n1 * n1]; }
+  const sum = (lo, hi) => S[at(hi[0], hi[1], hi[2])] - S[at(lo[0], hi[1], hi[2])] - S[at(hi[0], lo[1], hi[2])] - S[at(hi[0], hi[1], lo[2])]
+    + S[at(lo[0], lo[1], hi[2])] + S[at(lo[0], hi[1], lo[2])] + S[at(hi[0], lo[1], lo[2])] - S[at(lo[0], lo[1], lo[2])];
+  return {
+    D, side: n,
+    solid(lo, hi){
+      for (let a = 0; a < 3; a++) if (lo[a] < 0 || hi[a] > n) return true;
+      for (let a = 0; a < 3; a++) if (lo[a] >= hi[a]) return false;
+      return sum(lo, hi) > 0;
+    },
+  };
+}
+
+/* The voxels a move covers, stated plainly: the box's interval in 1/256,
+   stretched along the move, then floor and ceil. */
+function moveBox(pos, size, i, a, m){
+  const lo = [], hi = [];
+  for (let b = 0; b < 3; b++){
+    const p = pos[3 * i + b], s = size[3 * i + b] * ONE;
+    lo.push(Math.floor((p + (b === a ? Math.min(0, m) : 0)) / ONE));
+    hi.push(Math.ceil((p + s + (b === a ? Math.max(0, m) : 0)) / ONE));
+  }
+  return [lo, hi];
+}
+
+/* Replays one tick's log on the dense twin. */
+function checkTick(Wd, A, before, log, what, rooms){
+  const cur = Int32Array.from(before);
+  for (let r = 0; r < log.length; r += 5){
+    const i = log[r], a = log[r + 1], from = log[r + 2], m = log[r + 3], want = log[r + 4];
+    if (cur[3 * i + a] !== from) throw new Error(`${what}: actor ${i}'s log doesn't add up`);
+    if (Wd.solid(...moveBox(cur, A.size, i, a, m))) throw new Error(`${what}: actor ${i} moved through rock`);
+    if (m !== want){
+      if (Math.sign(m) * Math.sign(want) < 0 || Math.abs(m) >= Math.abs(want)) throw new Error(`${what}: actor ${i} moved the wrong way`);
+      if (!Wd.solid(...moveBox(cur, A.size, i, a, m + Math.sign(want)))) throw new Error(`${what}: actor ${i} stopped short`);
+    }
+    cur[3 * i + a] = from + m;
+  }
+  for (let i = 0; i < A.N; i++){
+    if (!A.alive[i]) continue;
+    for (let b = 0; b < 3; b++) if (cur[3 * i + b] !== A.pos[3 * i + b]) throw new Error(`${what}: actor ${i}'s log doesn't add up`);
+    const [lo, hi] = moveBox(A.pos, A.size, i, 0, 0);
+    if (Wd.solid(lo, hi)) throw new Error(`${what}: actor ${i} at rest in rock`);
+    if (!rooms) continue;
+    const r = A.room.subarray(6 * i, 6 * i + 6);
+    if (r[0] > r[3]) continue;                          // none
+    const s = r[3] - r[0];
+    for (let b = 0; b < 3; b++){
+      if (r[3 + b] - r[b] !== s || (s & (s - 1)) || r[b] % s) throw new Error(`${what}: actor ${i}'s room isn't an aligned cube`);
+      if (lo[b] < r[b] || hi[b] > r[3 + b]) throw new Error(`${what}: actor ${i}'s room doesn't hold it`);
+    }
+    if (Wd.solid([r[0], r[1], r[2]], [r[3], r[4], r[5]])) throw new Error(`${what}: actor ${i}'s room isn't empty`);
+  }
+}
+function stateHash(M, A){
+  let h = M.mix(A.t, A.N);
+  for (const arr of [A.alive, A.size, A.pos, A.vel, A.epoch, A.until]) for (let i = 0; i < arr.length; i++) h = M.mix(h, arr[i]);
+  return h;
+}
+
+/* ---- worlds -------------------------------------------------------------------- */
+let WORLDS = null;
+function worlds(){
+  if (WORLDS) return WORLDS;
+  const hills = SHAPES.find(s => s.name === 'hills'), hs = createStore();
+  const list = [
+    ['kit', () => { const k = buildKit(kitDesc({ D: 8 })); return [k.store, k.root]; }],
+    ['caves', () => { const c = buildCaves(caveDesc({ D: 8, G: 48 })); return [c.store, c.root]; }],
+    ['hills', () => [hs, hs.fromField(8, fieldOf(hills, 8)).root]],
+    ['clay+ground', () => { const c = buildClay(clayDesc({ D: 8, lump: 64, ground: true })); return [c.store, c.root]; }],
+  ];
+  WORLDS = list.map(([name, build]) => {
+    const [store, root] = build(), occ = denseOf(store, root, 8);
+    return { name, store, root, occ, dense: denseWorld(occ, 8) };
+  });
+  return WORLDS;
+}
+
+/* A flight: N fliers, half in a crowd and half anywhere, boxes of 3 to 11 per
+   axis, the leash on a loop that runs past the ceiling and the sides. */
+const sizeOf = (seed, i) => [0, 1, 2].map(a => 3 + core.mix(seed, i, 77, a) % 9);
+function leashAt(side, t){
+  const u = t / 50;
+  return [side / 2 + side * 0.6 * Math.cos(u), side * 0.85 + side * 0.25 * Math.sin(1.7 * u), side / 2 + side * 0.6 * Math.sin(u)].map(v => Math.round(v * ONE));
+}
+function flight(M, world, { N = 80, T = 200, seed = 5, order = 'ident', rooms = true, grid = true, check = null, between = null, fast = false } = {}){
+  const A = M.createActors(N), side = world.side;
+  for (let i = 0; i < N; i++){
+    const crowd = i % 2 === 0;
+    M.spawnNear(world, A, i, sizeOf(seed, i), seed, crowd ? [side / 2, side * 0.85, side / 2] : [side / 2, side / 2, side / 2], crowd ? 10 : side);
+  }
+  const alive = A.alive.reduce((s, v) => s + v, 0);
+  if (alive < N / 2) throw new Error(`only ${alive} of ${N} spawned`);
+  if (check) check(A, null, []);
+  const params = { ...M.FLIER, seed, leash: { at: [0, 0, 0], radius: 12, shift: 6, max: 96 } };
+  // Fast: up to 16 voxels a tick, past every box's side. Slower than its box,
+  // a move's swept box is just the union of where it starts and ends, so a
+  // sweep that tested only the end would pass (the 'dest' mutant did).
+  if (fast) Object.assign(params, { vmax: 16 * ONE, wander: 8 * ONE, ease: 2, leash: { ...params.leash, max: 8 * ONE } });
+  for (let t = 0; t < T; t++){
+    if (between) world = between(A, t, world);
+    params.leash.at = leashAt(side, t);
+    let ord = null;
+    if (order === 'shuffled'){
+      ord = Array.from({ length: N }, (_, i) => i);
+      const r = mulberry(1000 + t);
+      for (let i = N - 1; i > 0; i--){ const j = Math.floor(r() * (i + 1)); [ord[i], ord[j]] = [ord[j], ord[i]]; }
+    }
+    const before = A.pos.slice(), log = check ? [] : null;
+    M.tickFliers(world, A, params, { order: ord, log, rooms, grid });
+    if (check) check(A, before, log, t);
+  }
+  return { A, hash: stateHash(M, A) };
+}
+
+/* ---- the suite, run on the core and on every mutant ------------------------------- */
+function movesSuite(M){
+  for (const W of worlds()){
+    const world = M.dagWorld(W.store, W.root, 8);
+    // The probe itself first, on random boxes in and out of the world.
+    const r = mulberry(3);
+    for (let k = 0; k < 3000; k++){
+      const lo = [0, 1, 2].map(() => Math.floor(r() * 270) - 7), hi = lo.map(v => v + 1 + Math.floor(r() * 12));
+      if (world.solid(lo, hi) !== W.dense.solid(lo, hi)) throw new Error(`${W.name}: solid(${lo}, ${hi}) disagrees with the dense grid`);
+    }
+    const check = (A, before, log, t) => before && checkTick(W.dense, A, before, log, `${W.name} t=${t}`, true);
+    const checked = flight(M, world, { check });
+    flight(M, world, { check, fast: true, T: 120 });
+    // Spawns too: clear on the dense grid.
+    flight(M, world, { T: 0, check: A => checkTick(W.dense, A, A.pos, [], `${W.name} spawn`, false) });
+    const variants = {
+      shuffled: flight(M, world, { order: 'shuffled' }),
+      'rooms off': flight(M, world, { rooms: false }),
+      'dense probe': flight(M, W.dense, {}),
+      'brute-force pushes': flight(M, world, { grid: false }),
+    };
+    for (const [k, v] of Object.entries(variants)) if (v.hash !== checked.hash) throw new Error(`${W.name}: ${k} changed the bytes`);
+  }
+}
+
+function gridSuite(M){
+  const cases = [
+    { D: 8, N: 1500, spread: 48, at: 100 },               // crowded, cells of 16
+    { D: 8, N: 1500, spread: 40, at: 100, big: 4 },       // small boxes, cells of 8
+    { D: 20, N: 800, spread: 40, at: 2 ** 19 - 20 },        // across the world's middle planes
+    { D: 22, N: 800, spread: 40, at: 2 ** 21 - 20 },        // cells forced up to 32: base³ < 2⁵³
+    { D: 22, N: 400, spread: 40, at: 2 ** 22 - 60 },        // at the far edge, where 2·centre passes 2³¹
+  ];
+  for (const { D, N, spread, at, big = 9 } of cases){
+    const A = M.createActors(N), r = mulberry(D * 31 + N);
+    let pushed = 0;
+    for (let i = 0; i < N; i++){
+      A.alive[i] = i % 7 === 3 ? 0 : 1;
+      for (let a = 0; a < 3; a++){ A.size[3 * i + a] = 3 + Math.floor(r() * big); A.old[3 * i + a] = Math.floor((at + r() * spread) * ONE); }
+    }
+    const g = M.buildGrid(A, D, 2), x = [0, 0, 0], y = [0, 0, 0];
+    for (let i = 0; i < N; i++){
+      M.pushOf(A, g, i, 2, 6, x); M.pushOf(A, null, i, 2, 6, y);
+      if (x.join() !== y.join()) throw new Error(`D = ${D}: grid push ≠ brute force at ${i} (${x} vs ${y})`);
+      if (x[0] || x[1] || x[2]) pushed++;
+    }
+    if (pushed < N / 4) throw new Error(`D = ${D}: only ${pushed} pushed, the case proves little`);
+  }
+}
+
+/* Edits between ticks, on clay and ground: every 4 ticks, a few blocks of side
+   2 or 4 put where actors are heading, never over one. The DAG gets them by
+   place, the dense twin by hand, and each batch is a new world. */
+function editSuite(M, rooms = true){
+  const desc = clayDesc({ D: 8, lump: 64, ground: true }), c = buildClay(desc), D = 8, n = 256;
+  const store = c.store, occ = denseOf(store, c.root, D);
+  let root = c.root, dense = denseWorld(occ, D), placed = 0;
+  const r = mulberry(9);
+  const between = (A, t, world) => {
+    if (t === 0 || t % 4) return world;
+    for (let k = 0; k < 6; k++){
+      const i = Math.floor(r() * A.N);
+      if (!A.alive[i]) continue;
+      const level = 1 + Math.floor(r() * 2), s = 2 ** level, ahead = 4 + Math.floor(r() * 16);
+      const p = [0, 1, 2].map(a => Math.floor((A.pos[3 * i + a] + A.size[3 * i + a] * ONE / 2 + A.vel[3 * i + a] * ahead) / ONE / s));
+      if (p.some(v => v < 0 || v >= n / s)) continue;
+      const lo = p.map(v => v * s), hi = lo.map(v => v + s);
+      let over = false;
+      for (let j = 0; j < A.N && !over; j++){
+        if (!A.alive[j]) continue;
+        const [l, h] = moveBox(A.pos, A.size, j, 0, 0);
+        over = [0, 1, 2].every(a => l[a] < hi[a] && lo[a] < h[a]);
+      }
+      if (over) continue;
+      root = place(store, root, D, level, p[0], p[1], p[2], store.solid(level));
+      for (let z = lo[2]; z < hi[2]; z++) for (let y = lo[1]; y < hi[1]; y++) occ.fill(1, lo[0] + n * (y + n * z), hi[0] + n * (y + n * z));
+      placed++;
+    }
+    dense = denseWorld(occ, D);
+    return M.dagWorld(store, root, D);
+  };
+  const out = flight(M, M.dagWorld(store, root, D), { T: 160, rooms, between,
+    check: (A, before, log, t) => before && checkTick(dense, A, before, log, `edits t=${t}`, rooms) });
+  if (placed < 100) throw new Error(`only ${placed} blocks placed`);
+  return out;
+}
+
+function spawnSuite(M){
+  const W = worlds()[3], world = M.dagWorld(W.store, W.root, 8);
+  const A = M.createActors(200);
+  for (let i = 0; i < 200; i++){
+    const centre = [40 + (i % 5) * 40, 60 + (i % 3) * 70, 128], radius = 3 + (i % 4) * 9;
+    const ok = M.spawnNear(world, A, i, sizeOf(1, i), 3, centre, radius);
+    if (ok !== !!A.alive[i]) throw new Error('spawnNear and alive disagree');
+    if (!ok) continue;
+    const [lo, hi] = moveBox(A.pos, A.size, i, 0, 0);
+    if (W.dense.solid(lo, hi)) throw new Error(`actor ${i} spawned in rock`);
+    for (let a = 0; a < 3; a++) if (lo[a] < centre[a] - radius || lo[a] > centre[a] + radius) throw new Error(`actor ${i} spawned out of reach`);
+  }
+  // Deep in the ground there's nowhere to go: the slot stays dead.
+  const B = M.createActors(1);
+  if (M.spawnNear(world, B, 0, [4, 4, 4], 3, [30, 30, 30], 4) || B.alive[0]) throw new Error('spawned inside the ground');
+}
+
+/* Q8: a hundred fliers spawned around one corner, leashed to a point across
+   the world, come to it and stay; unleashed, they wander off. */
+function leashSuite(M){
+  const store = createStore(), world = M.dagWorld(store, EMPTY, 10), at = [700, 600, 650];
+  const run = leash => {
+    const A = M.createActors(100);
+    for (let i = 0; i < 100; i++) M.spawnNear(world, A, i, sizeOf(2, i), 2, [200, 200, 200], 60);
+    M.advanceFliers(world, A, 900, { ...M.FLIER, leash: leash && { at: at.map(v => v * ONE), radius: 64, shift: 4, max: 256 } });
+    let near = 0;
+    for (let i = 0; i < 100; i++) if ([0, 1, 2].every(a => Math.abs(A.pos[3 * i + a] / ONE + A.size[3 * i + a] / 2 - at[a]) < 64 + 24)) near++;
+    return near;
+  };
+  const on = run(true), off = run(false);
+  if (on < 95) throw new Error(`leash: only ${on} of 100 came within reach`);
+  if (off > 5) throw new Error(`no leash: ${off} of 100 went there anyway`);
+}
+
+function forwardSuite(M){
+  const W = worlds()[0], world = M.dagWorld(W.store, W.root, 8);
+  const make = () => { const A = M.createActors(40); for (let i = 0; i < 40; i++) M.spawnNear(world, A, i, sizeOf(4, i), 4, [128, 128, 128], 128); return A; };
+  const a = make(), b = make();
+  M.advanceFliers(world, a, 150);
+  for (let t = 0; t < 150; t++) M.tickFliers(world, b, M.FLIER);
+  if (a.t !== 150 || stateHash(M, a) !== stateHash(M, b)) throw new Error('fast forward ≠ ticks watched');
+}
+
+/* ---- the tests ------------------------------------------------------------------- */
+test('every move is the longest clear one, the same bytes five ways, on four worlds', () => movesSuite(core));
+test('the grid pushes as the brute force does, crowded and past D = 17', () => gridSuite(core));
+test('edits between ticks: rooms from the old world are dropped', () => {
+  const on = editSuite(core, true), off = editSuite(core, false);
+  assert.equal(on.hash, off.hash, 'rooms changed the bytes across edits');
+});
+test('spawning is clear and in reach, or the slot stays dead', () => spawnSuite(core));
+test('the leash brings a hundred fliers to the eye and keeps them', () => leashSuite(core));
+test('a fast forward gives the bytes of the ticks watched', () => forwardSuite(core));
+
+/* Each mutant: [name, the text, what replaces it]. */
+const MUTANTS = [
+  ['hi: cover one voxel too many', 'hi[b] = ((q + A.size[3 * i + b] * ONE - 1) >> FR) + 1;', 'hi[b] = ((q + A.size[3 * i + b] * ONE) >> FR) + 1;'],
+  ['top: the bisection keeps the hit', 'm = sg * got;', 'm = sg * top;'],
+  ['contact: assume two clear', 'top = 1; else got = 1;', 'top = 1; else got = 2;'],
+  ['dest: test only where it ends', 'if (b === a){ if (m < 0) p += m; else q += m; }', 'if (b === a){ p += m; q += m; }'],
+  ['order: read this tick\'s positions', 'A.old.set(A.pos);', 'A.old = A.pos;'],
+  ['room: ignore z', 'for (let b = 0; b < 3; b++) if (lo[b] < r[o + b]', 'for (let b = 0; b < 2; b++) if (lo[b] < r[o + b]'],
+  ['straddle: never on x', 'const o0 = lo[0] >= c0 ? 1 : hi[0] <= c0 ? 0 : -1;', 'const o0 = lo[0] >= c0 ? 1 : 0;'],
+  ['stale: keep the first world\'s rooms', 'if (useRooms && A.roomWorld !== world){', 'if (useRooms && A.roomWorld === null){'],
+  ['edge: one voxel past the world', 'if (lo[a] < 0 || hi[a] > side) return true;', 'if (lo[a] < 0 || hi[a] > side + 1) return true;'],
+  ['grid: own cell only', 'const { cells, shift, base } = grid, r = 1;', 'const { cells, shift, base } = grid, r = 0;'],
+  ['cells: smaller than the reach', 'while (2 ** shift < reach) shift++;', 'while (2 ** shift < reach - 4) shift++;'],
+  ['spawn: in rock', 'if (restHits(world, A, i)) continue;', 'if (false) continue;'],
+  ['leash: pushes away', 'if (over > 0) goal += Math.sign(d)', 'if (over > 0) goal -= Math.sign(d)'],
+];
+test('every mutant of the core is caught', async t => {
+  const src = readFileSync(new URL('../actor-core.js', import.meta.url), 'utf8');
+  const dag = pathToFileURL(new URL('../dag-core.js', import.meta.url).pathname).href;
+  const dir = mkdtempSync(join(tmpdir(), 'actor-mutants-'));
+  try {
+    for (const [name, from, to] of MUTANTS){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in actor-core.js`);
+      const file = join(dir, `${name.split(':')[0]}.mjs`);
+      writeFileSync(file, src.replace(from, to).replace("from './dag-core.js'", `from '${dag}'`));
+      const M = await import(pathToFileURL(file).href);
+      let caught = null;
+      for (const suite of [movesSuite, gridSuite, () => editSuite(M), spawnSuite, leashSuite, forwardSuite]){
+        try { suite(M); } catch (e) { caught = e; break; }
+      }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message}`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

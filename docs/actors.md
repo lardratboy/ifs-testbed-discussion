@@ -2,7 +2,9 @@
 
 *A discussion starter, 2026-11-07. You chose living worlds over faster ones, with several actors from the start ("once you go > 1 then you can handle any N"), and said types could come later. This opens the types talk with a default to argue with, plus a sketch that measures what it would cost.*
 
-*Nothing in the engine changed. [experiments/actor-sketch.mjs](../experiments/actor-sketch.mjs) checks every move against a dense grid before it measures anything. Speculation is marked as such. §10 is questions.*
+*Since then: §9 step 1 is built, [actor-core.js](../actor-core.js) with its oracle as a test, following your answers in §10. What changed from the sketch is in [actors-log.md](actors-log.md).*
+
+*When this was written, nothing in the engine had changed. [experiments/actor-sketch.mjs](../experiments/actor-sketch.mjs) checks every move against a dense grid before it measures anything. Speculation is marked as such. §10 is questions.*
 
 ## The short version
 
@@ -179,7 +181,7 @@ Reading it:
 
 Each step leaves the world, the streamer and today's frames alone:
 
-1. **`actor-core.js`, pure:** the sketch's motion, the grid and the hashes, with the oracle as `test/actor-core.test.js`. That's the dense replay, shuffle and rooms on and off, plus the mutants as a mutation check.
+1. **`actor-core.js`, pure:** the sketch's motion, the grid and the hashes, with the oracle as `test/actor-core.test.js`. That's the dense replay, shuffle and rooms on and off, plus the mutants as a mutation check. **Done** ([actors-log.md](actors-log.md) step 1): with a box per actor, an easing wander, the leash and the fast forward from your answers, and 13 mutants made from the core's text.
 2. **Fliers in the stream viewer, `?actors=N`:** ticked on the main thread at small N, and drawn in the raster slot. With no actors the frame must stay byte for byte today's: a case in `stream.test.js`, like occlusion's rule.
 3. **Bodies:** kit parts and specimens, turned, one buffer per type.
 4. **Behaviours:** follow and flee the eye, then flock.
