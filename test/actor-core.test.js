@@ -277,6 +277,17 @@ function spawnSuite(M){
     if (W.dense.solid(lo, hi)) throw new Error(`actor ${i} spawned in rock`);
     for (let a = 0; a < 3; a++) if (lo[a] < centre[a] - radius || lo[a] > centre[a] + radius) throw new Error(`actor ${i} spawned out of reach`);
   }
+  // From outside the world: at the edge facing the centre, within reach of the
+  // world's nearest voxel to it. And a regather from there leaves them be.
+  const C = M.createActors(40), out = [-500, 400, 128];
+  for (let i = 0; i < 40; i++){
+    if (!M.spawnNear(world, C, i, sizeOf(5, i), 5, out, 16)) throw new Error(`actor ${i} didn't spawn from outside`);
+    const [lo, hi] = moveBox(C.pos, C.size, i, 0, 0);
+    if (W.dense.solid(lo, hi)) throw new Error(`actor ${i} spawned in rock from outside`);
+    if (lo[0] > 16 || lo[1] < 255 - 16 - 11 || Math.abs(lo[2] - 128) > 16) throw new Error(`actor ${i} spawned away from the near edge (${lo})`);
+  }
+  const held = C.pos.slice();
+  if (M.regather(world, C, 5, out, 16, 64) || C.pos.some((v, k) => v !== held[k])) throw new Error('a regather from outside moved actors at the edge');
   // Deep in the ground there's nowhere to go: the slot stays dead.
   const B = M.createActors(1);
   if (M.spawnNear(world, B, 0, [4, 4, 4], 3, [30, 30, 30], 4) || B.alive[0]) throw new Error('spawned inside the ground');
@@ -308,6 +319,32 @@ function forwardSuite(M){
   if (a.t !== 150 || stateHash(M, a) !== stateHash(M, b)) throw new Error('fast forward ≠ ticks watched');
 }
 
+/* Regathering: the far ones come back within reach, the near ones are left
+   exactly as they were, and a dead slot gets another try. */
+function regatherSuite(M){
+  const W = worlds()[3], world = M.dagWorld(W.store, W.root, 8), A = M.createActors(60);
+  for (let i = 0; i < 60; i++) M.spawnNear(world, A, i, sizeOf(6, i), 6, [i % 2 ? 40 : 200, 200, 128], 24);
+  A.alive[59] = 0;
+  const before = { pos: A.pos.slice(), vel: A.vel.slice(), alive: A.alive.slice() }, eye = [200, 200, 128];
+  const n = M.regather(world, A, 6, eye, 10, 60);
+  let moved = 0;
+  for (let i = 0; i < 60; i++){
+    const c = [0, 1, 2].map(a => before.pos[3 * i + a] / ONE + A.size[3 * i + a] / 2 - eye[a]);
+    const far = !before.alive[i] || c.some(v => Math.abs(v) > 60);
+    const same = [0, 1, 2].every(a => A.pos[3 * i + a] === before.pos[3 * i + a] && A.vel[3 * i + a] === before.vel[3 * i + a]);
+    if (!far && !same) throw new Error(`regather moved actor ${i}, which was near`);
+    if (far){
+      moved++;
+      if (!A.alive[i]) continue;
+      const [lo, hi] = moveBox(A.pos, A.size, i, 0, 0);
+      if (W.dense.solid(lo, hi)) throw new Error(`regather put actor ${i} in rock`);
+      if (lo.some((v, a) => Math.abs(v - eye[a]) > 10)) throw new Error(`regather put actor ${i} out of reach`);
+    }
+  }
+  if (moved < 25 || n < 25) throw new Error(`regather brought only ${n} of ${moved} back`);
+  if (!A.alive[59]) throw new Error('the dead slot wasn\'t tried');
+}
+
 /* ---- the tests ------------------------------------------------------------------- */
 test('every move is the longest clear one, the same bytes five ways, on four worlds', () => movesSuite(core));
 test('the grid pushes as the brute force does, crowded and past D = 17', () => gridSuite(core));
@@ -317,6 +354,7 @@ test('edits between ticks: rooms from the old world are dropped', () => {
 });
 test('spawning is clear and in reach, or the slot stays dead', () => spawnSuite(core));
 test('the leash brings a hundred fliers to the eye and keeps them', () => leashSuite(core));
+test('regathering brings the far ones back and leaves the near ones be', () => regatherSuite(core));
 test('a fast forward gives the bytes of the ticks watched', () => forwardSuite(core));
 
 /* Each mutant: [name, the text, what replaces it]. */
@@ -333,6 +371,9 @@ const MUTANTS = [
   ['grid: own cell only', 'const { cells, shift, base } = grid, r = 1;', 'const { cells, shift, base } = grid, r = 0;'],
   ['cells: smaller than the reach', 'while (2 ** shift < reach) shift++;', 'while (2 ** shift < reach - 4) shift++;'],
   ['spawn: in rock', 'if (restHits(world, A, i)) continue;', 'if (false) continue;'],
+  ['inside: spawn from the raw centre', 'const c = inside(world, centre);', 'const c = centre.map(Math.floor);'],
+  ['regather: far from the raw centre', '  centre = inside(world, centre);\n', ''],
+  ['regather: the near ones too', 'if (!out) continue;', 'if (false) continue;'],
   ['leash: pushes away', 'if (over > 0) goal += Math.sign(d)', 'if (over > 0) goal -= Math.sign(d)'],
 ];
 test('every mutant of the core is caught', async t => {
@@ -346,7 +387,7 @@ test('every mutant of the core is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace("from './dag-core.js'", `from '${dag}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [movesSuite, gridSuite, () => editSuite(M), spawnSuite, leashSuite, forwardSuite]){
+      for (const suite of [movesSuite, gridSuite, () => editSuite(M), spawnSuite, leashSuite, regatherSuite, forwardSuite]){
         try { suite(M); } catch (e) { caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);

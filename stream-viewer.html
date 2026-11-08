@@ -149,6 +149,8 @@
   <label>occlusion <select id="occlusion"><option value="off">off (draw every chunk)</option><option value="queries">skip hidden: occlusion queries</option><option value="depth">skip hidden: depth readback</option></select></label>
   <label>seams <select id="seams"><option value="1">open sides + tail</option><option value="0">off (cracks)</option></select></label>
   <label>cut <select id="freeze"><option value="0">follows the eye</option><option value="1">frozen</option></select></label>
+  <label>actors <select id="actors"><option value="0">none</option><option>10</option><option>100</option><option>300</option><option>1000</option></select>
+    <button id="actorsForward" title="advance the actors 10 seconds at once">fast forward 10 s</button></label>
   <div class="keys">drag: look   WASD: move   E/Q: up/down
 shift: ×8   wheel: speed   F: freeze cut
 H: show or hide these panels   T: wireframe
@@ -246,6 +248,7 @@ import { attrRGB } from './attr-core.js';
 import { readPad, pickPad, PAD } from './pad-core.js';
 import { createOcclusion, nearEye, nearRadius, hiddenByTiles, OCCLUSION } from './occlusion-core.js';
 import { SHAPES, fieldOf } from './experiments/shapes.mjs';
+import { dagWorld, createActors, spawnNear, tickFliers, advanceFliers, regather, restHits, mix as actorMix, FLIER, ONE as ACTOR_ONE, MAX_D as ACTOR_MAX_D } from './actor-core.js';
 import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
 import { scatterDesc, groundOf } from './scatter-core.js';
 import { buildScatterInWorkers, buildKitInWorkers, ornamentsKept, isAbort } from './scatter-build.js';
@@ -2240,6 +2243,10 @@ function bindControls(){
   setOcclusion(state.occlusion ?? occlusionDefault(state.world));
   $('occlusion').addEventListener('change', () => setOcclusion($('occlusion').value, { chosen: true }));
   $('freeze').addEventListener('change', () => { state.freeze = $('freeze').value === '1'; dirty = true; });
+  $('actors').value = String(actors.n);
+  if ($('actors').value !== String(actors.n)){ const o = document.createElement('option'); o.textContent = String(actors.n); $('actors').append(o); $('actors').value = o.textContent; }
+  $('actors').addEventListener('change', () => setActors(+$('actors').value));
+  $('actorsForward').addEventListener('click', e => { e.currentTarget.blur(); forwardActors(600); });
 }
 /* A new path only changes which kind each chunk wants: the chunks of the
    old kind are drawn until their replacements arrive (stream-core §2b).
@@ -2316,9 +2323,195 @@ function setBuilding(text, fraction, fresh = false){
   if (!W) $('hud').textContent = text;
 }
 
+/* ---- actors (docs/actors.md §9 step 2, docs/actors-log.md) -------------------
+   Fliers in the world: actor-core.js decides every move, and this section only
+   ticks it, keeps it near the eye, and draws it. ?actors=N, or the panel.
+
+   **Ticks are fixed, 60 a second, whatever the display's rate**, so a flier
+   covers the same ground on a 120 Hz screen as on a 60 Hz one, and a frame
+   that took long runs up to four ticks to catch up (the rest is dropped:
+   a tab coming back doesn't fast-forward by the minutes it was hidden). Each
+   actor is drawn between last tick and this one (`old` and `pos`, which the
+   core keeps anyway), so the motion is as smooth as the display, not 60 Hz.
+
+   **The world is the log's root**, as the aim's is (edit mode): an actor
+   shouldn't stand on a floor already broken. A new root is a new dagWorld,
+   which drops every room from the old one (actor-core's `stale` mutant).
+
+   **The leash and the regather** (actors.md §10, Q8): the core pulls each
+   flier toward the eye past LEASH voxels, and twice a second the page asks
+   for anything past 16 × LEASH back, for when the eye jumps or outruns them.
+
+   **Drawn as boxes for now**, one instance each: the specimens' bodies are
+   step 3. The pass draws into the raster target after the occlusion queries
+   (so an actor can't hide a chunk from them, and the queries' answers stay
+   what they were) and before the ray pass, which is bounded by the raster's
+   depth, so a flier hides ray content behind it and ray content in front
+   of it overwrites it, like any raster surface. With no actors the pass
+   doesn't run at all: the frame is today's, call for call (actorSelftest
+   holds it byte for byte). */
+const TICK_MS = 1000 / 60, LEASH = 48, ACTORS_MAX = 4096;
+const actors = {
+  n: Math.max(0, Math.min(ACTORS_MAX, Math.floor(+params.get('actors') || 0))), seed: 1,
+  A: null, of: null, world: null, acc: 0, alpha: 1,
+  alive: 0, tickMs: 0, probes: 0, regathered: 0, forwardMs: 0, note: '',
+  stats: { probes: 0, roomSaves: 0, roomFinds: 0 },
+  data: new Float32Array(0), buf: gl.createBuffer(), vao: gl.createVertexArray(),
+};
+const ACTOR_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec3 aLo;      // eye-relative low corner, voxels
+layout(location = 1) in vec3 aSize;
+layout(location = 2) in vec3 aColour;
+uniform mat4 uViewProj;
+const vec3 CORNER[36] = vec3[36](
+  ${glslVec3s(BOX_CORNERS)});
+const vec3 NORMAL[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0), vec3(0,0,1), vec3(0,0,-1));
+out vec3 vRel;
+out vec3 vNormal;
+flat out vec3 vColour;
+void main(){
+  vec3 p = aLo + CORNER[gl_VertexID] * aSize;
+  vRel = p;
+  vNormal = NORMAL[gl_VertexID / 6];
+  vColour = aColour;
+  gl_Position = uViewProj * vec4(p, 1.0);
+}`;
+const ACTOR_FS = `#version 300 es
+precision highp float;
+in vec3 vRel;
+in vec3 vNormal;
+flat in vec3 vColour;
+${GLSL_SHADE}
+void main(){ outColor = shadeOut(vColour, vNormal, vRel); }`;
+const actorProg = link(ACTOR_VS, ACTOR_FS);
+const AU = uniformsOf(actorProg, ['uViewProj', 'uColorMode', 'uFog', 'uDepthScale']);
+gl.bindVertexArray(actors.vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, actors.buf);
+for (const at of [0, 1, 2]){
+  gl.enableVertexAttribArray(at);
+  gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 36, 12 * at);
+  gl.vertexAttribDivisor(at, 1);
+}
+gl.bindVertexArray(null);
+
+// A cube of R = 3 to 11 a side (Q3's specimens), and a colour, from the slot.
+const actorSide = i => 3 + actorMix(actors.seed, i, 77) % 9;
+function actorColour(i){
+  const h = actorMix(actors.seed, i, 78);
+  return [0.4 + 0.55 * ((h & 255) / 255), 0.4 + 0.55 * ((h >> 8 & 255) / 255), 0.4 + 0.55 * ((h >> 16 & 255) / 255)];
+}
+function setActors(n){
+  actors.n = Math.max(0, Math.min(ACTORS_MAX, Math.floor(n) || 0));
+  actors.A = null; actors.of = null; actors.forwardMs = 0;
+  $('actors').value = String(actors.n);
+  const q = new URLSearchParams(location.search);
+  if (actors.n) q.set('actors', actors.n); else q.delete('actors');
+  history.replaceState(null, '', '?' + q);
+}
+// The world an actor moves in: the log's root on an edited world, else the shown one.
+function actorWorld(){
+  const root = W.edit ? W.edit.log.root : W.root;
+  if (!actors.world || actors.world.store !== W.store || actors.world.root !== root){
+    actors.world = dagWorld(W.store, root, W.D);
+    actors.world.store = W.store;
+  }
+  return actors.world;
+}
+const eyeVoxel = () => cam.eye.map(v => Math.floor(v));
+// The population for this world: made on the first tick after a world or N
+// changes, spawned within LEASH of the eye. Slots with nowhere to go (the eye
+// in rock, or outside the world) stay dead until the regather finds a place.
+function ensureActors(){
+  if (actors.A && actors.of === W) return actors.A;
+  actors.note = '';
+  if (W.D > ACTOR_MAX_D){ actors.note = `no actors past D = ${ACTOR_MAX_D}`; actors.A = null; return null; }
+  const world = actorWorld(), A = createActors(actors.n), at = eyeVoxel();
+  for (let i = 0; i < A.N; i++){ const R = actorSide(i); spawnNear(world, A, i, [R, R, R], actors.seed, at, LEASH, 32); }
+  actors.A = A; actors.of = W; actors.acc = 0; actors.alpha = 1;
+  actors.data = new Float32Array(9 * A.N);
+  return A;
+}
+const actorParams = () => ({ ...FLIER, seed: actors.seed, leash: { at: cam.eye.map(v => Math.round(v * ACTOR_ONE)), radius: LEASH, shift: 4, max: 256 } });
+function tickActorsOnce(){
+  const A = actors.A, world = actorWorld();
+  tickFliers(world, A, actorParams(), { stats: actors.stats });
+  if (A.t % 30 === 0) actors.regathered += regather(world, A, actors.seed, eyeVoxel(), LEASH, 16 * LEASH);
+}
+function stepActors(dt){
+  if (!actors.n || !W || !ensureActors()) return;
+  actors.acc += dt;
+  const t0 = performance.now(), s = actors.stats;
+  s.probes = 0;
+  let k = 0;
+  for (; actors.acc >= TICK_MS && k < 4; k++){ tickActorsOnce(); actors.acc -= TICK_MS; }
+  if (actors.acc >= TICK_MS) actors.acc = TICK_MS;
+  actors.alpha = actors.acc / TICK_MS;
+  if (k){
+    const A = actors.A;
+    actors.alive = A.alive.reduce((a, v) => a + v, 0);
+    actors.tickMs = actors.tickMs * 0.9 + (performance.now() - t0) / k * 0.1;
+    actors.probes = actors.probes * 0.9 + s.probes / k / Math.max(1, actors.alive) * 0.1;
+  }
+}
+// Q6: time can be advanced. The same ticks in a loop, with the eye held where it is.
+function forwardActors(n){
+  if (!actors.n || !W || !ensureActors()) return;
+  const t0 = performance.now();
+  for (let k = 0; k < n; k++) tickActorsOnce();
+  actors.forwardMs = performance.now() - t0;
+  actors.alpha = 1;
+}
+// How far the nearest actor's box is from the eye, as drawn (for the near plane).
+function actorClearance(){
+  const A = actors.A, e = cam.eye, t = actors.alpha;
+  let best = Infinity;
+  for (let i = 0; i < A.N; i++){
+    if (!A.alive[i]) continue;
+    let d2 = 0;
+    for (let a = 0; a < 3; a++){
+      const o = A.old[3 * i + a], lo = (o + (A.pos[3 * i + a] - o) * t) / ACTOR_ONE, hi = lo + A.size[3 * i + a];
+      const g = e[a] < lo ? lo - e[a] : e[a] > hi ? e[a] - hi : 0;
+      d2 += g * g;
+    }
+    if (d2 < best) best = d2;
+  }
+  return Math.sqrt(best);
+}
+// Into T's raster colour and depth, with the frame's matrix: one instanced box draw.
+function drawActors(M, planes, T, w, h, colorMode){
+  const A = actors.A, d = actors.data, e = cam.eye, t = actors.alpha;
+  let n = 0;
+  for (let i = 0; i < A.N; i++){
+    if (!A.alive[i]) continue;
+    const lo = [0, 1, 2].map(a => { const o = A.old[3 * i + a], p = A.pos[3 * i + a]; return (o + (p - o) * t) / ACTOR_ONE - e[a]; });
+    const side = Math.max(A.size[3 * i], A.size[3 * i + 1], A.size[3 * i + 2]);
+    if (!boxVisible(planes, lo, side)) continue;
+    const c = actorColour(i);
+    d.set([lo[0], lo[1], lo[2], A.size[3 * i], A.size[3 * i + 1], A.size[3 * i + 2], c[0], c[1], c[2]], 9 * n);
+    n++;
+  }
+  view.actors = n;
+  if (!n) return;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
+  gl.viewport(0, 0, w, h);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+  gl.useProgram(actorProg);
+  gl.uniformMatrix4fv(AU.uViewProj, false, M);
+  gl.uniform1i(AU.uColorMode, colorMode);
+  gl.uniform1f(AU.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(AU.uDepthScale, 1 / (8 * W.side));
+  gl.bindBuffer(gl.ARRAY_BUFFER, actors.buf);
+  gl.bufferData(gl.ARRAY_BUFFER, d.subarray(0, 9 * n), gl.STREAM_DRAW);
+  gl.bindVertexArray(actors.vao);
+  gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, n);
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+}
+
 /* ---- the frame ------------------------------------------------------------- */
 let dirty = true, lastEye = [NaN, NaN, NaN], lastT = performance.now(), frameMs = 16, auto = true;
-const view = { culled: 0, instances: 0, triangles: 0, rayTriangle: false, marked: 0, drawn: 0, near: 1, clear: 0, voxels: 0,
+const view = { culled: 0, instances: 0, triangles: 0, rayTriangle: false, marked: 0, drawn: 0, near: 1, clear: 0, voxels: 0, actors: 0,
                occluded: 0, occludedCubes: 0, queried: 0, nearEye: 0, occlPollMs: 0, occlRunMs: 0 };
 const LOD_COLORS = Array.from({ length: 24 }, (_, l) => {
   const h = (l * 0.137 + 0.58) % 1, c = 0.5, x = c * (1 - Math.abs((h * 6) % 2 - 1)), m = 0.32;
@@ -2443,7 +2636,11 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   if (!W){ blit(); return; }
   syncCoverTree();
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
-  view.near = Math.max(0.05, Math.min(64, 0.5 * (view.clear || clearance())));
+  // Half the clearance, and with actors half the way to the nearest of them
+  // too: the first fliers came out notched, cut by a near plane set for the
+  // rock 60 voxels off while they flew 20 from the eye. Without actors this
+  // is the line it always was.
+  view.near = Math.max(0.05, Math.min(64, 0.5 * Math.min(view.clear || clearance(), actors.A && actors.n ? actorClearance() : Infinity)));
   const far = view.far = 4 * W.side + Math.hypot(...cam.eye);
   const M = viewProj(w / h, view.near, far), planes = frustumPlanes(M);
   const run = timeIt ? timed : (_, fn) => fn();
@@ -2522,6 +2719,10 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
       view.occlRunMs = performance.now() - t;
       view.queried = asks.length; occl.occ.end();
     }
+    // Actors after the queries, so they can't hide a chunk from them, and
+    // before the ray pass, which then stops at them like any raster surface.
+    view.actors = 0;
+    if (actors.A && actors.n) drawActors(M, planes, T, w, h, colorMode);
     if (!rayPass) blit();
   });
   view.marked = 0;
@@ -2626,6 +2827,9 @@ function hud(){
     (ray.pageCount ? `<span class="sec">ray</span> ${ray.pageCount} pages, ${ray.brickPool.size.toLocaleString()} bricks (${ray.uploads.toLocaleString()} uploaded), tree ${ray.treeNodes}\n` : '') +
     `<span class="sec">words</span> ${mb(4 * [...S.cache.values()].reduce((a, e) => a + (e.words || 0), 0))} of the cache${ray.pageCount ? `, heap ${mb(4 * ray.heapAlloc.used)} of ${mb(4 * ray.heapAlloc.capacity)}` : ''}${ray.heapFull ? `  <span class="warn">heap full: ${ray.heapFull} pages without words</span>` : ''}\n` +
     `<span class="sec">gpu</span> ${timerExt ? `raster ${Number.isFinite(timers.raster) ? timers.raster.toFixed(2) : '–'} ms  ray ${Number.isFinite(timers.ray) ? timers.ray.toFixed(2) : '–'} ms` : 'no timer extension'}\n` +
+    (actors.n ? `<span class="sec">actors</span> ${actors.alive} of ${actors.n} alive, ${view.actors} drawn  tick ${actors.tickMs.toFixed(2)} ms, ${actors.probes.toFixed(2)} probes an actor, ` +
+      `t = ${actors.A ? actors.A.t : 0}${actors.regathered ? `, ${actors.regathered} regathered` : ''}${actors.forwardMs ? `  fast forward 10 s: ${actors.forwardMs.toFixed(0)} ms` : ''}` +
+      `${actors.note ? `  <span class="warn">${actors.note}</span>` : ''}\n` : '') +
     `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms rAF interval  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB` +
     (W.edit && W.edit.last ? `\n<span class="sec">edit</span> ${W.edit.last.kind}: <b>${W.edit.last.ms.toFixed(0)} ms</b> click to frame, ${W.edit.last.frames} frames, ` +
       `${W.edit.last.chunks} chunks, ${(W.edit.last.bytes / 1024).toFixed(0)} KB, setRoot ${W.edit.last.setRootMs.toFixed(2)} ms  ` +
@@ -2646,7 +2850,8 @@ function hud(){
     occlusion: { mode: state.occlusion, ...(occlusion ? { ...occlusion.occ.stats, inFlight: occlusion.inFlight } : {}) },
     ray: { path: state.path, density: state.density, switching, pages: ray.pageCount, bricks: ray.brickPool.size, uploads: ray.uploads, tree: ray.treeNodes,
            heapWords: ray.heapAlloc.used, heapFull: ray.heapFull },
-    gpuMs: { raster: timers.raster, ray: timers.ray } };
+    gpuMs: { raster: timers.raster, ray: timers.ray },
+    actors: { n: actors.n, alive: actors.alive, t: actors.A ? actors.A.t : 0, tickMs: actors.tickMs, probes: actors.probes, drawn: view.actors, regathered: actors.regathered } };
 }
 
 /* The fps corner: frames counted over half a second, not 1000 / frameMs. frameMs clamps
@@ -2670,6 +2875,7 @@ function loop(now){
   frameMs = frameMs * 0.9 + dt * 0.1;
   if (auto){
     move(dt);
+    stepActors(dt);
     if (edit.on) for (const kind of edit.repeat.due(now)) editStep(kind);
     pollTimers();
     // ?quiet: don't draw until the view has converged, so that a slow GPU
@@ -3994,6 +4200,84 @@ function mulberry(seed){ let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5)
    and with only traced chunks there must be boxes and no raster. countOnly is for a big
    view with seams between lods, which this block doesn't have: just the count, open
    sides and all, since the oracle's pixels cost a lot there. */
+/* actorSelftest() (docs/actors-log.md step 2): fliers on the real page.
+     frame     with none, the frame is the one drawn before any were made, byte
+               for byte, raster only and ray only: the pass leaves nothing behind
+     drawn     with them, it isn't: some are in view and light pixels
+     ticks     every tick of the page's population: no box at rest in rock,
+               against the world they moved in, which is the log's root
+     leash     after 10 s, they're near the eye
+     twin      a population ticked by the core alone, beside the page's, with the
+               same seed and eye, gives the same bytes: the page adds nothing
+     near      a flier 8 voxels ahead is what the centre pixel shows, at its own
+               distance (where the eye's ray enters it): the near plane is pulled in for it (the first fliers
+               were cut by one set for rock 50 voxels off)
+   It ticks by hand, with the frame loop held (auto), so nothing moves between. */
+window.actorSelftest = async function actorSelftest({ n = 100 } = {}){
+  const report = { paths: {} }, saved = { n: actors.n, path: state.path, auto };
+  const settle = async () => {
+    const end = performance.now() + 120000;
+    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) return true; await sleep(16); }
+    return false;
+  };
+  const diff = (a, b) => { let k = 0; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) k++; return k; };
+  const hashOf = A => { let h = A.t; for (const arr of [A.alive, A.size, A.pos, A.vel, A.epoch, A.until]) for (let i = 0; i < arr.length; i++) h = actorMix(h, arr[i]); return h; };
+  try {
+    auto = false;
+    for (const path of ['off', '0']){
+      setPath(path);
+      const r = report.paths[path] = { converged: await settle() };
+      setActors(0);
+      const before = renderPixels(160, 120, 8);
+      setActors(n);
+      let rock = 0, wrongRoot = 0;
+      for (let k = 0; k < 60; k++){
+        stepActors(TICK_MS);
+        const A = actors.A, w = actorWorld();
+        if (w.root !== (W.edit ? W.edit.log.root : W.root)) wrongRoot++;
+        for (let i = 0; i < A.N; i++) if (A.alive[i] && restHits(w, A, i)) rock++;
+      }
+      const withThem = renderPixels(160, 120, 8);
+      r.drawn = view.actors; r.alive = actors.alive; r.t = actors.A.t; r.rock = rock; r.wrongRoot = wrongRoot;
+      setActors(0);
+      const after = renderPixels(160, 120, 8);
+      r.differsWith = diff(before, withThem); r.differsAfter = diff(before, after);
+    }
+    // The leash and the twin: 600 ticks with the eye still, then where they are.
+    setPath(saved.path);
+    setActors(n);
+    stepActors(TICK_MS);
+    const twin = createActors(n), world = actorWorld(), at = eyeVoxel();
+    for (let i = 0; i < n; i++){ const R = actorSide(i); spawnNear(world, twin, i, [R, R, R], actors.seed, at, LEASH, 32); }
+    tickFliers(world, twin, actorParams());
+    if (twin.t % 30 === 0) regather(world, twin, actors.seed, at, LEASH, 16 * LEASH);
+    forwardActors(600);
+    for (let k = 0; k < 600; k++){
+      tickFliers(world, twin, actorParams());
+      if (twin.t % 30 === 0) regather(world, twin, actors.seed, at, LEASH, 16 * LEASH);
+    }
+    report.twin = hashOf(twin) === hashOf(actors.A);
+    const A = actors.A;
+    let near = 0;
+    for (let i = 0; i < n; i++) if (A.alive[i] && [0, 1, 2].every(a => Math.abs(A.pos[3 * i + a] / ACTOR_ONE + A.size[3 * i + a] / 2 - cam.eye[a]) < LEASH + 24)) near++;
+    report.leash = { alive: actors.alive, near, forwardMs: actors.forwardMs, t: A.t };
+    // One flier, a cube of 4, its near face 6 voxels straight ahead.
+    const f = fwd();
+    for (let i = 0; i < n; i++) A.alive[i] = i === 0 ? 1 : 0;
+    for (let a = 0; a < 3; a++){ A.size[a] = 4; A.pos[a] = A.old[a] = Math.round((cam.eye[a] + 8 * f[a] - 2) * ACTOR_ONE); }
+    actors.alpha = 1;
+    const dist = renderDistances(161, 121, 'raster')[60 * 161 + 80];
+    // Where the eye's ray enters a cube of 4 centred 8 along it: 8 − 2 / max |f|.
+    report.nearFlier = { dist, want: 8 - 2 / Math.max(...f.map(Math.abs)), clear: view.clear, near: view.near };
+  } finally {
+    setActors(saved.n);
+    setPath(saved.path);
+    auto = saved.auto;
+  }
+  report.glError = gl.getError();
+  return report;
+};
+
 window.wireSelftest = async function wireSelftest({ countOnly = false } = {}){
   const report = {}, saved = { path: state.path, color: state.color, wire: state.wire };
   const W_ = canvas.width, H_ = canvas.height;

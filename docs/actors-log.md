@@ -82,3 +82,60 @@ The mutants, and what caught each one:
   That's below the sketch's 6–10 µs with rooms (actors.md §5). The easing wander leaves rooms less often than the sketch's random kicks did, so a flier asks the world less than once a tick. **The worst case I found** was the leash point inside the clay ball, which had every flier pressed against rock: 16 µs an actor and 2.5 probes, with rooms no help (1.6 ms for 100). Either way, Q8's hundred fliers are well under a millisecond on the main thread when they're in the open.
 - **A block placed over an actor.** An edit can put rock where an actor's box is (`restHits` says so). Then every sweep hits, and it can't move again. My suggestion is that edit mode refuse such a block, as it refuses one that would enclose the eye (`enclosesEye`). The other way is to respawn the actor nearby. The test places no block over an actor, and says so.
 - **The sizes come in voxels, not from a specimen yet.** Step 3 (bodies) turns a specimen's occupancy into its box, padded into a 16³ node for `transform`. R = 3 and 4 still need a check against specimen-core (actors.md §10, Q2).
+
+## Step 2: fliers in the stream viewer (2026-11-07)
+
+`?actors=N`, or the **actors** control in the panel (none, 10, 100, 300, 1,000), puts N fliers in whatever world is open. They're ticked on the main thread by actor-core.js and drawn as boxes, one instance each. Bodies are step 3. The panel's **fast forward 10 s** button runs 600 ticks at once (Q6). With no actors, nothing about the frame changes.
+
+![fliers by the clay block](images/actors-clay.png)
+![fliers in the kit, D = 12](images/actors-kit.png)
+![fliers in the caves, D = 10](images/actors-caves.png)
+
+*(`node test/browser/actor-shots.mjs`; SwiftShader, so the frame rates in the corner mean nothing.)*
+
+### How it's wired
+
+- **Ticks are fixed, 60 a second**, whatever the display's rate. A long frame runs up to four ticks to catch up, and the rest is dropped, so a tab coming back doesn't fast-forward through the minutes it was hidden. Each flier is drawn between its last tick and this one (`old` and `pos`, which the core keeps anyway), so it moves as smoothly as the display refreshes, not in 60 Hz steps.
+- **The world is the log's root**, as the aim's is in edit mode. A new root makes a new `dagWorld`, which drops the old rooms.
+- **The leash** pulls each flier toward the eye once it's more than 48 voxels off on any axis, up to a voxel a tick. **The regather** (`regather`, new in the core) runs twice a second: anything more than 16 × 48 voxels away is spawned again near the eye, and a dead slot gets another try. So it acts after a jump, such as a link with `?eye` or a new world, or when you outfly them (shift is ×8), and otherwise they live where they've flown to.
+- **Sizes and colours** come from hashes of the slot: a cube of R = 3 to 11 a side (Q3), and a colour.
+- **The draw** is one instanced call of 36 vertices into the raster target. It comes after the occlusion queries and before the ray pass:
+  - after the queries, so a flier can't hide a chunk from them, and the queries' answers stay what they were;
+  - before the ray pass, so the ray march stops at a flier like any raster surface: a flier hides ray content behind it, and ray content in front of it draws over it.
+
+  The shading is `shadeOut`, the same as the world's, so the fog and light match.
+
+### Two problems on the way, and what holds them now
+
+- **The near plane cut the first fliers.** The viewer sets the near plane at half the clearance, the distance to the nearest voxel, up to 64. In open air near the clay block that was about 26 voxels. A flier 20 voxels from the eye was sliced by it, and showed as a box with a wedge missing, the clay behind showing through. It happened in raster only and in ray only alike, which pointed at the draw rather than the ray pass. Now the clearance includes the nearest flier's box (`actorClearance`), and with no actors the line computes exactly what it did before. The selftest's `near` check would have caught it: one flier, a cube of 4 centred 8 voxels ahead, must be what the centre pixel shows, at the distance where the eye's ray enters it (8 − 2 / max |f|). With the fix taken out, that pixel shows nothing, and the test fails.
+- **No fliers in a world opened from outside.** Rows, the lattice and the kit open with the eye outside the world, and every place `spawnNear` drew was off the world's edge, so all 100 slots stayed dead. Now a spawn's centre counts from the world's nearest voxel to it (`inside`), and so does the regather's. Otherwise, with the eye far outside, every flier would count as far, and they'd be respawned at the edge twice a second. They wait at the edge facing you and follow you in. Two new mutants, one for spawning and one for the regather, are both caught.
+
+### The test
+
+`actorSelftest()`, driven by `stream.test.js` ("actors: …"), on clay at D = 12 with the wireframe test's view, holds the frame loop while it runs, so nothing moves between steps:
+
+| check | what it holds |
+|---|---|
+| frame | in raster only and in ray only: the frame drawn after 100 fliers come and go is, byte for byte, the frame drawn before any existed. The pass leaves nothing behind. |
+| drawn | with them, the frame differs and some are in view (14 of 100) |
+| ticks | over 60 ticks, no flier's box at rest is in rock, checked against the world it moved in, which is the log's root |
+| leash | after a 10 s fast forward, 100 of 100 are within reach of the eye |
+| twin | a population ticked by the core alone, beside the page's, with the same seed and eye, gives the page's bytes |
+| near | as above |
+
+Then `?actors=100` from a link must boot, tick, and show 100 in the control and the link. About 15 s.
+
+Two mutants of the page:
+- Leaving the population in place when set to none is caught: the "before" frame already holds them, so the frame "with" them doesn't differ.
+- Leaving culling off after the pass is harmless, because every frame sets it again before drawing chunks.
+
+### What it costs
+
+The HUD's actors line shows the tick's time and probes. Under SwiftShader on the M2 Max, 100 fliers took **0.15 ms a tick on clay, 0.2–0.45 on the kit, 0.74 in the caves** (3.1 probes an actor there, where the fliers keep meeting walls). That's in line with step 1's Node numbers. The draw is one call of 100 instances, too small to show in the GPU timer.
+
+### Not done, and open
+
+- **Bodies (step 3).** These are boxes of the specimens' size, with no specimen in them yet.
+- **A block placed over a flier** still traps it (step 1's open question). In practice the leash makes it rare, and the regather doesn't free it, because it isn't far.
+- **Fliers don't avoid the eye.** You can fly through them; they're drawn, not felt. The player as an actor (Q9) is its own step.
+- **No real-GPU numbers yet.** `?actors=1000` on your Mac would show what the main thread can take before the worker of step 5 is needed.

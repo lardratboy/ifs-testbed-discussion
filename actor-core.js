@@ -271,14 +271,22 @@ export function pushOf(A, grid, i, sep, push, out){
    of `centre` (in voxels) on every axis and inside the world: up to `tries`
    places, each a hash of (seed, i, try), so one actor's spawn doesn't depend
    on another's. Returns whether it found one; if not, the slot stays dead.
-   Actors may spawn overlapping each other: the pushes part them. */
+   Actors may spawn overlapping each other: the pushes part them.
+
+   A centre outside the world counts from the world's nearest voxel to it
+   (`inside`). The viewer opens rows, the lattice and the kit with the eye
+   outside, and the first version spawned nothing there: every place it drew
+   was off the world's edge. Now they start at the edge facing the eye, and
+   the leash brings them along when it comes in. */
+export const inside = (world, centre) => centre.map(v => Math.max(0, Math.min(world.side - 1, Math.floor(v))));
 export function spawnNear(world, A, i, size, seed, centre, radius, tries = 64){
   for (let a = 0; a < 3; a++) A.size[3 * i + a] = size[a];
   A.alive[i] = 0;
+  const c = inside(world, centre);
   for (let k = 0; k < tries; k++){
     let ok = true;
     for (let a = 0; a < 3; a++){
-      const lo = Math.max(0, Math.floor(centre[a]) - radius), hi = Math.min(world.side - size[a], Math.floor(centre[a]) + radius);
+      const lo = Math.max(0, c[a] - radius), hi = Math.min(world.side - size[a], c[a] + radius);
       if (hi < lo){ ok = false; break; }
       A.pos[3 * i + a] = lo * ONE + mix(seed, i, k, a) % ((hi - lo) * ONE + 1);
     }
@@ -353,6 +361,36 @@ export function tickFliers(world, A, params = FLIER, { order = null, log = null,
     }
   }
   A.t = t + 1;
+}
+
+/* Regathering: the leash's backstop. The leash pulls at vmax at most, 90
+   voxels a second, and the eye can go faster (shift is ×8), jump (a link
+   with ?eye, a world switch), or start outside the world, where nothing can
+   spawn. So every so often the page asks for the far ones back: an actor
+   whose centre is more than `far` voxels from `centre` on any axis is
+   spawned again within `radius` of it, and a dead slot is tried again. Set
+   far well beyond the leash's radius (the page uses 16×), so it only acts
+   after a jump, and fliers otherwise live where they've flown to (Q6).
+   Distances are from the world's nearest voxel to `centre`, as spawns are,
+   or with the eye far outside every flier would be far, and respawned at
+   the edge every time it's asked.
+   Per actor, from the eye and its own state: order-free like a tick. The
+   seed takes the clock in, so a slot that failed tries new places next
+   time. Returns how many it spawned. */
+export function regather(world, A, seed, centre, radius, far, tries = 8){
+  let n = 0;
+  centre = inside(world, centre);
+  for (let i = 0; i < A.N; i++){
+    if (A.alive[i]){
+      let out = false;
+      for (let a = 0; a < 3 && !out; a++)
+        out = Math.abs(A.pos[3 * i + a] + A.size[3 * i + a] * (ONE >> 1) - centre[a] * ONE) > far * ONE;
+      if (!out) continue;
+    }
+    const size = [A.size[3 * i], A.size[3 * i + 1], A.size[3 * i + 2]];
+    if (spawnNear(world, A, i, size, mix(seed, A.t, 0x5eed), centre, radius, tries)) n++;
+  }
+  return n;
 }
 
 /* Q6's fast forward: n ticks with the same leash. The same bytes as n calls,
