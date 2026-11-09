@@ -175,7 +175,7 @@ Your answers to §5 (inline above):
 | # | decision |
 |---:|---|
 | 1 | **B stays, cost and all.** The bit DAG and its invariants are worth more than the label DAG's size: up to 1.7× A where labels follow the parts is acceptable |
-| 2 | **The first way: a label on the reference**, (child, turn, material), for worlds whose labels follow their parts. *My reading of "A"*: the first of §5's two ways, not shape A, which decision 1 just declined. Decision 1 also bounds it: the material can't go on the bit DAG's own references, since that would break "a node is 8 child ids" there. So it lives in the label layer, as a label node that names the shape node it paints plus a material for each child, or in the plan the world is built from. Which of those is the next question, and it needs a sketch |
+| 2 | **Per-voxel first, the kit's savings kept** (confirmed with you 2026-11-08, replacing my first reading). Your words: "make having per voxel colors the easiest while not breaking the nice kit coloring savings". So: any world can carry its own per-voxel values with no plan behind it, and that is the default path. For **colour**, the easy path is RGB words per shown voxel (baked by rank, colororgeneralfields §4); labels are for **materials**. Worlds built from parts keep what they save today: colour named by the plan (`kitColour`, nothing stored), and later, as an optional compression in the label layer, a label on the reference, (child, turn, material). Neither touches the bit DAG. *My first reading*, a label on the reference as the main thing to sketch next, was wrong in emphasis: it is the exception that keeps the kit cheap, not the rule |
 | 3 | **The Halloween pack next**, and you asked whether stacked DAGs make mesh labels easy. Half of it, yes (below) |
 
 **Mesh labels: what's easy and what isn't.** The stack makes *storing* them easy. A masked label DAG beside the voxelized shape is `label-core.mjs` as it stands: the store, the collapse, the checks against the shape by root id. What it doesn't give is the *classifier*, the answer to "which swatch is this voxel". Two parts:
@@ -184,6 +184,8 @@ Your answers to §5 (inline above):
 - **The inside.** A closed shell's interior is occupied, but no triangle shows a material there. Masked B can't treat it as don't-care, because an edit that breaks the shell would show it. It needs a rule: the nearest surface's swatch (the fill the shell would have if it were solid paint), or one "interior" label. The nearest swatch keeps the label DAG small, since the interior collapses into its shell's chains wherever one swatch covers a piece. An interior label is honest about not knowing, but it splits every piece at its skin.
 
 So the pack is a classifier sketch, plus one choice for the inside.
+
+**Run the same day:** [labels-mesh-log.md](labels-mesh-log.md). Both inside rules were tried; the nearest swatch costs half the label nodes of an INTERIOR label.
 
 ## 7. Not done
 

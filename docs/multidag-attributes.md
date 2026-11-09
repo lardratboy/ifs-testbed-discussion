@@ -233,7 +233,16 @@ The full note is [labels-kit-log.md](labels-kit-log.md), and the numbers are in 
 - **Histograms:** a few thousand pairs, but up to 38% of A's nodes hold five or more materials. A top-three histogram would lose here.
 - **Coarse rules:** cells mix from the part's scale up and close to ties. The centre rule names nothing in 4–48% of cells at meanDepth 1, and the first-voxel (baked) rule is wrong in 70–88% of mixed cells once its sub-cells are bigger than a part. The exact rule is the one to use.
 
-Decided (labels-kit-log §6): **B stays**, its cost where labels follow the parts accepted for the bit DAG's sake. Worlds whose labels follow their parts get **a label on the reference** (child, turn, material) in the label layer, never on the bit DAG's own references. **The Halloween pack is next**: a mesh label classifier (nearest triangle's swatch) and a rule for closed shells' insides.
+Decided (labels-kit-log §6): **B stays**, its cost where labels follow the parts accepted for the bit DAG's sake. **Per-voxel values are the default and the easiest path, and the kit keeps its savings** (decision 2, as confirmed): colour is RGB words per shown voxel, labels are for materials, and worlds built from parts keep their named colour, with a label on the reference (child, turn, material) as a later compression in the label layer, never on the bit DAG's own references. **The Halloween pack is next**: a mesh label classifier (nearest triangle's swatch) and a rule for closed shells' insides.
+
+## 13. E1b on a mesh asset, run 2026-11-08
+
+The full note is [labels-mesh-log.md](labels-mesh-log.md), and the numbers are in [labels-mesh-results.md](labels-mesh-results.md) (`node experiments/label-mesh.mjs`). The Halloween pack's 27 atlas swatches stand in for materials.
+
+- **The classifier is exact**: each voxel takes its nearest triangle's swatch, found top down by candidate lists, and agrees with an independent oracle everywhere it was checked.
+- **No product, so B ≈ A**: 0.84–0.96 of A with the nearest-swatch fill, 1.04–1.10 with an INTERIOR label.
+- **Closed shells' insides are 87% of the occupied voxels at D = 12.** Filling them with the nearest swatch costs half the label nodes of an INTERIOR label. Its coarse plurality stays within 1.4% of the skin's up to lod 6. An INTERIOR label would be the plurality of 37–78% of cells unless every reduction skips it.
+- **The baked first-voxel rule does well here**, as predicted for imported assets: wrong in 11–20% of mixed cells at meanDepth 1, losing under 2% of voxels up to lod 6.
 
 ## References
 
@@ -254,6 +263,7 @@ From memory, to be checked before anything leans on them:
 | **Quoted, measured earlier** | *adaptive* on sheets (coverage-findings §3); K = 1's words and patches, and the prefix sums (colororgeneralfields §4); the kit's per-node fields (dagconvolutions §5); the sea under walkers (actors.md) |
 | **Measured since (§11)** | label histograms being small (§6); separate DAGs costing no more than combined ones, on the caves |
 | **Measured since (§12)** | separate DAGs sharing better than combined ones where a shape repeats in several materials (§3), on the kit; and worse where labels follow the shape's parts |
+| **Measured since (§13)** | the same on a mesh asset: about even, since nothing repeats in two materials; the cost of a closed shell's inside under two rules |
 | **Reasoned, not measured** | colour-as-labels on stylized assets (§5.3) |
 | **From memory** | the references; "the mode of an array range is hard" (true in general, with sub-linear but not constant-time structures) |
 | **Not built** | everything in §3–§8 but E1 and E3's sketch and the caves' label classifier |
