@@ -1,8 +1,12 @@
 /* A real game asset (glTF binary) to world files: docs/colororgeneralfields.md
    §3, with an asset in place of the sketch's stand-ins. Not the engine.
 
-     node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir] [--name=…]
+     node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10] [--mode=conservative|centres] [--out=dir] [--name=…]
                                     [--hollow] [--bake=off]
+
+   D = 8 and 10 by default. D = 12 is the hard test, but it takes minutes an
+   asset (10 for the knight, against well under one at D ≤ 10) and up to
+   1.3 GB, so it runs only when asked: --D=8,10,12 (your call, 2026-11-08).
 
    Writes <out>/<name>-d<D>.vdag for each D (one world each, shape only) and
    <out>/<name>-d<D>-front.png, -side.png: the voxels seen along −z and −x,
@@ -66,8 +70,8 @@ import { createBaked } from '../baked-core.js';
 
 const args = process.argv.slice(2), opt = (k, d) => { const a = args.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const file = args.find(a => !a.startsWith('--'));
-if (!file){ console.error('usage: node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir]'); process.exit(1); }
-const DEPTHS = opt('D', '8,10,12').split(',').map(Number), MODE = opt('mode', 'conservative');
+if (!file){ console.error('usage: node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10] [--mode=conservative|centres] [--out=dir]'); process.exit(1); }
+const DEPTHS = opt('D', '8,10').split(',').map(Number), MODE = opt('mode', 'conservative');
 const HOLLOW = args.includes('--hollow'), BAKE = MODE === 'conservative' && opt('bake', 'on') !== 'off';
 if (HOLLOW && !BAKE){ console.error('--hollow writes the skin, which needs the bake (conservative mode, no --bake=off)'); process.exit(1); }
 const dir = path.dirname(path.resolve(file)), OUT = path.resolve(opt('out', path.basename(dir) === 'source' ? path.dirname(dir) : dir));
