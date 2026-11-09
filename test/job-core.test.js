@@ -9,7 +9,12 @@
    The worlds are picked for the three shortcuts (docs/job-speed-log.md):
    terrain and flat ground for full nodes and their shells, the holed solid
    world for a full node with one cell missing, porous rows and the gyroid
-   for per-brick masks, and every world for the seam test. */
+   for per-brick masks, and every world for the seam test. And baked worlds
+   (docs/glb-colour-plan.md step 3), whose field answers `mean` itself, so
+   cellAttr takes another road: a solid shape with its skin and the skin
+   alone (hollow) at D = 8, and a ball's shell at D = 20 in the streamer's
+   cut. baked-core.test.js holds expandChunk's words for them to a dense
+   oracle; here fastChunk is held to expandChunk. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -27,6 +32,8 @@ import { buildKit, kitDesc } from '../kit-core.js';
 import { buildCaves, caveDesc } from '../cave-core.js';
 import { buildClay, clayDesc } from '../clay-core.js';
 import { place } from '../edit-core.js';
+import { createBaked } from '../baked-core.js';
+import { solidBaked, shellBaked } from './baked-worlds.js';
 
 const lodRuleOf = lod => lod === 0 ? 'any' : 'adaptive';     // the streamer's (stream-core DEFAULTS)
 
@@ -50,6 +57,13 @@ function holedWorld(){
 }
 const kitWorld = D => { const desc = kitDesc({ D }), k = buildKit(desc); return { label: `kit D=${D}`, store: k.store, root: k.root, D, colour: desc }; };
 const caveWorld = (D, G) => { const desc = caveDesc({ D, G }), c = buildCaves(desc); return { label: `caves D=${D}`, store: c.store, root: c.root, D, colour: desc }; };
+/* A baked world carries its field (`field`), not a descriptor: a baked
+   field is data (CLAUDE.md's colour rule). Solid draws the shape with the
+   skin's words; hollow draws the skin itself (mesh-vdag's --hollow). */
+function bakedWorld(b, label, hollow = false){
+  const root = hollow ? b.skin : b.root;
+  return { label, store: b.store, root, D: b.D, colour: null, field: createBaked(b.store, b.skin, b.D, b.words) };
+}
 const clayWorld = over => { const desc = clayDesc(over), c = buildClay(desc); return { label: `clay ${JSON.stringify(over)}`, store: c.store, root: c.root, D: desc.D, colour: desc }; };
 
 /* Every chunk at every lod, or for a big world the leaves of the cut from a
@@ -84,7 +98,7 @@ const same = (a, b, at) => {
 /* One world: the streamer's rules with poses and colour through one cache, and
    optionally every rule without. Returns how much of the walk was skipped. */
 function check(w, { eyes = null, rules = false, every = 1, meanDepth = 1 } = {}){
-  const counts = createCounts(w.store), classes = createClasses(w.store, OH48), colour = colourOf(w.colour);
+  const counts = createCounts(w.store), classes = createClasses(w.store, OH48), colour = w.field || colourOf(w.colour);
   const cache = createJobCache(), chunks = chunksOf(w, eyes);
   let listed = 0, occupied = 0, records = 0;
   for (const [i, c] of chunks.entries()){
@@ -109,6 +123,22 @@ test('small worlds, every chunk at every lod, the streamer\'s rules with poses a
   const worlds = [shapeWorld('terrain', 8), shapeWorld('hills', 8), shapeWorld('gyroid', 8), shapeWorld('sphere', 7),
                   shapeWorld('box', 8), holedWorld(), rowWorld(ROWS.find(r => r.axis === 5), 4), rowWorld(ROWS.find(r => r.axis === 3), 4)];
   for (const w of worlds) check(w, { rules: true });
+});
+
+test('baked worlds: solid and hollow at D = 8 (every chunk, every rule), a ball\'s shell at D = 20 in the streamer\'s cut', () => {
+  const b = solidBaked(8, 41);
+  for (const w of [bakedWorld(b, 'baked solid D=8'), bakedWorld(b, 'baked hollow D=8', true)]){
+    check(w, { rules: true });
+    // The field's `mean` was asked: the road the named fields never take.
+    // On the solid world some cells climbed (the seam tail's insides).
+    assert.ok(w.field.stats.means > 0, `${w.label}: no means asked`);
+  }
+  // A ball of radius 100 (307,168 skin voxels) seen from 150 to 6,000 voxels
+  // off its centre: the cut draws it at lods 0, 1, 3, 4 and 5, and the
+  // adaptive rule exposes coarse cells with no skin, which climb.
+  const s = bakedWorld(shellBaked(20, 100, 2.5, createCounts), 'baked shell D=20'), at = d => 0.5 + d / 2 ** 20;
+  const r = check(s, { eyes: [[at(150), 0.5, 0.5], [0.5, at(400), 0.5], [0.5, 0.5, at(2000)], [at(6000), 0.5, 0.5]] });
+  assert.ok(r.records > 100000 && s.field.stats.climbed > 0, JSON.stringify({ r, stats: s.field.stats }));
 });
 
 test('a D = 9 terrain at meanDepth 0 and 2; a second pass makes no new masks', () => {
@@ -198,7 +228,7 @@ const MUTANTS = [
 function mutantCorpus(){
   const groups = [];
   const add = (w, chunks, ruleSets) => {
-    const counts = createCounts(w.store), classes = createClasses(w.store, OH48), colour = colourOf(w.colour);
+    const counts = createCounts(w.store), classes = createClasses(w.store, OH48), colour = w.field || colourOf(w.colour);
     // One cache for the world, rules interleaved chunk by chunk, so a mask
     // made under one rule is there when another asks.
     const cases = [];
@@ -216,6 +246,7 @@ function mutantCorpus(){
   const h = holedWorld(); add(h, chunksOf(h), ['streamer']);
   const r = rowWorld(ROWS.find(x => x.axis === 5), 4); add(r, chunksOf(r), ['streamer']);
   const k = kitWorld(10); add(k, coarse(chunksOf(k)), ['streamer']);
+  const bk = bakedWorld(solidBaked(7, 43), 'baked solid D=7'); add(bk, chunksOf(bk), ['streamer']);
   const f = clayWorld({ D: 20, lump: 0, ground: true }); add(f, chunksOf(f, [[0.1, 0.5001, 0.3]]).filter((_, i) => i % 8 === 0), ['streamer']);
   return groups;
 }

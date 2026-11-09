@@ -1,8 +1,12 @@
 /* A real game asset (glTF binary) to world files: docs/colororgeneralfields.md
    §3, with an asset in place of the sketch's stand-ins. Not the engine.
 
-     node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir] [--name=…]
+     node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10] [--mode=conservative|centres] [--out=dir] [--name=…]
                                     [--hollow] [--bake=off]
+
+   D = 8 and 10 by default. D = 12 is the hard test, but it takes minutes an
+   asset (10 for the knight, against well under one at D ≤ 10) and up to
+   1.3 GB, so it runs only when asked: --D=8,10,12 (your call, 2026-11-08).
 
    Writes <out>/<name>-d<D>.vdag for each D (one world each, shape only) and
    <out>/<name>-d<D>-front.png, -side.png: the voxels seen along −z and −x,
@@ -66,8 +70,8 @@ import { createBaked } from '../baked-core.js';
 
 const args = process.argv.slice(2), opt = (k, d) => { const a = args.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const file = args.find(a => !a.startsWith('--'));
-if (!file){ console.error('usage: node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir]'); process.exit(1); }
-const DEPTHS = opt('D', '8,10,12').split(',').map(Number), MODE = opt('mode', 'conservative');
+if (!file){ console.error('usage: node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10] [--mode=conservative|centres] [--out=dir]'); process.exit(1); }
+const DEPTHS = opt('D', '8,10').split(',').map(Number), MODE = opt('mode', 'conservative');
 const HOLLOW = args.includes('--hollow'), BAKE = MODE === 'conservative' && opt('bake', 'on') !== 'off';
 if (HOLLOW && !BAKE){ console.error('--hollow writes the skin, which needs the bake (conservative mode, no --bake=off)'); process.exit(1); }
 const dir = path.dirname(path.resolve(file)), OUT = path.resolve(opt('out', path.basename(dir) === 'source' ? path.dirname(dir) : dir));
@@ -191,6 +195,17 @@ if (BAKED.length){
   for (const e of BAKED) for (const [i, r] of e.field.cost.entries()){
     const n = r.main + r.tail;
     say(`| ${i ? '' : e.D} | ${i ? '' : `${fmt(e.field.bytes / 1024, 0)} KB`} | ${i ? '' : fmt(e.field.ms, 0)} | ${r.lod} | ${fmt(r.main)} | ${fmt(r.tail)} | ${fmt(n / r.ms * 1000 / 1e6, 2)}M | ${fmt(r.scanned / n, 1)} | ${r.maxScan} | ${fmt(r.climbed[0])} | ${fmt(r.climbed[1])} | ${fmt(r.world[0])} | ${fmt(r.world[1])} |`);
+  }
+  // The job (step 3): every chunk at the lod, fastChunk without colour, with
+  // the rows' named field (cellAttr's walk at meanDepth 1) and with the baked
+  // field (cellAttr asks its mean), each with a cache of its own. Every
+  // baked word was held to the mean's.
+  say('\n## The job with baked colour\n');
+  say('| D | lod | records | no colour, ms | named field, ms | baked, ms | baked / none | baked / named | µs a word, named | baked |');
+  say('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const e of BAKED) for (const [i, r] of e.field.cost.entries()){
+    const n = r.main + r.tail, [j0, j1, j2] = r.jobMs;
+    say(`| ${i ? '' : e.D} | ${r.lod} | ${fmt(n)} | ${fmt(j0, 0)} | ${fmt(j1, 0)} | ${fmt(j2, 0)} | ${fmt(j2 / j0, 2)}× | ${fmt(j2 / j1, 2)}× | ${fmt(1000 * (j1 - j0) / n, 2)} | ${fmt(1000 * (j2 - j0) / n, 2)} |`);
   }
   const fb = BAKED.reduce((a, e) => a + e.fellBack, 0);
   say(`\nEvery shown voxel lies in the skin, and the skin in the shape, at every depth.${BAKED.some(e => e.checked) ? ' At D = 8 the skin equals its dense oracle and every word equals baker\'s.' : ''}${fb ? ` ${fmt(fb)} words fell back to baker (a cutout's nearest triangle not kept there).` : ''}`);

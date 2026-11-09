@@ -176,3 +176,73 @@ At D = 8 and 10 the climb shares are the same or smaller. The world's mean was t
 - `cellAttr` asks `colour.mean(lod, x, y, z, out)` when the field has one, at every lod including 0, and quantizes `out` with `attrOf8`. Every other field keeps the walk unchanged.
 - `fastChunk` calls `cellAttr`, so it follows. `test/job-core.test.js` holds it to `expandChunk`, and a baked world should join its corpus.
 - `createBaked`'s `counts` option shares the job's counts, since the skin sits in the shape's store.
+
+## 3. Step 3: the job (2026-11-08)
+
+**The hook.** `cellAttr` (chunk-core) checks for `colour.mean`. When the field has one, it asks `mean(lod, x, y, z)` at the cell's corner and quantizes the three floats once with `attrOf8`. Otherwise it walks as before.
+
+- **Every lod asks `mean`, lod 0 included.** At lod 0 that is the voxel's own word, or the fallback unrounded.
+  - The fallback used to go through `field()`, which rounds to rgb8 first. Rounding first gave different 6-bit words: the test below caught it the moment the hook was switched off.
+  - So the fallback is now quantized once, like every mean (attrs-plan decision 6).
+- **`meanDepth` means nothing to a baked field.** Its mean is exact at every lod.
+- **Named fields have no `mean`, so they take the old code, untouched.** Only `cellAttr` calls a colour field (checked by grep), and `fastChunk` calls `cellAttr`, so the job follows with no change to job-core.js.
+- **The stamp rule still holds.** A mean reads only its cell's skin, or an ancestor within its chunk.
+
+### What holds it
+
+- **`test/baked-worlds.js` is new.** It holds the dense oracle, moved out of baked-core.test.js unchanged, and two worlds:
+  - `solidBaked`: six balls, with a skin of every voxel with an empty face neighbour plus 1% of the inside;
+  - `shellBaked`: a ball and its shell by `fromField`, at any depth.
+- **baked-core.test.js** (still about 25 s, all 13 mutants caught):
+  - `expandChunk` with the baked field, every chunk of a D = 8 solid world at lods 0–2 under all five lod rules. Every word, main records and seam tail, must equal `attrOf8` of the oracle's mean. At lod 0 every main record is a skin voxel and none falls back.
+  - Every rule exposes some coarse main records with no skin of their own, and they climb within their chunk: at lod 1, 342 under adaptive and 1,798 under volume. The lod-0 tail climbs too (3,254 records).
+  - `hollow` now walks a wrapper of the field without its `mean`, so it still holds the walk to the mean and doesn't compare `mean` with itself.
+  - D = 7, lods 0–1, the old `solidTail`, is what the mutants run.
+- **job-core.test.js:** a baked world carries its field (`w.field`) instead of a descriptor.
+  - `fastChunk` is held to `expandChunk` byte for byte on the solid and hollow worlds at D = 8 (every chunk, every rule, one shared cache), and on a D = 20 ball (radius 100, 307,168 skin voxels) from four eyes, 150 to 6,000 voxels off.
+  - That cut draws the ball at lods 0, 1, 3, 4 and 5, and its coarse cells climb.
+  - A D = 7 solid baked world joins the mutant corpus.
+- **Every existing world emits the same bytes:** the whole of `npm test`, attrs, job-core and stream-core included.
+- **On the real assets:** `mesh-vdag.mjs`'s `bakedCost` now runs the job itself with the baked field, and every word must equal `attrOf8(mean)`. It held on the pack, the knight and the walker at D = 8, 10 and 12, lods 0–4.
+
+### What colour costs the job
+
+`bakedCost` times `fastChunk` three ways on every chunk at each lod, each with a cache of its own:
+
+- without colour;
+- with the testbed rows' named field, about the cheapest there is (`rowColour`: one call at lod 0, up to 8 at meanDepth 1);
+- with the baked field.
+
+The machine wasn't idle (load average about 3), so read the ratios, not the milliseconds. At D = 12:
+
+| asset | lod | records | no colour, s | named, s | baked, s | baked / none | baked / named | µs a word, named | baked |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| pack | 0 | 28.8M | 7.3 | 9.3 | 24.6 | 3.36× | 2.66× | 0.07 | 0.60 |
+| | 1 | 5.5M | 3.5 | 5.6 | 6.8 | 1.92× | 1.21× | 0.37 | 0.59 |
+| | 2 | 1.08M | 0.75 | 1.22 | 1.42 | 1.90× | 1.17× | 0.44 | 0.63 |
+| | 4 | 41k | 0.03 | 0.08 | 0.06 | 1.98× | 0.72× | 1.30 | 0.73 |
+| knight | 0 | 36.7M | 61.6 | 65.8 | 102.7 | 1.67× | 1.56× | 0.11 | 1.12 |
+| | 1 | 9.4M | 19.0 | 23.5 | 27.9 | 1.46× | 1.19× | 0.47 | 0.94 |
+| | 2 | 2.37M | 4.0 | 5.2 | 6.3 | 1.57× | 1.20× | 0.51 | 0.95 |
+| | 4 | 143k | 0.17 | 0.35 | 0.26 | 1.58× | 0.75× | 1.29 | 0.67 |
+| walker | 0 | 20.2M | 31.5 | 33.7 | 51.8 | 1.65× | 1.54× | 0.11 | 1.00 |
+| | 1 | 5.2M | 10.4 | 12.6 | 14.8 | 1.43× | 1.17× | 0.44 | 0.84 |
+| | 2 | 1.31M | 2.1 | 2.8 | 3.3 | 1.61× | 1.21× | 0.52 | 0.96 |
+| | 4 | 78k | 0.08 | 0.19 | 0.14 | 1.78× | 0.75× | 1.37 | 0.78 |
+
+Lod 3 is in the run's output, between lods 2 and 4. D = 10 tells the same story, with the pack's lod 0 at 2.8× the named field.
+
+### Readings
+
+1. **The scan doesn't matter; the walk does.** At coarse lods a baked word costs 0.6–1.0 µs. The named field costs 0.4–1.4 µs at meanDepth 1, so the baked job is 1.0–1.2× the named one at lods 1–3 and cheaper at lod 4 (0.72–0.75×), while being exact where the walk isn't. Step 2 asked whether `BLOCK` = 64's scan of about 60 words would matter inside a job: it doesn't, so `BLOCK` stays.
+
+2. **Lod 0 is where baked colour costs, and lod 0 is most of the records.** A baked lod-0 word costs 0.5–1.1 µs, against 0.07–0.11 µs for the named field's single call. Each word is a walk of D levels from the root, adding up to 7 sibling counts a level. So the lod-0 job with baked colour is 1.7× (the characters) to 3.4× (the pack) the job without.
+   - The pack's ratio is the worst because its job without colour is the cheapest: mostly thin pieces, so the shell shortcut does little and colour is most of the job.
+   - The **obvious next speed-up** is in baked-core, not the job. Records in a chunk come in Morton order and share every level above the chunk, so `descend` could keep the last walk's path and restart from the deepest level it shares with the new one. That would save D − 6 of the D levels at least: half of them at D = 12.
+   - I haven't built it. It changes baked-core's walk, which has 13 mutants and a dense oracle, and nothing waits on it: every lod-0 chunk of a D = 10 asset with baked colour takes 1.2–3.2 s on one thread, before the workers share it, and the streamer asks for only the chunks near the eye. Your call whether it comes before step 4.
+
+3. **No new fallbacks on the real assets.** The job's words are the means step 2 tallied: no lod-0 main record falls back, and the climbs are step 2's.
+
+### What step 4 takes from this
+
+- Nothing in the job depends on where the words came from: `createBaked(store, skin, D, words)` is all it needs. So the `ATTR` section must give back the skin's root in the shape's store (or the skin as the root, hollow) and the words in rank order. The block sums are rebuilt, in 18–309 ms.
