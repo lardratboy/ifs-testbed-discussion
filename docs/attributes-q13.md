@@ -41,6 +41,14 @@ When the code lands, the layout gets the same rule as the record: decided in one
 
 Candidates mentioned so far, none decided: a material id (8 bits, byte A), an emissive flag, a coverage level for Q6's parked partial-coverage question (the record also has 2 spare bits for that), or extra colour precision.
 
+**Decided 2026-11-08, not built: version 2, RGB888 + Material8** ([colororgeneralfields.md](colororgeneralfields.md) §10). The low 2 bits of R, G and B complete the colour to 8 bits a channel, and the A byte is a material id. The three things this section asks of a field:
+
+- **Bits:** the low 2 of each colour byte, then all of A.
+- **Reductions:** colour keeps the count-weighted mean. The material takes the count-weighted plurality of the points the mean samples. That's an approximation, chosen to start with.
+- **Compression:** colour may be lossy, but A must be lossless.
+
+Words written before stay valid: zero low bits, material 0. The coverage level now has only the record's 2 spare bits.
+
 ## 4. Coarse lods
 
 [coverage-findings.md](coverage-findings.md) question 4 planned "the mode of the children's palette indices", computed in the same per-brick pass that picks the kept coarse cells. With RGB the natural reduction is the **mean of the occupied children's colours**. "Crisp" constrains how a colour is *sampled* when drawing, not how a coarse colour is *built*, so averaging at build time is fine. The reserved fields each bring their own reduction (§3).
