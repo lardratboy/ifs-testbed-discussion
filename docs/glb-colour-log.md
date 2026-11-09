@@ -548,3 +548,38 @@ At lod 1 baked / none went 1.78× → 1.32× (pack), 1.31× → 1.18× (knight),
 
 3. **Nothing else moved.** Every check `mesh-vdag.mjs` runs held: `bakedCost` holds every word of the job to the oracle's mean, and `bitsCost` holds the six-bit file's. The pack's file is the same bytes as main's.
 
+## 7. Step 5: the viewer (2026-11-08)
+
+A baked world opened from a file now draws in its own colours, at every lod, on both paths.
+
+![The pack at D = 10 in the stream viewer, from the file's view, in its own colours (headless Chrome, SwiftShader)](images/glb-colour-pack-d10.png)
+
+### How the words travel
+
+- **The snapshot carries the descriptor as it is**, `{ kind: 'baked', skin, words, bits }`. `buildWorld` no longer nulls it. The keys already hold the skin's nodes, and `worldSnapshot` already counts every id, so the skin's counts are in `snap.counts` too.
+- **The pool posts the snapshot to each worker** (structured clone), so each worker gets its own copy of the words, as it does of the keys. The pool keeps the snapshot, so a restarted worker and the main-thread runner get the words the same way. Nothing in `stream-pool.js` or `chunk-worker.js` changed.
+- **`createJobRunner` asks `colourOf(desc, { store, counts, D })`.** That's the one line in stream-core.js. A baked field needs the skin's nodes and counts, and the runner's own view has them. stream-core.js still imports nothing of colour: `colourOf` is handed in, as before. Named fields ignore the second argument.
+- **`colours.js` resolves `kind: 'baked'`** with `createBaked(world.store, skin, world.D, words, { counts })`. Asked without a world, it throws: a baked field has no name to rebuild from. vdag-core never asks, since it reads baked colour on a branch of its own.
+- **The block sums are rebuilt in each worker**, 11–30 ms at D = 10 (§2), once per world.
+- **What it costs in memory.** The words are copied once per worker: 14 MB for the knight at D = 10 (3.7M words), so 56 MB across four workers, beside the same number of copies of the keys. A SharedArrayBuffer would make it one copy, but it needs the page served cross-origin isolated (COOP/COEP headers), so I left it.
+- `colourForWorld` needed nothing: a world with a colour opens in attribute mode. The HUD says "baked colour from the file".
+- **The ray path came for free**, as the plan expected. A page's attribute block is built from the job's words (`expandChunk` with the colour, which asks `mean`). The test below holds the ray frame byte for byte too.
+
+### What holds it
+
+- **Node** (`test/baked-core.test.js`): a solid baked world's snapshot, `structuredClone`d as `postMessage` does, through `createJobRunner` and `colourOf`. Every records job, at lods 0–1, must give the dense oracle's words. Every page job's grid, ids, bits and attribute block must equal both the uncloned snapshot's (the main-thread runner) and a runner handed the field directly. `colourOf` without a world must throw.
+- **The browser** (`fileSelftest` step 10, now `bakedStep`):
+  - **The twin.** A D = 6 world is one chunk, drawn at lod 0 only, and at lod 0 a baked word is its own voxel's word. So the sphere baked with the named sphere's own colour, at every voxel that can show (in rank order, by a Morton decode in the page), must draw the named sphere's frame byte for byte, raster only and ray only. That holds the rank order, the trip to the workers and both paths' words, against a field that shares nothing with baked-core. Every worker is failed as the baked sphere opens, so it is drawn by restarted workers, which have only what the pool hands them again.
+  - **The ball.** At D = 7 its six-bit words draw at lods 0 and 1, so coarse means reach the screen. It opens in attribute mode and draws something other than the plain ball. In gamut it draws the plain ball's frame byte for byte, since the shape is untouched. It exports to the bytes it was opened from.
+  - **The main thread.** `file.test.js` runs the step again on a page with `?workers=0`, where the pool's main-thread runner draws it: the same assertions.
+  - **Two page mutants**, each caught: the colour nulled as before this step, and the words reversed on their way to the snapshot. Each is a copy of the page beside it (`mutant-<k>.html`, kept out by .gitignore, removed after), in the style of the core mutants: its text must occur exactly once.
+
+### Two traps, both in the old test
+
+1. **`renderPixels` draws in the colour mode it's handed**, 8 (attribute) in `frames()`, whatever the menu says. Step 4's check that "the baked world draws in gamut" was really a check that the plain and baked balls drew alike in attribute mode with no words. It was true, and it said less than it seemed to. `frames(mode)` now takes the mode, and the gamut comparison draws in gamut.
+2. **The selftest's frames never run `move()`**, which is where `view.clear` follows the eye. So the near plane (half the clearance, at most 64) came from whatever the clearance was when the loop last ran, not from the eye in front of the new world. The D = 6 twin's eye is 25 voxels from the sphere (stream-core's `clearance`, checked in Node), and the near plane cut the sphere down to a few pixels. Step 4's ball drew as a ring, its front cut away. Both frames in each pair agreed byte for byte, because both were cut the same way. Each world opened in step 10 now sets `view.clear = clearance()`, as other selftests do when they move the eye, and the twin covers 79% of its frame. The other steps' code didn't change.
+
+### What isn't done
+
+- **Step 6**: the pack, the knight and the walker at D = 10 in the viewer, screenshots, and the real-GPU frame on your machine. The `.vdag` files beside the assets in `test-3d-models/` are still step 1's shape-only files. The picture above is the pack's six-bit file from this section's bench run, written to the session's scratch folder.
+- **A baked world can't be edited**, and nothing lets it be: editing is for worlds with a real store (clay), and a file's world is a view. If that changes (realtimecsg §11.8 step 9), know that `editedField(base, table)` wraps a field without its `mean`. An edited baked world would fall back to `cellAttr`'s walk, which samples the field at points that have no word.

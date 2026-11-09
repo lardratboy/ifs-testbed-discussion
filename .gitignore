@@ -3,3 +3,4 @@ node_modules/
 *.log
 worlds/
 test-3d-models/
+mutant-*.html

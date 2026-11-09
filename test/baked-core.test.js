@@ -33,6 +33,8 @@ import { createStore, createCounts, storeView, EMPTY } from '../dag-core.js';
 import { expandChunk, nodeAt, cellAttr, mortonXYZ, cellOf, LOD_RULES } from '../chunk-core.js';
 import { attrOf8 } from '../attr-core.js';
 import { createBaked, BLOCK } from '../baked-core.js';
+import { worldSnapshot, createJobRunner } from '../stream-core.js';
+import { colourOf } from '../colours.js';
 import { mulberry, mortonDecode, bakeDense, pyramid, oracleMean, solidBaked } from './baked-worlds.js';
 
 /* A shell with specks: a sphere's shell (corner blocks of side R/4 stay
@@ -290,6 +292,50 @@ test('expandChunk\'s words at every lod of a D = 8 solid world, under every lod 
   // (thick insides a rule exposes).
   assert.ok(tally.filter(r => r.lod > 0).every(r => r.main.own > 0), 'coarse cells with skin');
   assert.ok(sum('tail', 'climbed') > 0 && sum('main', 'climbed') > 0, `climbs: main ${sum('main', 'climbed')}, tail ${sum('tail', 'climbed')}`);
+});
+
+/* Step 5: the baked field as a worker gets it. The snapshot carries
+   { kind: 'baked', skin, words }, structuredClone does to it what postMessage
+   does (the pool posts it to every worker, and again to a restarted one), and
+   the runner asks colourOf(desc, { store, counts, D }) to build the field over
+   its own storeView. Records jobs, buried shortcut and fastChunk included, are
+   held to the dense oracle, as solidLods holds expandChunk; page jobs (the ray
+   path's attribute block) to a runner handed the field built on the original
+   store, byte for byte. The uncloned snapshot is the pool's main-thread runner. */
+test('a baked snapshot, cloned as a worker gets it, through createJobRunner and colourOf', () => {
+  const { D, store, root, skin, words, skinOcc, at } = solidBaked(7, 41), counts = createCounts(store);
+  const desc = { kind: 'baked', skin, words, bits: 8 }, snap = worldSnapshot(store, root, D, { counts, colour: desc });
+  const clone = structuredClone(snap);
+  assert.notEqual(clone.colour.words, words, 'the clone holds words of its own');
+  const runs = { worker: createJobRunner(clone, colourOf), main: createJobRunner(snap, colourOf),
+                 direct: createJobRunner({ ...snap, colour: { kind: 'test' } }, () => createBaked(store, skin, D, words, { counts })) };
+  const pyr = pyramid(skinOcc, at, D);
+  let records = 0, pages = 0, attrWords = 0;
+  for (let lod = 0; lod <= 1; lod++){
+    const n = 2 ** Math.max(0, D - lod - 6), lodRule = lod ? 'adaptive' : 'any';
+    for (let cz = 0; cz < n; cz++) for (let cy = 0; cy < n; cy++) for (let cx = 0; cx < n; cx++){
+      const job = { lod, cx, cy, cz, lodRule };
+      const r = Object.fromEntries(Object.entries(runs).map(([k, run]) => [k, run(job)]));
+      for (const k of ['main', 'direct']){
+        assert.deepEqual(r[k].records, r.worker.records, `${k}: lod ${lod} chunk ${cx},${cy},${cz} records`);
+        assert.deepEqual(r[k].attrs, r.worker.attrs, `${k}: lod ${lod} chunk ${cx},${cy},${cz} words`);
+      }
+      const c = r.worker;
+      for (let i = 0; i < c.records.length; i++, records++){
+        const [x0, y0, z0] = mortonXYZ(cellOf(c.records[i])), m = oracleMean(skinOcc, at, pyr, D, 6, lod, 64 * cx + x0, 64 * cy + y0, 64 * cz + z0);
+        if (c.attrs[i] !== attrOf8(m[0], m[1], m[2])) assert.fail(`lod ${lod} chunk ${cx},${cy},${cz} record ${i}: ${c.attrs[i].toString(16)}`);
+      }
+      const p = Object.fromEntries(Object.entries(runs).map(([k, run]) => [k, run({ ...job, kind: 'page' })]));
+      if (p.worker.attr?.length) attrWords += p.worker.attr.length;
+      for (const k of ['main', 'direct']){
+        for (const f of ['grid', 'ids', 'bits', 'attr', 'attrAt']) assert.deepEqual(p[k][f], p.worker[f], `${k}: lod ${lod} page ${cx},${cy},${cz} ${f}`);
+      }
+      pages++;
+    }
+  }
+  assert.ok(records > 20000 && pages === 9 && attrWords > 20000, `${records} records, ${pages} pages, ${attrWords} words in their attribute blocks`);
+  // Nothing else can make a baked field: it has no name to rebuild from.
+  assert.throws(() => colourOf(desc), /needs the world it was baked for/);
 });
 
 test('what createBaked refuses, and an empty skin', () => {
