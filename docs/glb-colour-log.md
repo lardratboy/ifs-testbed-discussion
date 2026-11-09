@@ -483,3 +483,103 @@ Each is the share of that lod's records whose word moved. At lod 0 every one is 
 **What still lives only in a script.** `mesh-vdag.mjs`'s checks on real assets stay in the run: the skin ⊆ shape, every shown voxel in the skin, the D = 8 oracles, read back and rewritten to the same bytes, `bakedCost` and `bitsCost`. The assets are gitignored, so no test can hold them. Every rule those checks rest on has a test of its own on worlds built in the test: the cores, the job, the file.
 
 **Not regenerated:** the `.vdag` files beside the assets in `test-3d-models/` are still the shape-only ones from step 1. The six-bit files above are in the session's scratch folder. Step 6 makes them for real.
+
+## 6. The lod-0 walk, remembered (2026-11-08)
+
+§3's reading 2 found where baked colour cost: a lod-0 word was a walk of all D levels from the root, adding up to 7 sibling counts a level, so the lod-0 job with baked colour was 1.7–3.4× the job without. You asked for the speed-up before step 5, and to do both at once.
+
+**The memo.** `descend` (baked-core.js) keeps the last walk's path: the node at each level from D down to where it stopped, and that node's first rank. The level-k node holding a point depends only on the point's bits k and up. So a new point shares the path down to h + 1, where h is the highest bit in which the two points' coordinates differ (`32 − clz32` of their xor), and the walk starts there instead of at the root.
+
+- **Never below where the last walk stopped.** A walk that met an empty child has no path below it.
+- **Mixed levels.** The comparison is made in voxels (`X << level`), since a job asks lod 0 for its words and `mean` asks its own level. A walk that would start below the level asked (the cell's node is on the path already) starts at that level, and forgets what's below.
+- **Bits at D and above** are clamped away. The walk never read them, so a point a world's side away is its own wrap, as before. `cellAttr` never asks there.
+- Nothing else moved: the block sums, the fallback, the scan.
+
+`stats.steps` counts the children the walks read. In Morton order a skin voxel reads 1.22–1.30 of them at D = 4–8 (the shell's gaps cost a little over 8/7), where it read D before.
+
+### What holds it
+
+`test/baked-core.test.js` (still about 25 s):
+
+- **A new test, `memo`,** asks in every order a memo can trip on, each answer held to the dense oracle with `===`:
+  - 20,000 queries in a random order at random levels;
+  - 400 short random walks between neighbouring cells, the level changing as they go;
+  - a voxel, then every coarser cell holding it, then back down;
+  - every skin voxel in Morton order, which must read at most 2 children a voxel (the mean, then the rank, which reads none);
+  - the wrap, at 2,000 points.
+- **Seven new mutants**, 20 in all, each caught:
+  - the walk started a level deeper than shared;
+  - past where the last walk stopped;
+  - below the level asked;
+  - the path's ranks not kept;
+  - the last point's z not kept;
+  - bits past D read;
+  - **the memo off.** It is correct and only slow, so only the Morton sweep's count catches it: 12 children a voxel at D = 6, against the bound of 2.
+- The 13 old mutants' text is unchanged, and each is still caught.
+
+### What it saves
+
+`mesh-vdag.mjs` at D = 10 on the three assets, once with main's baked-core.js (a worktree) and once with this one, one after the other. The machine wasn't idle (load average about 4), so read the ratios.
+
+Means a second, step 2's table:
+
+| asset | lod 0 | lod 1 | lod 2 | lod 3 | lod 4 |
+|---|---|---|---|---|---|
+| pack | 2.64M → **6.40M** | 2.60M → 5.01M | 2.24M → 2.92M | 1.92M → 2.55M | 2.01M → 2.55M |
+| knight | 2.43M → **4.99M** | 2.40M → 4.53M | 1.66M → 3.49M | 1.82M → 2.45M | 1.85M → 2.02M |
+| walker | 2.28M → **5.22M** | 2.15M → 4.38M | 2.00M → 3.18M | 1.67M → 2.43M | 1.87M → 2.13M |
+
+The lod-0 job, §3's table (ms on one thread, every chunk):
+
+| asset | records | no colour | named | baked, before | baked, now | baked / none, before → now | µs a baked word, before → now |
+|---|---:|---:|---:|---:|---:|---|---|
+| pack | 1,782,360 | 251 | 388 | 883 | **478** | 3.37× → **1.91×** | 0.35 → 0.13 |
+| knight | 2,280,613 | 1,621 | 1,819 | 2,538 | **2,284** | 1.54× → **1.41×** | 0.39 → 0.29 |
+| walker | 1,263,964 | 865 | 996 | 1,453 | **1,192** | 1.69× → **1.38×** | 0.47 → 0.26 |
+
+At lod 1 baked / none went 1.78× → 1.32× (pack), 1.31× → 1.18× (knight), 1.35× → 1.13× (walker); at lods 1–4 the baked job is now 0.59–0.93× the named one.
+
+### Readings
+
+1. **The walk was most of a baked word, and the memo halves it or better.** Means at lod 0 run 2.1–2.4× as fast, and a baked lod-0 word costs 0.13–0.29 µs instead of 0.35–0.47. The pack, where colour was most of the job, gains most: its lod-0 job with colour is 1.85× faster.
+
+2. **A baked word still costs 1.5–3× a named one at lod 0** (0.08–0.10 µs). What's left is one word read, the sibling counts at each level walked (up to 7 reads, from counts in a Float64Array), and the seam tail's fallbacks, which scan. The knight gains least: its records come in the order fastChunk lists them (shells of full nodes, not plain Morton order), and its thick body makes more tail.
+   - **The next lever, if it's ever needed**, is the sibling sum: a per-node prefix of child counts would make it one read instead of up to seven. It costs 8 numbers a node. I haven't built it, because a coloured asset's lod-0 job is now within 1.4–1.9× of the colourless one.
+
+3. **Nothing else moved.** Every check `mesh-vdag.mjs` runs held: `bakedCost` holds every word of the job to the oracle's mean, and `bitsCost` holds the six-bit file's. The pack's file is the same bytes as main's.
+
+## 7. Step 5: the viewer (2026-11-08)
+
+A baked world opened from a file now draws in its own colours, at every lod, on both paths.
+
+![The pack at D = 10 in the stream viewer, from the file's view, in its own colours (headless Chrome, SwiftShader)](images/glb-colour-pack-d10.png)
+
+### How the words travel
+
+- **The snapshot carries the descriptor as it is**, `{ kind: 'baked', skin, words, bits }`. `buildWorld` no longer nulls it. The keys already hold the skin's nodes, and `worldSnapshot` already counts every id, so the skin's counts are in `snap.counts` too.
+- **The pool posts the snapshot to each worker** (structured clone), so each worker gets its own copy of the words, as it does of the keys. The pool keeps the snapshot, so a restarted worker and the main-thread runner get the words the same way. Nothing in `stream-pool.js` or `chunk-worker.js` changed.
+- **`createJobRunner` asks `colourOf(desc, { store, counts, D })`.** That's the one line in stream-core.js. A baked field needs the skin's nodes and counts, and the runner's own view has them. stream-core.js still imports nothing of colour: `colourOf` is handed in, as before. Named fields ignore the second argument.
+- **`colours.js` resolves `kind: 'baked'`** with `createBaked(world.store, skin, world.D, words, { counts })`. Asked without a world, it throws: a baked field has no name to rebuild from. vdag-core never asks, since it reads baked colour on a branch of its own.
+- **The block sums are rebuilt in each worker**, 11–30 ms at D = 10 (§2), once per world.
+- **What it costs in memory.** The words are copied once per worker: 14 MB for the knight at D = 10 (3.7M words), so 56 MB across four workers, beside the same number of copies of the keys. A SharedArrayBuffer would make it one copy, but it needs the page served cross-origin isolated (COOP/COEP headers), so I left it.
+- `colourForWorld` needed nothing: a world with a colour opens in attribute mode. The HUD says "baked colour from the file".
+- **The ray path came for free**, as the plan expected. A page's attribute block is built from the job's words (`expandChunk` with the colour, which asks `mean`). The test below holds the ray frame byte for byte too.
+
+### What holds it
+
+- **Node** (`test/baked-core.test.js`): a solid baked world's snapshot, `structuredClone`d as `postMessage` does, through `createJobRunner` and `colourOf`. Every records job, at lods 0–1, must give the dense oracle's words. Every page job's grid, ids, bits and attribute block must equal both the uncloned snapshot's (the main-thread runner) and a runner handed the field directly. `colourOf` without a world must throw.
+- **The browser** (`fileSelftest` step 10, now `bakedStep`):
+  - **The twin.** A D = 6 world is one chunk, drawn at lod 0 only, and at lod 0 a baked word is its own voxel's word. So the sphere baked with the named sphere's own colour, at every voxel that can show (in rank order, by a Morton decode in the page), must draw the named sphere's frame byte for byte, raster only and ray only. That holds the rank order, the trip to the workers and both paths' words, against a field that shares nothing with baked-core. Every worker is failed as the baked sphere opens, so it is drawn by restarted workers, which have only what the pool hands them again.
+  - **The ball.** At D = 7 its six-bit words draw at lods 0 and 1, so coarse means reach the screen. It opens in attribute mode and draws something other than the plain ball. In gamut it draws the plain ball's frame byte for byte, since the shape is untouched. It exports to the bytes it was opened from.
+  - **The main thread.** `file.test.js` runs the step again on a page with `?workers=0`, where the pool's main-thread runner draws it: the same assertions.
+  - **Two page mutants**, each caught: the colour nulled as before this step, and the words reversed on their way to the snapshot. Each is a copy of the page beside it (`mutant-<k>.html`, kept out by .gitignore, removed after), in the style of the core mutants: its text must occur exactly once.
+
+### Two traps, both in the old test
+
+1. **`renderPixels` draws in the colour mode it's handed**, 8 (attribute) in `frames()`, whatever the menu says. Step 4's check that "the baked world draws in gamut" was really a check that the plain and baked balls drew alike in attribute mode with no words. It was true, and it said less than it seemed to. `frames(mode)` now takes the mode, and the gamut comparison draws in gamut.
+2. **The selftest's frames never run `move()`**, which is where `view.clear` follows the eye. So the near plane (half the clearance, at most 64) came from whatever the clearance was when the loop last ran, not from the eye in front of the new world. The D = 6 twin's eye is 25 voxels from the sphere (stream-core's `clearance`, checked in Node), and the near plane cut the sphere down to a few pixels. Step 4's ball drew as a ring, its front cut away. Both frames in each pair agreed byte for byte, because both were cut the same way. Each world opened in step 10 now sets `view.clear = clearance()`, as other selftests do when they move the eye, and the twin covers 79% of its frame. The other steps' code didn't change.
+
+### What isn't done
+
+- **Step 6**: the pack, the knight and the walker at D = 10 in the viewer, screenshots, and the real-GPU frame on your machine. The `.vdag` files beside the assets in `test-3d-models/` are still step 1's shape-only files. The picture above is the pack's six-bit file from this section's bench run, written to the session's scratch folder.
+- **A baked world can't be edited**, and nothing lets it be: editing is for worlds with a real store (clay), and a file's world is a view. If that changes (realtimecsg §11.8 step 9), know that `editedField(base, table)` wraps a field without its `mean`. An edited baked world would fall back to `cellAttr`'s walk, which samples the field at points that have no word.

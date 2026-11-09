@@ -7,13 +7,20 @@
    pins them) and draw the frame its original drew, **byte for byte**, raster
    only and ray only: that's the shape, the tables and the colour words at
    once. Then a real drop, the bytes written again from the file, bad files,
-   stale colour, a name that's markup, a baked world (drawn as its shape until
-   glb-colour step 5, exported with its colours), and supersession both ways.
+   stale colour, a name that's markup, baked worlds (glb-colour step 5: a
+   sphere baked with the named sphere's own colours must draw its frame byte
+   for byte, on workers restarted as it opens; a ball whose shell is its
+   skin draws in its colours, and in gamut as its plain shape; it exports to
+   the same bytes), and supersession both ways. Then the baked step again on
+   a page with ?workers=0, so the main-thread runner gets the words too, and
+   on mutant copies of the page, each of which it must catch.
 
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { findChrome, serveStatic, launchChrome } from './harness.js';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -99,20 +106,7 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   assert.ok(r.stale.option, 'the name should still show, as text');
   assert.ok(r.stale.noUrl, 'a world with no source should link nowhere');
   assert.ok(r.small.refused, r.small.said);
-  // A baked world, shape only until step 5: the plain ball's frame, its colours kept for the export.
-  assert.equal(r.baked.status, 'baked', r.baked.said);
-  assert.equal(r.baked.colour, null, 'a baked colour reached the snapshot before step 5');
-  assert.equal(r.baked.bits, 6);
-  assert.equal(r.baked.words, r.baked.wantWords);
-  assert.equal(r.baked.colourMode, 3, 'no colour drawn: gamut');
-  assert.equal(r.baked.plainMode, 3);
-  assert.ok(r.baked.converged, 'the balls didn\'t converge');
-  assert.equal(r.baked.differRaster, 0, 'the baked ball\'s raster frame isn\'t the plain ball\'s');
-  assert.equal(r.baked.differRay, 0, 'the baked ball\'s ray frame isn\'t the plain ball\'s');
-  assert.ok(r.baked.lit > 500, `the ball drew almost nothing (${r.baked.lit})`);
-  assert.equal(r.baked.failed, 0);
-  assert.ok(r.baked.note, 'the HUD didn\'t say the colour isn\'t drawn');
-  assert.ok(r.baked.rewriteSame, 'exporting the baked world gave other bytes');
+  bakedAsserts(r, 'workers');
   assert.equal(r.fileBeatsBuild.landed, false, 'a superseded build installed');
   assert.ok(r.fileBeatsBuild.shown, 'the file should have won');
   assert.equal(r.buildBeatsFile.shown, 'shape:sphere', 'the file took the screen from a world asked for later');
@@ -122,4 +116,76 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   assert.equal(r.glError, 0);
   assert.equal(r.mode, 'workers');
   assert.deepEqual(consoleErrors, []);
+});
+
+/* What step 10 must say, on workers or on the main thread. */
+function bakedAsserts(r, mode){
+  const t = r.bakedTwin, b = r.baked;
+  assert.equal(t.status, 'baked', t.said);
+  assert.equal(t.colourMode, 8, 'a baked world opens in attribute mode');
+  assert.equal(t.namedMode, 8);
+  assert.ok(t.converged, 'the twin spheres didn\'t converge');
+  assert.ok(t.lit > 500, `the sphere drew almost nothing (${t.lit})`);
+  assert.equal(t.differRaster, 0, 'the baked sphere\'s raster frame isn\'t the named sphere\'s');
+  assert.equal(t.differRay, 0, 'the baked sphere\'s ray frame isn\'t the named sphere\'s');
+  assert.equal(t.mode, mode);
+  if (mode === 'workers'){
+    assert.ok(t.killed > 0 && t.restarted >= t.killed && t.live === t.killed, `workers failed ${t.killed}, restarted ${t.restarted}, live ${t.live}`);
+  } else assert.equal(t.killed, 0);
+  assert.equal(b.status, 'baked', b.said);
+  assert.equal(b.bits, 6);
+  assert.equal(b.words, b.wantWords);
+  assert.equal(b.snapWords, b.wantWords, 'the snapshot doesn\'t carry the words');
+  assert.equal(b.colourMode, 8, 'a baked world opens in attribute mode');
+  assert.equal(b.plainMode, 3, 'a world with no colour opens in gamut');
+  assert.ok(b.converged, 'the balls didn\'t converge');
+  assert.ok(b.lods.includes(0) && b.lods.includes(1), `the ball should draw lods 0 and 1 (${b.lods})`);
+  assert.ok(b.differRaster > 500 && b.differRay > 500, `the baked ball drew the plain ball's frame (${b.differRaster}, ${b.differRay} pixels differ)`);
+  assert.equal(b.gamutRaster, 0, 'in gamut, the baked ball\'s raster frame isn\'t the plain ball\'s');
+  assert.equal(b.gamutRay, 0, 'in gamut, the baked ball\'s ray frame isn\'t the plain ball\'s');
+  assert.ok(b.lit > 500, `the ball drew almost nothing (${b.lit})`);
+  assert.equal(b.failed, 0);
+  assert.ok(b.note, 'the HUD didn\'t say the colour is baked');
+  assert.ok(b.rewriteSame, 'exporting the baked world gave other bytes');
+  assert.equal(r.glError, 0);
+}
+
+test('fileSelftest\'s baked worlds on the main thread (?workers=0)', { skip, timeout: 600000 }, async t => {
+  const s = browser.session;
+  consoleErrors = [];
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=row:146&depth=6&workers=0` });
+  await s.waitFor(`!!window.__stream && !!window.fileSelftest`, { timeout: 60000, label: 'the stream viewer to boot without workers' });
+  const r = await s.evaluate(`fileSelftest({ only: 'baked' })`, { timeout: 600000 });
+  t.diagnostic(JSON.stringify({ twin: r.bakedTwin, baked: r.baked }));
+  bakedAsserts(r, 'compatibility');
+  assert.equal(r.mode, 'compatibility');
+  assert.deepEqual(consoleErrors, []);
+});
+
+/* The baked step bites. Each mutant is one string of the page replaced, written
+   beside it (it imports its modules by relative path) as mutant-<k>.html, which
+   .gitignore keeps out, and removed after. Each must fail bakedAsserts. A
+   mutant whose text no longer occurs exactly once fails the test, so change it
+   along with the page. */
+const PAGE_MUTANTS = [
+  ['the colour nulled, as before step 5', "({ root, D, colour } = file);", "({ root, D, colour } = file); if (colour?.kind === 'baked') colour = null;"],
+  ['the words reversed on their way to the snapshot', "({ root, D, colour } = file);",
+   "({ root, D, colour } = file); if (colour?.kind === 'baked') colour = { ...colour, words: colour.words.slice().reverse() };"],
+];
+test('the baked step catches every mutant of the page', { skip, timeout: 600000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of PAGE_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      await s.send('Page.navigate', { url: `${server.origin}/${file}?world=row:146&depth=6&workers=2` });
+      await s.waitFor(`!!window.__stream && !!window.fileSelftest`, { timeout: 60000, label: `mutant ${name} to boot` });
+      const r = await s.evaluate(`fileSelftest({ only: 'baked' })`, { timeout: 600000 });
+      let caught = null;
+      try { bakedAsserts(r, 'workers'); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
 });

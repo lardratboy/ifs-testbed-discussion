@@ -62,7 +62,8 @@
 
    No DOM, no gl: dag-core for the ids and chunk-core for CHUNK_LEVELS, so a
    chunk worker loads it as is. Built in O(words) (the block sums); a lookup
-   is D steps of up to 7 count reads.
+   is up to D steps of up to 7 count reads, and far fewer when it follows a
+   lookup nearby (the path memo, in descend).
    ===================================================================== */
 import { EMPTY, createCounts } from './dag-core.js';
 import { CHUNK_LEVELS } from './chunk-core.js';
@@ -91,7 +92,9 @@ export function createBaked(store, skin, D, words, opts = {}){
     if (k === nb) break;
     for (const end = i + BLOCK; i < end; i++){ const w = words[i]; r += w & 255; g += w >> 8 & 255; b += w >> 16 & 255; }
   }
-  const stats = { lookups: 0, means: 0, scanned: 0, maxScan: 0, climbed: 0, world: 0 };
+  // steps: the children the walks have read, the empty one a walk stops at
+  // included. Without the memo a lookup of a skin voxel reads D of them.
+  const stats = { lookups: 0, means: 0, scanned: 0, maxScan: 0, climbed: 0, world: 0, steps: 0 };
   const whole = new Float64Array(3);
   if (N){ sumRange(0, N, whole); whole[0] /= N; whole[1] /= N; whole[2] /= N; stats.scanned = stats.maxScan = 0; }
 
@@ -112,17 +115,48 @@ export function createBaked(store, skin, D, words, opts = {}){
 
   /* The walk: from the root down to `level` at cell (X, Y, Z) of that level,
      adding the counts of the octants before the one taken. Leaves the
-     deepest non-empty node on the path and its first rank in `at`. */
+     deepest non-empty node on the path and its first rank in `at`.
+
+     The path memo (glb-colour-log §3, reading 2). A lod-0 word was a walk of
+     all D levels, up to 7 count reads a level, and that walk was 1.7–3.4× a
+     lod-0 job without colour. But a job asks its cells close together (a
+     chunk's records share every level above the chunk, and neighbours in
+     Morton order share most of the rest), so each walk now starts where the
+     last one can be trusted. pathId[k] and pathStart[k] are the level-k
+     node on the last walk's path and its first rank, kept for every k from
+     D down to lastK, where that walk stopped. The level-k node holding a
+     point depends only on the point's bits k and up, so it is shared with
+     the last point exactly when no bit k or above differs: the walk starts
+     at the lowest such k, h + 1 for the highest differing bit h, which is
+     32 − clz32 of the coordinates' xor, and never below lastK.
+
+     Coordinates are compared as voxels (X << level), since queries mix
+     levels: a coarse cell after a voxel shares the levels at and above its
+     own. Bits at D and above are clamped away, as the walk never reads
+     them. A walk that starts below `level` (the new cell's node is on the
+     path already) starts at `level` instead, and forgets what's below. */
   const at = { id: EMPTY, level: 0, start: 0 };
+  const pathId = new Int32Array(D + 1), pathStart = new Float64Array(D + 1);
+  pathId[D] = skin;
+  let lastK = D, lx = 0, ly = 0, lz = 0;
   function descend(level, X, Y, Z){
-    let id = skin, start = 0, k = D;
-    if (id !== EMPTY) for (; k > level; k--){
-      const s = k - 1 - level, o = (X >> s & 1) | (Y >> s & 1) << 1 | (Z >> s & 1) << 2;
+    if (skin === EMPTY){ at.id = EMPTY; at.level = D; at.start = 0; return false; }
+    const x = X << level, y = Y << level, z = Z << level;
+    let k = 32 - Math.clz32((x ^ lx) | (y ^ ly) | (z ^ lz));
+    if (k > D) k = D;
+    if (k < lastK) k = lastK;
+    if (k < level) k = level;
+    let id = pathId[k], start = pathStart[k];
+    const k0 = k;
+    for (; k > level; k--){
+      const s = k - 1, o = (x >> s & 1) | (y >> s & 1) << 1 | (z >> s & 1) << 2;
       const c = store.child(id, o);
       if (c === EMPTY) break;
       for (let j = 0; j < o; j++) start += of(store.child(id, j));
-      id = c;
+      id = c; pathId[s] = c; pathStart[s] = start;
     }
+    stats.steps += k0 - k + (k > level ? 1 : 0);
+    lastK = k; lx = x; ly = y; lz = z;
     at.id = id; at.level = k; at.start = start;
     return k === level && id !== EMPTY;
   }
