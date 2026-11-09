@@ -178,6 +178,8 @@ What follows:
 - **E1b on the Halloween pack afterwards:** labels from the swatches of the triangles touching a cell. It needs a mesh label classifier first. It also raises what the kit doesn't: a closed shell's inside is occupied, so masked B can't treat it as don't-care. It needs a label there (the nearest swatch, or one "interior" label), or a wider "don't care where nothing can see it", which edits would break.
 - **E4** (solidify on import) waits for E1b.
 
+**E1b on the kit ran the same day:** [labels-kit-log.md](labels-kit-log.md), numbers in [labels-kit-results.md](labels-kit-results.md). Where parts wear several materials, masked B is 0.18–0.57 of A at 8 materials, and under 3% at 255. Where each part is always one material, B is 1.25–1.45× A, because the label DAG repeats the shape's arrangement above the part's scale. The sampled rules fail on every coarse lod past the part. Decisions in its §6: B stays, a label on the reference for worlds whose labels follow their parts, and the Halloween pack next.
+
 ## How far to trust this
 
 | | |
