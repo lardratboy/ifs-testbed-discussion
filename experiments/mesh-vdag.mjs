@@ -61,7 +61,8 @@ import { createCounts, prune } from '../dag-core.js';
 import { rgb8 } from '../attr-core.js';
 import { writeVdag, readVdag } from '../vdag-core.js';
 import { voxelize, denseOracle } from './mesh-core.mjs';
-import { readGlb, analyse, place, sampler, cutouts, baker, preview, VIEWS, skinOf, skinOracle, bakeSkin, shownOutside } from './mesh-asset.mjs';
+import { readGlb, analyse, place, sampler, cutouts, baker, preview, VIEWS, skinOf, skinOracle, bakeSkin, shownOutside, bakedCost } from './mesh-asset.mjs';
+import { createBaked } from '../baked-core.js';
 
 const args = process.argv.slice(2), opt = (k, d) => { const a = args.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const file = args.find(a => !a.startsWith('--'));
@@ -133,11 +134,18 @@ for (const D of DEPTHS){
     }
     const solid = shownOutside(st, b.root, D, (x, y, z) => st.query(sk.root, D, x, y, z));
     if (solid.outside) throw new Error(`D = ${D}: ${solid.outside} shown voxels lie outside the skin`);
+    // The baked field over the words (baked-core.js, step 2), and what its
+    // means cost every drawn record at lods 0–4. A shown voxel at lod 0 has
+    // its own word (the check above), so its mean never falls back.
+    const tf = performance.now(), field = createBaked(st, sk.root, D, W.words), fieldMs = performance.now() - tf;
+    const cost = bakedCost(st, b.root, D, field, [0, 1, 2, 3, 4]);
+    if (cost[0].climbed[0] + cost[0].world[0]) throw new Error(`D = ${D}: a shown voxel's mean fell back`);
     const hollow = shownOutside(st, sk.root, D, null), cn = createCounts(st), keys0 = st.snapshot().keys;
     const nodes = roots => prune(keys0, roots).keys.length / 9, gz = zlib.gzipSync(Buffer.from(W.words.buffer));
     BAKED.push({ D, voxels: cn.of(b.root), skin: cn.of(sk.root), near: cn.of(sk.root) - cn.of(sk.touched), solid, hollow,
                  shapeNodes: nodes([b.root]), skinNodes: nodes([sk.root]), bothNodes: nodes([b.root, sk.root]),
-                 gzip: gz.length, skinMs: sk.ms, bakeMs: W.ms, tests: W.tests, fellBack: W.fellBack, checked: D === 8 });
+                 gzip: gz.length, skinMs: sk.ms, bakeMs: W.ms, tests: W.tests, fellBack: W.fellBack, checked: D === 8,
+                 field: { bytes: field.bytes, ms: fieldMs, cost } });
     if (HOLLOW) world = sk.root;
   }
   const { keys, map } = prune(b.store.snapshot().keys, [world]), root = map[world];
@@ -173,6 +181,17 @@ if (BAKED.length){
   say('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   const mb = n => `${fmt(n / 2 ** 20, 1)} MB`, pc = (a, b) => `${fmt(100 * a / b, 1)}%`;
   for (const e of BAKED) say(`| ${e.D} | ${fmt(e.skin)} | ${pc(e.skin, e.voxels)} | ${fmt(e.near)} | ${fmt(e.solid.shown)} | ${pc(e.solid.shown, e.skin)} | ${fmt(e.shapeNodes)} | ${fmt(e.skinNodes)} | ${fmt(e.bothNodes)} | ${mb(4 * e.skin)} | ${mb(e.gzip)} | ${fmt(e.gzip / e.skin, 2)} | ${fmt(e.skinMs / 1000, 1)} | ${fmt(e.bakeMs / 1000, 1)} | ${fmt(e.tests / e.skin, 1)} | ${fmt(e.solid.quads)} | ${fmt(e.hollow.quads)} (${fmt(e.hollow.quads / e.solid.quads, 2)}×) |`);
+  // The baked field: block sums built once, then a mean per drawn record
+  // (main and seam tail) at each lod the streamer draws. Climbed: a cell with
+  // no skin that took an ancestor's mean within its chunk; world: no skin in
+  // the chunk either. Main, then tail.
+  say('\n## The baked field\n');
+  say('| D | block sums | built ms | lod | records | tail | means / s | words a mean | max | climbed, main | tail | world, main | tail |');
+  say('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const e of BAKED) for (const [i, r] of e.field.cost.entries()){
+    const n = r.main + r.tail;
+    say(`| ${i ? '' : e.D} | ${i ? '' : `${fmt(e.field.bytes / 1024, 0)} KB`} | ${i ? '' : fmt(e.field.ms, 0)} | ${r.lod} | ${fmt(r.main)} | ${fmt(r.tail)} | ${fmt(n / r.ms * 1000 / 1e6, 2)}M | ${fmt(r.scanned / n, 1)} | ${r.maxScan} | ${fmt(r.climbed[0])} | ${fmt(r.climbed[1])} | ${fmt(r.world[0])} | ${fmt(r.world[1])} |`);
+  }
   const fb = BAKED.reduce((a, e) => a + e.fellBack, 0);
   say(`\nEvery shown voxel lies in the skin, and the skin in the shape, at every depth.${BAKED.some(e => e.checked) ? ' At D = 8 the skin equals its dense oracle and every word equals baker\'s.' : ''}${fb ? ` ${fmt(fb)} words fell back to baker (a cutout's nearest triangle not kept there).` : ''}`);
 }
