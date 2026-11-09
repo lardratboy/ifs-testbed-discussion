@@ -95,3 +95,84 @@ The run took 0.9 GB (pack) to 1.3 GB (knight) at D = 12.
 - **Rank order is store.child's octant order** (bit 0 x, bit 1 y, bit 2 z), depth first.
 - **The all-inside fallback is real at coarse lods only.** At lod 0 every shown voxel has a word, checked at every depth here. A coarse cell can still hold occupied voxels and no skin, a solid world's thick insides at a coarse lod. That needs the fallback.
 - **The skin may be the shape itself** (hollow): the core must not assume two different roots.
+
+## 2. Step 2: the baked-field core (2026-11-08)
+
+`baked-core.js` is new and pure. It imports dag-core, and chunk-core for `CHUNK_LEVELS`. `createBaked(store, skin, D, words)` reads step 1's words as a colour field:
+
+- **`field(x, y, z)`** is a voxel's word. A walk down the skin adds the counts of the octants it passes, which gives the voxel's rank, and the word is `words[rank]`. The arguments are floored, since `cellAttr` asks at the voxel's centre.
+- **`field.mean(level, x, y, z, out)`** is the exact mean of the cell's skin words, as three floats, not quantized. A cell's skin is one rank range. Its sum comes from a running sum every 64 words (`BLOCK`), plus a scan of at most 63 words at each end.
+  - Every sum is of integers, so the mean is the same double a dense brute force gets.
+  - At level 0, `mean` is the word itself. So step 3 can ask `mean` at every lod and lod 0's words stay what `field` gives.
+- **A cell with no skin** takes the mean of its smallest ancestor that has skin, at most `climb` levels up (6 by default). If there is none, it takes the whole skin's mean.
+  - A level-l cell's level-(l + 6) ancestor is its chunk, so the climb never reads outside the cell's own chunk. That keeps stream-core §2c's rule: a word reads only inside its chunk's box.
+  - The whole skin's mean is a constant of the world, so it reads no neighbour either.
+  - `stats` counts both kinds.
+- **The high byte of a word** (the material, E4) is ignored.
+
+Nothing calls it yet. Step 3 adds the hook in `cellAttr` and `fastChunk`.
+
+### What holds it
+
+`test/baked-core.test.js` takes about 25 s.
+
+- **A D = 8 world against a dense oracle that shares nothing with the walk.** The world is a sphere's shell, a solid ball and specks. The test checks every voxel's word and rank, and every cell's mean at every level 0–8, with `===`. That is 19M cells, asked at a corner and at an inner point.
+  - The oracle gets its ranks by decoding every Morton index in turn.
+  - It gets its sums from a dense pyramid built with shifts.
+  - It finds the fallback by climbing the pyramid.
+  - Every kind of answer happens: the cell's own skin, a climb, and the world's mean. `stats` agrees with the oracle's tally, and no mean scanned more than 126 words.
+- **Smaller worlds at D = 5:** noise, a single voxel, full and empty, each with climb 0, 2 and 6.
+- **Range sums** against a brute force on random ranges and at every block edge. Each cell's range must equal [skin voxels before its first Morton index, its own count].
+- **A `storeView` of the snapshot** gives the same means as the store. That is the view a chunk worker will hold.
+- **Hollow:** with the skin as the shape, `cellAttr`'s present walk with meanDepth ≥ lod is exact, so its words must equal `attrOf8(mean)` on every occupied cell at lods 0–3. No cell of the shape falls back.
+- **Solid, through `expandChunk`.** The skin is every shape voxel with an empty face neighbour, plus a few inside ones. At lod 0, every main record gets its own word, and the seam tail (inside voxels) gets the fallback. Some of the tail climbs.
+- **What `createBaked` refuses:** a wrong word count, a non-Uint32Array, a root of the wrong level, D > 30. An empty skin answers black.
+- **13 mutants made from baked-core.js's text,** in the job-core way. Each must be caught, and each mutant's text must occur exactly once.
+  - The mutants: rank off by an octant, a walk into an empty child, the cell not shifted, climb off by one or never, the last block sum missing, a block off, the far end unscanned, floor for ceil, the material byte kept in the word or in blue, the fallback rounded down, the world mean miscounted.
+  - Two mutants are left out because they're equivalent: another `BLOCK` (the same sums, only the scan bound moves), and `A >= B` as `A > B` (the middle is empty then).
+
+### What a mean costs, and how often a cell falls back
+
+`mesh-vdag.mjs` now builds the field from the words. At each lod the streamer draws ('any' at lod 0, 'adaptive' above), it asks one `mean` for every record of every chunk, main and seam tail, as step 3's job will. The full tables are in the run's output; the run stops if a lod-0 main record ever falls back. In summary:
+
+| asset, D | block sums | built | means a second | words a mean, lod 0 / 1 / 2 / ≥ 3 | max |
+|---|---:|---:|---:|---|---:|
+| pack, 10 | 0.8 MiB | 18 ms | 1.6–2.0M | 1.0 / 5.4 / 25 / 62 | 126 |
+| pack, 12 | 13.0 MiB | 166 ms | 1.2–1.7M | 1.0 / 5.6 / 25 / 60–62 | 126 |
+| knight, 10 | 1.3 MiB | 29 ms | 1.4–1.9M | 1.1 / 6.2 / 24 / 59–62 | 126 |
+| knight, 12 | 21.3 MiB | 309 ms | 1.3–1.7M | 1.1 / 6.2 / 24 / 58–61 | 126 |
+| walker, 10 | 0.8 MiB | 20 ms | 1.5–1.9M | 1.1 / 6.0 / 24 / 59–62 | 126 |
+| walker, 12 | 12.2 MiB | 194 ms | 1.3–1.6M | 1.1 / 6.1 / 24 / 58–61 | 126 |
+
+Fallbacks, at D = 12:
+
+| asset | lod-0 tail that climbs | coarse main records that climb, lod 1 → 4 | took the world's mean |
+|---|---:|---|---:|
+| pack | 31% (122,864) | 0.6% → 0.9% | 24 tail records, lod 1 |
+| knight | 37% (505,118) | 1.7% → 3.2% | 3,041 tail, 8 main |
+| walker | 34% (274,794) | 1.0% → 1.8% | 686 tail, 0 main |
+
+At D = 8 and 10 the climb shares are the same or smaller. The world's mean was taken 4 times in all at D ≤ 10 (the walker's D = 10 tail).
+
+### Readings
+
+1. **The plan's block sums were right.** It guessed 0.84 MB for the pack at D = 10, and that is what it is (819 KiB, 0.375 bytes a word), built in 18 ms. At D = 12 it is 12–21 MB, which is beside 130–230 MB of raw words, and those are what step 5 must ship anyway.
+
+2. **A mean costs 0.4–0.8 µs, about one named-field point.** For scale, the kit's named field costs about 0.6 µs a point (job-speed-log), and a coarse word asks up to 8 points at meanDepth 1, and is only exact to lod 1. A baked word is exact at every lod and costs one walk plus at most 126 word reads.
+   - Past lod 2 a mean reads about 60 words, the two partial blocks at the ends. The bound holds: the most any mean scanned was 126.
+   - A smaller block would cut the scan and multiply the sums: `BLOCK` 16 would read about 15 words a mean for 4× the sums (50–85 MB at D = 12). Step 3 will see whether the scan matters inside a whole job before anything changes.
+
+3. **The fallback is real and is mostly the seam tail.** At lod 0 no shown voxel ever falls back, which is step 1's claim, checked again here at every depth. But 29–37% of the lod-0 tail climbs: those are inside voxels on a chunk face, drawn only when a neighbour chunk is missing or at another lod.
+   - Under the adaptive rule, 0.1–3% of coarse main records also climb, a cell of solid inside showing a face because a dropped neighbour counts as empty.
+   - So the plan's edge case needs the fallback, and "the parent's skin" is the right shape for it. The climb nearly always finds skin within the chunk: at lod 0 it climbs at most 6 levels, to a 64³ box.
+
+4. **The world's mean is the one compromise.** It is taken where a whole chunk has no skin. At D = 12 that is a 64³ (lod 0) or 128³ (lod 1) box of solid inside: the knight's thick body has 3,041 such tail records and 8 main ones.
+   - A tail record only shows while a seam is open, so it is seen for a few frames at most.
+   - The 8 main records are cells the adaptive rule exposes, and they get the asset's average colour.
+   - The alternative is reading the neighbour chunk's skin, which breaks the stamp rule. With a baked world that is never edited, that would be harmless today. I'd keep the rule, and look at step 6's screenshots for a wrongly coloured speck before changing anything.
+
+### What step 3 takes from this
+
+- `cellAttr` asks `colour.mean(lod, x, y, z, out)` when the field has one, at every lod including 0, and quantizes `out` with `attrOf8`. Every other field keeps the walk unchanged.
+- `fastChunk` calls `cellAttr`, so it follows. `test/job-core.test.js` holds it to `expandChunk`, and a baked world should join its corpus.
+- `createBaked`'s `counts` option shares the job's counts, since the skin sits in the shape's store.

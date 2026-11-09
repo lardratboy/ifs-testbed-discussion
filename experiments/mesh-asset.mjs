@@ -461,6 +461,40 @@ export function shownOutside(store, root, D, inside){
   return { shown, quads, outside };
 }
 
+/* What the baked field costs the job (glb-colour-plan step 2): every chunk at
+   each lod the streamer draws ('any' at lod 0, 'adaptive' above, its
+   lodRuleOf), and a `mean` for each record, as step 3's cellAttr will ask.
+   Main records and the seam tail apart, because only the tail and the
+   adaptive rule can ask a cell with no skin. `field` is baked-core's
+   createBaked; its stats count the scans and the fallbacks. Returns a row a
+   lod: records, tail, means a second, words scanned a mean (mean and max),
+   and the cells that climbed or took the world's mean, main and tail. */
+export function bakedCost(store, root, D, field, lods){
+  const counts = createCounts(store), cache = createJobCache(), out = new Float64Array(3), S = field.stats, rows = [];
+  for (const lod of lods){
+    if (lod > D) continue;
+    const side = 2 ** Math.max(0, D - lod - CHUNK_LEVELS), cs = 2 ** lod;
+    const row = { lod, main: 0, tail: 0, ms: 0, scanned: 0, maxScan: 0, climbed: [0, 0], world: [0, 0] };
+    for (let cz = 0; cz < side; cz++) for (let cy = 0; cy < side; cy++) for (let cx = 0; cx < side; cx++){
+      if (chunkNode(store, root, D, lod, cx, cy, cz).id === EMPTY) continue;
+      const c = fastChunk(store, root, D, { lod, cx, cy, cz }, { counts, cache, lodRule: lod === 0 ? 'any' : 'adaptive' });
+      row.main += c.count; row.tail += c.records.length - c.count;
+      const t0 = performance.now();
+      for (let i = 0; i < c.records.length; i++){
+        const k = i < c.count ? 0 : 1, cl = S.climbed, wo = S.world, sc = S.scanned;
+        const [x, y, z] = mortonXYZ(cellOf(c.records[i]));
+        S.maxScan = 0;
+        field.mean(lod, (64 * cx + x) * cs, (64 * cy + y) * cs, (64 * cz + z) * cs, out);
+        row.climbed[k] += S.climbed - cl; row.world[k] += S.world - wo; row.scanned += S.scanned - sc;
+        if (S.maxScan > row.maxScan) row.maxScan = S.maxScan;
+      }
+      row.ms += performance.now() - t0;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
 /* ---- previews ----------------------------------------------------------------------------
    Orthographic, one pixel a column of voxels (every 2^(D−10)th past D = 10):
    the first solid voxel along the view axis, by a walk down the DAG that keeps
