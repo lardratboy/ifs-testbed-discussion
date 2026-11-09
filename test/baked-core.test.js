@@ -175,6 +175,71 @@ function hollow(B){
 }
 test('hollow: cellAttr\'s walk with meanDepth ≥ lod gives the exact mean\'s words', () => hollow(createBaked));
 
+/* The path memo (descend keeps the last walk's path). The sweeps above ask in
+   raster order, a level at a time; a job asks in its own order. Here the
+   order is everything a memo can trip on: queries in a random order at random
+   levels; short random walks between neighbouring cells, so the shared prefix
+   is deep and changes level by level; a voxel then the coarse cells holding
+   it, and back down; and every skin voxel in Morton order, which is what the
+   memo is for. Every answer is held to the oracle, with ===.
+
+   The Morton sweep also holds the memo's point: a skin voxel's walk reads D
+   children without it, and about 8/7 of one with it (a voxel shares all but
+   the last level with the one before, seven times in eight; 1.22–1.30
+   measured, the shell's gaps costing the rest). Each voxel is asked twice,
+   mean then rank, and the second reads nothing. The bound is 2 a voxel,
+   which a memo that's off (correct, only slow: 2·D) fails at any D ≥ 2.
+
+   Bits at D and above: the walk never read them, so a point a world's side
+   away is its own wrap, as before the memo. cellAttr never asks there. */
+function memo(B, D = 6){
+  const R = 2 ** D, rand = mulberry(17), occ = shellWorld(D, 5), store = createStore(), skin = store.fromDense(occ, R).root;
+  const { words, at } = bakeDense(occ, D, 6), pyr = pyramid(occ, at, D), field = B(store, skin, D, words), out = new Float64Array(3);
+  const ask = (l, X, Y, Z, what) => {
+    const s = 2 ** l, want = oracleMean(occ, at, pyr, D, 6, l, X, Y, Z);
+    field.mean(l, X * s + rand() * s, Y * s + rand() * s, Z * s + rand() * s, out);
+    if (!near(out, want)) assert.fail(`${what}: D = ${D}, level ${l}, cell ${X},${Y},${Z}: ${[...out]} against ${want}`);
+    if (l === 0){
+      const v = X + R * (Y + R * Z), rk = field.rank(X, Y, Z);
+      if (occ[v] ? words[rk] !== at[v] : rk !== -1) assert.fail(`${what}: D = ${D}, voxel ${X},${Y},${Z}: rank ${rk}`);
+    }
+  };
+  const cell = l => { const n = 2 ** (D - l); return [rand() * n | 0, rand() * n | 0, rand() * n | 0]; };
+  for (let i = 0; i < 20000; i++){ const l = rand() * (D + 1) | 0; ask(l, ...cell(l), 'random'); }
+  for (let w = 0; w < 400; w++){
+    let [x, y, z] = cell(0);
+    for (let i = 0; i < 40; i++){
+      const a = rand() * 3 | 0, d = rand() < 0.5 ? -1 : 1, p = [x, y, z];
+      p[a] = Math.min(R - 1, Math.max(0, p[a] + d)); [x, y, z] = p;
+      const l = rand() < 0.7 ? 0 : rand() * (D + 1) | 0;
+      ask(l, x >> l, y >> l, z >> l, 'walk');
+    }
+  }
+  for (let i = 0; i < 300; i++){
+    const [x, y, z] = cell(0);
+    for (let l = 0; l <= D; l++) ask(l, x >> l, y >> l, z >> l, 'up');
+    for (let l = D; l >= 0; l--) ask(l, x >> l, y >> l, z >> l, 'down');
+  }
+  for (let i = 0; i < 2000; i++){
+    const [x, y, z] = cell(0), k = 1 + (rand() * 3 | 0);
+    assert.equal(field.rank(x + k * R, y, z + R), field.rank(x, y, z), `wrap at ${x},${y},${z}`);
+  }
+  const before = field.stats.steps;
+  let n = 0;
+  for (let i = 0; i < R ** 3; i++){
+    const [x, y, z] = mortonDecode(i, D);
+    if (!occ[x + R * (y + R * z)]) continue;
+    n++; ask(0, x, y, z, 'morton');
+  }
+  // ask() reads twice a voxel, mean then rank, and the second is free.
+  const per = (field.stats.steps - before) / n;
+  assert.ok(per <= 2, `D = ${D}: a skin voxel in Morton order read ${per.toFixed(2)} children (${2 * D} without the memo, for the mean and the rank)`);
+  return per;
+}
+test('the path memo: random order, walks, up and down, the wrap, and Morton order\'s cost', t => {
+  for (const D of [4, 6, 8]) t.diagnostic(`D = ${D}: ${memo(createBaked, D).toFixed(3)} children a skin voxel in Morton order`);
+});
+
 /* expandChunk with the baked field as its colour, every chunk at lods
    0..maxLod, against the oracle: each record's word is attrOf8 of the
    oracle's mean of its cell (own skin, a climb within the chunk, or the
@@ -265,9 +330,18 @@ const MUTANTS = [
   ['material: the high byte in blue', 'out[2] += w >> 16 & 255; s++;', 'out[2] += w >>> 16; s++;'],
   ['fallback: rounded down', 'Math.round(c[0]) |', 'Math.floor(c[0]) |'],
   ['world: one word too many', 'whole[0] /= N;', 'whole[0] /= N + 1;'],
+  // The path memo: each of these is a walk started below what it shares.
+  ['memo: a level deeper than shared', 'let k = 32 - Math.clz32(', 'let k = 31 - Math.clz32('],
+  ['memo: past where the last walk stopped', 'if (k < lastK) k = lastK;', ''],
+  ['memo: below the asked level', 'if (k < level) k = level;', ''],
+  ['memo: the path\'s ranks not kept', 'pathStart[s] = start;', ''],
+  ['memo: the last point\'s z not kept', 'lx = x; ly = y; lz = z;', 'lx = x; ly = y;'],
+  ['memo: bits past D read', 'if (k > D) k = D;', ''],
+  // Correct and slow: only the Morton sweep's count catches it.
+  ['memo: off', 'let id = pathId[k], start = pathStart[k];', 'k = Math.max(D, level); let id = pathId[k], start = pathStart[k];'],
 ];
 function corpus(B){
-  smallWorlds(B); ranges(B); views(B); hollow(B); solidTail(B);
+  smallWorlds(B); ranges(B); views(B); hollow(B); solidTail(B); memo(B);
   checkEveryCell(B, shellWorld(6, 1), 6, 2);
 }
 test('every mutant of baked-core is caught', async t => {
