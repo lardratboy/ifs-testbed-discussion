@@ -14,7 +14,8 @@ import { execFileSync } from 'node:child_process';
 import { EMPTY, createCounts } from '../dag-core.js';
 import { chunkNode, cellOf, mortonXYZ, CHUNK_LEVELS } from '../chunk-core.js';
 import { fastChunk, createJobCache } from '../job-core.js';
-import { rgb8 } from '../attr-core.js';
+import { rgb8, attrOf8 } from '../attr-core.js';
+import { rowColour } from '../colours.js';
 import { closestOnTri, triBox, voxelize } from './mesh-core.mjs';
 
 const say = s => console.log(s);
@@ -461,23 +462,38 @@ export function shownOutside(store, root, D, inside){
   return { shown, quads, outside };
 }
 
-/* What the baked field costs the job (glb-colour-plan step 2): every chunk at
-   each lod the streamer draws ('any' at lod 0, 'adaptive' above, its
-   lodRuleOf), and a `mean` for each record, as step 3's cellAttr will ask.
-   Main records and the seam tail apart, because only the tail and the
-   adaptive rule can ask a cell with no skin. `field` is baked-core's
-   createBaked; its stats count the scans and the fallbacks. Returns a row a
-   lod: records, tail, means a second, words scanned a mean (mean and max),
-   and the cells that climbed or took the world's mean, main and tail. */
+/* What the baked field costs the job (glb-colour-plan steps 2 and 3): every
+   chunk at each lod the streamer draws ('any' at lod 0, 'adaptive' above, its
+   lodRuleOf), run three times, each with a cache of its own so none warms
+   another's masks:
+     - without colour;
+     - with a named field for scale (the testbed rows' colour, about the
+       cheapest there is: the walk at meanDepth 1 asks it up to 8 times a
+       coarse cell);
+     - with the baked field, which cellAttr now asks for `mean` (step 3).
+   Then a `mean` for each record of the baked job, main records and the seam
+   tail apart (only the tail and the adaptive rule can ask a cell with no
+   skin), and it must equal the job's word: the hook, on a real asset. `field`
+   is baked-core's createBaked; its stats count the scans and the fallbacks.
+   Returns a row a lod: records, tail, the three jobs' ms, means a second,
+   words scanned a mean (mean and max), and the cells that climbed or took
+   the world's mean, main and tail. */
 export function bakedCost(store, root, D, field, lods){
-  const counts = createCounts(store), cache = createJobCache(), out = new Float64Array(3), S = field.stats, rows = [];
+  const counts = createCounts(store), caches = [createJobCache(), createJobCache(), createJobCache()], named = rowColour(D);
+  const out = new Float64Array(3), S = field.stats, rows = [];
   for (const lod of lods){
     if (lod > D) continue;
-    const side = 2 ** Math.max(0, D - lod - CHUNK_LEVELS), cs = 2 ** lod;
-    const row = { lod, main: 0, tail: 0, ms: 0, scanned: 0, maxScan: 0, climbed: [0, 0], world: [0, 0] };
+    const side = 2 ** Math.max(0, D - lod - CHUNK_LEVELS), cs = 2 ** lod, lodRule = lod === 0 ? 'any' : 'adaptive';
+    const row = { lod, main: 0, tail: 0, ms: 0, jobMs: [0, 0, 0], scanned: 0, maxScan: 0, climbed: [0, 0], world: [0, 0] };
     for (let cz = 0; cz < side; cz++) for (let cy = 0; cy < side; cy++) for (let cx = 0; cx < side; cx++){
       if (chunkNode(store, root, D, lod, cx, cy, cz).id === EMPTY) continue;
-      const c = fastChunk(store, root, D, { lod, cx, cy, cz }, { counts, cache, lodRule: lod === 0 ? 'any' : 'adaptive' });
+      const chunk = { lod, cx, cy, cz };
+      let c;
+      for (const [j, colour] of [null, named, field].entries()){
+        const t = performance.now();
+        c = fastChunk(store, root, D, chunk, { counts, cache: caches[j], lodRule, colour });
+        row.jobMs[j] += performance.now() - t;
+      }
       row.main += c.count; row.tail += c.records.length - c.count;
       const t0 = performance.now();
       for (let i = 0; i < c.records.length; i++){
@@ -485,6 +501,7 @@ export function bakedCost(store, root, D, field, lods){
         const [x, y, z] = mortonXYZ(cellOf(c.records[i]));
         S.maxScan = 0;
         field.mean(lod, (64 * cx + x) * cs, (64 * cy + y) * cs, (64 * cz + z) * cs, out);
+        if (c.attrs[i] !== attrOf8(out[0], out[1], out[2])) throw new Error(`bakedCost: lod ${lod} chunk ${cx},${cy},${cz} record ${i}: the job's word isn't the mean's`);
         row.climbed[k] += S.climbed - cl; row.world[k] += S.world - wo; row.scanned += S.scanned - sc;
         if (S.maxScan > row.maxScan) row.maxScan = S.maxScan;
       }

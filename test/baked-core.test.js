@@ -10,13 +10,19 @@
    Every sum is of integers, exact in a double, so means must be equal, not
    close: the test compares with ===.
 
-   Then the two places the field meets the job today:
+   The oracle and the worlds are in ./baked-worlds.js, shared with
+   job-core.test.js.
+
+   Then the two places the field meets the job:
      - on a hollow world (the skin is the shape), cellAttr's walk with
        meanDepth ≥ lod is exact, so it must give the words the exact mean
-       gives;
-     - expandChunk at lod 0 with the field as its colour gives every main
-       record its own word (the skin holds every voxel that can show), and
-       the seam tail, inside voxels, the fallback. */
+       gives. The walk is asked of the field without its `mean`, since
+       cellAttr asks `mean` when it's there (step 3);
+     - expandChunk with the field as its colour (step 3: cellAttr asks
+       `mean`), on a solid shape whose skin is what can show plus some
+       inside: every record's word, main and seam tail, at every lod and
+       under every lod rule, is the oracle's mean quantized once. At lod 0 a
+       main record is a voxel of the skin, with its own word. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -24,72 +30,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createStore, createCounts, storeView, EMPTY } from '../dag-core.js';
-import { expandChunk, nodeAt, cellAttr, mortonXYZ, cellOf } from '../chunk-core.js';
+import { expandChunk, nodeAt, cellAttr, mortonXYZ, cellOf, LOD_RULES } from '../chunk-core.js';
 import { attrOf8 } from '../attr-core.js';
 import { createBaked, BLOCK } from '../baked-core.js';
-
-function mulberry(seed){ let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-
-const mortonDecode = (i, D) => {
-  let x = 0, y = 0, z = 0;
-  for (let l = 0; l < D; l++){ x |= (i >> 3 * l & 1) << l; y |= (i >> 3 * l + 1 & 1) << l; z |= (i >> 3 * l + 2 & 1) << l; }
-  return [x, y, z];
-};
-
-/* Words in rank order, and each skin voxel's word on the dense grid, by the
-   Morton decode. The high byte is random: a material, which the field must
-   ignore. */
-function bakeDense(occ, D, seed){
-  const R = 2 ** D, rand = mulberry(seed), at = new Uint32Array(R ** 3), list = [];
-  for (let i = 0; i < R ** 3; i++){
-    const [x, y, z] = mortonDecode(i, D), v = x + R * (y + R * z);
-    if (!occ[v]) continue;
-    // Clustered colours, so means aren't all near grey, plus noise.
-    const w = (((x * 7 + (rand() * 9 | 0)) & 255) | ((y * 5 + (rand() * 9 | 0)) & 255) << 8 | ((z * 3 + (rand() * 9 | 0)) & 255) << 16 | (rand() * 256 | 0) << 24) >>> 0;
-    at[v] = w; list.push(w);
-  }
-  return { words: Uint32Array.from(list), at };
-}
-
-/* pyr[l] for l ≥ 1: per level-l cell, [count, r, g, b] sums, raster order.
-   Level 0 is the dense grid itself. */
-function pyramid(occ, at, D){
-  const pyr = [null];
-  for (let l = 1; l <= D; l++){
-    const n = 2 ** (D - l), P = new Float64Array(4 * n ** 3);
-    if (l === 1){
-      const R = 2 ** D;
-      for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
-        const v = x + R * (y + R * z);
-        if (!occ[v]) continue;
-        const w = at[v], c = 4 * ((x >> 1) + n * ((y >> 1) + n * (z >> 1)));
-        P[c]++; P[c + 1] += w & 255; P[c + 2] += w >> 8 & 255; P[c + 3] += w >> 16 & 255;
-      }
-    } else {
-      const Q = pyr[l - 1], m = 2 * n;
-      for (let z = 0; z < m; z++) for (let y = 0; y < m; y++) for (let x = 0; x < m; x++){
-        const q = 4 * (x + m * (y + m * z)), c = 4 * ((x >> 1) + n * ((y >> 1) + n * (z >> 1)));
-        for (let j = 0; j < 4; j++) P[c + j] += Q[q + j];
-      }
-    }
-    pyr.push(P);
-  }
-  return pyr;
-}
-
-/* The oracle's mean of the level-l cell (X, Y, Z): its own skin, else the
-   nearest ancestor's within `climb`, else the whole skin's. Returns
-   [r, g, b, how] with how = 'own' | 'climbed' | 'world'. */
-function oracleMean(occ, at, pyr, D, climb, l, X, Y, Z){
-  const R = 2 ** D;
-  if (l === 0 && occ[X + R * (Y + R * Z)]){ const w = at[X + R * (Y + R * Z)]; return [w & 255, w >> 8 & 255, w >> 16 & 255, 'own']; }
-  for (let k = Math.max(l, 1); k <= Math.min(D, l + climb); k++){
-    const n = 2 ** (D - k), s = k - l, c = 4 * ((X >> s) + n * ((Y >> s) + n * (Z >> s))), P = pyr[k];
-    if (P[c]) return [P[c + 1] / P[c], P[c + 2] / P[c], P[c + 3] / P[c], k === l ? 'own' : 'climbed'];
-  }
-  const T = pyr[D];
-  return T[0] ? [T[1] / T[0], T[2] / T[0], T[3] / T[0], 'world'] : [0, 0, 0, 'world'];
-}
+import { mulberry, mortonDecode, bakeDense, pyramid, oracleMean, solidBaked } from './baked-worlds.js';
 
 /* A shell with specks: a sphere's shell (corner blocks of side R/4 stay
    empty, so a level-0 climb of 6 at D = 8 reaches the world mean), a solid
@@ -210,6 +154,8 @@ function hollow(B){
   // lookups is the mean of the cell's skin, as `mean` computes it.
   const D = 7, occ = shellWorld(D, 11), store = createStore(), root = store.fromDense(occ, 2 ** D).root, { words } = bakeDense(occ, D, 12);
   const counts = createCounts(store), field = B(store, root, D, words, { counts }), out = new Float64Array(3);
+  // The field without its `mean`, so cellAttr walks it.
+  const plain = (x, y, z) => field(x, y, z);
   let cells = 0;
   for (let lod = 0; lod <= 3; lod++){
     const n = 2 ** (D - lod), s = 2 ** lod;
@@ -218,7 +164,7 @@ function hollow(B){
       if (id === EMPTY) continue;
       cells++;
       for (const md of new Set([lod, 3])){
-        const walk = cellAttr(store, counts, field, id, lod, md, X * s, Y * s, Z * s);
+        const walk = cellAttr(store, counts, plain, id, lod, md, X * s, Y * s, Z * s);
         const m = field.mean(lod, X * s, Y * s, Z * s, out), exact = attrOf8(m[0], m[1], m[2]);
         if (walk !== exact) assert.fail(`lod ${lod}, meanDepth ${md}, cell ${X},${Y},${Z}: walk ${walk.toString(16)}, mean ${exact.toString(16)}`);
       }
@@ -229,46 +175,57 @@ function hollow(B){
 }
 test('hollow: cellAttr\'s walk with meanDepth ≥ lod gives the exact mean\'s words', () => hollow(createBaked));
 
-function solidTail(B){
-  // The skin as the plan defines it: every shape voxel with an empty face
-  // neighbour (outside the world counts as empty), plus a few inside ones.
-  const D = 7, R = 128, rand = mulberry(21), shape = new Uint8Array(R ** 3);
-  const balls = Array.from({ length: 6 }, () => [rand() * R, rand() * R, rand() * R, R * (0.12 + rand() * 0.2)]);
-  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
-    for (const [a, b, c, r] of balls) if ((x + 0.5 - a) ** 2 + (y + 0.5 - b) ** 2 + (z + 0.5 - c) ** 2 <= r * r){ shape[x + R * (y + R * z)] = 1; break; }
-  const filled = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < R && y < R && z < R && shape[x + R * (y + R * z)];
-  const skinOcc = new Uint8Array(R ** 3);
-  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
-    const v = x + R * (y + R * z);
-    if (!shape[v]) continue;
-    if (!filled(x + 1, y, z) || !filled(x - 1, y, z) || !filled(x, y + 1, z) || !filled(x, y - 1, z) || !filled(x, y, z + 1) || !filled(x, y, z - 1) || rand() < 0.01) skinOcc[v] = 1;
-  }
-  const store = createStore(), root = store.fromDense(shape, R).root, skin = store.fromDense(skinOcc, R).root;
+/* expandChunk with the baked field as its colour, every chunk at lods
+   0..maxLod, against the oracle: each record's word is attrOf8 of the
+   oracle's mean of its cell (own skin, a climb within the chunk, or the
+   world's), quantized once. `rules` are tried at coarse lods ('adaptive',
+   the streamer's, always). Returns how each kind of answer fell, main and
+   tail, per lod. */
+function solidLods(B, w, maxLod, rules = ['adaptive']){
+  const { D, R, skinOcc, store, root, skin, words, at } = w;
   assert.equal(store.union(root, skin), root, 'the skin lies inside the shape');
-  const { words, at } = bakeDense(skinOcc, D, 22), pyr = pyramid(skinOcc, at, D);
-  const counts = createCounts(store), field = B(store, skin, D, words, { counts });
-  let main = 0, tail = 0;
-  for (let cz = 0; cz < 2; cz++) for (let cy = 0; cy < 2; cy++) for (let cx = 0; cx < 2; cx++){
-    const c = expandChunk(store, root, D, { lod: 0, cx, cy, cz }, { counts, seams: true, colour: field });
-    for (let i = 0; i < c.records.length; i++){
-      const [x0, y0, z0] = mortonXYZ(cellOf(c.records[i])), x = 64 * cx + x0, y = 64 * cy + y0, z = 64 * cz + z0, v = x + R * (y + R * z);
-      let want;
-      if (i < c.count){
-        // A shown voxel always has its own word.
-        if (!skinOcc[v]) assert.fail(`shown voxel ${x},${y},${z} isn't in the skin`);
-        want = at[v]; main++;
-      } else {
-        const m = oracleMean(skinOcc, at, pyr, D, 6, 0, x, y, z);
-        want = Math.round(m[0]) | Math.round(m[1]) << 8 | Math.round(m[2]) << 16; tail++;
+  const pyr = pyramid(skinOcc, at, D), counts = createCounts(store), field = B(store, skin, D, words, { counts });
+  const tally = [];
+  for (let lod = 0; lod <= maxLod; lod++){
+    const n = 2 ** Math.max(0, D - lod - 6), cs = 2 ** lod;
+    for (const lodRule of lod ? rules : ['any']){
+      const t = { lod, lodRule, main: { own: 0, climbed: 0, world: 0 }, tail: { own: 0, climbed: 0, world: 0 } };
+      for (let cz = 0; cz < n; cz++) for (let cy = 0; cy < n; cy++) for (let cx = 0; cx < n; cx++){
+        const c = expandChunk(store, root, D, { lod, cx, cy, cz }, { counts, lodRule, seams: true, colour: field });
+        for (let i = 0; i < c.records.length; i++){
+          const [x0, y0, z0] = mortonXYZ(cellOf(c.records[i])), X = 64 * cx + x0, Y = 64 * cy + y0, Z = 64 * cz + z0;
+          // A shown voxel always has its own word.
+          if (lod === 0 && i < c.count && !skinOcc[X + R * (Y + R * Z)]) assert.fail(`shown voxel ${X},${Y},${Z} isn't in the skin`);
+          const m = oracleMean(skinOcc, at, pyr, D, 6, lod, X, Y, Z), exp = attrOf8(m[0], m[1], m[2]);
+          t[i < c.count ? 'main' : 'tail'][m[3]]++;
+          if (c.attrs[i] !== exp) assert.fail(`lod ${lod} ${lodRule}, chunk ${cx},${cy},${cz} record ${i} (cell ${X},${Y},${Z}, ${m[3]}): ${c.attrs[i].toString(16)} against ${exp.toString(16)}`);
+        }
       }
-      const exp = attrOf8(want & 255, want >> 8 & 255, want >> 16 & 255);
-      if (c.attrs[i] !== exp) assert.fail(`chunk ${cx},${cy},${cz} record ${i} (${x},${y},${z}): ${c.attrs[i].toString(16)} against ${exp.toString(16)}`);
+      if (lod === 0) assert.equal(t.main.climbed + t.main.world, 0, 'a shown voxel fell back');
+      tally.push(t);
     }
   }
-  assert.ok(main > 10000 && tail > 100, `main ${main}, tail ${tail}`);
-  assert.ok(field.stats.climbed > 0, 'the tail\'s inside voxels climbed');
+  return { tally, field };
 }
-test('solid shape, skin = what can show plus some inside: expandChunk\'s lod-0 words, seam tail included', () => solidTail(createBaked));
+function solidTail(B){
+  // D = 7, lods 0 and 1: what the mutants run.
+  const { tally, field } = solidLods(B, solidBaked(7, 21), 1);
+  const [t0] = tally;
+  assert.ok(t0.main.own > 10000 && t0.tail.own + t0.tail.climbed > 100, JSON.stringify(t0));
+  assert.ok(t0.tail.climbed > 0 && field.stats.climbed > 0, 'the tail\'s inside voxels climbed');
+}
+test('solid shape, skin = what can show plus some inside: expandChunk\'s words at lods 0 and 1, seam tail included', () => solidTail(createBaked));
+
+test('expandChunk\'s words at every lod of a D = 8 solid world, under every lod rule, against the oracle', t => {
+  const { tally } = solidLods(createBaked, solidBaked(8, 31), 2, LOD_RULES);
+  for (const r of tally) t.diagnostic(`lod ${r.lod} ${r.lodRule}: main ${JSON.stringify(r.main)}, tail ${JSON.stringify(r.tail)}`);
+  const sum = (k, h) => tally.reduce((a, r) => a + r[k][h], 0);
+  // Every kind of answer happened somewhere: coarse cells of their own skin,
+  // a tail that climbed, and coarse main records with no skin of their own
+  // (thick insides a rule exposes).
+  assert.ok(tally.filter(r => r.lod > 0).every(r => r.main.own > 0), 'coarse cells with skin');
+  assert.ok(sum('tail', 'climbed') > 0 && sum('main', 'climbed') > 0, `climbs: main ${sum('main', 'climbed')}, tail ${sum('tail', 'climbed')}`);
+});
 
 test('what createBaked refuses, and an empty skin', () => {
   const store = createStore(), D = 4, occ = new Uint8Array(16 ** 3); occ[100] = occ[200] = 1;
