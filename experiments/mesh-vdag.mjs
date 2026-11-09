@@ -2,6 +2,7 @@
    §3, with an asset in place of the sketch's stand-ins. Not the engine.
 
      node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir] [--name=…]
+                                    [--hollow] [--bake=off]
 
    Writes <out>/<name>-d<D>.vdag for each D (one world each, shape only) and
    <out>/<name>-d<D>-front.png, -side.png: the voxels seen along −z and −x,
@@ -34,19 +35,40 @@
         and its caps are under 5% of its area; anything else is surface only.
    The asset's up is +y and its front +z, as glTF and Blender export them.
 
+   The bake (docs/glb-colour-plan.md step 1). In conservative mode the script
+   also builds the *skin*, the voxels that get a baked word (every voxel that
+   can show; mesh-asset.mjs's skinOf), and bakes one word per skin voxel in
+   rank order (bakeSkin). The words aren't written yet: the file's ATTR
+   section is step 4. What it holds to, and stops on if it fails:
+     - the skin lies inside the shape, by id, at every depth;
+     - every lod-0 record (the renderer's shown voxels, fastChunk) lies in
+       the skin, at every depth;
+     - at D = 8, the skin equals a dense oracle of its own, and every word
+       equals baker's colour at its voxel, visited in Morton order by a
+       decode of the rank (not the walk).
+   Then it prints what the bake costs. In centres mode a shown voxel needn't
+   be touched, so there is no bake (--bake=off skips it anywhere).
+   --hollow writes the skin as the world's shape: the inside is dropped, and
+   the words' DAG is the shape (glb-colour-plan §3, decision 5). Seen from
+   outside it's the same voxels, so the previews don't change.
+
    The pieces (the reader, the analysis, the bake, the previews) live in
    mesh-asset.mjs, shared with label-mesh.mjs. */
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createCounts, prune } from '../dag-core.js';
+import { rgb8 } from '../attr-core.js';
 import { writeVdag, readVdag } from '../vdag-core.js';
 import { voxelize, denseOracle } from './mesh-core.mjs';
-import { readGlb, analyse, place, sampler, cutouts, baker, preview, VIEWS } from './mesh-asset.mjs';
+import { readGlb, analyse, place, sampler, cutouts, baker, preview, VIEWS, skinOf, skinOracle, bakeSkin, shownOutside } from './mesh-asset.mjs';
 
 const args = process.argv.slice(2), opt = (k, d) => { const a = args.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const file = args.find(a => !a.startsWith('--'));
 if (!file){ console.error('usage: node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10,12] [--mode=conservative|centres] [--out=dir]'); process.exit(1); }
 const DEPTHS = opt('D', '8,10,12').split(',').map(Number), MODE = opt('mode', 'conservative');
+const HOLLOW = args.includes('--hollow'), BAKE = MODE === 'conservative' && opt('bake', 'on') !== 'off';
+if (HOLLOW && !BAKE){ console.error('--hollow writes the skin, which needs the bake (conservative mode, no --bake=off)'); process.exit(1); }
 const dir = path.dirname(path.resolve(file)), OUT = path.resolve(opt('out', path.basename(dir) === 'source' ? path.dirname(dir) : dir));
 // A generator's hash or UUID for a file name (Tripo's) says nothing: the
 // asset's folder names it instead. --name= overrides both.
@@ -57,6 +79,7 @@ const fmt = (x, d = 0) => x.toLocaleString('en-US', { maximumFractionDigits: d, 
 const say = s => console.log(s);
 
 /* ---- run ------------------------------------------------------------------------------------ */
+const BAKED = [];
 const t0 = performance.now(), G = readGlb(file), A = analyse(G);
 say(`# ${NAME}\n`);
 say(`${fmt(A.nt)} triangles (${G.meshes} meshes, ${G.instances} placed), ${fmt(A.nv)} vertices after welding, ${fmt(A.comps.length)} components${G.generator ? ` (${G.generator})` : ''}${G.CO ? ', vertex colours' : ''}.`);
@@ -73,7 +96,7 @@ if (A.comps.length > 12){
   say(`| ${fmt(rest.length)} more | ${fmt(rest.reduce((a, c) => a + c.tris.length, 0))} | ${fmt(rest.reduce((a, c) => a + c.open, 0))} | ${fmt(rest.reduce((a, c) => a + c.nonManifold, 0))} | | | | | ${fmt(solid.length)} solid, ${fmt(rest.length - solid.length)} surface |`);
 }
 say(`\nIn all: ${fmt(A.comps.filter(c => c.solid).length)} solid components (${fmt(A.comps.filter(c => c.solid).reduce((a, c) => a + c.tris.length, 0))} triangles), ${fmt(A.comps.filter(c => !c.solid).length)} surface only.`);
-say(`\nMode: ${MODE}. Out: ${OUT}\n`);
+say(`\nMode: ${MODE}${HOLLOW ? ', hollow (the skin is the shape)' : ''}${BAKE ? '' : ', no bake'}. Out: ${OUT}\n`);
 say('| D | side | build s | nodes (pruned) | solid voxels | file | written s | read back | previews s |');
 say('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
 for (const D of DEPTHS){
@@ -85,7 +108,39 @@ for (const D of DEPTHS){
     let diff = 0; for (let i = 0; i < want.length; i++) if (want[i] !== got[i]) diff++;
     if (diff) throw new Error(`D = 8: ${diff} voxels differ from the dense oracle`);
   }
-  const { keys, map } = prune(b.store.snapshot().keys, [b.root]), root = map[b.root];
+  // The skin and its words, in the shape's store. Built before the snapshot;
+  // prune keeps only what the written root reaches, so the shape's file is
+  // byte for byte what it was without the bake.
+  let world = b.root;
+  if (BAKE){
+    const st = b.store, sk = skinOf(M, D, st, b.root);
+    if (st.union(b.root, sk.root) !== b.root) throw new Error(`D = ${D}: the skin isn't inside the shape`);
+    const slow = baker(G, M, sample), W = bakeSkin(G, M, sample, st, sk.root, D, slow);
+    if (D === 8){
+      const want = skinOracle(M, 8, st.expand(b.root, 8)), got = st.expand(sk.root, 8);
+      let diff = 0; for (let i = 0; i < want.length; i++) if (want[i] !== got[i]) diff++;
+      if (diff) throw new Error(`D = 8: ${diff} skin voxels differ from the skin oracle`);
+      // Rank by a Morton decode, not the walk: bit 3l + a of i is axis a's bit l.
+      let r = 0, bad = 0;
+      for (let i = 0; i < 1 << 24; i++){
+        let x = 0, y = 0, z = 0;
+        for (let l = 0; l < 8; l++){ x |= (i >> 3 * l & 1) << l; y |= (i >> 3 * l + 1 & 1) << l; z |= (i >> 3 * l + 2 & 1) << l; }
+        if (!got[x + 256 * (y + 256 * z)]) continue;
+        const c = slow(x, y, z);
+        if (W.words[r++] !== rgb8(c[0], c[1], c[2])) bad++;
+      }
+      if (r !== W.words.length || bad) throw new Error(`D = 8: ${bad} of ${r} words differ from baker's (${W.words.length} baked)`);
+    }
+    const solid = shownOutside(st, b.root, D, (x, y, z) => st.query(sk.root, D, x, y, z));
+    if (solid.outside) throw new Error(`D = ${D}: ${solid.outside} shown voxels lie outside the skin`);
+    const hollow = shownOutside(st, sk.root, D, null), cn = createCounts(st), keys0 = st.snapshot().keys;
+    const nodes = roots => prune(keys0, roots).keys.length / 9, gz = zlib.gzipSync(Buffer.from(W.words.buffer));
+    BAKED.push({ D, voxels: cn.of(b.root), skin: cn.of(sk.root), near: cn.of(sk.root) - cn.of(sk.touched), solid, hollow,
+                 shapeNodes: nodes([b.root]), skinNodes: nodes([sk.root]), bothNodes: nodes([b.root, sk.root]),
+                 gzip: gz.length, skinMs: sk.ms, bakeMs: W.ms, tests: W.tests, fellBack: W.fellBack, checked: D === 8 });
+    if (HOLLOW) world = sk.root;
+  }
+  const { keys, map } = prune(b.store.snapshot().keys, [world]), root = map[world];
   // In front of the asset (+z), looking back along −z at the middle of its
   // box, far enough to see all of it: level with a tall asset, from above
   // (0.45 rad) a flat one such as a level.
@@ -101,11 +156,24 @@ for (const D of DEPTHS){
   // so the same bytes mean the file holds this world, node for node.
   const t2 = performance.now(), { worlds: [back] } = await readVdag(bytes);
   const again = await writeVdag([{ keys: back.keys, root: back.root, D, name: back.name, colour: null, view: back.view, source: null }]);
-  const voxels = createCounts(b.store).of(b.root), same = back.voxels === voxels && Buffer.compare(Buffer.from(again), Buffer.from(bytes)) === 0;
+  const voxels = createCounts(b.store).of(world), same = back.voxels === voxels && Buffer.compare(Buffer.from(again), Buffer.from(bytes)) === 0;
   const bake = baker(G, M, sample), store = b.store;
-  for (const v of Object.keys(VIEWS)) fs.writeFileSync(path.join(OUT, `${SLUG}-d${D}-${v}.png`), preview(store, b.root, D, bake, v));
+  for (const v of Object.keys(VIEWS)) fs.writeFileSync(path.join(OUT, `${SLUG}-d${D}-${v}.png`), preview(store, world, D, bake, v));
   const t3 = performance.now();
   say(`| ${D} | ${side} | ${fmt(b.ms / 1000, 1)} | ${fmt(keys.length / 9)} | ${fmt(voxels)} | ${fmt(bytes.length / 1024, 0)} KB | ${fmt((t2 - t1) / 1000, 1)} | ${same ? 'same' : '**differs**'} | ${fmt((t3 - t2) / 1000, 1)} |`);
 }
 if (DEPTHS.includes(8)) say(`\nD = 8 equals the dense oracle voxel for voxel (${MODE}).`);
+if (BAKED.length){
+  // Skin: the voxels with a word. Near caps: skin voxels only a cap's grown
+  // box adds. Shown: lod-0 records of the solid shape (all in the skin, or
+  // the run stopped). Nodes are what the roots reach. Words: 4 bytes raw
+  // each; gzip as one stream. Quads: lod-0 faces drawn, solid and hollow.
+  say('\n## The bake\n');
+  say('| D | skin voxels | of occupied | near caps | shown | of skin | shape nodes | skin nodes | both | words raw | gzip | B a word | skin s | bake s | tests a word | quads, solid | quads, hollow |');
+  say('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  const mb = n => `${fmt(n / 2 ** 20, 1)} MB`, pc = (a, b) => `${fmt(100 * a / b, 1)}%`;
+  for (const e of BAKED) say(`| ${e.D} | ${fmt(e.skin)} | ${pc(e.skin, e.voxels)} | ${fmt(e.near)} | ${fmt(e.solid.shown)} | ${pc(e.solid.shown, e.skin)} | ${fmt(e.shapeNodes)} | ${fmt(e.skinNodes)} | ${fmt(e.bothNodes)} | ${mb(4 * e.skin)} | ${mb(e.gzip)} | ${fmt(e.gzip / e.skin, 2)} | ${fmt(e.skinMs / 1000, 1)} | ${fmt(e.bakeMs / 1000, 1)} | ${fmt(e.tests / e.skin, 1)} | ${fmt(e.solid.quads)} | ${fmt(e.hollow.quads)} (${fmt(e.hollow.quads / e.solid.quads, 2)}×) |`);
+  const fb = BAKED.reduce((a, e) => a + e.fellBack, 0);
+  say(`\nEvery shown voxel lies in the skin, and the skin in the shape, at every depth.${BAKED.some(e => e.checked) ? ' At D = 8 the skin equals its dense oracle and every word equals baker\'s.' : ''}${fb ? ` ${fmt(fb)} words fell back to baker (a cutout's nearest triangle not kept there).` : ''}`);
+}
 say(`\n${fmt((performance.now() - t0) / 1000, 0)} s in all.`);

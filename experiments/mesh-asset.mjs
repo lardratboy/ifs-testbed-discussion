@@ -11,8 +11,11 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { EMPTY } from '../dag-core.js';
-import { closestOnTri } from './mesh-core.mjs';
+import { EMPTY, createCounts } from '../dag-core.js';
+import { chunkNode, cellOf, mortonXYZ, CHUNK_LEVELS } from '../chunk-core.js';
+import { fastChunk, createJobCache } from '../job-core.js';
+import { rgb8 } from '../attr-core.js';
+import { closestOnTri, triBox, voxelize } from './mesh-core.mjs';
 
 const say = s => console.log(s);
 /* ---- PNG, both ways (zlib is Node's) ----------------------------------------------
@@ -308,13 +311,154 @@ export function baker(G, M, sample){
         for (const i of grid.bins.get(X + grid.g * (Y + grid.g * Z)) ?? []){
           // A cutout card's clear texels made no voxel, so they don't colour one either.
           if (M.keep && !M.keep(i, p)) continue;
+          // Ties to the lowest triangle index, so the rule needs no search
+          // order: bakeSkin's walk is held to this, word for word.
           const d = closestOnTri(M, i, p, bary);
-          if (d < bd){ bd = d; bi = i; best[0] = bary[0]; best[1] = bary[1]; best[2] = bary[2]; }
+          if (d < bd || (d === bd && i < bi)){ bd = d; bi = i; best[0] = bary[0]; best[1] = bary[1]; best[2] = bary[2]; }
         }
       }
     }
     return bi < 0 ? [255, 0, 255] : sample(bi, best);
   };
+}
+
+/* ---- the skin and its words (docs/glb-colour-plan.md step 1) ----------------------------
+   The skin is the voxels that get a baked word. It must hold every voxel
+   that can show, and it is a bit DAG in the shape's store, so a voxel's
+   word is words[rank], its rank being its place in the skin's Morton order
+   (children 0–7, bit 0 x, bit 1 y, bit 2 z: what store.child and fromField
+   mean by an octant).
+
+   It is the union of two sets:
+     touched  every voxel an asset triangle touches (triBox over the voxel),
+              cutouts kept (M.keep). label-mesh.mjs's skin, plus keep. In
+              conservative mode every shape voxel that isn't inside is
+              touched, and an inside voxel beside an empty one has the
+              surface between their centres, which touches one of the two;
+              if it's an asset triangle touching the empty one, that one
+              would be filled. So an asset triangle touches the inside one.
+     near     the shape's voxels within half a voxel of a hole's cap (their
+              box grown to half-side 1). The argument above fails at a cap,
+              which decides inside but never makes a voxel: the crossing
+              can sit in the empty voxel's half of the segment. That half
+              lies in the inside voxel's box grown by 0.5. Found on the
+              Halloween pack, where the touched set alone missed 3 shown
+              voxels of 105,812 at D = 8 (glb-colour-log §1).
+   One gap is left: a closed shell with an alpha cutout material, whose
+   clear texels make no voxel yet still bound the inside. No asset here has
+   one. mesh-vdag.mjs checks the claim on every lod-0 record at every
+   depth (shownOutside), so a gap shows up as a count, not a wrong word. */
+const assetCount = M => {
+  let nA = 0; while (nA < M.n && M.src[nA] >= 0) nA++;
+  for (let i = nA; i < M.n; i++) if (M.src[i] >= 0) throw new Error('place() no longer puts caps last');
+  return nA;
+};
+export function skinOf(M, D, store, shapeRoot){
+  const t0 = performance.now(), nA = assetCount(M), nc = M.n - nA;
+  const touched = voxelize({ n: nA, V0: M.V0, E1: M.E1, E2: M.E2, closed: new Int8Array(nA), side: M.side, keep: M.keep }, D, 'conservative', store).root;
+  let near = EMPTY;
+  if (nc){
+    // voxelize's narrowing, over the caps alone, with every box grown by 0.5.
+    const lists = Array.from({ length: D + 2 }, () => new Int32Array(nc)), lens = new Int32Array(D + 2), c = [0, 0, 0];
+    for (let j = 0; j < nc; j++) lists[D + 1][j] = nA + j;
+    lens[D + 1] = nc;
+    near = store.fromField(D, (k, x, y, z) => {
+      const P = lists[k + 1], np = lens[k + 1], out = lists[k], s = 2 ** k, h = s / 2, g = (h + 0.5) * (1 + 1e-9) + 1e-9;
+      c[0] = x * s + h; c[1] = y * s + h; c[2] = z * s + h;
+      let n = 0;
+      for (let j = 0; j < np; j++) if (triBox(M, P[j], c, g)) out[n++] = P[j];
+      lens[k] = n;
+      if (!n) return 0;
+      return k === 0 ? store.query(shapeRoot, D, x, y, z) : 2;
+    }).root;
+  }
+  return { root: store.union(touched, near), touched, near, ms: performance.now() - t0 };
+}
+// The same set on a dense grid, with nothing shared but triBox and keep.
+export function skinOracle(M, D, shape){
+  const R = 2 ** D, occ = new Uint8Array(R ** 3), c = [0, 0, 0];
+  for (let i = 0; i < M.n; i++){
+    const cap = M.src[i] < 0, h = cap ? 1 : 0.5, o = 3 * i;
+    const b = a => { const v = [M.V0[o + a], M.V0[o + a] + M.E1[o + a], M.V0[o + a] + M.E2[o + a]]; return [Math.max(0, Math.floor(Math.min(...v)) - 2), Math.min(R - 1, Math.floor(Math.max(...v)) + 2)]; };
+    const [x0, x1] = b(0), [y0, y1] = b(1), [z0, z1] = b(2);
+    for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++){
+      const v = x + R * (y + R * z);
+      if (occ[v]) continue;
+      c[0] = x + 0.5; c[1] = y + 0.5; c[2] = z + 0.5;
+      if (!triBox(M, i, c, h * (1 + 1e-9) + 1e-9)) continue;
+      if (cap ? shape[v] : !M.keep || M.keep(i, c)) occ[v] = 1;
+    }
+  }
+  return occ;
+}
+
+/* The words: one per skin voxel, in rank order, each the baker's colour as
+   rgb8 (8 bits a channel, r | g << 8 | b << 16, the high byte 0 and kept for
+   a material, E4). baker's search per voxel was 24–72 µs on the three assets
+   at D = 8: 45 minutes for the pack's 36M skin voxels at D = 12. So this
+   walks the skin top down carrying the asset triangles that can be nearest
+   to some point of the cell: those within best + 2h√3 of its centre, best
+   being the nearest's distance there (label-mesh.mjs's narrowing). At a
+   voxel the list's first strict minimum is the nearest, and the list keeps
+   index order, so ties go to the lowest index, as baker's do.
+   With cutouts, the nearest kept triangle can lie outside the list (keep is
+   a test at a point, so it can't narrow a cell). When the list's nearest
+   isn't kept there, the voxel asks baker itself: `fellBack` counts those. */
+export function bakeSkin(G, M, sample, store, skin, D, slow){
+  const t0 = performance.now(), nA = assetCount(M), R3 = Math.sqrt(3);
+  const total = createCounts(store).of(skin), words = new Uint32Array(total);
+  const lists = Array.from({ length: D + 2 }, () => new Int32Array(nA)), lens = new Int32Array(D + 2);
+  for (let i = 0; i < nA; i++) lists[D + 1][i] = i;
+  lens[D + 1] = nA;
+  const dist = new Float64Array(nA), bary = [0, 0, 0], p = [0, 0, 0];
+  let r = 0, tests = 0, fellBack = 0;
+  const rec = (k, x, y, z, id) => {
+    if (id === EMPTY) return;
+    const P = lists[k + 1], np = lens[k + 1], s = 2 ** k, h = s / 2;
+    p[0] = x * s + h; p[1] = y * s + h; p[2] = z * s + h;
+    let best = Infinity, bi = -1;
+    for (let j = 0; j < np; j++){
+      const d = closestOnTri(M, P[j], p, bary);
+      dist[j] = d; tests++;
+      if (d < best){ best = d; bi = P[j]; }
+    }
+    if (k === 0){
+      let c;
+      if (M.keep && !M.keep(bi, p)){ c = slow(x, y, z); fellBack++; }
+      else { closestOnTri(M, bi, p, bary); c = sample(bi, bary); }
+      words[r++] = rgb8(c[0], c[1], c[2]);
+      return;
+    }
+    const lim = Math.sqrt(best) + 2 * h * R3 + 1e-9 * s, out = lists[k];
+    let n = 0;
+    for (let j = 0; j < np; j++) if (Math.sqrt(dist[j]) <= lim) out[n++] = P[j];
+    lens[k] = n;
+    for (let o = 0; o < 8; o++) rec(k - 1, 2 * x + (o & 1), 2 * y + (o >> 1 & 1), 2 * z + (o >> 2), store.child(id, o));
+  };
+  rec(D, 0, 0, 0, skin);
+  if (r !== total) throw new Error(`bakeSkin: ${r} words for ${total} skin voxels`);
+  return { words, tests, fellBack, ms: performance.now() - t0 };
+}
+
+/* What the viewer would draw at lod 0: every chunk's records (job-core's
+   fastChunk, held to expandChunk byte for byte by its tests), so "shown" is
+   the renderer's own notion, faces against neighbouring chunks included.
+   Returns the records and quads, and how many records `inside` rejects
+   (the skin's claim: none). Empty chunks are skipped before the job, which
+   clears a 66³ grid each time. */
+export function shownOutside(store, root, D, inside){
+  const counts = createCounts(store), cache = createJobCache(), side = 2 ** Math.max(0, D - CHUNK_LEVELS);
+  let shown = 0, quads = 0, outside = 0;
+  for (let cz = 0; cz < side; cz++) for (let cy = 0; cy < side; cy++) for (let cx = 0; cx < side; cx++){
+    if (chunkNode(store, root, D, 0, cx, cy, cz).id === EMPTY) continue;
+    const c = fastChunk(store, root, D, { lod: 0, cx, cy, cz }, { counts, cache });
+    shown += c.count; quads += c.quads;
+    if (inside) for (let i = 0; i < c.count; i++){
+      const [x, y, z] = mortonXYZ(cellOf(c.records[i]));
+      if (!inside(64 * cx + x, 64 * cy + y, 64 * cz + z)) outside++;
+    }
+  }
+  return { shown, quads, outside };
 }
 
 /* ---- previews ----------------------------------------------------------------------------
