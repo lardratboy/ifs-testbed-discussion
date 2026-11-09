@@ -336,7 +336,7 @@ Your answers to §9 (inline above), and what followed from them.
 
 **Assets: enough for now** (question 1). Five real ones went through §3: an organic character (Yorukai), a whole level, two Tripo characters (the knight and the undead walker) and an FBX prop pack. If more are needed, freely licensed ones.
 
-**Moved to a new discussion: multiple DAGs and attribute research.** Questions 2, 3, 5 and 7 all come down to how a scene holds more than one field:
+**Moved to a new discussion: multiple DAGs and attribute research** ([multidag-attributes.md](multidag-attributes.md)). Questions 2, 3, 5 and 7 all come down to how a scene holds more than one field:
 
 - several DAGs per scene: occupancy, labels for what fills a volume, items;
 - storing baked colour and attributes efficiently: item resolution, K = 1's flat patches, the per-occurrence index;
