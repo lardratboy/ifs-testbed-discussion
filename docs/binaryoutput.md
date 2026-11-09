@@ -256,6 +256,8 @@ That's what step 6 already does per chunk, written down. It ties the file to `ex
 
 **One open problem: coarse lods.** A coarse cell's colour today comes from sampling the field under it (`cellAttr`, meanDepth 1), and that sampling can land on buried positions. A file that stores only shown voxels has no answer there. It would need its own coarse words, a pyramid. On a smooth surface each lod up has about a quarter of the cells, so about a third more words, but that's arithmetic, not a measurement, and porous worlds won't follow it.
 
+*Built since (2026-11-08): baked colour for imported assets, one word per skin voxel by rank rather than per shown voxel, in the `ATTR` section of [vdag-core.js](../vdag-core.js). See [glb-colour-log.md](glb-colour-log.md) §4.*
+
 ## 7. Oh labels: smaller still, sometimes
 
 The labelled column stores one body per Oh class, and each edge carries a pose. Compared with plain inline, gzipped:

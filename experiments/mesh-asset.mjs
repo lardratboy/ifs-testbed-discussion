@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { EMPTY, createCounts } from '../dag-core.js';
 import { chunkNode, cellOf, mortonXYZ, CHUNK_LEVELS } from '../chunk-core.js';
 import { fastChunk, createJobCache } from '../job-core.js';
-import { rgb8, attrOf8 } from '../attr-core.js';
+import { rgb8, attrOf8, attrRGB } from '../attr-core.js';
 import { rowColour } from '../colours.js';
 import { closestOnTri, triBox, voxelize } from './mesh-core.mjs';
 
@@ -506,6 +506,43 @@ export function bakedCost(store, root, D, field, lods){
         if (S.maxScan > row.maxScan) row.maxScan = S.maxScan;
       }
       row.ms += performance.now() - t0;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+/* What six bits a channel in the file (vdag-core's word encoding 2) does to
+   the job's words: every chunk at each lod, fastChunk with the baked words
+   and with the words a six-bit file gives back, over the same skin. At lod 0
+   every shown voxel's word must be the same (to6 of a widened channel is the
+   channel's 6-bit value); above it a mean of widened channels lies within
+   half a step of the 8-bit mean, so a channel may move by one step and no
+   more. Throws if either fails; returns a row a lod: records, how many
+   words moved, and how many moved in 1, 2 or 3 channels. */
+export function bitsCost(store, root, D, field8, field6, lods){
+  const counts = createCounts(store), c8 = createJobCache(), c6 = createJobCache(), rows = [];
+  for (const lod of lods){
+    if (lod > D) continue;
+    const side = 2 ** Math.max(0, D - lod - CHUNK_LEVELS), lodRule = lod === 0 ? 'any' : 'adaptive';
+    const row = { lod, records: 0, main: 0, moved: 0, movedMain: 0, channels: [0, 0, 0] };
+    for (let cz = 0; cz < side; cz++) for (let cy = 0; cy < side; cy++) for (let cx = 0; cx < side; cx++){
+      if (chunkNode(store, root, D, lod, cx, cy, cz).id === EMPTY) continue;
+      const chunk = { lod, cx, cy, cz };
+      const a = fastChunk(store, root, D, chunk, { counts, cache: c8, lodRule, colour: field8 }), b = fastChunk(store, root, D, chunk, { counts, cache: c6, lodRule, colour: field6 });
+      row.records += a.records.length; row.main += a.count;
+      for (let i = 0; i < a.attrs.length; i++){
+        if (a.attrs[i] === b.attrs[i]) continue;
+        if (lod === 0 && i < a.count) throw new Error(`bitsCost: lod 0 chunk ${cx},${cy},${cz} record ${i}: six bits changed a shown voxel's word`);
+        const p = attrRGB(a.attrs[i]), q = attrRGB(b.attrs[i]);
+        let n = 0;
+        for (let ch = 0; ch < 3; ch++){
+          const d = Math.abs(p[ch] - q[ch]);
+          if (d > 1) throw new Error(`bitsCost: lod ${lod} chunk ${cx},${cy},${cz} record ${i}: a channel moved ${d} steps`);
+          n += d;
+        }
+        row.moved++; if (i < a.count) row.movedMain++; row.channels[n - 1]++;
+      }
     }
     rows.push(row);
   }
