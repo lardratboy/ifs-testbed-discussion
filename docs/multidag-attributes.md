@@ -224,6 +224,17 @@ On the caves, D = 8 to 12. The full note is [labels-log.md](labels-log.md), and 
 
 Your answers are labels-log.md §8: masked B; materials come from a label DAG (exact) or from baked words (sampled at occupied voxels), never from a named field read at a point; and **E1b next** (the kit with materials per part, slot and assembly, then the Halloween pack), before typed leaves and E4.
 
+## 12. E1b on the kit, run 2026-11-08
+
+The full note is [labels-kit-log.md](labels-kit-log.md), and the numbers are in [labels-kit-results.md](labels-kit-results.md) (`node experiments/label-kit.mjs`). The kit painted four ways: a material per part, per assembly, per slot, and per placed assembly.
+
+- **§3's argument holds where there is a product.** With materials per slot or per placement, A is 2.7–6.2× the shape at 8 materials and keeps growing with more (347,074 nodes at 255). Masked B adds 6–53% to the shape whatever the count. At D = 12–16 and 8 materials, B is 0.18–0.57 of A.
+- **Where labels follow the parts (one material per part), B is 1.25–1.73× A.** A label DAG costs about the shape's nodes above the scale where labels are uniform. In the kit that is the arrangement, which the label DAG copies node for node from level 6 or 7 up. The caves had almost none above that scale.
+- **Histograms:** a few thousand pairs, but up to 38% of A's nodes hold five or more materials. A top-three histogram would lose here.
+- **Coarse rules:** cells mix from the part's scale up and close to ties. The centre rule names nothing in 4–48% of cells at meanDepth 1, and the first-voxel (baked) rule is wrong in 70–88% of mixed cells once its sub-cells are bigger than a part. The exact rule is the one to use.
+
+Decided (labels-kit-log §6): **B stays**, its cost where labels follow the parts accepted for the bit DAG's sake. Worlds whose labels follow their parts get **a label on the reference** (child, turn, material) in the label layer, never on the bit DAG's own references. **The Halloween pack is next**: a mesh label classifier (nearest triangle's swatch) and a rule for closed shells' insides.
+
 ## References
 
 From memory, to be checked before anything leans on them:
@@ -242,6 +253,7 @@ From memory, to be checked before anything leans on them:
 |---|---|
 | **Quoted, measured earlier** | *adaptive* on sheets (coverage-findings §3); K = 1's words and patches, and the prefix sums (colororgeneralfields §4); the kit's per-node fields (dagconvolutions §5); the sea under walkers (actors.md) |
 | **Measured since (§11)** | label histograms being small (§6); separate DAGs costing no more than combined ones, on the caves |
-| **Reasoned, not measured** | separate DAGs sharing *better* than combined ones where a shape repeats in several materials (§3); colour-as-labels on stylized assets (§5.3) |
+| **Measured since (§12)** | separate DAGs sharing better than combined ones where a shape repeats in several materials (§3), on the kit; and worse where labels follow the shape's parts |
+| **Reasoned, not measured** | colour-as-labels on stylized assets (§5.3) |
 | **From memory** | the references; "the mode of an array range is hard" (true in general, with sub-linear but not constant-time structures) |
 | **Not built** | everything in §3–§8 but E1 and E3's sketch and the caves' label classifier |
