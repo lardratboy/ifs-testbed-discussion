@@ -75,16 +75,25 @@ Each step ends tested; CLAUDE.md's commands and rules name the suites.
 
 **After this:** E4, the word's material byte filled from the label DAG (labels-mesh-log §6b, decision 3). It reuses step 5's shipping (a second DAG with the snapshot), with the nearest rule for insides and a chosen inside material per closed component as an import option (decisions 1 and 2).
 
-## 3. To confirm at the start
+## 3. Confirmed at the start (2026-11-08)
 
-1. **"Named, or baked and shipped with the snapshot"** as the colour rule.
-2. **Words for the skin**, not every occupied voxel and not the exact shown index (which needs a shown mask per occurrence, colororgeneralfields §4). The skin is a superset of what shows, costs a second bit DAG, and keeps ranks a function of the node.
-3. **D = 10 first.** At D = 12 the pack's skin is 36M words (144 MB raw, before gzip), which is a lot for a browser tab.
-4. **Import stays in Node** (`mesh-vdag.mjs` writes the file; the viewer opens it). A `.glb` dropped straight on the viewer would put the voxelizer and the bake in a worker: a later step if wanted.
+Your answers, recorded as decisions.
+
+1. **The colour rule is "named, or baked and shipped with the snapshot".** A named field still travels as a descriptor. A baked one travels as data, as the shape's keys do. CLAUDE.md's rule now says so.
+2. **Words for the skin.** Not every occupied voxel, and not the exact shown index, which needs a shown mask per occurrence (colororgeneralfields §4). The skin is a superset of what shows, and ranks stay a function of the node.
+   - Before you answered, step 1's first probe at D = 8 found that the skin as labels-mesh built it misses a few shown voxels on the pack (3 of 105,812): inside voxels beside a hole's cap. So the skin grows a cap term (§4, and the log).
+   - The same probe counted the shown voxels: 0.81 of the skin on the pack, 0.58 on the knight, 0.57 on the walker. So a surface DAG (occupied with an empty face neighbour, still a bit DAG) would save 20–43% of the words. Step 1 prints it at every depth, so it can be revisited later. Moving to it wouldn't change the file's shape.
+3. **D = 10 first, and only first.** It's a reasonable start for single assets, maybe more than they need. It is not a limit: every tool keeps taking any D (`--D=`), and the cores are tested at more than one depth.
+4. **Import stays in Node.** `mesh-vdag.mjs` writes coloured `.vdag` files. The viewer knows only `.vdag` files.
+5. **New: skin-only storage, as a tool option** (yours, 2026-11-08). `mesh-vdag.mjs --hollow` writes the skin as the world's shape and drops the inside. It's an import choice, not a viewer option. With it, the words' DAG *is* the shape, so no second DAG ships.
+   - What it costs: the inner faces of each shell become shown faces, drawn but hidden behind the outer ones, and a broken shell shows a hollow inside.
+   - Coarse cells of a hollow piece also hold fewer voxels, so the adaptive lod rule may draw them thinner.
+   - Step 1 measures the nodes and the lod-0 quads; the far lods are for step 6's screenshots.
 
 ## 4. Traps to watch
 
 - **Conservative mode only.** In centres mode a shown voxel needn't be touched, so the skin isn't a superset of what shows. Refuse to bake in centres mode, or bake a wider set.
+- **Caps** (found in step 1). A hole's cap decides what's inside, but it isn't the asset's surface, so it makes no voxel. Take an inside voxel beside an empty one across a cap: no asset triangle need touch it, so a skin of touched voxels misses it. The skin adds the shape's voxels within half a voxel of a cap (glb-colour-log §1).
 - **Coarse counts are float64**, and `isFull` is the only test of fullness (CLAUDE.md). Rank sums at D ≤ 12 are below 2^53, so they're exact.
 - **Brick dedup** (ray path) rests on a brick's cells being a function of its node and lod. Words aren't in the dedup, and a page's attribute block belongs to the page (CLAUDE.md), so baked words don't break it. Check it anyway.
 - **The print.** A baked world's print is of its own words, so a reader's comparison is with the file itself; the print guards named fields, not baked ones.
