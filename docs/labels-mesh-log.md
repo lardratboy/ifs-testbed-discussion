@@ -149,8 +149,26 @@ The skin bounds the shown voxels from above, so the last row is a ceiling on bak
    - My lean is **nearest**. It has half the label nodes, though its walk is slower to build (25 s against 10 s at D = 12, an import-time cost). Its coarse plurality stays within 1.4% of the skin's up to lod 6. And a broken shell shows the paint carried inward, which is what a stylized prop painted solid would show.
    - The interior rule is honest about not knowing. But it doubles the label DAG, and every reduction must skip its label.
    - If something ever needs to know where the inside is, the skin DAG answers that geometrically (the shape minus the skin). It costs about the shape's nodes (772,583 at D = 12), so it's better made on demand than stored.
+
+[BPT: I lean nearest as well ]
+
 2. **A chosen inside material.** For a realistic asset (a pumpkin's flesh, a stone's core), neither rule is right: the importer would want "this closed piece is *this* inside". That is one label per closed component for its interior voxels, and it would cost like the interior rule, since it splits at the skin too. Worth having as an import option, or not yet?
+
+[BPT: I tend to agree, let's do it ]
+
 3. **What next.** labels-log §8 put typed leaves and E4 after E1b, and E1b is now done on the caves, the kit and a mesh asset. Typed leaves would replace the label store's stand-in (a leaf as a node of [L, 0, …]) with real label leaves, which changes the bytes in §5. E4 is the word's material byte filled from the label DAG. Or does decision 2 (words for colour) move something else first, such as the exact shown index for baked words (colororgeneralfields §4)?
+
+[BPT: E4? ]
+
+## 6b. Decisions, 2026-11-08
+
+Your answers to §6 (inline above):
+
+| # | decision |
+|---:|---|
+| 1 | **Nearest.** A closed shell's inside takes its nearest triangle's swatch |
+| 2 | **A chosen inside material, as an import option.** One label per closed component for its interior voxels, on top of the nearest rule's default. Not built yet |
+| 3 | **E4 next**: the word's material byte filled from the label DAG. That is also the first step that brings a label DAG to the renderer: today nothing a file or a job carries can show these labels (labels are measured in memory and drawn only as the PNG previews) |
 
 ## 7. Not done
 
