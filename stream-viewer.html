@@ -1440,6 +1440,7 @@ const colourNote = status => ({
   unknown: '<span class="warn">this page can\'t make the colour the file names, so it\'s drawn without</span>',
   unchecked: 'colour not checked (the file has no print to compare)',
   none: 'no colour in the file',
+  baked: 'baked colour in the file, not drawn yet: shape only',
 })[status] ?? esc(status);
 function showFile(html = ''){
   $('fileInfo').innerHTML = html;
@@ -1616,6 +1617,10 @@ async function buildWorld(signal, gen){
     if (!file) throw new Error(`${state.world} isn't on the shelf`);
     store = storeView({ keys: file.keys });
     ({ root, D, colour } = file);
+    // A baked colour is data the chunk workers don't get yet (glb-colour-plan
+    // step 5), and colourOf can't make it from a name: drawn without until
+    // then. The shelf entry keeps it, so an export still writes it.
+    if (colour?.kind === 'baked') colour = null;
     label = file.name;
   } else if (isScatter(state.world)){
     // No poses (docs/scatter-plan.md, decision 9): classes over 1.7M nodes

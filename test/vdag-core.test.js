@@ -8,12 +8,17 @@
    - several worlds in one file, each whole and pruned to itself, of
      different depths, sharing bytes but not depending on one another;
    - a hostile file: every truncation, and random byte flips, must either
-     throw or give a world that really is what it says. */
+     throw or give a world that really is what it says;
+   - baked colour (ATTR, glb-colour-plan step 4): a section written by hand,
+     dense worlds whose every voxel's word is found by a Morton decode of
+     its own, sections that don't depend on each other, and every lie a
+     file can tell about them. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { createStore, createCounts, storeView, EMPTY, FULL, FIRST_NODE } from '../dag-core.js';
-import { encodeGraph, decodeGraph, writeVdag, readVdag, printVoxels, colourPrint, resolveColour } from '../vdag-core.js';
+import { encodeGraph, decodeGraph, graphEncoder, graphDecoder, writeVdag, readVdag, printVoxels, colourPrint, resolveColour, bakedWord } from '../vdag-core.js';
+import { createBaked } from '../baked-core.js';
 import { colourOf } from '../colours.js';
 import { kitDesc, buildKit } from '../kit-core.js';
 import { clayDesc, buildClay } from '../clay-core.js';
@@ -244,10 +249,13 @@ test('print voxels are solid, in range and the same in any store', () => {
 });
 
 /* ---- a file from outside ------------------------------------------------------------------ */
+// With a baked world last, so the hostile tests reach ATTR too.
 const sample = async () => {
   const a = denseWorld(5, (x, y, z) => (x * 7 + y * 13 + z * 3) % 5 < 2), b = denseWorld(4, (x, y) => x < y);
   const d = latticeDesc({ R: 5, n: [1, 1, 1] }), l = buildLattice(d);
-  const file = await writeVdag([{ keys: keysOf(a.store), root: a.root, D: 5, name: 'a' }, { keys: keysOf(b.store), root: b.root, D: 4, name: 'b' }, { keys: keysOf(l.store), root: l.root, D: l.D, name: 'l', colour: { ...d, table: l.table } }]);
+  const k = bakedWorld(4, (x, y, z) => x + y + z < 9, (x, y, z) => x + y + z > 6, mulberry(5));
+  const file = await writeVdag([{ keys: keysOf(a.store), root: a.root, D: 5, name: 'a' }, { keys: keysOf(b.store), root: b.root, D: 4, name: 'b' },
+                                { keys: keysOf(l.store), root: l.root, D: l.D, name: 'l', colour: { ...d, table: l.table } }, inputOf(k, 'k')]);
   return { a, b, file };
 };
 test('unknown sections are skipped, wherever they are', async () => {
@@ -302,6 +310,13 @@ test('random damage either throws or gives a world that really is what it says',
         else if (c === FULL) assert.equal(w.keys[9 * i], 1);
       }
       if (w.root >= FIRST_NODE) assert.equal(w.keys[(w.root - FIRST_NODE) * 9], w.D);
+      if (w.colour?.kind === 'baked'){
+        const v = storeView({ keys: w.keys }), sk = w.colour.skin;
+        assert.equal(createCounts(v).of(sk), w.colour.words.length, 'a word a skin voxel');
+        const R = 2 ** w.D;
+        for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+          if (v.query(sk, w.D, x, y, z)) assert.equal(v.query(w.root, w.D, x, y, z), 1, 'the skin outside the shape');
+      }
     }
   }
   assert.ok(thrown > 100, `only ${thrown} of 1500 damaged files were refused`);
@@ -315,4 +330,198 @@ test('hand-made lies: the counts beside a world are held to the graph', async ()
   const lie = String(+m[1] + 1).padStart(m[1].length, '0').slice(-m[1].length);
   const f = file.slice(); f.set(new TextEncoder().encode(lie), text.indexOf(m[0]) + 9);
   await assert.rejects(readVdag(f), /not the/);
+});
+
+/* ---- baked colour (ATTR) ----------------------------------------------------------------
+   A world with a skin inside it (dense, so the test knows every voxel) and
+   random words. The test's ranks come from decoding Morton indices in turn,
+   never from a walk. */
+function bakedWorld(D, onShape, inSkin, rand){
+  const R = 2 ** D, occ = new Uint32Array(R ** 3), sk = new Uint32Array(R ** 3);
+  for (let z = 0, i = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++, i++){
+    occ[i] = onShape(x, y, z) ? FULL : EMPTY;
+    sk[i] = occ[i] && inSkin(x, y, z) ? FULL : EMPTY;
+  }
+  const store = createStore(), root = store.fromDense(occ, R).root, skin = store.fromDense(sk, R).root;
+  const rank = new Int32Array(R ** 3).fill(-1);
+  let n = 0;
+  for (let m = 0; m < R ** 3; m++){
+    let x = 0, y = 0, z = 0;
+    for (let l = 0; l < D; l++){ x |= (m >> 3 * l & 1) << l; y |= (m >> 3 * l + 1 & 1) << l; z |= (m >> 3 * l + 2 & 1) << l; }
+    const i = x + R * (y + R * z);
+    if (sk[i]) rank[i] = n++;
+  }
+  const words = Uint32Array.from({ length: n }, () => Math.floor(rand() * 2 ** 32));
+  return { store, root, skin, D, occ, sk, rank, words };
+}
+const inputOf = (w, name, extra = {}) => ({ keys: keysOf(w.store), root: w.root, D: w.D, name, colour: { kind: 'baked', skin: w.skin, words: w.words }, ...extra });
+function assertBaked(w, back, label){
+  assert.equal(back.colourStatus, 'baked', label);
+  assert.equal(back.colour.kind, 'baked', label);
+  const v = storeView({ keys: back.keys }), R = 2 ** w.D, word = bakedWord(v, back.colour.skin, w.D, back.colour.words);
+  for (let z = 0, i = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++, i++){
+    assert.equal(v.query(back.root, w.D, x, y, z), w.occ[i], `${label}: shape (${x},${y},${z})`);
+    assert.equal(v.query(back.colour.skin, w.D, x, y, z), w.sk[i], `${label}: skin (${x},${y},${z})`);
+    if (w.sk[i]) assert.equal(word(x + 0.5, y + 0.5, z + 0.5), w.words[w.rank[i]], `${label}: word (${x},${y},${z})`);
+  }
+  assert.deepEqual([...back.colour.words], [...w.words], `${label}: words`);
+  assertChildrenFirst(back.keys, label);
+}
+// A file's sections, and a file from sections, so a test can take one apart.
+function sectionsIn(file){
+  const dv = new DataView(file.buffer, file.byteOffset, file.byteLength), out = [];
+  for (let p = 8; p < file.length;){ const n = dv.getUint32(p + 4, true); out.push({ tag: new TextDecoder().decode(file.subarray(p, p + 4)), body: file.slice(p + 8, p + 8 + n) }); p += 8 + n; }
+  return out;
+}
+function fileOf(list){
+  const parts = [hex('56 44 41 47 01 00 00 00'), ...list.map(({ tag, body }) => {
+    const h = new Uint8Array(8 + body.length); h.set(new TextEncoder().encode(tag)); new DataView(h.buffer).setUint32(4, body.length, true); h.set(body, 8); return h;
+  })];
+  const f = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+  let at = 0; for (const p of parts){ f.set(p, at); at += p.length; }
+  return f;
+}
+const withDesc = (list, edit) => list.map(s => s.tag !== 'DESC' ? s : { tag: 'DESC', body: new TextEncoder().encode(JSON.stringify(edit(JSON.parse(new TextDecoder().decode(s.body))))) });
+
+test('an ATTR section written by hand: the skin goes on from the shape\'s tables', async () => {
+  /* D = 3. A (level 2): leaves 03 at octant 0, 01 at octant 1. B (level 2):
+     a full leaf at octant 0. The shape is A at octant 0 and B at octant 7;
+     the skin is A' (leaves 02, 01) and the same B. NODE's payload numbers A
+     and B 0 and 1 at level 2; the skin's A' is new (2), and B is then 2 back. */
+  const s = createStore(), leaf = m => { const c = new Uint32Array(8); for (let o = 0; o < 8; o++) c[o] = m >> o & 1 ? FULL : EMPTY; return s.intern(1, c); };
+  const node = (l, kids) => { const c = new Uint32Array(8); for (const [o, id] of Object.entries(kids)) c[o] = id; return s.intern(l, c); };
+  const A = node(2, { 0: leaf(0x03), 1: leaf(0x01) }), B = node(2, { 0: leaf(0xff) }), A2 = node(2, { 0: leaf(0x02), 1: leaf(0x01) });
+  const shape = node(3, { 0: A, 7: B }), skin = node(3, { 0: A2, 7: B });
+  // Ten words that gzip can't shrink, so both parts are stored as they are.
+  const rand = mulberry(3), words = Uint32Array.from({ length: 10 }, () => Math.floor(rand() * 2 ** 32));
+  const file = await writeVdag([{ keys: keysOf(s), root: shape, D: 3, name: 'h', colour: { kind: 'baked', skin, words } }]);
+  const secs = sectionsIn(file), at = tag => secs.find(x => x.tag === tag).body;
+  assert.equal(toHex(at('NODE')), '01 00 00 81 00 03 03 01 00 01 ff');
+  const wordBytes = toHex(new Uint8Array(words.buffer));
+  assert.equal(toHex(at('ATTR')), `00 01 00 07 00 81 00 03 02 01 02 01 00 ${wordBytes}`);
+  const desc = JSON.parse(new TextDecoder().decode(at('DESC'))).worlds[0];
+  assert.deepEqual(desc.desc, { kind: 'baked' });
+  assert.deepEqual(desc.skin, { voxels: 10, nodes: 6 }, 'A\', B, the root and three leaves');
+  assert.equal(desc.nodes, 6);
+  assert.equal(desc.voxels, 11);
+  // The print, from ranks written out by hand: (1,0,0), (2,0,0), then B's 2³ block in octant order.
+  const ranks = new Map([['1,0,0', 0], ['2,0,0', 1]]);
+  for (let o = 0; o < 8; o++) ranks.set(`${4 + (o & 1)},${4 + (o >> 1 & 1)},${4 + (o >> 2)}`, 2 + o);
+  assert.equal(desc.print, colourPrint(s, skin, 3, (x, y, z) => words[ranks.get(`${x | 0},${y | 0},${z | 0}`)]));
+  // And back: the hand's ranks are the reader's.
+  const { worlds: [w] } = await readVdag(file);
+  const v = storeView({ keys: w.keys }), word = bakedWord(v, w.colour.skin, 3, w.colour.words);
+  for (const [k, r] of ranks){ const [x, y, z] = k.split(',').map(Number); assert.equal(word(x, y, z), words[r], k); assert.equal(v.query(w.colour.skin, 3, x, y, z), 1); }
+  assert.equal(createCounts(v).of(w.colour.skin), 10);
+  assert.equal(w.colourStatus, 'baked');
+  assert.equal(w.nodes, 6);
+});
+test('baked worlds, every voxel\'s word against a Morton decode', async () => {
+  const rand = mulberry(17);
+  for (let t = 0; t < 30; t++){
+    const D = 1 + (t % 5), p = rand(), q = rand(), shift = Math.floor(rand() * D), cells = new Map();
+    const on = (x, y, z) => { const k = `${x >> shift},${y >> shift},${z >> shift}`; if (!cells.has(k)) cells.set(k, rand() < p); return cells.get(k); };
+    // Every few worlds the skin is all of the shape (hollow), or none of it.
+    const kind = t % 6, inSkin = kind === 0 ? () => true : kind === 1 ? () => false : () => rand() < q;
+    const w = bakedWorld(D, on, inSkin, rand), file = await writeVdag([inputOf(w, 'b')]);
+    const { worlds: [back] } = await readVdag(file);
+    assertBaked(w, back, `D=${D} t=${t}`);
+    assert.equal(back.voxels, w.occ.reduce((a, v) => a + v, 0));
+    // What step 3's job reads: createBaked over the file's view gives the words.
+    const field = createBaked(storeView({ keys: back.keys }), back.colour.skin, D, back.colour.words), R = 2 ** D;
+    for (let i = 0; i < R ** 3; i++) if (w.sk[i]) assert.equal(field(i % R, (i / R | 0) % R, i / R / R | 0), w.words[w.rank[i]] & 0xffffff);
+    // Read and written again: the same bytes.
+    assert.deepEqual(await writeVdag([{ keys: back.keys, root: back.root, D, name: 'b', colour: back.colour }]), file);
+  }
+});
+test('a hollow world\'s skin is the shape: one back-reference', async () => {
+  const w = bakedWorld(5, (x, y, z) => (x - 16) ** 2 + (y - 16) ** 2 + (z - 16) ** 2 < 150, () => true, mulberry(2));
+  assert.equal(w.skin, w.root);
+  const file = await writeVdag([inputOf(w, 'hollow')]), attr = sectionsIn(file).find(x => x.tag === 'ATTR').body;
+  assert.equal(toHex(attr.subarray(0, 5)), '00 01 00 01 01', 'world 0, skin continues, stored, 1 byte: the 1st most recent level-5 node');
+  assertBaked(w, (await readVdag(file)).worlds[0], 'hollow');
+});
+test('several baked worlds: each ATTR goes on from NODE alone, in any order', async () => {
+  const rand = mulberry(23);
+  const a = bakedWorld(5, (x, y, z) => x + y < 40 && z > 3, (x, y, z) => z === 4 || x + y > 30, rand);
+  const b = bakedWorld(4, (x, y, z) => (x ^ y ^ z) & 1, () => rand() < 0.5, rand);
+  const c = bakedWorld(5, (x, y, z) => x + y < 40 && z > 3, (x, y, z) => z > 20, rand);       // a's shape, another skin
+  const l = (() => { const d = latticeDesc({ R: 5, n: [2, 1, 1] }), x = buildLattice(d); return { keys: keysOf(x.store), root: x.root, D: x.D, name: 'l', colour: { ...d, table: x.table } }; })();
+  const input = [inputOf(a, 'a'), l, inputOf(b, 'b'), inputOf(c, 'c')];
+  const file = await writeVdag(input, { colourOf }), { worlds } = await readVdag(file, { colourOf });
+  assertBaked(a, worlds[0], 'a'); assertBaked(b, worlds[2], 'b'); assertBaked(c, worlds[3], 'c');
+  assert.equal(worlds[1].colourStatus, 'same');
+  // Each world is still pruned to itself: a's keys hold a's shape and skin and nothing of c's.
+  const sv = storeView({ keys: worlds[0].keys });
+  assert.equal(sv.size, storeView({ keys: (await readVdag(await writeVdag([input[0]]))).worlds[0].keys }).size);
+  // The ATTR sections reversed, and moved in front of NODE: the same worlds.
+  const secs = sectionsIn(file), attrs = secs.filter(x => x.tag === 'ATTR'), rest = secs.filter(x => x.tag !== 'ATTR');
+  for (const order of [[...rest, ...attrs.slice().reverse()], [rest[0], ...attrs, ...rest.slice(1)]]){
+    const back = (await readVdag(fileOf(order), { colourOf })).worlds;
+    assertBaked(a, back[0], 'reordered a'); assertBaked(b, back[2], 'reordered b'); assertBaked(c, back[3], 'reordered c');
+  }
+  // Each one forgets its nodes: world 3's ATTR is the same bytes with world 0's colour gone.
+  const plain = await writeVdag([{ ...input[0], colour: null }, l, inputOf(b, 'b'), inputOf(c, 'c')], { colourOf });
+  const last = f => sectionsIn(f).filter(x => x.tag === 'ATTR').at(-1).body;
+  assert.equal(toHex(last(plain)), toHex(last(file)));
+  // c's skin shares a's shape, so it's smaller going on from the tables than on its own.
+  const alone = encodeGraph(c.store, [c.skin], [5]).length, coder = graphEncoder(c.store);
+  coder.encode([c.root], [5]);
+  assert.ok(coder.aside([c.skin], [5]).length < alone);
+});
+test('the graph coders: aside forgets, and decodes what it encoded', () => {
+  const w = bakedWorld(4, (x, y, z) => x < 10 || y > 3, (x, y, z) => x === 9 || y === 4 || z === 0, mulberry(4));
+  const enc = graphEncoder(w.store), head = enc.encode([w.root], [4]), one = enc.aside([w.skin], [4]), two = enc.aside([w.skin], [4]);
+  assert.equal(toHex(one), toHex(two), 'the second aside saw nothing of the first');
+  const dec = graphDecoder();
+  const [root] = dec.decode(head, [4]), [s1] = dec.aside(one, [4]), [s2] = dec.aside(two, [4]);
+  assert.equal(s1, s2);
+  assert.equal(dec.store.union(root, s1), root);
+  assert.equal(createCounts(dec.store).of(s1), w.sk.reduce((a, v) => a + v, 0));
+  // NODE made one level-4 node and each aside one more: 2 back is a forgotten one.
+  assert.equal(dec.decode(hex('01'), [4])[0], root);
+  assert.throws(() => dec.decode(hex('02'), [4]), /points 2 back at level 4, past the 1 nodes/);
+});
+test('baked lies: what the file says about its colours is held to them', async () => {
+  const rand = mulberry(29), w = bakedWorld(4, (x, y, z) => x + y + z < 30, (x, y, z) => x + y + z > 20, rand);
+  const plain = denseWorld(3, (x, y) => x < y);
+  const file = await writeVdag([inputOf(w, 'w'), { keys: keysOf(plain.store), root: plain.root, D: 3, name: 'p' }]), secs = sectionsIn(file);
+  const attr = secs.find(x => x.tag === 'ATTR'), others = secs.filter(x => x !== attr);
+  const n = attr.body[3];   // the skin's length (one byte here)
+  assert.ok(n < 128 && attr.body[4 + n] === 1 && attr.body[5 + n] === 0, 'a skin under 128 bytes and stored words, or the edits below miss');
+  const head = attr.body.subarray(0, 6 + n), wordsAt = attr.body.subarray(6 + n);
+  const withAttr = body => fileOf([...others, { tag: 'ATTR', body }]);
+  const cat = (...bs) => { const o = new Uint8Array(bs.reduce((a, b) => a + b.length, 0)); let p = 0; for (const b of bs){ o.set(b, p); p += b.length; } return o; };
+  assertBaked(w, (await readVdag(withAttr(attr.body))).worlds[0], 'as written');
+  await assert.rejects(readVdag(fileOf(others)), /baked colours are missing/);
+  await assert.rejects(readVdag(fileOf([...secs, attr])), /two ATTR sections/);
+  // An empty skin and no words, which decode at any depth, for the plain world.
+  await assert.rejects(readVdag(fileOf([...secs, { tag: 'ATTR', body: hex('01 01 00 02 00 00 01 00') }])), /doesn't mention/);
+  await assert.rejects(readVdag(withAttr(cat(hex('05'), attr.body.subarray(1)))), /isn't there/);
+  await assert.rejects(readVdag(withAttr(cat(hex('00 09'), attr.body.subarray(2)))), /skin encoding 9/);
+  await assert.rejects(readVdag(withAttr(cat(head.subarray(0, 4 + n), hex('07 00'), wordsAt))), /word encoding 7/);
+  await assert.rejects(readVdag(withAttr(cat(head, wordsAt.subarray(4)))), /baked words for/, 'a word short');
+  await assert.rejects(readVdag(withAttr(cat(head, wordsAt.subarray(1)))), /whole 32-bit words/);
+  await assert.rejects(readVdag(withAttr(cat(head, wordsAt.slice().reverse()))), /match their print/);
+  await assert.rejects(readVdag(withAttr(cat(head.subarray(0, 3), hex('7f'), head.subarray(4)))), /ends early/);
+  await assert.rejects(readVdag(fileOf(withDesc(secs, d => { d.worlds[0].skin.voxels++; return d; }))), /skin has .* not the/);
+  await assert.rejects(readVdag(fileOf(withDesc(secs, d => { d.worlds[0].skin.nodes--; return d; }))), /skin has .* not the/);
+  await assert.rejects(readVdag(fileOf(withDesc(secs, d => { delete d.worlds[0].skin; return d; }))), /baked colours/);
+  await assert.rejects(readVdag(fileOf(withDesc(secs, d => { d.worlds[0].desc = { kind: 'kit' }; return d; }))), /baked colours/);
+  await assert.rejects(readVdag(fileOf(withDesc(others, d => { d.worlds[1].skin = { voxels: 0, nodes: 0 }; return d; }))), /missing/);
+  // A skin that isn't inside its shape, with every count beside it true: the writer doesn't look, the reader does.
+  const out = bakedWorld(4, (x, y, z) => x + y + z < 30, () => true, rand), other = bakedWorld(4, (x, y, z) => x + y + z < 31, () => true, rand);
+  const m = out.store.importKeys(keysOf(other.store));
+  await assert.rejects(readVdag(await writeVdag([{ ...inputOf(out, 'o'), colour: { kind: 'baked', skin: m[other.skin], words: other.words } }])), /isn't inside its shape/);
+  // A bare file can't have one.
+  const bare = fileOf([{ tag: 'DESC', body: new TextEncoder().encode('{"kind":"one"}') }, { tag: 'ROOT', body: hex('01 03') }, { tag: 'NODE', body: cat(hex('01 00'), encodeGraph(plain.store, [plain.root], [3])) }]);
+  assert.equal((await readVdag(bare)).worlds[0].voxels, plain.occ.reduce((a, v) => a + v, 0));
+  await assert.rejects(readVdag(fileOf([...sectionsIn(bare), { tag: 'ATTR', body: hex('00') }])), /before world lists/);
+});
+test('the writer refuses a baked colour that isn\'t one', async () => {
+  const w = bakedWorld(3, (x, y) => x < y, (x, y, z) => z < 4, mulberry(8));
+  await assert.rejects(writeVdag([{ ...inputOf(w, 'w'), colour: { kind: 'baked', skin: w.skin, words: w.words.subarray(1) } }]), /words for/);
+  await assert.rejects(writeVdag([{ ...inputOf(w, 'w'), colour: { kind: 'baked', skin: w.skin, words: [...w.words] } }]), /Uint32Array/);
+  const lower = w.store.child(w.skin, 0) || w.store.child(w.skin, 1);
+  await assert.rejects(writeVdag([{ ...inputOf(w, 'w'), colour: { kind: 'baked', skin: lower, words: w.words } }]), /level/);
 });

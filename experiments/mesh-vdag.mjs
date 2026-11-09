@@ -8,17 +8,18 @@
    asset (10 for the knight, against well under one at D ≤ 10) and up to
    1.3 GB, so it runs only when asked: --D=8,10,12 (your call, 2026-11-08).
 
-   Writes <out>/<name>-d<D>.vdag for each D (one world each, shape only) and
-   <out>/<name>-d<D>-front.png, -side.png: the voxels seen along −z and −x,
-   each coloured from the asset's base-colour texture by the nearest triangle,
-   which is what a baked word would hold. <out> defaults to the asset's folder
-   (the folder above it if the .glb sits in one called source/).
+   Writes <out>/<name>-d<D>.vdag for each D (one world each) and
+   <out>/<name>-d<D>-front.png, -side.png, -top.png: the voxels seen along
+   −z, −x and −y, each coloured from the asset's base-colour texture by the
+   nearest triangle, which is what a baked word holds. <out> defaults to the
+   asset's folder (the folder above it if the .glb sits in one called
+   source/).
 
-   Why the files carry no colour: a world file's colour is a name resolved by
-   colours.js (vdag-core.js's header), and baked words aren't in the format
-   yet (binaryoutput §6; colororgeneralfields §4 and §7). The previews show
-   what the bake gives, so the format question can be decided against a real
-   asset.
+   The file's colour is baked (glb-colour-plan step 4): the world's colour is
+   { kind: 'baked', skin, words }, and vdag-core writes the skin and the
+   words in an ATTR section beside the shape. With --bake=off (or in centres
+   mode) the file is the shape alone, byte for byte what it was before
+   ATTR.
 
    What a real asset brought that the stand-ins didn't (the first one tried:
    21,333 triangles from Blender's glTF exporter):
@@ -42,15 +43,19 @@
    The bake (docs/glb-colour-plan.md step 1). In conservative mode the script
    also builds the *skin*, the voxels that get a baked word (every voxel that
    can show; mesh-asset.mjs's skinOf), and bakes one word per skin voxel in
-   rank order (bakeSkin). The words aren't written yet: the file's ATTR
-   section is step 4. What it holds to, and stops on if it fails:
+   rank order (bakeSkin), and writes both into the file. What it holds to,
+   and stops on if it fails:
      - the skin lies inside the shape, by id, at every depth;
      - every lod-0 record (the renderer's shown voxels, fastChunk) lies in
        the skin, at every depth;
      - at D = 8, the skin equals a dense oracle of its own, and every word
        equals baker's colour at its voxel, visited in Morton order by a
        decode of the rank (not the walk).
-   Then it prints what the bake costs. In centres mode a shown voxel needn't
+     - the file, read back and written again, is the same bytes: the same
+       shape, skin and words (the writer's bytes depend only on the world).
+   Then it prints what the bake costs, and what each part of the file
+   costs: the shape's graph, the skin's (going on from the shape's level
+   tables, against its own), the words. In centres mode a shown voxel needn't
    be touched, so there is no bake (--bake=off skips it anywhere).
    --hollow writes the skin as the world's shape: the inside is dropped, and
    the words' DAG is the shape (glb-colour-plan §3, decision 5). Seen from
@@ -61,9 +66,9 @@
 import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createCounts, prune } from '../dag-core.js';
+import { createCounts, prune, storeView } from '../dag-core.js';
 import { rgb8 } from '../attr-core.js';
-import { writeVdag, readVdag } from '../vdag-core.js';
+import { writeVdag, readVdag, encodeGraph } from '../vdag-core.js';
 import { voxelize, denseOracle } from './mesh-core.mjs';
 import { readGlb, analyse, place, sampler, cutouts, baker, preview, VIEWS, skinOf, skinOracle, bakeSkin, shownOutside, bakedCost } from './mesh-asset.mjs';
 import { createBaked } from '../baked-core.js';
@@ -82,6 +87,22 @@ const NAME = opt('name', HASHY ? path.basename(OUT) : BASE);
 const SLUG = NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const fmt = (x, d = 0) => x.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
 const say = s => console.log(s);
+// A file's NODE bytes, and its ATTR's skin and words (vdag-core.js's layout).
+function fileParts(file){
+  const dv = new DataView(file.buffer, file.byteOffset, file.byteLength), out = { node: 0, skin: 0, words: 0, attr: 0 };
+  for (let p = 8; p < file.length;){
+    const tag = String.fromCharCode(...file.subarray(p, p + 4)), n = dv.getUint32(p + 4, true), b = file.subarray(p + 8, p + 8 + n);
+    if (tag === 'NODE') out.node = n - 2;
+    if (tag === 'ATTR'){
+      let q = 1; while (b[q - 1] >= 128) q++;                 // the world's varint
+      q += 2;
+      let len = 0, m = 1; for (;;){ const x = b[q++]; len += (x & 127) * m; m *= 128; if (x < 128) break; }
+      Object.assign(out, { attr: n, skin: len, words: n - q - len - 2 });
+    }
+    p += 8 + n;
+  }
+  return out;
+}
 
 /* ---- run ------------------------------------------------------------------------------------ */
 const BAKED = [];
@@ -114,9 +135,10 @@ for (const D of DEPTHS){
     if (diff) throw new Error(`D = 8: ${diff} voxels differ from the dense oracle`);
   }
   // The skin and its words, in the shape's store. Built before the snapshot;
-  // prune keeps only what the written root reaches, so the shape's file is
-  // byte for byte what it was without the bake.
-  let world = b.root;
+  // the writer keeps only what the roots reach (the shape's, and the skin's
+  // when the colour is written), so the shape's NODE section is byte for
+  // byte what it was without the bake.
+  let world = b.root, colour = null;
   if (BAKE){
     const st = b.store, sk = skinOf(M, D, st, b.root);
     if (st.union(b.root, sk.root) !== b.root) throw new Error(`D = ${D}: the skin isn't inside the shape`);
@@ -151,8 +173,11 @@ for (const D of DEPTHS){
                  gzip: gz.length, skinMs: sk.ms, bakeMs: W.ms, tests: W.tests, fellBack: W.fellBack, checked: D === 8,
                  field: { bytes: field.bytes, ms: fieldMs, cost } });
     if (HOLLOW) world = sk.root;
+    colour = { kind: 'baked', skin: sk.root, words: W.words };
   }
-  const { keys, map } = prune(b.store.snapshot().keys, [world]), root = map[world];
+  // The writer prunes to what the roots reach (the skin's too); keys here are
+  // for the node count, the shape's alone, as the file's DESC says.
+  const all = b.store.snapshot().keys, { keys } = prune(all, [world]);
   // In front of the asset (+z), looking back along −z at the middle of its
   // box, far enough to see all of it: level with a tall asset, from above
   // (0.45 rad) a flat one such as a level.
@@ -161,14 +186,21 @@ for (const D of DEPTHS){
   const tall = e[1] >= 0.5 * Math.max(e[0], e[2]), elev = tall ? 0.05 : 0.5, dist = tall ? 1.55 * Math.max(e[0], e[1]) + e[2] / 2 : 0.8 * Math.max(e[0], e[2]);
   const view = { eye: [c[0], c[1] + dist * Math.sin(elev), c[2] + dist * Math.cos(elev)], yaw: Math.PI, pitch: -elev };
   const t1 = performance.now();
-  const bytes = await writeVdag([{ keys, root, D, name: `${NAME} (D = ${D})`, colour: null, view, source: null }]);
+  const bytes = await writeVdag([{ keys: all, root: world, D, name: `${NAME} (D = ${D})`, colour, view, source: null }]);
   const out = path.join(OUT, `${SLUG}-d${D}.vdag`);
   fs.writeFileSync(out, bytes);
   // Read back and written again: the writer's bytes depend only on the world,
   // so the same bytes mean the file holds this world, node for node.
   const t2 = performance.now(), { worlds: [back] } = await readVdag(bytes);
-  const again = await writeVdag([{ keys: back.keys, root: back.root, D, name: back.name, colour: null, view: back.view, source: null }]);
-  const voxels = createCounts(b.store).of(world), same = back.voxels === voxels && Buffer.compare(Buffer.from(again), Buffer.from(bytes)) === 0;
+  const again = await writeVdag([{ keys: back.keys, root: back.root, D, name: back.name, colour: back.colour, view: back.view, source: null }]);
+  const voxels = createCounts(b.store).of(world), same = back.voxels === voxels && Buffer.compare(Buffer.from(again), Buffer.from(bytes)) === 0
+    && (colour ? back.colourStatus === 'baked' : back.colour === null);
+  if (!same) throw new Error(`D = ${D}: the file doesn't read back as the world written`);
+  if (colour){
+    // What each part costs. The skin alone: its own graph, gzipped as the file would.
+    const e = BAKED.at(-1), parts = fileParts(bytes), sp = prune(all, [colour.skin]), sv = storeView({ keys: sp.keys });
+    e.file = { ...parts, total: bytes.length, skinAlone: zlib.gzipSync(encodeGraph(sv, [sp.map[colour.skin]], [D])).length };
+  }
   const bake = baker(G, M, sample), store = b.store;
   for (const v of Object.keys(VIEWS)) fs.writeFileSync(path.join(OUT, `${SLUG}-d${D}-${v}.png`), preview(store, world, D, bake, v));
   const t3 = performance.now();
@@ -185,6 +217,17 @@ if (BAKED.length){
   say('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   const mb = n => `${fmt(n / 2 ** 20, 1)} MB`, pc = (a, b) => `${fmt(100 * a / b, 1)}%`;
   for (const e of BAKED) say(`| ${e.D} | ${fmt(e.skin)} | ${pc(e.skin, e.voxels)} | ${fmt(e.near)} | ${fmt(e.solid.shown)} | ${pc(e.solid.shown, e.skin)} | ${fmt(e.shapeNodes)} | ${fmt(e.skinNodes)} | ${fmt(e.bothNodes)} | ${mb(4 * e.skin)} | ${mb(e.gzip)} | ${fmt(e.gzip / e.skin, 2)} | ${fmt(e.skinMs / 1000, 1)} | ${fmt(e.bakeMs / 1000, 1)} | ${fmt(e.tests / e.skin, 1)} | ${fmt(e.solid.quads)} | ${fmt(e.hollow.quads)} (${fmt(e.hollow.quads / e.solid.quads, 2)}×) |`);
+  // The file (step 4): the shape's graph (NODE), the skin's going on from
+  // its level tables and on its own, and the words, all as written (gzip
+  // where it wins). A hollow world's skin is the shape: a back-reference.
+  say('\n## The file\n');
+  say('| D | file | shape graph | skin graph | skin on its own | saved | words | B a word | words of file |');
+  say('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  const kb = n => `${fmt(n / 1024, 0)} KB`;
+  for (const e of BAKED) if (e.file){
+    const f = e.file;
+    say(`| ${e.D} | ${kb(f.total)} | ${kb(f.node)} | ${kb(f.skin)} | ${kb(f.skinAlone)} | ${fmt(100 * (1 - f.skin / f.skinAlone), 0)}% | ${kb(f.words)} | ${fmt(f.words / e.skin, 2)} | ${fmt(100 * f.words / f.total, 0)}% |`);
+  }
   // The baked field: block sums built once, then a mean per drawn record
   // (main and seam tail) at each lod the streamer draws. Climbed: a cell with
   // no skin that took an ancestor's mean within its chunk; world: no skin in
