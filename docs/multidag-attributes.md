@@ -7,7 +7,7 @@ Your answers to [colororgeneralfields.md](colororgeneralfields.md) §9 sent four
 - a second DAG for materials (5);
 - the holes coarse lods make in thin content (7).
 
-You added: "I've been thinking a lot about multiple DAGs per scene", and "if we figure out generalized 3D attribute fields". This doc starts that discussion. It has no new measurements. It lays out the shapes, what each would change, and the experiments that would decide between them. My recommendations are marked; everything else is a question.
+You added: "I've been thinking a lot about multiple DAGs per scene", and "if we figure out generalized 3D attribute fields". This doc starts that discussion. It began with no new measurements; E1 and E3 have since run (§11). It lays out the shapes, what each would change, and the experiments that would decide between them. My recommendations are marked; everything else is a question.
 
 ## The short version
 
@@ -151,9 +151,9 @@ Each is a CPU sketch, like the mesh sketch, over worlds and assets we already ha
 
 | # | question | the sketch | what it decides |
 |---|---|---|---|
-| E1 | how well labels share | label DAGs for the caves (rock, sea, lava, air, from `cavePlan`) and the Halloween pack's swatches at D = 8–12: shapes A and B side by side (§3) | B over A, and whether colour-as-labels (§5.3) is real |
+| E1 *(run, §11)* | how well labels share | label DAGs for the caves (rock, sea, lava, air, from `cavePlan`) and the Halloween pack's swatches at D = 8–12: shapes A and B side by side (§3) | B over A, and whether colour-as-labels (§5.3) is real |
 | E2 | baked storage | on the five assets at D = 10: K = 1, the exact shown index, and block palettes, in bytes | the baked format (questions 2 and 3) |
-| E3 | the material's coarse rule | exact plurality from label histograms against the sampled approximation, lods 1–4, on E1's worlds | whether the approximation is good enough where labels exist |
+| E3 *(run, §11)* | the material's coarse rule | exact plurality from label histograms against the sampled approximation, lods 1–4, on E1's worlds | whether the approximation is good enough where labels exist |
 | E4 | holes in thin content | the level and the pack: coverage under *any*, *adaptive*, *opacity* and a per-axis *adaptive*, and with ground solidified on import | which of §7's fixes first |
 | E5 | two roots in the streamer | `stream-sim.mjs` with a (shape, label) tuple: stamps, flips, frame invariants | whether the transaction model holds for a stack |
 
@@ -213,6 +213,17 @@ What follows from them:
 - **E5 (root tuples in `stream-sim.mjs`) comes before any label reaches the viewer.**
 - **The other changes, on that path:** `dag-core`'s typed leaves, label `fromField`, and the word's A byte from the label DAG.
 
+## 11. E1 + E3, run 2026-11-08
+
+On the caves, D = 8 to 12. The full note is [labels-log.md](labels-log.md), and the numbers are in [labels-results.md](labels-results.md) (`node experiments/label-sketch.mjs`). In short:
+
+- **§3's B needs air as "don't care" in the label DAG.** With air as a label, the label DAG is A itself, and B costs the shape twice (1.95× A). Masked, B is within 1.1% of A.
+- **Labels are cheap in the caves either way**: 6–10% over the shape DAG. The caves have no product problem: nothing repeats in two materials, so E1 there can't show B beating A by size, only matching it.
+- **Histograms are small**: 98% of nodes hold one material plus air. Under masked B only the (shape, mixed label) pairs need one, 6.4% of A's nodes at D = 12.
+- **The sampled material rule fails on the surface.** It reads sub-cell centres, which are often air in a partial cell. At meanDepth 1, 14–25% of partial cells get no material, while wrong answers are under 0.02% of cells. So the exact rule is needed where labels exist, and baked-only materials should be sampled at occupied voxels.
+
+Your answers are labels-log.md §8: masked B; materials come from a label DAG (exact) or from baked words (sampled at occupied voxels), never from a named field read at a point; and **E1b next** (the kit with materials per part, slot and assembly, then the Halloween pack), before typed leaves and E4.
+
 ## References
 
 From memory, to be checked before anything leans on them:
@@ -230,6 +241,7 @@ From memory, to be checked before anything leans on them:
 | | |
 |---|---|
 | **Quoted, measured earlier** | *adaptive* on sheets (coverage-findings §3); K = 1's words and patches, and the prefix sums (colororgeneralfields §4); the kit's per-node fields (dagconvolutions §5); the sea under walkers (actors.md) |
-| **Reasoned, not measured** | separate DAGs sharing better than combined ones (§3); label histograms being small (§6); colour-as-labels on stylized assets (§5.3) |
+| **Measured since (§11)** | label histograms being small (§6); separate DAGs costing no more than combined ones, on the caves |
+| **Reasoned, not measured** | separate DAGs sharing *better* than combined ones where a shape repeats in several materials (§3); colour-as-labels on stylized assets (§5.3) |
 | **From memory** | the references; "the mode of an array range is hard" (true in general, with sub-linear but not constant-time structures) |
-| **Not built** | everything in §3–§8 |
+| **Not built** | everything in §3–§8 but E1 and E3's sketch and the caves' label classifier |

@@ -17,13 +17,16 @@
      water and lava meet air only at their flat tops;
    - the colour field names what the oracle names: water or lava in a
      pool, the sea's blue in the sea;
-   - the descriptor's checks, and a plan is its descriptor. */
+   - the descriptor's checks, and a plan is its descriptor;
+   - the labels (docs/multidag-attributes.md §8 E1): caveLabelCell's every
+     claim, stamped densely at D = 8, against voxelLabel voxel for voxel,
+     fast and plain, and its masked form on every occupied voxel. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createCounts, prune } from '../dag-core.js';
 import { rgb8 } from '../attr-core.js';
 import { caveDesc, cavePlan, caveInfo, caveFieldAt, voxelKind, buildCaves, cavePartsOf, buildCavePart, mergeCavePart,
-         assembleCaves, buildCavesInParts, caveColour } from '../cave-core.js';
+         assembleCaves, buildCavesInParts, caveColour, caveLabelCell, voxelLabel, heightsOf, AIR, CAVE_LABELS } from '../cave-core.js';
 
 const rng = seed => () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
 
@@ -165,4 +168,61 @@ test('the descriptor', () => {
   delete a.planMs; delete b.planMs; delete a2.planMs;
   assert.notDeepEqual(a, b);
   assert.deepEqual(a, a2);
+});
+
+/* Every answer a classifier gives, stamped over its cell's voxels inside
+   the window [lo, hi) (the world, by default): a uniform claim at level k
+   is held to every voxel of it the window holds, so a term that says
+   "all" too early shows as a wrong voxel. Cells outside the window aren't
+   asked, which costs their children inheritance and nothing else. */
+function stampLabels(D, cell, lo = [0, 0, 0], hi = [2 ** D, 2 ** D, 2 ** D]){
+  const n = hi.map((v, a) => v - lo[a]), out = new Uint8Array(n[0] * n[1] * n[2]);
+  const rec = (k, X, Y, Z) => {
+    const s = 2 ** k, a = [X * s, Y * s, Z * s];
+    if (a.some((v, i) => v + s <= lo[i] || v >= hi[i])) return;
+    const v = cell(k, X, Y, Z);
+    if (v === -1){
+      if (k === 0) throw new Error(`undecided voxel ${X} ${Y} ${Z}`);
+      for (let o = 0; o < 8; o++) rec(k - 1, 2 * X + (o & 1), 2 * Y + (o >> 1 & 1), 2 * Z + (o >> 2));
+      return;
+    }
+    const b = a.map((v, i) => Math.max(v, lo[i]) - lo[i]), e = a.map((v, i) => Math.min(v + s, hi[i]) - lo[i]);
+    for (let z = b[2]; z < e[2]; z++) for (let y = b[1]; y < e[1]; y++) out.fill(v, b[0] + n[0] * (y + n[1] * z), e[0] + n[0] * (y + n[1] * z));
+  };
+  rec(D, 0, 0, 0);
+  return out;
+}
+const labelsIn = (plan, lo, hi) => {
+  const n = hi.map((v, a) => v - lo[a]), out = new Uint8Array(n[0] * n[1] * n[2]);
+  for (let z = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++)
+    out[x + n[0] * (y + n[1] * z)] = voxelLabel(plan, lo[0] + x, lo[1] + y, lo[2] + z);
+  return out;
+};
+const wrong = (got, want, onlyOccupied = false) => {
+  let bad = 0;
+  for (let i = 0; i < got.length; i++) if ((!onlyOccupied || want[i] !== AIR) && got[i] !== want[i]) bad++;
+  return bad;
+};
+
+test('the labels against voxelLabel: D = 8 whole, and every pool of a D = 10 world with lava', () => {
+  // D = 8 has no lava in any seed tried (40 of them): lava wants a chamber
+  // below lavaY, and at S = 256 that's a band 20 voxels deep.
+  const desc = caveDesc({ D: 8, G: 48, seed: 7 }), plan = cavePlan(desc), S = 256, hts = heightsOf(plan, 0, 0, S);
+  const want = labelsIn(plan, [0, 0, 0], [S, S, S]), seen = new Array(CAVE_LABELS.length).fill(0);
+  for (const L of want) seen[L]++;
+  assert.ok(seen.slice(0, 4).every(n => n > 0), `air, rock, sea and water occur: ${seen}`);
+  for (const fast of [true, false]) assert.equal(wrong(stampLabels(desc.D, caveLabelCell(plan, hts, { fast })), want), 0, `fast: ${fast}`);
+  assert.equal(wrong(stampLabels(desc.D, caveLabelCell(plan, hts, { masked: true })), want, true), 0, 'masked, on occupied voxels');
+
+  // D = 10, seed 9: six pools, one of them lava. Each pool's box, grown by 4.
+  const d10 = caveDesc({ D: 10, seed: 9 }), p10 = cavePlan(d10), h10 = heightsOf(p10, 0, 0, p10.S), kinds = new Set();
+  const pools = p10.chambers.filter(c => c.pool);
+  assert.ok(pools.some(c => c.pool.lava) && pools.some(c => !c.pool.lava), 'water and lava pools');
+  for (const ch of pools){
+    const lo = ch.box[0].map(v => Math.max(0, v - 4)), hi = ch.box[1].map(v => Math.min(p10.S, v + 5)), w = labelsIn(p10, lo, hi);
+    for (const L of w) kinds.add(L);
+    for (const masked of [false, true])
+      assert.equal(wrong(stampLabels(d10.D, caveLabelCell(p10, h10, { masked }), lo, hi), w, masked), 0, `pool at ${ch.c}, masked: ${masked}`);
+  }
+  assert.ok(kinds.has(4) && kinds.has(3), `lava and water voxels in the windows: ${[...kinds]}`);
 });
