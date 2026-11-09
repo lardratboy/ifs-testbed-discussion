@@ -7,7 +7,8 @@
    pins them) and draw the frame its original drew, **byte for byte**, raster
    only and ray only: that's the shape, the tables and the colour words at
    once. Then a real drop, the bytes written again from the file, bad files,
-   stale colour, a name that's markup, and supersession both ways.
+   stale colour, a name that's markup, a baked world (drawn as its shape until
+   glb-colour step 5, exported with its colours), and supersession both ways.
 
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
@@ -98,6 +99,20 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   assert.ok(r.stale.option, 'the name should still show, as text');
   assert.ok(r.stale.noUrl, 'a world with no source should link nowhere');
   assert.ok(r.small.refused, r.small.said);
+  // A baked world, shape only until step 5: the plain ball's frame, its colours kept for the export.
+  assert.equal(r.baked.status, 'baked', r.baked.said);
+  assert.equal(r.baked.colour, null, 'a baked colour reached the snapshot before step 5');
+  assert.equal(r.baked.bits, 6);
+  assert.equal(r.baked.words, r.baked.wantWords);
+  assert.equal(r.baked.colourMode, 3, 'no colour drawn: gamut');
+  assert.equal(r.baked.plainMode, 3);
+  assert.ok(r.baked.converged, 'the balls didn\'t converge');
+  assert.equal(r.baked.differRaster, 0, 'the baked ball\'s raster frame isn\'t the plain ball\'s');
+  assert.equal(r.baked.differRay, 0, 'the baked ball\'s ray frame isn\'t the plain ball\'s');
+  assert.ok(r.baked.lit > 500, `the ball drew almost nothing (${r.baked.lit})`);
+  assert.equal(r.baked.failed, 0);
+  assert.ok(r.baked.note, 'the HUD didn\'t say the colour isn\'t drawn');
+  assert.ok(r.baked.rewriteSame, 'exporting the baked world gave other bytes');
   assert.equal(r.fileBeatsBuild.landed, false, 'a superseded build installed');
   assert.ok(r.fileBeatsBuild.shown, 'the file should have won');
   assert.equal(r.buildBeatsFile.shown, 'shape:sphere', 'the file took the screen from a world asked for later');

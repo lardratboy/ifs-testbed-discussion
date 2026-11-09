@@ -4211,7 +4211,33 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       const file = await core.writeVdag([{ keys: s.snapshot().keys, root: small, D: 5, name: 'small' }, { keys: s.snapshot().keys, root: 0, D: 8, name: 'nothing' }]);
       const said = await opened(viaDrop, [['small.vdag', file]]);
       report.small = { said, refused: /D = 5/.test(said) && /empty/.test(said) }; }
-    // 10. Supersession. A file opened while a slow build runs wins and the
+    // 10. A baked world (glb-colour step 4): a ball whose shell is its skin,
+    // words at six bits. Until step 5 it draws without its colour, so its
+    // frame is the plain ball's, byte for byte, on both paths; the HUD says
+    // why; and exporting it writes its colours back: the same bytes.
+    { const D = 7, R = 128, shape = new Uint32Array(R ** 3), skinOcc = new Uint32Array(R ** 3);
+      for (let z = 0, i = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++, i++){
+        const d2 = (x + 0.5 - 64) ** 2 + (y + 0.5 - 64) ** 2 + (z + 0.5 - 64) ** 2;
+        if (d2 < 40 * 40){ shape[i] = 1; if (d2 >= 37 * 37) skinOcc[i] = 1; }
+      }
+      const s = createStore(), root = s.fromDense(shape, R).root, skin = s.fromDense(skinOcc, R).root, n = createCounts(s).of(skin);
+      const words = Uint32Array.from({ length: n }, (_, i) => Math.imul(i + 1, 2654435761) >>> 8);
+      const view = { eye: [64.5, 70.5, -30], yaw: 0, pitch: -0.05 }, keys = s.snapshot().keys;
+      const plainFile = await core.writeVdag([{ keys, root, D, name: 'ball', view }]);
+      const bakedFile = await core.writeVdag([{ keys, root, D, name: 'baked ball', colour: { kind: 'baked', skin, words, bits: 6 }, view }]);
+      setHud(false);
+      await opened(viaDrop, [['ball.vdag', plainFile]]);
+      const plain = await frames(), plainMode = state.color;
+      const said = await opened(viaDrop, [['baked-ball.vdag', bakedFile]]);
+      const f = await frames();
+      frame({ draw: false }); hud(); await sleep(50);
+      report.baked = { said, status: W.file?.colourStatus, colour: W.colour, colourMode: state.color, plainMode, bits: W.file?.colour?.bits, words: W.file?.colour?.words?.length, wantWords: n,
+                       converged: plain.convergedoff && plain.converged0 && f.convergedoff && f.converged0,
+                       differRaster: differ(f.off, plain.off), differRay: differ(f['0'], plain['0']), lit: lit(f.off), failed: streamer.S.stats.failed,
+                       note: /baked colour in the file, not drawn yet/.test($('hud').textContent) };
+      const back = await clickExport('fileExport');
+      report.baked.rewriteSame = back.bytes.length === bakedFile.length && back.bytes.every((v, i) => v === bakedFile[i]); }
+    // 11. Supersession. A file opened while a slow build runs wins and the
     // build never lands; a world asked for while a file reads wins, and the
     // file's worlds wait on the shelf.
     { state.world = 'lattice:1'; state.lattice = latticeDesc({ R: 64, n: 4 }); fillWorlds(); fillDepth();

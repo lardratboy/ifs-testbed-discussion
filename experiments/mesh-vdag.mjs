@@ -2,7 +2,7 @@
    §3, with an asset in place of the sketch's stand-ins. Not the engine.
 
      node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10] [--mode=conservative|centres] [--out=dir] [--name=…]
-                                    [--hollow] [--bake=off]
+                                    [--hollow] [--bake=off] [--bits=6|8]
 
    D = 8 and 10 by default. D = 12 is the hard test, but it takes minutes an
    asset (10 for the knight, against well under one at D ≤ 10) and up to
@@ -17,9 +17,10 @@
 
    The file's colour is baked (glb-colour-plan step 4): the world's colour is
    { kind: 'baked', skin, words }, and vdag-core writes the skin and the
-   words in an ATTR section beside the shape. With --bake=off (or in centres
-   mode) the file is the shape alone, byte for byte what it was before
-   ATTR.
+   words in an ATTR section beside the shape, at six bits a channel by
+   default (--bits=8 keeps the baked eight; glb-colour-log §5). With
+   --bake=off (or in centres mode) the file is the shape alone, byte for
+   byte what it was before ATTR.
 
    What a real asset brought that the stand-ins didn't (the first one tried:
    21,333 triangles from Blender's glTF exporter):
@@ -52,7 +53,10 @@
        equals baker's colour at its voxel, visited in Morton order by a
        decode of the rank (not the walk).
      - the file, read back and written again, is the same bytes: the same
-       shape, skin and words (the writer's bytes depend only on the world).
+       shape, skin and words (the writer's bytes depend only on the world);
+     - at six bits, every lod-0 word the job makes from the file's words is
+       the one it makes from the baked words, and no coarse channel moves by
+       more than one 6-bit step (bitsCost), at lods 0–4.
    Then it prints what the bake costs, and what each part of the file
    costs: the shape's graph, the skin's (going on from the shape's level
    tables, against its own), the words. In centres mode a shown voxel needn't
@@ -70,14 +74,15 @@ import { createCounts, prune, storeView } from '../dag-core.js';
 import { rgb8 } from '../attr-core.js';
 import { writeVdag, readVdag, encodeGraph } from '../vdag-core.js';
 import { voxelize, denseOracle } from './mesh-core.mjs';
-import { readGlb, analyse, place, sampler, cutouts, baker, preview, VIEWS, skinOf, skinOracle, bakeSkin, shownOutside, bakedCost } from './mesh-asset.mjs';
+import { readGlb, analyse, place, sampler, cutouts, baker, preview, VIEWS, skinOf, skinOracle, bakeSkin, shownOutside, bakedCost, bitsCost } from './mesh-asset.mjs';
 import { createBaked } from '../baked-core.js';
 
 const args = process.argv.slice(2), opt = (k, d) => { const a = args.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : d; };
 const file = args.find(a => !a.startsWith('--'));
 if (!file){ console.error('usage: node experiments/mesh-vdag.mjs <asset.glb> [--D=8,10] [--mode=conservative|centres] [--out=dir]'); process.exit(1); }
 const DEPTHS = opt('D', '8,10').split(',').map(Number), MODE = opt('mode', 'conservative');
-const HOLLOW = args.includes('--hollow'), BAKE = MODE === 'conservative' && opt('bake', 'on') !== 'off';
+const HOLLOW = args.includes('--hollow'), BAKE = MODE === 'conservative' && opt('bake', 'on') !== 'off', BITS = +opt('bits', '6');
+if (BITS !== 6 && BITS !== 8){ console.error('--bits is 6 or 8'); process.exit(1); }
 if (HOLLOW && !BAKE){ console.error('--hollow writes the skin, which needs the bake (conservative mode, no --bake=off)'); process.exit(1); }
 const dir = path.dirname(path.resolve(file)), OUT = path.resolve(opt('out', path.basename(dir) === 'source' ? path.dirname(dir) : dir));
 // A generator's hash or UUID for a file name (Tripo's) says nothing: the
@@ -105,7 +110,7 @@ function fileParts(file){
 }
 
 /* ---- run ------------------------------------------------------------------------------------ */
-const BAKED = [];
+const BAKED = [], W8 = new Map();
 const t0 = performance.now(), G = readGlb(file), A = analyse(G);
 say(`# ${NAME}\n`);
 say(`${fmt(A.nt)} triangles (${G.meshes} meshes, ${G.instances} placed), ${fmt(A.nv)} vertices after welding, ${fmt(A.comps.length)} components${G.generator ? ` (${G.generator})` : ''}${G.CO ? ', vertex colours' : ''}.`);
@@ -173,7 +178,8 @@ for (const D of DEPTHS){
                  gzip: gz.length, skinMs: sk.ms, bakeMs: W.ms, tests: W.tests, fellBack: W.fellBack, checked: D === 8,
                  field: { bytes: field.bytes, ms: fieldMs, cost } });
     if (HOLLOW) world = sk.root;
-    colour = { kind: 'baked', skin: sk.root, words: W.words };
+    W8.set(D, W.words);
+    colour = { kind: 'baked', skin: sk.root, words: W.words, bits: BITS };
   }
   // The writer prunes to what the roots reach (the skin's too); keys here are
   // for the node count, the shape's alone, as the file's DESC says.
@@ -200,6 +206,12 @@ for (const D of DEPTHS){
     // What each part costs. The skin alone: its own graph, gzipped as the file would.
     const e = BAKED.at(-1), parts = fileParts(bytes), sp = prune(all, [colour.skin]), sv = storeView({ keys: sp.keys });
     e.file = { ...parts, total: bytes.length, skinAlone: zlib.gzipSync(encodeGraph(sv, [sp.map[colour.skin]], [D])).length };
+    // Six bits: the file's words over the same skin, against the baked ones (the
+    // ranks are the skin's, whichever store holds it).
+    if (BITS === 6){
+      const st = b.store, f8 = createBaked(st, colour.skin, D, W8.get(D)), f6 = createBaked(st, colour.skin, D, back.colour.words);
+      e.bits = bitsCost(st, b.root, D, f8, f6, [0, 1, 2, 3, 4]);
+    }
   }
   const bake = baker(G, M, sample), store = b.store;
   for (const v of Object.keys(VIEWS)) fs.writeFileSync(path.join(OUT, `${SLUG}-d${D}-${v}.png`), preview(store, world, D, bake, v));
@@ -221,12 +233,24 @@ if (BAKED.length){
   // its level tables and on its own, and the words, all as written (gzip
   // where it wins). A hollow world's skin is the shape: a back-reference.
   say('\n## The file\n');
-  say('| D | file | shape graph | skin graph | skin on its own | saved | words | B a word | words of file |');
-  say('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  // Words at 8 bits is the baked words' gzip, what --bits=8 would write.
+  say(`Words at ${BITS} bits a channel.\n`);
+  say('| D | file | shape graph | skin graph | skin on its own | saved | words | at 8 bits | B a word | words of file |');
+  say('| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   const kb = n => `${fmt(n / 1024, 0)} KB`;
   for (const e of BAKED) if (e.file){
     const f = e.file;
-    say(`| ${e.D} | ${kb(f.total)} | ${kb(f.node)} | ${kb(f.skin)} | ${kb(f.skinAlone)} | ${fmt(100 * (1 - f.skin / f.skinAlone), 0)}% | ${kb(f.words)} | ${fmt(f.words / e.skin, 2)} | ${fmt(100 * f.words / f.total, 0)}% |`);
+    say(`| ${e.D} | ${kb(f.total)} | ${kb(f.node)} | ${kb(f.skin)} | ${kb(f.skinAlone)} | ${fmt(100 * (1 - f.skin / f.skinAlone), 0)}% | ${kb(f.words)} | ${kb(e.gzip)} | ${fmt(f.words / e.skin, 2)} | ${fmt(100 * f.words / f.total, 0)}% |`);
+  }
+  // Six bits through the job: lod 0's shown words never move (the run stops
+  // if one does), so what moves is the seam tail there and coarse means above;
+  // none by more than one 6-bit step in a channel.
+  if (BAKED.some(e => e.bits)){
+    say('\n## Six bits through the job\n');
+    say('| D | lod | records | moved | of records | main moved | in 1 channel | 2 | 3 |');
+    say('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+    for (const e of BAKED) for (const [i, r] of (e.bits ?? []).entries())
+      say(`| ${i ? '' : e.D} | ${r.lod} | ${fmt(r.records)} | ${fmt(r.moved)} | ${fmt(100 * r.moved / Math.max(1, r.records), 2)}% | ${fmt(r.movedMain)} | ${fmt(r.channels[0])} | ${fmt(r.channels[1])} | ${fmt(r.channels[2])} |`);
   }
   // The baked field: block sums built once, then a mean per drawn record
   // (main and seam tail) at each lod the streamer draws. Climbed: a cell with

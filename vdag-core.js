@@ -1,6 +1,6 @@
 /* VDAG — one or more whole worlds as a file (docs/binaryoutput.md).
-   Pure: imports dag-core.js only, and the colour fields are handed in, as
-   createJobRunner's are. gzip is the platform's CompressionStream, which
+   Pure: imports dag-core.js, and attr-core.js's to6 for baked words at six
+   bits (below); the colour fields are handed in, as createJobRunner's are. gzip is the platform's CompressionStream, which
    Node 18+ and every browser this runs in have.
 
    The file (little-endian; a reader skips the sections it doesn't know):
@@ -12,7 +12,7 @@
      TBLE    one per world with a table: varint world, u8 compression, int32s
      ATTR    one per baked world (below): varint world;
              u8 skin encoding = 1, u8 compression, varint n, n bytes: the skin;
-             u8 word encoding = 1, u8 compression, the words
+             u8 word encoding (1 eight bits, 2 six), u8 compression, the words
 
    The graph (binaryoutput.md §4), written where each node is first used:
 
@@ -50,9 +50,10 @@
    Colour, baked (docs/glb-colour-plan.md step 4). An imported asset's
    colours are data: a word per *skin* voxel (every voxel that can show;
    baked-core.js), in the skin's rank order, which is its Morton order. Its
-   descriptor is { kind: 'baked', skin, words }: `skin` the skin's root in
-   the world's keys (the shape's own root when the world is hollow), `words`
-   a Uint32Array. In the file:
+   descriptor is { kind: 'baked', skin, words, bits }: `skin` the skin's
+   root in the world's keys (the shape's own root when the world is hollow),
+   `words` a Uint32Array of rgb8, `bits` 8 (the default) or 6, the depth the
+   file keeps them at. In the file:
      - DESC says { kind: 'baked' } and `skin: { voxels, nodes }`, so a file
        cut before its ATTR, or an ATTR that lost its world, is refused;
      - the skin is one more payload, ref(D, skin), that *continues NODE's
@@ -63,11 +64,22 @@
        hollow world's skin is the shape: one back-reference. Each ATTR
        continues from where NODE ended and forgets its own nodes after, so
        the sections don't depend on each other or on their order;
-     - the words are as baked, 4 bytes each, gzipped. A predictor before the
-       gzip (each channel's difference from the word before), planes, three
-       bytes a word and a palette were all tried: none won by more than 10%,
-       and none won on every asset (the log, §4). The word encoding byte is
-       there for the day one does.
+     - the words, 4 bytes each, gzipped, at one of two depths:
+         1  eight bits a channel, as baked;
+         2  six bits a channel (`bits: 6` on the descriptor), the depth a
+            word has on screen (attr-core.js): each channel byte is to6 of
+            the baked one, 0–63, and the high byte (a material, E4) is kept
+            whole. The reader widens a channel back to round(q · 255 / 63),
+            which to6 maps to q again, so every lod-0 word the job draws is
+            the one eight bits gives; only coarse means, which now average
+            widened values, can land a step off. It made the words 40–67%
+            smaller on three assets at D = 10 (the low two bits are mostly a
+            texture's noise, which gzip can't squeeze), and it's what
+            mesh-vdag writes by default (glb-colour-log §5).
+       A predictor before the gzip (each channel's difference from the word
+       before), planes, three bytes a word and a palette were all tried on
+       eight-bit words: none won by more than 10%, and none won on every
+       asset (the log, §4).
    The reader holds a baked world to: the skin inside the shape (by union),
    its voxels and nodes as DESC says, exactly a word a skin voxel, and the
    print, here of the file's own words (a word by rank at 256 skin voxels):
@@ -76,6 +88,7 @@
    An older reader skips ATTR, can't make { kind: 'baked' } and draws the
    shape with no colour, which is what "unknown" already means. */
 import { createStore, createCounts, prune, storeView, EMPTY, FULL, FIRST_NODE } from './dag-core.js';
+import { to6 } from './attr-core.js';
 
 export const VDAG_VERSION = 1, MAX_D = 30, PRINT_SAMPLES = 256;
 // A gzip bomb stops here instead of taking the tab down. The largest world
@@ -83,7 +96,16 @@ export const VDAG_VERSION = 1, MAX_D = 30, PRINT_SAMPLES = 256;
 const MAX_PAYLOAD = 2 ** 31;
 const ENCODING_INLINE = 1, COMPRESS_NONE = 0, COMPRESS_GZIP = 1;
 // ATTR's encodings: the skin goes on from NODE's level tables; the words are as baked.
-const SKIN_CONTINUES = 1, WORDS_RAW = 1;
+const SKIN_CONTINUES = 1, WORDS_RAW = 1, WORDS_SIX = 2;
+/* Six bits a channel: the stored word holds to6 of each channel in its
+   byte, the high byte as it was; widening maps q back to the 8-bit value
+   nearest q's centre, round(q · 255 / 63), and to6 of that is q (the error
+   is at most 0.5 · 63/255 = 0.12 of a step). */
+const WIDEN6 = Uint8Array.from({ length: 64 }, (_, q) => Math.round(q * 255 / 63));
+const narrow6 = w => (to6(w & 255) | to6(w >> 8 & 255) << 8 | to6(w >> 16 & 255) << 16 | (w & 0xff000000)) >>> 0;
+const widen6 = w => (WIDEN6[w & 63] | WIDEN6[w >> 8 & 63] << 8 | WIDEN6[w >> 16 & 63] << 16 | (w & 0xff000000)) >>> 0;
+// What a six-bit file gives back for these words: the job draws these.
+export const sixBitWords = words => words.map(w => widen6(narrow6(w)));
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 class Writer {
@@ -270,7 +292,7 @@ export function colourPrint(store, root, D, field){
    order), 0 off the skin. Only the print asks it, so it walks plainly;
    baked-core.js is the field the job draws. The whole word goes into the
    print, the high byte (a material, E4) included: it's the file's data. */
-export function bakedWord(store, skin, D, words, counts = createCounts(store)){
+export function bakedWord(store, skin, D, words, counts = createCounts(store), as = w => w){
   return (x, y, z) => {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
     let id = skin, r = 0;
@@ -279,11 +301,12 @@ export function bakedWord(store, skin, D, words, counts = createCounts(store)){
       for (let j = 0; j < o; j++){ const c = store.child(id, j); if (c !== EMPTY) r += counts.of(c); }
       id = store.child(id, o);
     }
-    return id === EMPTY ? 0 : words[r];
+    return id === EMPTY ? 0 : as(words[r]);
   };
 }
 // Over the skin's own voxels: on a thick body most of the shape's are inside.
-export const bakedPrint = (store, skin, D, words) => colourPrint(store, skin, D, bakedWord(store, skin, D, words));
+// `as` maps a word to what the reader will hold (a six-bit file's widened word).
+export const bakedPrint = (store, skin, D, words, as) => colourPrint(store, skin, D, bakedWord(store, skin, D, words, undefined, as));
 /* What the reader's code makes of a file's colour:
      'same'       its print matches: the colours are the ones written
      'changed'    the field exists, and gives other colours than the writer's
@@ -355,7 +378,7 @@ export async function writeVdag(worlds, { colourOf = null, onPhase = () => {} } 
   const roots = worlds.map((w, i) => {
     if (!Number.isInteger(w.D) || w.D < 1 || w.D > MAX_D) throw new Error(`D must be 1 to ${MAX_D}, not ${w.D}`);
     onPhase(`preparing world ${i + 1} of ${worlds.length}`, i / worlds.length);
-    const { table = null, skin = null, words = null, ...desc } = w.colour ?? {}, baked = desc.kind === 'baked';
+    const { table = null, skin = null, words = null, bits = 8, ...desc } = w.colour ?? {}, baked = desc.kind === 'baked';
     const { keys, map } = prune(w.keys, baked ? [w.root, skin] : [w.root]), view = storeView({ keys }), root = map[w.root];
     const counts = createCounts(view);
     let print = null, bake = null;
@@ -366,8 +389,10 @@ export async function writeVdag(worlds, { colourOf = null, onPhase = () => {} } 
       if (s !== EMPTY && view.levelOf(s) !== w.D) throw new Error(`a baked colour's skin is level ${view.levelOf(s)}, not ${w.D}`);
       const voxels = s === EMPTY ? 0 : counts.of(s);
       if (voxels !== words.length) throw new Error(`a baked colour has ${words.length} words for ${voxels} skin voxels`);
-      bake = { skin: s, words, entry: { voxels, nodes: reach(keys, [s]) } };
-      print = bakedPrint(view, s, w.D, words);
+      if (bits !== 6 && bits !== 8) throw new Error(`a baked colour is 6 or 8 bits a channel, not ${bits}`);
+      bake = { skin: s, words, bits, entry: { voxels, nodes: reach(keys, [s]) } };
+      // The print is of the words the reader will hold.
+      print = bakedPrint(view, s, w.D, words, bits === 6 ? x => widen6(narrow6(x)) : undefined);
     } else if (w.colour && colourOf){
       try { print = colourPrint(view, root, w.D, colourOf(w.colour)); }
       catch { print = null; }   // a field this code can't make: the reader will say so
@@ -408,11 +433,11 @@ export async function writeVdag(worlds, { colourOf = null, onPhase = () => {} } 
   for (let i = 0; i < bakes.length; i++){
     if (!bakes[i]) continue;
     onPhase(`writing world ${i + 1}'s colours`, 0.9);
-    const { skin, words } = bakes[i];
+    const { skin, bits } = bakes[i], words = bits === 6 ? bakes[i].words.map(narrow6) : bakes[i].words;
     const sk = await packed(coder.aside([skin], [Ds[i]])), wd = await packed(new Uint8Array(words.buffer, words.byteOffset, words.byteLength));
     const a = new Writer(16 + sk.bytes.length + wd.bytes.length);
     a.varint(i); a.u8(SKIN_CONTINUES); a.u8(sk.code); a.varint(sk.bytes.length); a.bytes(sk.bytes);
-    a.u8(WORDS_RAW); a.u8(wd.code); a.bytes(wd.bytes);
+    a.u8(bits === 6 ? WORDS_SIX : WORDS_RAW); a.u8(wd.code); a.bytes(wd.bytes);
     section('ATTR', a.done());
   }
   return out.done();
@@ -449,10 +474,11 @@ const goodSource = s => s && typeof s.world === 'string'
    { name, D, root, keys, colour, colourStatus, view, source, voxels, nodes }.
    keys are children-first, ready for storeView or importKeys.
 
-   A baked world's colour is { kind: 'baked', skin, words }, its keys hold
+   A baked world's colour is { kind: 'baked', skin, words, bits }, its keys hold
    the skin's nodes as well as the shape's (skin is an id in them), and its
    status is 'baked': the skin and words passed every check in the header,
-   print included. `nodes` and `voxels` are still the shape's, as DESC says.
+   print included. A six-bit file's words come back widened (bits: 6), and
+   writing them again at six bits gives the same bytes. `nodes` and `voxels` are still the shape's, as DESC says.
 
    The experiment's files (binaryoutput.mjs, worlds/*.vdag) are version 1 as
    well, from before there was a list: DESC is one world's bare descriptor,
@@ -504,11 +530,20 @@ export async function readVdag(input, { colourOf = null, onPhase = () => {} } = 
     if (q.p + n + 2 > a.length) throw damaged('an ATTR section ends early');
     const [skin] = coder.aside(await unpacked(skinCode, a.subarray(q.p, q.p + n)), [Ds[i]]);
     q.p += n;
-    if (a[q.p] !== WORDS_RAW) throw new Error(`unknown word encoding ${a[q.p]}: the file is from a newer version`);
+    const wordEnc = a[q.p];
+    if (wordEnc !== WORDS_RAW && wordEnc !== WORDS_SIX) throw new Error(`unknown word encoding ${wordEnc}: the file is from a newer version`);
     const wordCode = a[q.p + 1], bytes = await unpacked(wordCode, a.subarray(q.p + 2));
     if (bytes.length % 4) throw damaged('a baked colour isn\'t whole 32-bit words');
     // gunzip's bytes are ours to keep; stored ones are a view into the file, and may sit at any offset.
-    bakedOf[i] = { skin, words: new Uint32Array(wordCode === COMPRESS_GZIP ? bytes.buffer : bytes.slice().buffer) };
+    const words = new Uint32Array(wordCode === COMPRESS_GZIP ? bytes.buffer : bytes.slice().buffer);
+    if (wordEnc === WORDS_SIX){
+      for (let j = 0; j < words.length; j++){
+        const w = words[j];
+        if (w & 0xc0c0c0) throw damaged('a six-bit baked colour has a channel past 63');
+        words[j] = widen6(w);
+      }
+    }
+    bakedOf[i] = { skin, words, bits: wordEnc === WORDS_SIX ? 6 : 8 };
   }
   for (let i = 0; i < count; i++){
     const e = entries[i] ?? {}, says = !bare && (e.skin != null || e.desc?.kind === 'baked');
@@ -537,7 +572,7 @@ export async function readVdag(input, { colourOf = null, onPhase = () => {} } = 
         throw damaged(`world ${i + 1}'s skin has ${sv} voxels in ${sn} nodes, not the ${e.skin.voxels} in ${e.skin.nodes} it says`);
       if (b.words.length !== sv) throw damaged(`world ${i + 1} has ${b.words.length} baked words for ${sv} skin voxels`);
       if (e.print !== bakedPrint(view, skin, D, b.words)) throw damaged(`world ${i + 1}'s baked colours don't match their print`);
-      colour = { kind: 'baked', skin, words: b.words }; status = 'baked';
+      colour = { kind: 'baked', skin, words: b.words, bits: b.bits }; status = 'baked';
     } else {
       const desc = e.desc && typeof e.desc === 'object' ? e.desc : null;
       const named = desc && tableOf[i] ? { ...desc, table: tableOf[i] } : desc;

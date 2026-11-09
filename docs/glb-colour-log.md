@@ -334,7 +334,7 @@ Seven mutants of vdag-core.js, made by hand, were each caught:
 - the print check off;
 - the word count check off.
 
-They aren't in the suite, which is about the format's bytes. Say if you want them there, job-core style.
+They're in the suite now, with fifteen more (§5).
 
 **Nothing else moved:**
 
@@ -376,7 +376,7 @@ The pack hollow at D = 10 (`--hollow`): 1,977 KB, of which the shape (= skin) gr
    | knight | 4,804 KB | 2,803 KB | 42% |
    | walker | 2,895 KB | 1,734 KB | 40% |
 
-   The two low bits are mostly the textures' noise, which is what gzip can't squeeze. Quantizing in the file would also change the coarse words: a mean of 6-bit values, then rounded again, can land a step off the 8-bit mean's. **Your call; I haven't changed it.** If file size matters more than exact coarse means, it would be a new word encoding (2: six bits a channel), and the old files would still read.
+   The two low bits are mostly the textures' noise, which is what gzip can't squeeze. Quantizing in the file would also change the coarse words: a mean of 6-bit values, then rounded again, can land a step off the 8-bit mean's. **Your call; I haven't changed it.** If file size matters more than exact coarse means, it would be a new word encoding (2: six bits a channel), and the old files would still read. *(You chose six bits: §5.)*
 
 ### What step 5 takes from this
 
@@ -384,3 +384,102 @@ The pack hollow at D = 10 (`--hollow`): 1,977 KB, of which the shape (= skin) gr
 - `buildWorld` in the viewer sets a baked colour to null for now. That line, and the `baked` entry in `colourNote`, are what step 5 replaces: snapshot carries `skin` and `words`, `colourOf` (or the runner) builds `createBaked(view, skin, D, words)` in each worker, and `colourForWorld` opens it in attribute mode.
 - The shelf keeps the colour, so exporting a baked world from the viewer already writes its ATTR (the writer gets the same descriptor back).
 - `W.nodes` (the store's size) now counts the skin's nodes as well as the shape's on a baked file; the HUD's file line counts voxels, which are the shape's.
+
+## 5. Six bits a channel, and the tests made whole (2026-11-08)
+
+Your two answers to §4:
+
+1. "let's try it with the 6bit channel depth for storage saving";
+2. "minds well update our tests to be complete for things we run". I took that to mean every check I had run by hand for §4 becomes a test. Those were:
+   - the hand mutants;
+   - named files against main's writer;
+   - main's reader on a baked file;
+   - a baked file through the viewer.
+
+### Six bits: word encoding 2
+
+The descriptor takes `bits: 6` (or 8, the default). In the file each word keeps its four bytes:
+
+- **the channels:** each colour byte holds `to6` of the baked channel, 0–63. That is attr-core's own rounding, `round(v · 63 / 255)`, imported, so the file rounds exactly as the job does;
+- **the high byte** (the material, E4) is kept whole.
+
+The reader widens each channel back to `round(q · 255 / 63)` and says `bits: 6`. A channel byte past 63 is damage. Written again at six bits, the widened words give the same bytes, so the viewer's export keeps a six-bit file six-bit. At eight bits they are kept as they are.
+
+**Why lod 0 doesn't move.** A shown voxel's word is `to6` of its own channel. Widening `q` gives a value within 0.5 of `q · 255 / 63`, so `to6` of it is within 0.5 · 63/255 = 0.12 of `q`, and rounds back to `q`. So every lod-0 word the job draws from a six-bit file is the one eight bits gave. (The seam tail's fallback is a mean, so it can move, below.)
+
+**Why a coarse word moves by a step at most.** A widened channel lies within 2.5 of the baked one in 8-bit units: 2.02 from rounding to six bits, plus 0.5 from widening. A mean of them lies within 2.5 of the true mean too. That is 0.62 of a 6-bit step, under one, so the rounded word can move by one step and never two.
+
+**`mesh-vdag.mjs` writes six bits by default**; `--bits=8` keeps the eight. A new check, `bitsCost`, runs the job on every chunk at lods 0–4 twice: with the baked words, and with the words the file gives back, over the same skin. The run stops if a lod-0 shown word differs or a channel moves more than one step. It held on the pack, the knight and the walker at D = 8 and 10.
+
+### What it saves
+
+The same three assets, solid, against §4's eight-bit files:
+
+| asset | D | file, 8 bits | file, 6 bits | words, 8 bits | words, 6 bits | words of the file, now |
+|---|---|---:|---:|---:|---:|---:|
+| pack | 8 | 191 KB | 101 KB | 147 KB | 57 KB | 57% |
+| pack | 10 | 2,162 KB | **1,219 KB** | 1,459 KB | 517 KB | 42% |
+| knight | 8 | 597 KB | 368 KB | 490 KB | 262 KB | 71% |
+| knight | 10 | 6,256 KB | **4,324 KB** | 4,804 KB | 2,872 KB | 66% |
+| walker | 8 | 342 KB | 210 KB | 279 KB | 148 KB | 70% |
+| walker | 10 | 3,776 KB | **2,591 KB** | 2,895 KB | 1,709 KB | 66% |
+
+The pack hollow at D = 10 is 1,035 KB (1,977 at eight bits): half shape, half words.
+
+What moves in the job (D = 10; D = 8 is alike):
+
+| asset, D = 10 | lod 0 (all tail) | lod 1 | lod 2 | lod 3 | lod 4 | moved in one channel, lod 1 |
+|---|---:|---:|---:|---:|---:|---:|
+| pack | 0.08% | 18.0% | 23.5% | 24.7% | 26.2% | 90% |
+| knight | 0.32% | 28.2% | 26.0% | 25.9% | 26.1% | 84% |
+| walker | 0.31% | 28.5% | 25.2% | 23.4% | 21.5% | 82% |
+
+Each is the share of that lod's records whose word moved. At lod 0 every one is a seam-tail record, a fallback mean; no shown voxel moved, which the run checks.
+
+### Readings
+
+1. **Files are 1.4–1.8× smaller.** The pack at D = 10 is now 2.6× its shape-only file instead of 4.5×, and the knight 6.4× instead of 9×. The words fall by 41–65%. That's close to §4's estimate of 40–67%: the estimate zeroed the low bits, and the file keeps each channel's value in the low six instead, which gzips about the same.
+
+2. **A quarter of coarse words move by one step.** Mostly it's one channel; two or three channels at once is rare. A step is the smallest colour change the screen can show, and the 8-bit mean being right was only ever worth half a step. Whether any of it is visible is for step 6's screenshots. I'd expect not: a coarse cell is already an average of many texels.
+
+3. **Lod 0 is untouched, as the reasoning above says it must be.** The 0.1–0.3% of lod-0 records that moved are all seam tail, inside voxels drawn only while a side is open, whose word is the fallback mean.
+
+### The tests, made whole
+
+**`test/vdag-core.test.js`** has 38 tests and takes about 20 s, most of it the mutants. New:
+
+- **Six bits:**
+  - every channel value 0–255 through a file: the 6-bit value is kept, the widened one is `round(q · 255 / 63)`, the high byte is untouched, it reads as `bits: 6`, and it rewrites to the same bytes;
+  - the stored bytes against a hand computation;
+  - the job on a D = 7 solid baked world at lods 0–3 under the adaptive rule: lod 0's shown words are the same, every coarse channel is within one step, and some do move, so the bound isn't held vacuously;
+  - a channel past 63 is refused.
+- **The reader and writer before ATTR, frozen** in `test/fixtures/vdag-core-541d9d6.js`. Main's vdag-core.js at 541d9d6, with only its import path changed; don't edit it. Two tests use it:
+  - a baked file, at eight bits and at six, opens in it as its shape with no colour and `unknown`, beside a plain world that opens as it always did;
+  - files with no baked world are the bytes it writes, and what it writes reads the same in both.
+- **Golden bytes.** Eight files, built from dag-core alone with colour fields stubbed, so the bytes depend on the format and nothing else:
+  - a named world, a table, a plain one, the three together;
+  - a baked world at eight bits and at six, a hollow one, and baked beside named beside hollow.
+
+  What's pinned is a hash of the file with each compressed part unpacked and its compression byte left out. gzip's bytes, and whether gzip won, belong to zlib's version, not to the format. If a pin moves, the format moved.
+- **22 mutants of vdag-core.js**, one string each. Each is written to a temp file, and the whole test file runs against it in a child process: `VDAG_CORE` names the mutant, and the child skips the mutant test. So every test above is the oracle. Every mutant must fail it, and a mutant whose text no longer occurs exactly once fails the test.
+  - The list: the graph's four refusals; the three ways the coders can fail to forget; each of the reader's checks (node counts, table words, the subset, a missing or doubled ATTR, skin counts, word count, the print, a channel past 63); two print mutants; four six-bit ones.
+  - Two of the 22 survived at first, and each showed a missing test:
+    - *a reference exactly one past its table*: only references five past were tested. `00 01 01` and `00 03 00 01 01 02` are now in the corrupt-graph test;
+    - *node counts unchecked*: the only lie about DESC's counts was the voxels. A node lie and a table-words lie were added.
+  - **The trap.** At first every mutant "survived", in 3 s. `node --test` sets `NODE_TEST_CONTEXT` on the files it runs. A child that inherits it reports to a parent runner that isn't listening, and exits 0 whatever failed. The child now runs without it.
+
+**`file.test.js`** (`fileSelftest` step 10, new): a D = 7 ball whose shell is its skin, written with six-bit words beside the same ball with no colour, both dropped on the page.
+
+- The baked one must:
+  - say `baked`;
+  - keep `bits: 6` and every word on the shelf, but hand no colour to the snapshot;
+  - open in gamut, as the plain one does;
+  - draw the plain ball's frame byte for byte, raster only and ray only;
+  - say in the HUD that its colour isn't drawn yet;
+  - export to the same bytes it was opened from.
+- It passes. Run against a copy of the page without `buildWorld`'s step-5 line (`STREAM_PAGE`), it fails, so the step bites.
+- It stands until step 5, which replaces it with the baked world drawn in its colours.
+
+**What still lives only in a script.** `mesh-vdag.mjs`'s checks on real assets stay in the run: the skin ⊆ shape, every shown voxel in the skin, the D = 8 oracles, read back and rewritten to the same bytes, `bakedCost` and `bitsCost`. The assets are gitignored, so no test can hold them. Every rule those checks rest on has a test of its own on worlds built in the test: the cores, the job, the file.
+
+**Not regenerated:** the `.vdag` files beside the assets in `test-3d-models/` are still the shape-only ones from step 1. The six-bit files above are in the session's scratch folder. Step 6 makes them for real.
