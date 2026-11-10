@@ -185,15 +185,44 @@ As for the kit, the caves and the actors: Node first, an oracle before any numbe
 ## 10. Questions for you
 
 1. **What do you want a child world for first?** Level design (put the knight in the kit's square), something that moves (a ship, a platform, a vehicle you ride), or the universe's regions? They lead to bake, overlay and link respectively, and I'd build only the one you pick.
+
+[BPT: Level design, knight in the kit world sounds awesome ]
+
 2. **Bake by default for static children?** It's free if aligned (§3.1) and changes nothing. The catch is that a baked child can't be edited or removed on its own.
+
+[BPT: bake for static children makes sense to me ]
+
 3. **Placement: on the grid only, any voxel, or 1/256?** And turns from the 24 rotations only? My recommendation: 1/256 and 24 turns, which keeps collision exact (§4). Free rotation means no exact collision and voxels drawn at an angle, which looks like a different engine.
+
+[BPT: 1/256 and 24 turns ]
+
 4. **Scale by powers of two only?** A kit as a toy on a table, or a specimen as a mountain.
+
+[BPT: Power of two scaling would be awesome ]
+
 5. **Overlap**: union for collision, the depth buffer for drawing (§2)?
+
+[BPT: yes, union for collision as long as it is performant ]
+
 6. **Actors per world**: should a world's population ride it, and should fliers be able to change worlds (the innermost-bounds rule, §5)?
+
+[BPT: It would be cool if actors could change worlds ]
+
 7. **Moving worlds against the static world**: do ships need to stop at cliffs (DAG against DAG, §4.1), or is passing through acceptable for a first version, with only actors colliding?
+
+[BPT: worlds to world collisions can wait til version 2 ]
+
 8. **Files**: embed children, reference them, or both? And should a population be saved with its world (`ACTR`)?
+
+[BPT: both, and yes `ACTR` block ]
+
 9. **The ray pass**: are overlays raster-only acceptable to start (§6)?
+
+[BPT: yes, I have found the raster-only seems faster than the hybrid ]
+
 10. **Start with the sketch** (§9)?
+
+[BPT: yes (§9) ]
 
 ## How far to trust this
 
