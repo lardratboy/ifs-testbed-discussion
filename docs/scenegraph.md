@@ -4,6 +4,8 @@ You, after the actors and lod acne work: "Our actors test showed that we can do 
 
 That remark came up in conversation and never made it into the notes, so this is it written down properly. It's a starting point, not a plan. It says what "a world inside a world" could mean here, what each meaning costs the renderer, the streamer, collision and the files, and what each world having its own actors would take. One number is measured (§3.1, [experiments/copy-offset.mjs](../experiments/copy-offset.mjs)). Everything else is reasoning from what's built, and marked as such where it's a guess. My recommendations are marked. §10 is questions.
 
+**Round 2 (2026-11-10, later):** your answers are in §10, and what they decide is §11, with the sketch's numbers: the knight baked into the kit and collided with as an overlay ([experiments/scene-sketch.mjs](../experiments/scene-sketch.mjs)). §12 is the next questions.
+
 ## The short version
 
 - **The DAG is already a scene graph, a strict one.** Every node is an instance: a kit part stands in thousands of places for the price of one. But the rules are tight. Copies sit only on the power-of-two grid, turn only by the 24 rotations (and a turned copy is a copy), and are frozen in place. The kit is a scene graph baked flat ([kit-core.js](../kit-core.js)'s `buildKit` composes 4³ slot grids with `store.transform` for turns).
@@ -170,9 +172,9 @@ SCNE   JSON: { root: <world index>, placements: [
 
 universekit.md's recommended shape, a computed tree with whole worlds as regions, is a scene: siblings, linked, static, aligned at 2^16, with a top that's computed instead of stored. Its eleven questions are still open. Building the scene layer first would answer several of them on the way: layers (Q7), physics and entities (Q9), and gaps between regions (Q5) become "do sibling links touch". The universe then adds what a scene doesn't need: placement from a hash, lazy building and coarse-first. A universe that's mostly one deep kit (its reading A) is bake all the way down, and needs none of this.
 
-## 9. A first sketch (proposed)
+## 9. A first sketch (proposed; built in round 2, see §11)
 
-As for the kit, the caves and the actors: Node first, an oracle before any number, no viewer changes until the numbers say the shape holds. `experiments/scene-sketch.mjs`:
+As for the kit, the caves and the actors: Node first, an oracle before any number, no viewer changes until the numbers say the shape holds. `experiments/scene-sketch.mjs`, as first proposed (what was built follows your answers instead: the knight in the kit, §11):
 
 1. **A scene at D = 10**: clay ground; a D = 8 kit as an aligned upright child; three specimens as unaligned, turned children; one kit part as a moving "ship" crossing it.
 2. **The oracle**: the static scene baked, and 100 fliers run on the composite and on the bake for 200 ticks, byte for byte, shuffled. The unaligned children held to a dense stamp. Mutants as in §4.
@@ -224,15 +226,187 @@ As for the kit, the caves and the actors: Node first, an oracle before any numbe
 
 [BPT: yes (§9) ]
 
+## 11. What your answers decide, and the sketch (round 2)
+
+### 11.0 Decided
+
+| | your answer | what it means here |
+|---|---|---|
+| Q1 | level design, the knight in the kit | the bake path first, with overlays for what's being placed or moves |
+| Q2 | bake static children | a placed knight becomes part of the kit's DAG |
+| Q3 | 1/256 and 24 turns | **my reading:** a baked child sits on whole voxels, since a DAG has no fractions of one. 1/256 is for overlays, which is what a child is while it moves: a knight being dragged into place, a ship. Dropping it bakes it at the nearest voxel. Collision at 1/256 needs actor-core to ask the world in fixed point (§11.4) |
+| Q4 | powers of two | built both ways: up by lifting every node, down by the *any* rule (a parent voxel is solid if any child voxel under it is), which is the lod rule `'any'` |
+| Q5 | union, if it's fast enough | measured in §11.2: overlay collision costs 1.3× baked |
+| Q6 | actors changing worlds | wanted. Needs §11.4 first, and one question (§12 Q3) |
+| Q7 | world against world in version 2 | not built: the walking knight goes through the kit's walls |
+| Q8 | embed and reference, and `ACTR` | §11.5, not built yet |
+| Q9 | raster-only overlays | the viewer's default is raster only already (since 2026-11-09) |
+| Q10 | the sketch | [experiments/scene-sketch.mjs](../experiments/scene-sketch.mjs), below |
+
+The sketch builds both ways of putting a child in a world, so each can check the other:
+
+- **`bakeScene`** brings the child into the parent's store, lifts or coarsens it, turns it with `store.transform`, and places it top down. A parent node that lands exactly on a child node *is* that node, so an aligned copy shares everything below its alignment (§3.1). Only the nodes the offset cuts are new. Then `union`. The node it builds depends only on the child, the level and the corner relative to the child, so it's memoized on that: a second copy at the same alignment reads the first copy's nodes instead of building them again. Before the memo, 64 aligned knights took 4.5 s to bake; with it they take 0.2 s.
+- **`compositeWorld`** leaves the parent's DAG untouched and answers actor-core's three questions (`solid`, `room`, `fill`) from the parent and from every child whose bounds meet the box, each in its own frame. A box maps into a child exactly: subtract `at`, divide by 2^scale (floor the low corner, ceil the high one), clip, and map back through the turn. A turn costs nothing here, because only the box is turned, never the child.
+
+**The oracle** (section a, D = 8; it stops the run if anything fails):
+- 28 scenes, each baked and held to a dense stamp by root id: the knight at scales ¼, ½ and 1 off the grid, then specimens and ornaments in all 24 turns at scales ¼ to 4, some hanging off the world's edges, and one scene of 40 overlapping children.
+- The composite against the bake: 62,000 boxes, 5,235 fills and 23,627 rooms, each room empty in the bake and holding its box.
+- Fliers on the composite, shuffled and with rooms off, move byte for byte as on the bake.
+- Seven mutants, all caught: a lifted voxel a level too small, sharing a node aligned on two axes only, flooring a scaled box's high corner, the turn untransposed, a child's outside counted as solid (§2's trap), the parent's room kept across a child, and a fill that doesn't turn.
+- Two mutants I wrote were equivalent, and the comments say why. The bake's "don't share a node the cube's edge cuts" can't happen: an aligned node is never cut. A smaller child's room rounded outward can't differ either: the room holds a whole number of parent voxels, so its corners already divide exactly.
+- One check was hollow until a mutant showed it. Fills were only compared on boxes that were clear, because the room check's `continue` came first.
+
+### 11.1 Baking the knight into the kit
+
+The knight is the D = 8 file from test-3d-models/: 10,725 nodes, 134 × 236 × 230 voxels, its feet at y = 10 of its cube. The kit is `kitDesc({ D: 12 })`, 4,935 nodes. Flat ground (solid for y < 4, the kit's ground without the kit) is the control. **The first knight** costs its own nodes, once for each scale:
+
+| scale | height | own nodes | new on flat ground | new in the kit | bake ms (flat, kit) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1/4 | 60 | 896 | 883 | 422 | 12, 10 |
+| 1/2 | 118 | 3,085 | 3,096 | 2,708 | 95, 92 |
+| 1 | 236 | 10,725 | 10,731 | 9,614 | 143, 118 |
+| 2 | 472 | 10,726 | 10,735 | 11,096 | 19, 17 |
+| 4 | 944 | 10,727 | 10,779 | 12,416 | 561, 537 |
+
+- **Scaling up is free in nodes:** a knight four times taller costs one node more than the knight, because a lifted voxel is a solid node and solid nodes are shared. **Down** is the *any* rule's coarsening: ½ keeps 29% of the nodes, ¼ keeps 8%.
+- **The bake's time follows how the knight lines up, not its size.** At scale 2 its cube sits at y = −16, a multiple of 16, so only the top levels are rebuilt: 19 ms. At scale 4 the cube is at y = −36, aligned to 4 only: 561 ms. Standing on the ground decides this. Feet at y = 10 put the cube at y = −6, which is aligned to 2 only.
+
+**A second knight** beside the first, moved by Δ (at least 256, so the cubes don't overlap; a smaller Δ is overlap, and the union of two nearly equal shapes costs almost nothing for that reason, not for sharing):
+
+| second knight | Δ (x, y, z) | turn | cost on flat ground | cost in the kit |
+| --- | --- | ---: | ---: | ---: |
+| x + 512 | 512, 0, 0 | 0 | 0.0% | 22% |
+| x + 256 | 256, 0, 0 | 0 | 0.0% | 26% |
+| x + 320 | 320, 0, 0 | 0 | 0.1% | 19% |
+| x + 272 | 272, 0, 0 | 0 | 1.9% | 26% |
+| x + 264 | 264, 0, 0 | 0 | 8.6% | 30% |
+| x + 260 | 260, 0, 0 | 0 | 34% | 49% |
+| x + 258 | 258, 0, 0 | 0 | 85% | 91% |
+| x + 257 | 257, 0, 0 | 0 | 84% | 90% |
+| x + 257, z + 1 | 257, 0, 1 | 0 | 84% | 90% |
+| turned about y | 512, 0, 0 | 5 | 86% | 90% |
+| turned about y | 512, 0, 0 | 41 | 87% | 90% |
+| lying down | 512, 0, 0 | 10 | 86% | 91% |
+
+**64 knights** standing at random places, each scene baked from scratch. The grid is relative to the first knight, because sharing depends on the offset *between* copies, not on where any one of them is:
+
+| placed | new on flat ground | a knight | new in the kit | a knight | bake ms (flat, kit) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| on a 256 grid, upright | 10,789 | 1.6% | 21,019 | 3.4% | 182, 198 |
+| on a 64 grid, upright | 15,052 | 2.2% | 44,527 | 7.2% | 190, 217 |
+| on a 16 grid, upright | 20,006 | 2.9% | 63,294 | 10% | 206, 267 |
+| anywhere, upright | 207,534 | 30% | 236,511 | 38% | 5,538, 5,868 |
+| on a 256 grid, turned about y | 43,171 | 6.3% | 71,581 | 12% | 623, 672 |
+| on a 256 grid, any of 24 turns | 183,732 | 27% | 215,065 | 35% | 4,000, 4,182 |
+
+Reading them:
+- **Alignment is relative.** The first knight's cube is at y = −6, which isn't aligned to anything, yet a second one 256 to the side costs nothing. Both cubes cut the grid the same way, so they cut the same nodes. §3.1 put this as "a multiple of 16", which is the same statement measured from one copy to the other. For level design this is the useful form: snap each placement to a grid *relative to the others of its kind*, not to the world.
+- **Δ follows §3.1's rule, knight for specimen.** A copy shares every level below the largest power of two dividing Δ: 2 → 85%, 4 → 34%, 8 → 8.6%, 16 → 1.9%, 64 → 0.1%.
+- **In the kit, contact costs.** Even a perfectly aligned second knight costs 20–26% in the kit, because each knight touches different kit nodes (a wall here, a step there) and every node where they meet is new. That's the floor for a statue in a real level, unless the ground under every copy is the same.
+- **Many unaligned copies get cheaper as they come.** 64 knights anywhere cost 30% each, not 85%. A new copy shares with *any* earlier copy in the same residue class (its offset mod 2^j on x and z), and with 64 copies most classes mod 4 or 8 are taken. y is the same for all of them, since all stand on the ground.
+- **Turns are the expensive freedom.** Each orientation pays most of a copy once, then is free on the grid: four turns about y over 64 knights cost 6.3% a knight; 24 turns cost 27%. Oh-labelled edges (§3.1, universekit §5.7) would remove this; nothing has them yet.
+- **Bake time is level-editor time, not frame time.** A knight placed off the grid takes about 0.1 s in one JS thread, a giant one 0.5 s, an aligned repeat almost nothing. A drop could bake in a worker and flip like an edit does.
+
+### 11.2 Colliding with overlays
+
+Sixteen knights stand in the kit at scales ½, 1 and 2, turned about y, with 400 fliers spawned round them, for 300 ticks. The same scene baked gives the same bytes, shuffled, with rooms on and off. That's the D = 12 oracle again, at the size that matters.
+
+| world | µs a flier a tick | probes a tick | room saves | room finds |
+| --- | ---: | ---: | ---: | ---: |
+| baked | 18.99 | 849 | 398 | 789 |
+| overlay | 24.7 | 931 | 316 | 870 |
+| baked, no rooms | 22.49 | 1,247 | 0 | 0 |
+| overlay, no rooms | 28.43 | 1,247 | 0 | 0 |
+
+80% of the overlay's probes touch one knight's bounds, 20% none, and none touch two.
+
+Children in a flat list (knights standing at random, fliers round the first 16):
+
+| children | µs a flier a tick | against 16 |
+| ---: | ---: | ---: |
+| 16 | 29.26 | 1× |
+| 64 | 28.73 | 0.98× |
+| 256 | 36.01 | 1.23× |
+| 1,024 | 91.29 | 3.12× |
+
+- **Q5, "as long as it is performant": 1.3× baked**, for fliers that spend most of their time inside a knight's bounds. Without rooms it's the same 1.3×: the cost is the second walk, the child's own, after the parent's.
+- **Rooms needed one fix.** The first version only halved the parent's room away from children's bounds, so a flier among the knights saved 11 probes a tick of 298 (baked: 97 of 213). Now a flier inside a child's bounds takes the child's own room, mapped into the parent's frame, and intersects it with the parent's. That brought it to 316 of 931 against the bake's 398 of 849. A room doesn't have to be an aligned node, only an empty box holding the actor's box (`inRoom` tests nothing else), which is what lets the intersection work.
+- **A flat list is fine to a few hundred.** At 1,024 it's 3×, the bounds test over every child on every probe. A grid of children's bounds (actor-core's `buildGrid` is one) is the fix when a level has that many separate overlays. Baked children cost nothing per probe however many there are.
+
+### 11.3 A moving overlay
+
+The knight walks along x a voxel every 4 ticks (15 voxels a second) for 149 steps, through 300 fliers spawned in its path. Each step is a new composite world, and `rescue` asks only the fliers its old and new bounds touch (`changed`, §4.1 case 2). Shuffled updates give the same bytes, and no flier is left inside the knight after a step.
+
+| | standing knight | walking knight |
+| --- | ---: | ---: |
+| ms for the flight | 1,786 | 6,618 |
+| probes a tick | 343 | 415 |
+| room finds a tick | 324 | 395 |
+| rescued | - | 187 (1.26 a step) |
+
+- **3.7× a standing knight, and most of it is rescues.** Timed separately, `rescue` is 3.8 s of a 6.2 s flight: about 20 ms a rescue, nearly all of it the trap flood (`sealedAt`) that a respawn runs to avoid sealed pockets. The ticks themselves cost about 1.3× more, because every step is a new world and drops every flier's room.
+- **Rebuilding the composite is free:** 149 of them take 15 ms.
+- So a moving overlay that pushes fliers aside, instead of respawning them, would cost about what a standing one does. That's the "behaviour, not collision" of §4.1, and it belongs with actors' step 4.
+- The flood got faster in the sketch already. The composite's `fill` first asked the child one voxel at a time, and the `--quick` flight (100 fliers, 240 ticks) took 12 s against 0.3 s standing. Now it walks the child's DAG and writes its solid nodes into the grid, mapped forward through the turn and scale.
+
+### 11.4 What 1/256 needs (not built)
+
+actor-core asks `world.solid` in whole voxels. `sweptBox` converts the 1/256 box to the voxels it touches before the world sees it, so a world whose child sits at a fraction of a voxel gets the wrong question. The fix is one optional method:
+
+- **`solidFine(lo, hi)`**, the box in 1/256 voxel. `sweptHits` calls it when the world has it, and otherwise does what it does today. Child voxel v at offset A (in 1/256) covers [A + 256v, A + 256(v + 1)), so the box [p, q) touches child voxels [⌊(p − A)/256⌋, ⌈(q − A)/256⌉): integer, exact, no rounding to argue about. The parent's part is today's question.
+- **Rooms in 1/256** too, or none near a fractional child. The oracle: on a world with no fractions, `solidFine` must give today's bytes, shuffled.
+- **A crew rides its ship** by living in the ship's frame. Their world is the same composite seen from the ship: the ship at identity, and the parent placed at the inverse transform (offset −A, turn inverted). One new rule: in a frame that isn't the root, the frame's own cube edge isn't solid. Only the root's edge is (§2).
+- **Changing worlds** is mapping a position through a placement: exact for 24 turns and 1/256 offsets, and exact for scaling up. Scaling down divides, which rounds, and it raises the question of what a flier's size means in a scaled world (§12 Q3).
+
+This is the next sketch step if you want moving worlds and crews before the viewer.
+
+### 11.5 Files: SCNE and ACTR (not built)
+
+- **`SCNE`** as §7 proposed, a list of placements, with `world` either an index into the file's worlds (embedded, sharing NODE) or `{ ref, print }` (referenced). Your answer is both. Offsets are whole voxels for a baked placement and 1/256 for an overlay.
+- **A baked scene keeps its recipe.** A file with a baked knight can hold the kit, the knight and the placement, plus the baked root as a cache. Then removing a baked child is a re-bake of the parent with the other placements, which is Q2's catch answered: a baked child can't be edited on its own, but it can be taken out. Re-baking the 64 aligned knights takes 0.2 s.
+- **`ACTR`**: a population as its arrays (`alive`, `size`, `pos`, `vel`, `epoch`, `until`, the clock `t`), its parameters (`FLIER`'s fields and the seed), and the placement it lives in. Rooms are a cache and aren't saved. As §5 said, the bytes replay only on the code that wrote them, but the positions are right on any code.
+- Both are new sections, so older readers skip them (vdag-core's rule) and see a shelf of worlds.
+
+### 11.6 The viewer, when it comes
+
+- **The kit is held as a `storeView`** (built in workers, read-only), and a bake interns. So a bake runs where a real store is: in the kit's kept assembler worker, which sends new keys back the way an edit's tail travels (`keysFrom`, `grow`), or on the main thread as clay does. A dropped knight is then an edit: `setRoot` and the flip, with undo as the root before.
+- **Colour.** The knight's file can carry baked words (the lod-acne knight does), and the kit's colour is named. A voxel's colour in a baked scene is "the placement's colour, if the voxel is one of its, else the kit's", which is the edit table's rule (`editedField`) with placements for blocks. CLAUDE.md's warning applies: `editedField` drops a baked field's `mean`, so that has to change first (§12 Q2).
+- **Overlays draw raster only** (Q9), with one more `uShift` and a turn in the raster's single vertex shader string, as bodies do.
+
+## 12. Questions for round 3
+
+1. **Next step: promote, or sketch further?** (a) `scene-core.js` (placements, `bakeScene`, `compositeWorld`, the oracle as a test with mutants made from its text), then "place a knight" in the viewer's kit: pick a world from the shelf, aim, drop, bake, undo. Or (b) the 1/256 question first (§11.4): crews riding a moving knight, fliers changing worlds. My recommendation is (a), since Q1 was level design.
+
+[BPT: Let's place a knight (or any .vdag) in the kit world ]
+2. **Colour first or shape first in the viewer?** A placed knight in the kit's gamut colours is one step. In its own baked colours it needs the placement table and `editedField` keeping `mean` (§11.6).
+
+[BPT: I think we need the correct colors for the kit .vdag ]
+3. **A flier's size across scales**: when a flier moves from the kit into a ½-scale world (a toy town on a table), does it keep its size in voxels (and so look twice as big there), or keep its size in the parent's units (and so become a fraction of a voxel, which the boxes can't hold)? Or do fliers change worlds only between worlds of the same scale?
+
+[BPT: Gosh I think it needs to obey the parents scale ]
+4. **Snapping when you drop a knight**: to the voxel, or to a grid relative to the other knights (16 is where a copy drops under 2%, §11.1), with the voxel snap on a modifier key?
+
+[BPT: I think we need snap to voxel and snap to 16 ]
+5. **Contact with the kit** costs a statue 20–26% of a copy however it's aligned (§11.1). Worth caring about, or fine?
+
+[BPT: not sure we will find out ]
+
+**Decided (round 3, 2026-11-10).** Next is placing a knight, or any `.vdag` from the shelf, in the viewer's kit world: `scene-core.js` promoted from the sketch with its oracle as a test, then aim, drop, bake and undo in the viewer. The placed world draws in its own colours (baked words or its named field), so the placement table and an `editedField` that keeps `mean` come with it. A flier keeps its size in the parent's units, so entering a ½-scale world doubles its size in that world's voxels. Into a ×2 world, a size that doesn't halve evenly is still open, and it waits for the 1/256 step. A drop snaps to the voxel or to 16, relative to the other copies of the same world, with both modes offered. Kit contact is left to be seen in use.
+
 ## How far to trust this
 
-- **Measured:** only §3.1's table, on six specimens at one size (R = 48) and one turn. Other shapes will differ in degree. The direction (aligned is nearly free, a voxel off is a full copy) follows from how hash-consing works.
+- **Measured:** §3.1's table (six specimens of R = 48, one turn), and §11, on one asset (the knight at D = 8) in one kit (D = 12, seed 1), on one machine, in one JS thread. Other assets will differ in degree. The rules (alignment is relative, a turn pays once, contact costs) follow from how hash-consing works.
+- **Held to an oracle:** every bake against a dense stamp by root id, and the composite against the bake (boxes, fills, rooms, fliers byte for byte, including at D = 12), with seven mutants caught.
 - **Quoted:** the costs of actors, collision, files and the universe come from [actors.md](actors.md), [actors-log.md](actors-log.md), [computedags.md](computedags.md) §7, [binaryoutput.md](binaryoutput.md) and [universekit.md](universekit.md).
-- **Reasoned, not run:** composite collision's cost, the claim that a moving world costs no jobs, rooms near children, and DAG-against-DAG collision. The sketch exists to check them.
-- **Exactness** (§4) rests on two choices still open in §10: 1/256 offsets and turns from the 24 rotations. Change either and the oracle has to become approximate.
+- **Reasoned, not run:** collision at 1/256 (§11.4), crews and frame changes, links (§3.3), DAG against DAG (§4.1), drawing overlays, SCNE and ACTR.
+- **Exactness** rests on whole-voxel or 1/256 offsets and the 24 rotations, both now decided (Q3). Free rotation would still break it.
 
 ## Reproduce
 
 ```
-node experiments/copy-offset.mjs     # ~3 s; prints §3.1's table, writes nothing
+node experiments/copy-offset.mjs                  # ~3 s; prints §3.1's table, writes nothing
+node experiments/scene-sketch.mjs                 # ~2 min; prints §11's tables (the oracle first; it stops if anything fails)
+node experiments/scene-sketch.mjs --quick         # fewer fliers and ticks
+node experiments/scene-sketch.mjs --only=ab       # sections a–d
+node experiments/scene-sketch.mjs --knight=x.vdag # another child (a specimen stands in without the knight's file)
 ```
