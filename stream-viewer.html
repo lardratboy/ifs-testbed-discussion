@@ -138,7 +138,7 @@
   </div>
   <label>detail <input id="detail" type="range" min="1" max="4" step="0.25"> <span id="detailV"></span></label>
   <label>max chunks <select id="max"><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option><option>4096</option></select></label>
-  <label>lod rule <select id="rule"><option value="any">any</option><option value="shadow">shadow (lod ≥ 1)</option><option value="adaptive">adaptive (lod ≥ 1)</option></select></label>
+  <label>lod rule <select id="rule"><option value="shadow">shadow (lod ≥ 1)</option><option value="any">any</option><option value="adaptive">adaptive (lod ≥ 1)</option></select></label>
   <label>colour <select id="color"><option value="8">attribute (step 6)</option><option value="0">lod</option><option value="1">pose (8³ brick)</option>
     <option value="2">chunk</option><option value="3">gamut</option><option value="4">plain</option><option value="6">path (raster / ray)</option></select></label>
   <label>cache <select id="cache"><option value="256">256 MB</option><option value="64">64 MB</option><option value="16">16 MB</option><option value="0">tiny (1 byte)</option></select></label>
@@ -169,7 +169,7 @@ pad: L stick move, R stick look, RT/LT up/down
 ?world=clay&amp;clay=D,lump,shape,ground   (lump 0: flat ground, or empty without ground)
 ?hud=1 opens with the panels   ?wire=1 with the wireframe
 ?quiet draws once converged   ?selftest runs streamSelftest()
-?ray=off|density|0..6 (raster only by default)   ?rule=any|shadow|adaptive (any by default)   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
+?ray=off|density|0..6 (raster only by default)   ?rule=shadow|any|adaptive (shadow by default)   ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
 ?occlusion=queries|depth (off by default)   occlusionSelftest()</div>
 </div>
 <div id="hud" hidden></div>
@@ -1079,16 +1079,18 @@ const state = {
   // (docs/lodacne.md §4), and you saw no difference in speed.
   detail: +(params.get('detail') || 4),
   max: +(params.get('max') || DEFAULTS.maxChunks),
-  // The lod rule for coarse cells (lod 0 is always 'any'). 'any' by default
-  // since 2026-11-09: 'adaptive' (Q6, coverage-findings) thins one-voxel
-  // content, and a coarse cell is drawn 2–7 px wide, so its dropped cells
-  // show as see-through holes (docs/lodacne.md: 14.5% of the opaque columns
-  // at lod 3 on a hollow asset). ?rule=adaptive brings it back, and older
-  // benches ran under it, so add it to compare with them. 'shadow' is
-  // adaptive plus the best cell of every column of each brick along x, y
-  // and z, so no axis-aligned hole opens (chunk-core's addShadow,
-  // docs/lodacne.md §6 A). Anything else reads as the default.
-  rule: ['any', 'adaptive', 'shadow'].includes(params.get('rule')) ? params.get('rule') : 'any',
+  // The lod rule for coarse cells (lod 0 is always 'any'). 'shadow' by
+  // default since 2026-11-10: adaptive plus the best cell of every column of
+  // each brick along x, y and z, so no axis-aligned hole opens (chunk-core's
+  // addShadow, docs/lodacne.md §9). Side by side with 'any' on the barbarian
+  // it looked as good, and it draws 62–97% of any's cells on the assets.
+  // 'any' was the default for a day before it (?rule=any): 'adaptive' (Q6,
+  // coverage-findings) thins one-voxel content, and a coarse cell is drawn
+  // 2–7 px wide, so its dropped cells show as see-through holes
+  // (docs/lodacne.md: 14.5% of the opaque columns at lod 3 on a hollow
+  // asset). ?rule=adaptive brings that back, and older benches ran under
+  // it, so add it to compare with them. Anything else reads as the default.
+  rule: ['any', 'adaptive', 'shadow'].includes(params.get('rule')) ? params.get('rule') : 'shadow',
   color: +(params.get('color') ?? 8),
   cache: +(params.get('cache') ?? 256),
   seams: params.get('seams') !== '0',

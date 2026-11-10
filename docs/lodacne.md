@@ -6,9 +6,10 @@ You saw small dark holes on the stylized barbarian (2026-11-09): in the cape, al
 
 - **`--hollow` was deliberate, but it isn't worth it.** It saves 12% of the file (2.40 MB against 2.70 MB at D = 10) and doubles the acne at lods 3–4. Assets are built solid from now on, which is mesh-vdag's default. The barbarian files in `convert/` are still the hollow ones until they're rebuilt.
 - **The measurement is an experiment now**: `experiments/lod-acne.mjs` (question 4).
-- **The fix is A, keeping the brick's shadow** (question 2, your call). **Built on 2026-11-10 as the lod rule `shadow`** (§9). It's in the viewer's select and at `?rule=shadow`; the default is still *any* (question 5).
+- **The fix is A, keeping the brick's shadow** (question 2, your call). **Built on 2026-11-10 as the lod rule `shadow`** (§9). It's in the viewer's select and at `?rule=shadow`, and **it's the viewer's default since 2026-11-10** (question 5).
 - **World options go in an ARGS section** (question 3, your idea): a generic block of string keys and string values, so a file can carry options such as its lod rule without a format change for each one. It's not built yet. What it raises is in §8.
-- **The stream viewer's defaults: lod rule *any*, path raster only.** You tried *any*, detail 4 and 4,096 chunks with raster only, and it looked better and felt snappier: faster, and quicker to follow the mouse. So the page opens with `rule: 'any'` and `path: 'off'`, and both selects list those first.
+- **The stream viewer's lod rule is *shadow*** (2026-11-10, question 5). You compared `?rule=shadow` with `?rule=any` on the barbarian and it looked good, and it draws fewer cells than *any*. The select lists it first; `?rule=any` brings back the day before.
+- **The stream viewer's defaults (2026-11-09): lod rule *any*, path raster only.** You tried *any*, detail 4 and 4,096 chunks with raster only, and it looked better and felt snappier: faster, and quicker to follow the mouse. So the page opens with `rule: 'any'` and `path: 'off'`, and both selects list those first.
   - `?rule=adaptive` and `?ray=density` bring back the old defaults.
   - **Detail is 4 on the page**, also since 2026-11-09: it made the default view better, with no speed difference you could see. A coarse cell is drawn about 1–4 px wide instead of 2–7 (§4). The streamer's own default is still 2, and `?detail=2` brings it back.
   - Max chunks stays at 1,024.
@@ -23,11 +24,11 @@ You saw small dark holes on the stylized barbarian (2026-11-09): in the cape, al
 - **This barbarian is the worst case twice over.** Its files in `test-3d-models/convert/` were written with `--hollow`, so the whole body is a one-voxel shell. The asset also has 50 surface-only components (§2), so even a solid build keeps thin parts.
 - **At D = 10, *adaptive* opens see-through holes in 4.1% of the opaque columns at lod 2 and 14.5% at lod 3** (hollow file). A solid rebuild of the same asset halves that (2.9%, 7.4%). The closed knight has none at any lod, and *any* has none anywhere, by construction.
 - **It shows because a coarse cell is several pixels on screen**, about 2 to 7 px at detail 2, the default until now (1–4 px at 4, the page's default since 2026-11-09). The rule was chosen assuming a cell covers about a pixel, where dropped cells read as slightly lighter pixels, not holes (§4).
-- **Dials you have today:** the lod rule select (*any* removes it, and is now the default), the detail slider (hides it), and rebuilding without `--hollow` (halves it). The fix I'd lean towards needs code: keep the brick's shadow (§6).
+- **Dials you have today:** the lod rule select (*any* removes it, and *shadow*, the default since 2026-11-10, removes it along the axes), the detail slider (hides it), and rebuilding without `--hollow` (halves it). The fix I'd lean towards needs code: keep the brick's shadow (§6).
 
 ## 1. What it is
 
-A chunk at lod l draws level-l nodes as cubes. Each covers 2^l voxels on a side. At lod 0 every rule is *any*, so lod 0 never has acne (`lodRuleOf` in stream-core.js). From lod 1 the viewer used *adaptive* (Q6, decided 2026-10-10) until this note; it now defaults to *any*, and `?rule=adaptive` brings back what's described here. Per 8³ brick of coarse cells, it keeps the k fullest occupied cells, with k from the brick's density p and its share of occupied cells q (`keepCount`, `adaptiveDepth` in chunk-core.js; the formula is in coverage-findings §3).
+A chunk at lod l draws level-l nodes as cubes. Each covers 2^l voxels on a side. At lod 0 every rule is *any*, so lod 0 never has acne (`lodRuleOf` in stream-core.js). From lod 1 the viewer used *adaptive* (Q6, decided 2026-10-10) until this note; it defaulted to *any* for a day and now to *shadow* (§9), and `?rule=adaptive` brings back what's described here. Per 8³ brick of coarse cells, it keeps the k fullest occupied cells, with k from the brick's density p and its share of occupied cells q (`keepCount`, `adaptiveDepth` in chunk-core.js; the formula is in coverage-findings §3).
 
 Two facts make that a hole:
 
@@ -102,7 +103,7 @@ So *adaptive*'s dither, the property that makes its coverage right on average, i
 
 | dial | where | effect on acne | cost |
 |---|---|---|---|
-| **lod rule → *any*** | the panel's *lod rule* select (H), or `?rule=any`; reloads the world. **The default since 2026-11-09** | **gone**: every occupied coarse cell is drawn | over-coverage: thin content looks thicker and darker far away (1.05–1.24× coverage, coverage-findings §1); +17% (lod 2) to +75% (lod 4) kept cells here. Applies to every world in the tab, not one asset |
+| **lod rule → *any*** | the panel's *lod rule* select (H), or `?rule=any`; reloads the world. The default on 2026-11-09, then *shadow* (§9) | **gone**: every occupied coarse cell is drawn | over-coverage: thin content looks thicker and darker far away (1.05–1.24× coverage, coverage-findings §1); +17% (lod 2) to +75% (lod 4) kept cells here. Applies to every world in the tab, not one asset |
 | **detail** | the *detail* slider (1–4), or `?detail=` (the URL isn't clamped to 4, but nothing above 4 has been tried) | **hidden, not removed**: each lod starts farther away, so cells are drawn smaller (§4) | more chunks and jobs; bounded by `max` |
 | **max** | `?max=` (default 1,024) | matters only if the cut is capped (the HUD shows *capped n*): then detail is lost where it shows least | memory, upload |
 | **don't use `--hollow`** | `mesh-vdag.mjs` | **halved** at lods 3–4 for this asset | the solid D = 10 file is 2.70 MB against the hollow one's 2.40 MB (+12%) |
@@ -228,5 +229,5 @@ Two things to decide when it's built:
 [BPT: Our file will need a bunch of options, perhaps we should do a generic key/value section (strings for key and value) - perhaps call it the ARGS block ]
 
 4. ~~**Land the script?**~~ *Done: `experiments/lod-acne.mjs`, writing [lodacne-results.md](lodacne-results.md). Oblique projections wait for fix A.*
-5. **Should *shadow* be the viewer's default, instead of *any*?** It has no holes either, and draws fewer cells (62–97% of *any*'s on these assets; volume 1.08 against 1.16 on solids at lod 3). But it blocks exactly as much light along the axes as *any* (§9). Try `?rule=shadow` on the barbarian against `?rule=any`. If they look the same, *shadow* is cheaper; if *any* looks better, *shadow* buys nothing you can see.
+5. ~~**Should *shadow* be the viewer's default, instead of *any*?**~~ *Decided: yes, since 2026-11-10. You compared the two on the barbarian and *shadow* looked good* (Decisions). It has no holes either, and draws fewer cells (62–97% of *any*'s on these assets; volume 1.08 against 1.16 on solids at lod 3). But it blocks exactly as much light along the axes as *any* (§9). The test was `?rule=shadow` against `?rule=any` on the barbarian: if they looked the same, *shadow* was cheaper.
 6. **Oblique views.** *shadow* promises nothing for a ray at an angle: a tilted sheet can stack two cells in one column and keep only one. Measure it (oblique projections in lod-acne.mjs) before trusting it on levels full of sloped sheets?
