@@ -376,10 +376,22 @@ This is the next sketch step if you want moving worlds and crews before the view
 ## 12. Questions for round 3
 
 1. **Next step: promote, or sketch further?** (a) `scene-core.js` (placements, `bakeScene`, `compositeWorld`, the oracle as a test with mutants made from its text), then "place a knight" in the viewer's kit: pick a world from the shelf, aim, drop, bake, undo. Or (b) the 1/256 question first (§11.4): crews riding a moving knight, fliers changing worlds. My recommendation is (a), since Q1 was level design.
+
+[BPT: Let's place a knight (or any .vdag) in the kit world ]
 2. **Colour first or shape first in the viewer?** A placed knight in the kit's gamut colours is one step. In its own baked colours it needs the placement table and `editedField` keeping `mean` (§11.6).
+
+[BPT: I think we need the correct colors for the kit .vdag ]
 3. **A flier's size across scales**: when a flier moves from the kit into a ½-scale world (a toy town on a table), does it keep its size in voxels (and so look twice as big there), or keep its size in the parent's units (and so become a fraction of a voxel, which the boxes can't hold)? Or do fliers change worlds only between worlds of the same scale?
+
+[BPT: Gosh I think it needs to obey the parents scale ]
 4. **Snapping when you drop a knight**: to the voxel, or to a grid relative to the other knights (16 is where a copy drops under 2%, §11.1), with the voxel snap on a modifier key?
+
+[BPT: I think we need snap to voxel and snap to 16 ]
 5. **Contact with the kit** costs a statue 20–26% of a copy however it's aligned (§11.1). Worth caring about, or fine?
+
+[BPT: not sure we will find out ]
+
+**Decided (round 3, 2026-11-10).** Next is placing a knight, or any `.vdag` from the shelf, in the viewer's kit world: `scene-core.js` promoted from the sketch with its oracle as a test, then aim, drop, bake and undo in the viewer. The placed world draws in its own colours (baked words or its named field), so the placement table and an `editedField` that keeps `mean` come with it. A flier keeps its size in the parent's units, so entering a ½-scale world doubles its size in that world's voxels. Into a ×2 world, a size that doesn't halve evenly is still open, and it waits for the 1/256 step. A drop snaps to the voxel or to 16, relative to the other copies of the same world, with both modes offered. Kit contact is left to be seen in use.
 
 ## How far to trust this
 
