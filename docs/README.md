@@ -32,6 +32,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **The LOD explainer** (2026-11-09): `lod-explainer.html`, level of detail taken apart into its five decisions (where, what, seams, when, colour), each running live on the real cores, with 2D models where a picture needs one. See [lod-explainer.md](lod-explainer.md).
 
+**Lod acne** (a discussion, 2026-11-09): the small holes you saw on the stylized barbarian. The adaptive lod rule thins one-voxel content at coarse lods, and a coarse cell is drawn 2–7 px wide, so a dropped cell is a visible hole. Measured per lod and rule (the barbarian's files are hollow; the closed knight has no holes), with the dials that hide or remove it and the fixes that need code. `--hollow` builds are dropped (they double it for 12% of the file). See [lodacne.md](lodacne.md); numbers in [lodacne-results.md](lodacne-results.md) (`node experiments/lod-acne.mjs`).
+
 **The wireframe** (2026-11-06): `T` or a button draws every triangle as lines, with a count in the lower left. A traced chunk has no triangles, so it shows as the box its ray pass is stencilled to. The count separates what's exposed from what's sent, about one in six on a test block. See [wireframe.md](wireframe.md).
 
 **The HUD button** (2026-11-06): the stream viewer opens with just the world and a button. The button or `H` shows the numbers and the controls, and `?hud=1` opens with them. With them off, the lower right corner shows the frame rate. See [hud-toggle.md](hud-toggle.md).

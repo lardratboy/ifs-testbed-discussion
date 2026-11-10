@@ -1,0 +1,482 @@
+{
+ "D": 10,
+ "rules": [
+  "any",
+  "adaptive",
+  "opacity",
+  "volume"
+ ],
+ "lods": [
+  1,
+  2,
+  3,
+  4
+ ],
+ "worlds": [
+  {
+   "label": "barbarian, hollow",
+   "file": "worlds/lod-acne/lod-acne-barbarian-hollow-d10.vdag",
+   "D": 10,
+   "voxels": 2024248,
+   "hollow": true,
+   "bytes": 2402400,
+   "seconds": 1,
+   "rows": [
+    {
+     "lod": 1,
+     "rule": "any",
+     "opaque": 138900,
+     "holes": 0,
+     "dents": 0,
+     "seen": 286946,
+     "kept": 486250
+    },
+    {
+     "lod": 1,
+     "rule": "adaptive",
+     "opaque": 138900,
+     "holes": 443,
+     "dents": 19580,
+     "seen": 286946,
+     "kept": 316459
+    },
+    {
+     "lod": 1,
+     "rule": "opacity",
+     "opaque": 138900,
+     "holes": 0,
+     "dents": 873,
+     "seen": 286946,
+     "kept": 463393
+    },
+    {
+     "lod": 1,
+     "rule": "volume",
+     "opaque": 138900,
+     "holes": 2404,
+     "dents": 46712,
+     "seen": 286946,
+     "kept": 253406
+    },
+    {
+     "lod": 2,
+     "rule": "any",
+     "opaque": 33549,
+     "holes": 0,
+     "dents": 0,
+     "seen": 74064,
+     "kept": 113032
+    },
+    {
+     "lod": 2,
+     "rule": "adaptive",
+     "opaque": 33549,
+     "holes": 1377,
+     "dents": 21289,
+     "seen": 74064,
+     "kept": 49165
+    },
+    {
+     "lod": 2,
+     "rule": "opacity",
+     "opaque": 33549,
+     "holes": 0,
+     "dents": 643,
+     "seen": 74064,
+     "kept": 106485
+    },
+    {
+     "lod": 2,
+     "rule": "volume",
+     "opaque": 33549,
+     "holes": 4839,
+     "dents": 39468,
+     "seen": 74064,
+     "kept": 31632
+    },
+    {
+     "lod": 3,
+     "rule": "any",
+     "opaque": 7826,
+     "holes": 0,
+     "dents": 0,
+     "seen": 19504,
+     "kept": 25312
+    },
+    {
+     "lod": 3,
+     "rule": "adaptive",
+     "opaque": 7826,
+     "holes": 1133,
+     "dents": 10451,
+     "seen": 19504,
+     "kept": 7513
+    },
+    {
+     "lod": 3,
+     "rule": "opacity",
+     "opaque": 7826,
+     "holes": 0,
+     "dents": 307,
+     "seen": 19504,
+     "kept": 24179
+    },
+    {
+     "lod": 3,
+     "rule": "volume",
+     "opaque": 7826,
+     "holes": 2934,
+     "dents": 15025,
+     "seen": 19504,
+     "kept": 3942
+    },
+    {
+     "lod": 4,
+     "rule": "any",
+     "opaque": 1709,
+     "holes": 0,
+     "dents": 0,
+     "seen": 5420,
+     "kept": 5722
+    },
+    {
+     "lod": 4,
+     "rule": "adaptive",
+     "opaque": 1709,
+     "holes": 460,
+     "dents": 3832,
+     "seen": 5420,
+     "kept": 1152
+    },
+    {
+     "lod": 4,
+     "rule": "opacity",
+     "opaque": 1709,
+     "holes": 0,
+     "dents": 174,
+     "seen": 5420,
+     "kept": 5419
+    },
+    {
+     "lod": 4,
+     "rule": "volume",
+     "opaque": 1709,
+     "holes": 968,
+     "dents": 4764,
+     "seen": 5420,
+     "kept": 495
+    }
+   ]
+  },
+  {
+   "label": "barbarian, solid",
+   "file": "worlds/lod-acne/lod-acne-barbarian-solid-d10.vdag",
+   "D": 10,
+   "voxels": 12509900,
+   "hollow": false,
+   "bytes": 2697297,
+   "seconds": 1.7,
+   "rows": [
+    {
+     "lod": 1,
+     "rule": "any",
+     "opaque": 138900,
+     "holes": 0,
+     "dents": 0,
+     "seen": 286946,
+     "kept": 1703245
+    },
+    {
+     "lod": 1,
+     "rule": "adaptive",
+     "opaque": 138900,
+     "holes": 418,
+     "dents": 15688,
+     "seen": 286946,
+     "kept": 1607159
+    },
+    {
+     "lod": 1,
+     "rule": "opacity",
+     "opaque": 138900,
+     "holes": 0,
+     "dents": 579,
+     "seen": 286946,
+     "kept": 1698677
+    },
+    {
+     "lod": 1,
+     "rule": "volume",
+     "opaque": 138900,
+     "holes": 1936,
+     "dents": 33779,
+     "seen": 286946,
+     "kept": 1564089
+    },
+    {
+     "lod": 2,
+     "rule": "any",
+     "opaque": 33549,
+     "holes": 0,
+     "dents": 0,
+     "seen": 74064,
+     "kept": 245890
+    },
+    {
+     "lod": 2,
+     "rule": "adaptive",
+     "opaque": 33549,
+     "holes": 972,
+     "dents": 13718,
+     "seen": 74064,
+     "kept": 209858
+    },
+    {
+     "lod": 2,
+     "rule": "opacity",
+     "opaque": 33549,
+     "holes": 0,
+     "dents": 442,
+     "seen": 74064,
+     "kept": 244192
+    },
+    {
+     "lod": 2,
+     "rule": "volume",
+     "opaque": 33549,
+     "holes": 2751,
+     "dents": 25939,
+     "seen": 74064,
+     "kept": 195489
+    },
+    {
+     "lod": 3,
+     "rule": "any",
+     "opaque": 7826,
+     "holes": 0,
+     "dents": 0,
+     "seen": 19504,
+     "kept": 38437
+    },
+    {
+     "lod": 3,
+     "rule": "adaptive",
+     "opaque": 7826,
+     "holes": 575,
+     "dents": 6483,
+     "seen": 19504,
+     "kept": 28020
+    },
+    {
+     "lod": 3,
+     "rule": "opacity",
+     "opaque": 7826,
+     "holes": 0,
+     "dents": 237,
+     "seen": 19504,
+     "kept": 37877
+    },
+    {
+     "lod": 3,
+     "rule": "volume",
+     "opaque": 7826,
+     "holes": 1246,
+     "dents": 10082,
+     "seen": 19504,
+     "kept": 24434
+    },
+    {
+     "lod": 4,
+     "rule": "any",
+     "opaque": 1709,
+     "holes": 0,
+     "dents": 0,
+     "seen": 5420,
+     "kept": 6764
+    },
+    {
+     "lod": 4,
+     "rule": "adaptive",
+     "opaque": 1709,
+     "holes": 188,
+     "dents": 2561,
+     "seen": 5420,
+     "kept": 3867
+    },
+    {
+     "lod": 4,
+     "rule": "opacity",
+     "opaque": 1709,
+     "holes": 0,
+     "dents": 134,
+     "seen": 5420,
+     "kept": 6575
+    },
+    {
+     "lod": 4,
+     "rule": "volume",
+     "opaque": 1709,
+     "holes": 348,
+     "dents": 3449,
+     "seen": 5420,
+     "kept": 3061
+    }
+   ]
+  },
+  {
+   "label": "knight (closed)",
+   "file": "worlds/lod-acne/lod-acne-knight-d10.vdag",
+   "D": 10,
+   "voxels": 93816274,
+   "hollow": false,
+   "bytes": 4427685,
+   "seconds": 7.8,
+   "rows": [
+    {
+     "lod": 1,
+     "rule": "any",
+     "opaque": 284760,
+     "holes": 0,
+     "dents": 0,
+     "seen": 577348,
+     "kept": 11960677
+    },
+    {
+     "lod": 1,
+     "rule": "adaptive",
+     "opaque": 284760,
+     "holes": 0,
+     "dents": 18144,
+     "seen": 577348,
+     "kept": 11804677
+    },
+    {
+     "lod": 1,
+     "rule": "opacity",
+     "opaque": 284760,
+     "holes": 0,
+     "dents": 131,
+     "seen": 577348,
+     "kept": 11959191
+    },
+    {
+     "lod": 1,
+     "rule": "volume",
+     "opaque": 284760,
+     "holes": 0,
+     "dents": 40975,
+     "seen": 577348,
+     "kept": 11727820
+    },
+    {
+     "lod": 2,
+     "rule": "any",
+     "opaque": 70226,
+     "holes": 0,
+     "dents": 0,
+     "seen": 146192,
+     "kept": 1552545
+    },
+    {
+     "lod": 2,
+     "rule": "adaptive",
+     "opaque": 70226,
+     "holes": 0,
+     "dents": 12652,
+     "seen": 146192,
+     "kept": 1494298
+    },
+    {
+     "lod": 2,
+     "rule": "opacity",
+     "opaque": 70226,
+     "holes": 0,
+     "dents": 67,
+     "seen": 146192,
+     "kept": 1552219
+    },
+    {
+     "lod": 2,
+     "rule": "volume",
+     "opaque": 70226,
+     "holes": 0,
+     "dents": 26585,
+     "seen": 146192,
+     "kept": 1465894
+    },
+    {
+     "lod": 3,
+     "rule": "any",
+     "opaque": 17046,
+     "holes": 0,
+     "dents": 0,
+     "seen": 37466,
+     "kept": 208474
+    },
+    {
+     "lod": 3,
+     "rule": "adaptive",
+     "opaque": 17046,
+     "holes": 0,
+     "dents": 5346,
+     "seen": 37466,
+     "kept": 191257
+    },
+    {
+     "lod": 3,
+     "rule": "opacity",
+     "opaque": 17046,
+     "holes": 0,
+     "dents": 25,
+     "seen": 37466,
+     "kept": 208409
+    },
+    {
+     "lod": 3,
+     "rule": "volume",
+     "opaque": 17046,
+     "holes": 0,
+     "dents": 10180,
+     "seen": 37466,
+     "kept": 183226
+    },
+    {
+     "lod": 4,
+     "rule": "any",
+     "opaque": 4040,
+     "holes": 0,
+     "dents": 0,
+     "seen": 9870,
+     "kept": 29727
+    },
+    {
+     "lod": 4,
+     "rule": "adaptive",
+     "opaque": 4040,
+     "holes": 0,
+     "dents": 1976,
+     "seen": 9870,
+     "kept": 24989
+    },
+    {
+     "lod": 4,
+     "rule": "opacity",
+     "opaque": 4040,
+     "holes": 0,
+     "dents": 7,
+     "seen": 9870,
+     "kept": 29712
+    },
+    {
+     "lod": 4,
+     "rule": "volume",
+     "opaque": 4040,
+     "holes": 0,
+     "dents": 3465,
+     "seen": 9870,
+     "kept": 22897
+    }
+   ]
+  }
+ ]
+}
