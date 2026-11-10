@@ -1,7 +1,8 @@
 /* =====================================================================
    SCENE CORE: worlds placed in a world (docs/scenegraph.md §11,
-   docs/scene-plan.md). Pure: imports dag-core.js and actor-core.js only,
-   no DOM, no gl, so it runs in Node, a worker or the page.
+   docs/scene-plan.md). Pure: imports dag-core.js, actor-core.js and
+   attr-core.js's rgb8 only, no DOM, no gl, so it runs in Node, a worker or
+   the page.
 
    Promoted from experiments/scene-sketch.mjs (round 3, 2026-11-10: "place
    a knight, or any .vdag, in the kit world"). The sketch's code, minus its
@@ -33,6 +34,10 @@
    other: fliers on the composite must move byte for byte as on the bake,
    and the bake must be a dense stamp's root id.
 
+   And one way to colour a baked scene, sceneField (step 2, at the end):
+   each voxel takes the latest placement solid there, asked in its own
+   frame, else the parent's field.
+
    What this costs (§11.1, the knight at D = 8 in the D = 12 kit, one JS
    thread): a knight off the grid bakes in about 0.1 s, a ×4 giant in 0.5 s,
    and an aligned repeat almost nothing, because of the place memo below.
@@ -40,6 +45,7 @@
    ===================================================================== */
 import { prune, EMPTY, FULL, FIRST_NODE } from './dag-core.js';
 import { dagWorld, boxHits, fillBox } from './actor-core.js';
+import { rgb8 } from './attr-core.js';
 
 /* ---- the Oh encoding, read for boxes --------------------------------------
    dag-core's: a turned child's axis i is its source's axis P[i], flipped
@@ -445,4 +451,137 @@ export function compositeWorld(parent, placements, { stats = null } = {}){
     return out;
   }
   return { D: parent.D, side, root: parent.root, solid, room, fill, kids };
+}
+
+
+/* ---- colour: the scene field (docs/scene-plan.md §1.6, step 2) ---------------
+   Ids can't see colour: a knight dropped where the kit was already solid
+   leaves the kit's node as it was, and the voxel is the knight's now. So a
+   baked scene's colour is a field over its placements:
+
+     sceneField(store, base, list)   list: [{ T, D, at, turn, scale, colour }]
+       T       the prepared child (prepared(store, p).id): the child turned
+               and scaled, level D + scale, in `store`, the parent's store
+       D       the child's own depth; at, turn, scale as in a placement
+       colour  the child's field in its own frame, or null for a child with
+               no colour (a shape-only file), which draws in the base's
+               colours. A baked child's field is createBaked over `store`
+               with its imported skin (importWorld's `skin`), so its words
+               are read through the parent's ids
+       base    the parent's field
+
+   Asked for the centre (x, y, z) of a level-l parent cell (chunk-core's
+   cellAttr passes the level; a field asked without one takes 0, a voxel):
+     1. **The owner** is the latest placement whose placed shape has a solid
+        voxel in the cell: content bounds first, then boxHits on T at `at`.
+        Bounds alone would be wrong, since a kit voxel inside the knight's
+        box but outside the knight would take the knight's colour. At l = 0
+        it's "solid at this voxel"; for a coarse sub-cell half kit and half
+        knight, the knight wins, as the latest op wins.
+     2. **The child's cell.** A level-l parent cell is a level l − scale child
+        cell, at least a voxel and at most the whole child (lc). At an `at`
+        the cell's side doesn't divide, the parent cell straddles child
+        cells; it takes the one holding its centre, on the placed child's own
+        grid (clamped into the cube: a coarse cell can hang over the cube's
+        edge with its centre outside). Then back through the turn: the
+        placed axis i is the source's axis P[i], flipped if bit i is set.
+        Cells map to cells under every Oh element, so this is exact.
+     3. **Ask the child** for that cell: a baked child for its exact skin mean
+        (`mean`, with its own fallback), a named one at the cell's centre,
+        with lc as the level, so a scene can be a child of a scene.
+   No owner: the base, at the point, with the level.
+
+   What's exact. A placed baked child at scale 0 and lod 0 gives its own
+   words (a skin voxel's mean is its word). Coarse and scaled-down cells get
+   the exact skin mean of the child cell, rounded to 8 bits here (a field
+   returns rgb8): half an 8-bit step at most before cellAttr's mean and its
+   one 6-bit quantization, where the child drawn alone quantizes its mean
+   once. Measured by the test against the dense oracle, which rounds the same.
+
+   **The scene field has no `mean`.** A field with one is asked it at every
+   lod, and a named parent has none to give. So a parent with `mean` (a baked
+   parent) is refused: forwarding a rounded mean would draw its unplaced
+   cells unlike the world alone, and no baked world can be placed into yet
+   (files are views, CLAUDE.md's editedField note). An empty list hands the
+   base back, so undoing every drop draws the parent's own bytes.
+
+   **The stamp rule** (stream-core §2c: a word reads only inside its own
+   chunk's box) holds in the sense it exists for: the owner test reads T
+   inside the cell, and the child's data and T never change, so a word
+   depends only on the chunk's stamp, its colour revision and the list. The
+   list changes only inside a placement's bounds, which its drop and undo
+   paint (scene-plan §1.4). The baked child's fallback climbs out of the
+   parent's chunk box in the child's frame, but only into the same immutable
+   child. Step 3's "same stamp, same bytes" is what settles it.
+
+   **Cost.** The first version tested every placement's bounds for every
+   sample, and on the whole D = 10 kit that made 16 placements cost 1.5–2×
+   a job's colour, nearly all of it in chunks no placement touches. Now the
+   placements whose bounds meet the 64-voxel block a sample lies in (the
+   chunk's side at lod 0) are kept, latest first, and rebuilt only when a
+   sample lands in another block, which a job's samples rarely do. A cell up
+   to level 6 lies in one block, so the list is exact for it; a coarser cell
+   takes the whole list. Numbers in scene-log §2.2. */
+const boundsMemo = new WeakMap();
+function placedBounds(store, T, Dt){
+  let m = boundsMemo.get(store);
+  if (!m) boundsMemo.set(store, m = new Map());
+  const key = T * 64 + Dt;
+  if (!m.has(key)) m.set(key, contentBox(store, T, Dt));
+  return m.get(key);
+}
+export function sceneField(store, base, list){
+  if (typeof base !== 'function') throw new Error('sceneField: needs the parent\'s field (a colourless parent has nothing to fall back on)');
+  if (base.mean) throw new Error('sceneField: a parent with `mean` (a baked parent) can\'t be placed into yet; see the note above sceneField');
+  if (!list.length) return base;
+  const kids = list.map(e => {
+    checkPlacement({ world: { D: e.D }, at: e.at, turn: e.turn, scale: e.scale });
+    const s = e.scale ?? 0, t = e.turn ?? 0, Dt = e.D + s;
+    if (e.T >= FIRST_NODE && store.levelOf(e.T) !== Dt) throw new Error(`sceneField: T is level ${store.levelOf(e.T)}, not D + scale = ${Dt}`);
+    const box = placedBounds(store, e.T, Dt);
+    return { T: e.T, Dt, D: e.D, s, at: e.at, P: PERM[t >> 3], fl: [t & 1, t >> 1 & 1, t >> 2 & 1], colour: e.colour ?? null,
+             empty: !box, lo: box ? box.lo.map((v, i) => v + e.at[i]) : null, hi: box ? box.hi.map((v, i) => v + e.at[i]) : null };
+  });
+  const lo = [0, 0, 0], hi = [0, 0, 0], pt = [0, 0, 0], src = [0, 0, 0], mean = new Float64Array(3);
+  // The placements meeting the last block asked about, latest first.
+  const near = [];
+  let bx = NaN, by = NaN, bz = NaN;
+  const meetsBox = (c, a, b) => !c.empty && a[0] < c.hi[0] && a[1] < c.hi[1] && a[2] < c.hi[2] && b[0] > c.lo[0] && b[1] > c.lo[1] && b[2] > c.lo[2];
+  const all = kids.slice().reverse(), blo = [0, 0, 0], bhi = [0, 0, 0];
+  function nearOf(l){
+    if (l > 6) return all;
+    const X = Math.floor(lo[0] / 64), Y = Math.floor(lo[1] / 64), Z = Math.floor(lo[2] / 64);
+    if (X === bx && Y === by && Z === bz) return near;
+    bx = X; by = Y; bz = Z; near.length = 0;
+    blo[0] = 64 * X; blo[1] = 64 * Y; blo[2] = 64 * Z;
+    for (let i = 0; i < 3; i++) bhi[i] = blo[i] + 64;
+    for (const c of all) if (meetsBox(c, blo, bhi)) near.push(c);
+    return near;
+  }
+  function childColour(c, l){
+    const lc = Math.min(c.D, Math.max(0, l - c.s)), cs = 2 ** lc, n = 2 ** (c.D - lc);
+    for (let i = 0; i < 3; i++){
+      // The centre on the placed child's own grid: parent voxels less `at`, in child voxels.
+      const K = Math.min(n - 1, Math.max(0, Math.floor((pt[i] - c.at[i]) / 2 ** c.s / cs)));
+      src[c.P[i]] = c.fl[i] ? n - 1 - K : K;
+    }
+    if (c.colour.mean){
+      c.colour.mean(lc, src[0] * cs, src[1] * cs, src[2] * cs, mean);
+      return rgb8(mean[0], mean[1], mean[2]);
+    }
+    return c.colour((src[0] + 0.5) * cs, (src[1] + 0.5) * cs, (src[2] + 0.5) * cs, lc);
+  }
+  return function scene(x, y, z, l = 0){
+    const side = 2 ** l, h = side / 2;
+    pt[0] = x; pt[1] = y; pt[2] = z;
+    for (let i = 0; i < 3; i++){ lo[i] = pt[i] - h; hi[i] = lo[i] + side; }
+    const list = nearOf(l);
+    for (let k = 0; k < list.length; k++){
+      const c = list[k];
+      if (c.empty || lo[0] >= c.hi[0] || lo[1] >= c.hi[1] || lo[2] >= c.hi[2] || hi[0] <= c.lo[0] || hi[1] <= c.lo[1] || hi[2] <= c.lo[2]) continue;
+      if (!boxHits(store, c.T, c.Dt, c.at[0], c.at[1], c.at[2], lo, hi)) continue;
+      return c.colour ? childColour(c, l) : base(x, y, z, l);
+    }
+    return base(x, y, z, l);
+  };
 }

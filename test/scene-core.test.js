@@ -314,7 +314,8 @@ test('every mutant of the core is caught', async t => {
       assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in scene-core.js`);
       // Numbered: two mutants named alike would share a file, and the import cache's module.
       const file = join(dir, `${k}-${name.split(':')[0]}.mjs`);
-      writeFileSync(file, src.replace(from, to).replace("from './dag-core.js'", `from '${href('dag-core.js')}'`).replace("from './actor-core.js'", `from '${href('actor-core.js')}'`));
+      // Every relative import made absolute (attr-core's came with the scene field).
+      writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
       try { quickSuite(M); } catch (e){ caught = e; }

@@ -72,3 +72,91 @@ The sketch's two equivalent mutants stay out of the test, with comments saying w
 That's the import memo. The sketch pruned and imported the knight's 10,725 nodes for every one of the 64 placements, and that was a third of an aligned scene's bake. Unaligned and turned scenes are dominated by the cut itself, so they didn't move.
 
 Section a prints a line pointing to the test where its mutants' table was.
+
+## 2. The scene field (2026-11-10)
+
+**What it is.** `sceneField(store, base, list)` in [scene-core.js](../scene-core.js): a colour field over a baked scene. Each entry of `list` is a placement as the bake left it:
+
+- `T`, the prepared child (`prepared(store, p).id`, turned and scaled, level D + scale) in the parent's store;
+- `D`, `at`, `turn`, `scale`;
+- `colour`, the child's field in its own frame, or null for a child with no colour.
+
+A baked child's field is `createBaked` over the **parent's** store, with the skin's id from `importWorld` (step 1 imports the skin alongside the shape for this).
+
+**How a sample is answered.** For the centre of a level-l parent cell:
+
+1. **The owner** is the latest placement with a solid voxel of its placed shape in the cell. Content bounds first, then `boxHits` on T at `at`. At l = 0 that's "solid at this voxel".
+2. **The child's cell.** A level-l parent cell is a level l − scale child cell, clamped between a voxel and the whole child. When the cell's side doesn't divide `at`, the parent cell straddles child cells, and it takes the one holding its centre on the placed child's grid, clamped into the cube. Then back through the turn. Cells map to cells under all 48 elements, so that part is exact.
+3. **The child answers for that cell.** A baked child gives its exact skin mean (`mean`, with its own fallback). A named child gives its field at the cell's centre, with the child's level, so a scene could be a child of a scene.
+
+No owner: the base field, at the point, with the level. A colourless owner also takes the base, and hides whatever is under it.
+
+**The sample's level** is new in chunk-core: `meanUnder` asks `colour(x, y, z, level)` and lod 0 asks with 0. Every field before this one takes three arguments, so nothing else moved: attrs, job-core, baked-core and stream-core's tests all pass unchanged. `editedField` passes the level through to its base.
+
+**What it refuses.**
+
+- **A parent with `mean`** (a baked parent). The scene field has no `mean` of its own: a field with one is asked it at every lod, and a named parent has none to give. Forwarding a rounded mean would draw the parent's unplaced cells unlike the world alone. No baked world can be placed into yet, so it's refused rather than half done.
+- **A colourless parent.**
+- **A `T` whose level isn't D + scale.**
+
+An empty list hands the base back, so undoing every drop draws the parent's own bytes.
+
+**What's exact.** At scale 0 and lod 0, a placed baked child gives its own words: the test compares the aligned copy with the child drawn alone, voxel by voxel. Coarse and scaled-down cells get the child cell's exact skin mean, rounded to 8 bits, because a field returns rgb8. That's half an 8-bit step at most before cellAttr's mean and its one 6-bit quantization. The oracle rounds the same way, so the test compares words exactly.
+
+### 2.1 The test
+
+[test/scene-field.test.js](../test/scene-field.test.js), ~21 s, in `npm test`. The scene is the D = 8 kit with nine children:
+
+- a baked child (`solidBaked`, D = 5) at scales −3, −1, 0 and +1, turned and off the grid, one aligned to 64, one hanging off the low edge with a mirror turn;
+- a named child whose field folds in the level it's asked at, so a level that doesn't arrive shows; one copy hangs off the high edge at scale +1;
+- a child with no colour, over two of the others.
+
+The base is the kit's field with the level folded into blue, for the same reason.
+
+**The oracle** shares only rgb8, attrOf8 and `rotateOcc` with the field:
+
+- each placement is stamped on its own grid, and a cell's owner is found by brute force over the cell's voxels;
+- the turn's map on cells is read off `rotateOcc` by four probes and inverted by listing every source cell, where the field reads PERM and the flip bits;
+- the child's cell comes from integer arithmetic on doubled coordinates;
+- baked means are baked-worlds.js's `oracleMean`;
+- a word is a sum over the dense union's sub-cells, weighted by a count pyramid.
+
+The union is held to the bake by root id first.
+
+**Checked:**
+
+- every word `expandChunk` emits, at lods 0–3, meanDepth 0–3, under any, shadow and adaptive (over 300,000 words);
+- the field itself at sampled cells of every placement at levels 0–8, where the walk alone never asks (above level 6 a cell is larger than the block list's 64 block, §2.2);
+- `fastChunk` against `expandChunk`, byte for byte, on every chunk;
+- the placed child's own words at lod 0, against the child drawn alone;
+- the level reaching every field, `editedField` passing it on, the empty list, the refusals.
+
+**19 mutants**, 18 of scene-core.js's text and one of chunk-core.js's (`meanUnder` without the level). Each runs the sampled cells and four of the word cases. All are caught.
+
+**Two traps on the way:**
+
+- **Shared fields made four mutants look caught.** The first version built the baked fields once and reused them across every mutant's run. A baked field keeps its last walk (the path memo), and the "K not clamped" mutant asked it outside its cube, which left the walk wrong for the next run. Four later mutants (named: no level, base: no level, bounds not moved, meanUnder: no level) then failed at the same cell with word 0, not for their own reasons. Each run now builds fresh fields, and each mutant fails at its own cell.
+- **One mutant lived:** bounds with only the low corner left unmoved. Bounds that are too wide are only a looser filter, as in step 1's test. The mutant now leaves both corners unmoved, which narrows them, and it's caught.
+
+- **The block list's coarse-cell mutant lived at first.** None of the word cases asks above level 6, so the sampled cells now go to level 8, and every mutant runs them.
+
+### 2.2 What it costs
+
+`node experiments/scene-cost.mjs` (~1.5 min) runs the D = 10 kit with 1 and 16 baked stand-ins for the knight (`solidBaked`, D = 6, scales −1 to +1, turned) dropped near the middle. It runs every chunk of the world's cut at lods 0–2 through `fastChunk` (shadow, meanDepth 1), coloured by the kit's field alone and by the scene field. These are whole-world totals, one JS thread, on an idle machine.
+
+| placements | lod | chunks | kit field (ms) | scene field (ms) | first version |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 1,368 | 4,990 | 5,105 (×1.02) | ×1.00 |
+| 1 | 1 | 320 | 3,207 | 3,846 (×1.20) | ×1.22 |
+| 1 | 2 | 40 | 687 | 875 (×1.27) | ×1.10 |
+| 16 | 0 | 1,413 | 6,898 | 7,959 (×1.15) | ×1.51 |
+| 16 | 1 | 320 | 3,522 | 5,164 (×1.47) | ×1.96 |
+| 16 | 2 | 40 | 709 | 1,059 (×1.49) | ×1.88 |
+
+- **The first version** tested every placement's bounds for every sample, so 16 placements cost 1.5–2× over the whole world, most of it in chunks no placement touches.
+- **Now** the placements whose bounds meet the sample's 64-voxel block are kept, latest first, and rebuilt only when a sample lands in another block. A cell up to level 6 lies in one block, so the list is exact for it; a coarser cell takes the whole list. Two mutants hold this: a stale list, and the level cut-off moved to 9.
+- **What's left with one placement** (×1.0–1.3) is mostly the wrapper's own cost per sample: copying the point, the block test, the call to the base. The kit's field is cheap, so a few tenths of a µs a sample shows.
+- Run-to-run noise in the kit-field column is about ±15%: the 16-placement world's kit column took 6.9 s here against 6.5 s in the first run.
+- The bake of 16 stand-ins took 0.5 s, all off the grid, so it's §11.1's "a knight off the grid" sixteen times over.
+
+**Next: step 3**, the scene log, the tail and the runner (scene-plan §2).
