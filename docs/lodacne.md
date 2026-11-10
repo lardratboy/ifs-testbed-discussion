@@ -6,7 +6,7 @@ You saw small dark holes on the stylized barbarian (2026-11-09): in the cape, al
 
 - **`--hollow` was deliberate, but it isn't worth it.** It saves 12% of the file (2.40 MB against 2.70 MB at D = 10) and doubles the acne at lods 3–4. Assets are built solid from now on, which is mesh-vdag's default. The barbarian files in `convert/` are still the hollow ones until they're rebuilt.
 - **The measurement is an experiment now**: `experiments/lod-acne.mjs` (question 4).
-- **The fix is A, keeping the brick's shadow** (question 2, your call). It's the next step: a new lod rule, built to CLAUDE.md's rules for one (§6 A lists them).
+- **The fix is A, keeping the brick's shadow** (question 2, your call). **Built on 2026-11-10 as the lod rule `shadow`** (§9). It's in the viewer's select and at `?rule=shadow`; the default is still *any* (question 5).
 - **World options go in an ARGS section** (question 3, your idea): a generic block of string keys and string values, so a file can carry options such as its lod rule without a format change for each one. It's not built yet. What it raises is in §8.
 - **The stream viewer's defaults: lod rule *any*, path raster only.** You tried *any*, detail 4 and 4,096 chunks with raster only, and it looked better and felt snappier: faster, and quicker to follow the mouse. So the page opens with `rule: 'any'` and `path: 'off'`, and both selects list those first.
   - `?rule=adaptive` and `?ray=density` bring back the old defaults.
@@ -178,6 +178,44 @@ Two things to decide when it's built:
 - Should the export write the current settings, or only what was set on purpose?
 - Should ARGS also say what made the file (mesh-vdag's flags: `hollow`, `bits`), which is today only in its name?
 
+## 9. Built: the shadow rule (2026-11-10)
+
+`lodRule: 'shadow'` is *adaptive*, plus the best cell (most voxels, ties to the lower `TIE_RANK`) of every column of each 8³ brick, along x, y and z. It's one function, `addShadow` in chunk-core.js. `expandChunk`'s `brick()` calls it, and so does job-core's `makeMask`, so `fastChunk`'s cached masks pick the same cells.
+
+**Simpler than §6 A first said.** The plan was the best cell of each column *in which adaptive keeps nothing*. The mutation run found that "refill every column" survived: it is the same rule. *adaptive* keeps a prefix of one order (count, then tie rank), and a column's best cell comes first in that order among its column. So a column with any kept cell already has its best one, and the condition can go. The code keeps every column's best cell. The test's oracle keeps the stated form, so the two are held equal on every case.
+
+### What it does: D = 10, `node experiments/lod-acne.mjs`
+
+| lod | hollow barbarian: holes, *adaptive* → *shadow* | cells over *any*'s | solid barbarian: holes | cells | knight: cells |
+|---:|---|---|---|---|---|
+| 1 | 0.32% → **0** | 0.65 → 0.75 | 0.30% → **0** | 0.94 → 0.96 | 0.99 → 0.99 |
+| 2 | 4.10% → **0** | 0.43 → 0.65 | 2.90% → **0** | 0.85 → 0.91 | 0.96 → 0.97 |
+| 3 | 14.48% → **0** | 0.30 → 0.62 | 7.35% → **0** | 0.73 → 0.85 | 0.92 → 0.95 |
+| 4 | 26.92% → **0** | 0.20 → 0.62 | 11.00% → **0** | 0.57 → 0.80 | 0.84 → 0.90 |
+
+- **No axis-aligned hole at any lod**, as promised.
+- **Dents** (the surface two cells or more behind *any*'s) fall from 3–71% to 1.4–8.3%. They don't reach zero because a column's best cell is its fullest, which can lie a cell or two behind the front.
+- **Solids get a little back too.** §6 A said that on a solid nothing would be added; that was wrong. *adaptive* also erodes bumps, and *shadow* restores some: the knight keeps 1–7% more cells than under *adaptive* at lods 2–4.
+
+### What it costs: the coverage corpus
+
+`node experiments/coverage.mjs` measured 219 worlds at R = 256. That's one more shape than on 2026-10-10, as shapes.mjs gained one since; the other rules' medians are unchanged. Its readings belong here as well as in coverage-findings, which now points here.
+
+- **Slab coverage is *any*'s, exactly, in every class at every lod.** On smooth solids that's 1.01, 1.04 and 1.09 at lods 1–3; on the 1-voxel class, 1.11, 1.18 and 1.24. It has to be: slab coverage counts brick-deep segments along the axes that hit something, and that's the per-brick shadow this rule keeps. So *shadow* removes the holes by giving back *any*'s over-coverage, measured as light blocked along the axes. *adaptive*'s near-1.00 coverage (coverage-findings §3) was the dither that made the holes. Binary cells can't have both, and that's coverage-findings Q3, partial coverage, again.
+- **Volume and records sit between *adaptive* and *any*.** At lod 3, the volume over the true volume is 1.08 on smooth solids (against *adaptive*'s 1.05 and *any*'s 1.16), 1.64 on porous specimens (1.37, 2.08) and 2.76 on testbed rows (1.80, 5.22). Records at lod 2 on porous specimens: 0.028 of lod 0, against 0.024 and 0.036.
+- **Time:** 5–15% over *adaptive* per chunk in the reference job at lod 1 (7.6 against 7.1 ms on smooth solids, 11.0 against 9.9 on porous specimens). `fastChunk` caches each brick's mask by node, so the real job pays it once a brick node.
+
+### Tests
+
+- `test/chunk-core.test.js`:
+  - `ruleDownsample` has the rule written again, on dense coordinates, in its stated form, and the rule cases gain two one-voxel worlds: a tilted sheet and a sphere's skin.
+  - The flat sheet keeps all its cells, 64 a brick at lod 2 and 16 at lod 4.
+  - The rule's promise is held on the job's own cells: every cell *adaptive* keeps is kept, every brick's projections equal its occupied cells', and the world's projection along each axis equals *any*'s at lods 1–3. The test also requires that *adaptive* opened holes in those cases, so it can't pass empty.
+  - **9 mutants of chunk-core.js**, the job-core way, each held to the oracle: the tie order, the count order, an axis dropped, two axes sharing columns, x and z decoded wrong, the last cell never a best, the pass never called, and k taken as *opacity*'s. All are caught.
+- `test/job-core.test.js`: `fastChunk` against `expandChunk` covers *shadow* wherever it covers every rule. Its mutant corpus gains a hollow world under *shadow*, since on solid terrain *shadow* rarely differs from *adaptive*. One new mutant ("shadow made as adaptive") makes 18, all caught.
+- `npm test`: 278 of 278 pass.
+- No browser suite runs *shadow*: the viewer only passes the rule to the job, which the Node tests hold.
+
 ## Questions
 
 1. ~~**Rebuild the barbarian solid?**~~ *Decided: `--hollow` was on purpose, but 12% isn't worth doubling the acne; build solid* (Decisions, above).
@@ -190,3 +228,5 @@ Two things to decide when it's built:
 [BPT: Our file will need a bunch of options, perhaps we should do a generic key/value section (strings for key and value) - perhaps call it the ARGS block ]
 
 4. ~~**Land the script?**~~ *Done: `experiments/lod-acne.mjs`, writing [lodacne-results.md](lodacne-results.md). Oblique projections wait for fix A.*
+5. **Should *shadow* be the viewer's default, instead of *any*?** It has no holes either, and draws fewer cells (62–97% of *any*'s on these assets; volume 1.08 against 1.16 on solids at lod 3). But it blocks exactly as much light along the axes as *any* (§9). Try `?rule=shadow` on the barbarian against `?rule=any`. If they look the same, *shadow* is cheaper; if *any* looks better, *shadow* buys nothing you can see.
+6. **Oblique views.** *shadow* promises nothing for a ray at an angle: a tilted sheet can stack two cells in one column and keep only one. Measure it (oblique projections in lod-acne.mjs) before trusting it on levels full of sloped sheets?

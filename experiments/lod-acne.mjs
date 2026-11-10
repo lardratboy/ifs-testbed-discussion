@@ -53,7 +53,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.dirname(H
 const args = process.argv.slice(2), files = args.filter(a => !a.startsWith('--'));
 const QUICK = args.includes('--quick'), PRINT = args.includes('--print') || QUICK || files.length > 0;
 const D = QUICK ? 8 : 10;
-const RULES = ['any', 'adaptive', 'opacity', 'volume'];   // any first: it is the dents' reference
+const RULES = ['any', 'adaptive', 'shadow', 'opacity', 'volume'];   // any first: it is the dents' reference
 const LODS = [1, 2, 3, 4];
 const OUT = path.join(ROOT, 'worlds', 'lod-acne');
 
@@ -187,13 +187,17 @@ say('| world | D | voxels | shape | file | file bytes | s |');
 say('|---|---:|---:|---|---|---:|---:|');
 for (const w of worlds) say(`| ${w.label} | ${w.D} | ${fmt(w.voxels)} | ${w.hollow ? 'hollow (the shape is the skin)' : 'solid'} | \`${w.file}\` | ${fmt(w.bytes)} | ${w.seconds} |`);
 say('');
-say('## Holes under *adaptive*, the viewer\'s rule for lod ≥ 1');
+say('## Holes, and kept cells against *any*\'s, under *adaptive* and *shadow*');
 say('');
-say(`| lod | ${worlds.map(w => w.label).join(' | ')} |`);
-say(`|---:|${worlds.map(() => '---:').join('|')}|`);
-for (const lod of LODS){
-  const cells = worlds.map(w => { const r = w.rows.find(r => r.lod === lod && r.rule === 'adaptive'); return r ? pct(r.holes, r.opaque) : '–'; });
-  say(`| ${lod} | ${cells.join(' | ')} |`);
+say('*adaptive* was the viewer\'s rule for lod ≥ 1 until 2026-11-09. *shadow* is *adaptive* plus the best cell of every column of each brick along x, y and z (docs/lodacne.md §6 A).');
+say('');
+say(`| lod | rule | ${worlds.map(w => `${w.label}: holes`).join(' | ')} | ${worlds.map(w => `${w.label}: cells`).join(' | ')} |`);
+say(`|---:|---|${worlds.map(() => '---:').join('|')}|${worlds.map(() => '---:').join('|')}|`);
+for (const lod of LODS) for (const rule of ['adaptive', 'shadow']){
+  const row = w => w.rows.find(r => r.lod === lod && r.rule === rule), any = w => w.rows.find(r => r.lod === lod && r.rule === 'any');
+  const holes = worlds.map(w => row(w) ? pct(row(w).holes, row(w).opaque) : '–');
+  const cells = worlds.map(w => row(w) ? (row(w).kept / any(w).kept).toFixed(2) : '–');
+  say(`| ${lod} | ${rule} | ${holes.join(' | ')} | ${cells.join(' | ')} |`);
 }
 say('');
 say('*any* has no holes in any world at any lod (checked as the run goes: its projection is the fine one\'s).');

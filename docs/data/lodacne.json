@@ -3,6 +3,7 @@
  "rules": [
   "any",
   "adaptive",
+  "shadow",
   "opacity",
   "volume"
  ],
@@ -20,7 +21,7 @@
    "voxels": 2024248,
    "hollow": true,
    "bytes": 2402400,
-   "seconds": 1,
+   "seconds": 2,
    "rows": [
     {
      "lod": 1,
@@ -39,6 +40,15 @@
      "dents": 19580,
      "seen": 286946,
      "kept": 316459
+    },
+    {
+     "lod": 1,
+     "rule": "shadow",
+     "opaque": 138900,
+     "holes": 0,
+     "dents": 4752,
+     "seen": 286946,
+     "kept": 364504
     },
     {
      "lod": 1,
@@ -78,6 +88,15 @@
     },
     {
      "lod": 2,
+     "rule": "shadow",
+     "opaque": 33549,
+     "holes": 0,
+     "dents": 3490,
+     "seen": 74064,
+     "kept": 73022
+    },
+    {
+     "lod": 2,
      "rule": "opacity",
      "opaque": 33549,
      "holes": 0,
@@ -111,6 +130,15 @@
      "dents": 10451,
      "seen": 19504,
      "kept": 7513
+    },
+    {
+     "lod": 3,
+     "rule": "shadow",
+     "opaque": 7826,
+     "holes": 0,
+     "dents": 1350,
+     "seen": 19504,
+     "kept": 15686
     },
     {
      "lod": 3,
@@ -150,6 +178,15 @@
     },
     {
      "lod": 4,
+     "rule": "shadow",
+     "opaque": 1709,
+     "holes": 0,
+     "dents": 450,
+     "seen": 5420,
+     "kept": 3543
+    },
+    {
+     "lod": 4,
      "rule": "opacity",
      "opaque": 1709,
      "holes": 0,
@@ -175,7 +212,7 @@
    "voxels": 12509900,
    "hollow": false,
    "bytes": 2697297,
-   "seconds": 1.7,
+   "seconds": 4.4,
    "rows": [
     {
      "lod": 1,
@@ -194,6 +231,15 @@
      "dents": 15688,
      "seen": 286946,
      "kept": 1607159
+    },
+    {
+     "lod": 1,
+     "rule": "shadow",
+     "opaque": 138900,
+     "holes": 0,
+     "dents": 4311,
+     "seen": 286946,
+     "kept": 1636676
     },
     {
      "lod": 1,
@@ -233,6 +279,15 @@
     },
     {
      "lod": 2,
+     "rule": "shadow",
+     "opaque": 33549,
+     "holes": 0,
+     "dents": 2594,
+     "seen": 74064,
+     "kept": 223261
+    },
+    {
+     "lod": 2,
      "rule": "opacity",
      "opaque": 33549,
      "holes": 0,
@@ -266,6 +321,15 @@
      "dents": 6483,
      "seen": 19504,
      "kept": 28020
+    },
+    {
+     "lod": 3,
+     "rule": "shadow",
+     "opaque": 7826,
+     "holes": 0,
+     "dents": 981,
+     "seen": 19504,
+     "kept": 32725
     },
     {
      "lod": 3,
@@ -305,6 +369,15 @@
     },
     {
      "lod": 4,
+     "rule": "shadow",
+     "opaque": 1709,
+     "holes": 0,
+     "dents": 296,
+     "seen": 5420,
+     "kept": 5422
+    },
+    {
+     "lod": 4,
      "rule": "opacity",
      "opaque": 1709,
      "holes": 0,
@@ -330,7 +403,7 @@
    "voxels": 93816274,
    "hollow": false,
    "bytes": 4427685,
-   "seconds": 7.8,
+   "seconds": 21.1,
    "rows": [
     {
      "lod": 1,
@@ -349,6 +422,15 @@
      "dents": 18144,
      "seen": 577348,
      "kept": 11804677
+    },
+    {
+     "lod": 1,
+     "rule": "shadow",
+     "opaque": 284760,
+     "holes": 0,
+     "dents": 8188,
+     "seen": 577348,
+     "kept": 11852438
     },
     {
      "lod": 1,
@@ -388,6 +470,15 @@
     },
     {
      "lod": 2,
+     "rule": "shadow",
+     "opaque": 70226,
+     "holes": 0,
+     "dents": 5595,
+     "seen": 146192,
+     "kept": 1513161
+    },
+    {
+     "lod": 2,
      "rule": "opacity",
      "opaque": 70226,
      "holes": 0,
@@ -424,6 +515,15 @@
     },
     {
      "lod": 3,
+     "rule": "shadow",
+     "opaque": 17046,
+     "holes": 0,
+     "dents": 2124,
+     "seen": 37466,
+     "kept": 197078
+    },
+    {
+     "lod": 3,
      "rule": "opacity",
      "opaque": 17046,
      "holes": 0,
@@ -457,6 +557,15 @@
      "dents": 1976,
      "seen": 9870,
      "kept": 24989
+    },
+    {
+     "lod": 4,
+     "rule": "shadow",
+     "opaque": 4040,
+     "holes": 0,
+     "dents": 682,
+     "seen": 9870,
+     "kept": 26709
     },
     {
      "lod": 4,

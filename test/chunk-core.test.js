@@ -14,6 +14,10 @@
    ../block-showroom skips with a message without it. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createStore, createClasses, createCounts, applyG, INV, OH48, FIRST_NODE } from '../dag-core.js';
 import { expandChunk, expandWorld, mortonOf, mortonXYZ, packRecord, cellOf, maskOf, poseOf,
          cellBox, CELL_MASK, LOD_RULES, shownMask, quadsShown } from '../chunk-core.js';
@@ -308,12 +312,28 @@ function ruleDownsample(occ, R, l, rule, depth = 2 ** l){
     // adaptive: s independent samples per cell explain the occupied share
     // q = list.length / n at density p, and a ray crosses s^(1/3) of them.
     const p = C / (n * v), q = list.length / n;
-    if (rule === 'adaptive')
+    if (rule === 'adaptive' || rule === 'shadow')
       depth = q >= 1 || p >= 1 ? 2 ** l : Math.min(2 ** l, Math.max(1, Math.cbrt(Math.log(1 - q) / Math.log(1 - p))));
     let k = rule === 'volume' ? Math.round(C / v) : Math.round(n * (1 - (1 - p) ** depth));
     k = Math.min(k, list.length);
     list.sort((a, b) => b.c - a.c || a.t - b.t);
-    for (let j = 0; j < k; j++) out[list[j].i] = 1;
+    for (let j = 0; j < k; j++) list[j].kept = true;
+    // shadow: also the best cell (most voxels, then the lowest tie rank) of
+    // every column of the brick, along x, y or z, in which adaptive kept
+    // nothing. Columns by their two other coordinates, in dense cells.
+    if (rule === 'shadow') for (let a = 0; a < 3; a++){
+      const cols = new Map();
+      for (const e of list){
+        const c = [e.i % N, Math.floor(e.i / N) % N, Math.floor(e.i / (N * N))];
+        const key = c.filter((_, b) => b !== a).join(',');
+        const col = cols.get(key) || { kept: false, best: null };
+        if (e.kept) col.kept = true;
+        if (!col.best || e.c > col.best.c || (e.c === col.best.c && e.t < col.best.t)) col.best = e;
+        cols.set(key, col);
+      }
+      for (const col of cols.values()) if (!col.kept) out[col.best.i] = 1;
+    }
+    for (const e of list) if (e.kept) out[e.i] = 1;
   }
   return out;
 }
@@ -326,6 +346,25 @@ function keptGrid(chunks, N){
   }
   return out;
 }
+// A plane through the cube, one voxel thick along z, leaning in x and y.
+function tiltedSheet(R){
+  const occ = new Uint8Array(R ** 3);
+  for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+    const z = Math.floor(R / 4 + 0.31 * x + 0.17 * y);
+    if (z < R) occ[x + R * (y + R * z)] = 1;
+  }
+  return occ;
+}
+// The voxels of a ball that touch the outside: a closed one-voxel shell,
+// what mesh-vdag's --hollow writes.
+function sphereSkin(R){
+  const occ = new Uint8Array(R ** 3), c = (R - 1) / 2, r2 = (0.42 * R) ** 2;
+  const inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < R && y < R && z < R && (x - c) ** 2 + (y - c) ** 2 + (z - c) ** 2 <= r2;
+  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+    if (inside(x, y, z) && !(inside(x + 1, y, z) && inside(x - 1, y, z) && inside(x, y + 1, z) && inside(x, y - 1, z) && inside(x, y, z + 1) && inside(x, y, z - 1)))
+      occ[x + R * (y + R * z)] = 1;
+  return occ;
+}
 function firstDiff(a, b){ for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return i; return -1; }
 
 const ruleCases = () => {
@@ -333,6 +372,11 @@ const ruleCases = () => {
     { label: 'random p=0.3 R=64', occ: (() => { let s = 7; const o = new Uint8Array(64 ** 3); for (let i = 0; i < o.length; i++){ s ^= s << 13; s ^= s >>> 17; s ^= s << 5; o[i] = (s >>> 0) / 4294967296 < 0.3 ? 1 : 0; } return o; })(), R: 64 },
     { label: 'shape shell R=128', occ: denseShape(SHAPES.find(x => x.name === 'shell'), 128).occ, R: 128 },
     { label: 'shape gyroid R=128', occ: denseShape(SHAPES.find(x => x.name === 'gyroid'), 128).occ, R: 128 },
+    // One voxel thick, where adaptive drops cells with nothing behind them
+    // (docs/lodacne.md): the sparse cases a per-brick rule needs, since
+    // dense content caps every rule at "keep all".
+    { label: 'tilted sheet R=64', occ: tiltedSheet(64), R: 64 },
+    { label: 'sphere skin R=64', occ: sphereSkin(64), R: 64 },
   ];
   const tb = loadTestbed(), seen = new Set();
   for (const row of rowsOf(tb)){
@@ -428,19 +472,118 @@ test('LOD rules: at lod 0 every rule is "any", and volume holds each brick withi
    ≈ 4.2 independent samples per cell and so m ≈ 1.61, keeping 26 cells,
    because it assumes correlation is the same along every axis and a
    sheet is perfectly correlated in two of them. At lod 4, q = 1/4 gives
-   m ≈ 2.63 and 3 of 16 (docs/coverage-findings.md). */
-test('LOD rules: a flat sheet keeps 0, 16, 61, 26, 64 cells per brick at lod 2, and 0, 1, 14, 3, 16 at lod 4', () => {
+   m ≈ 2.63 and 3 of 16 (docs/coverage-findings.md). shadow gives every
+   cell back: each is the only cell of its column along y (docs/lodacne.md). */
+test('LOD rules: a flat sheet keeps 0, 16, 61, 26, 64, 64 cells per brick at lod 2, and 0, 1, 14, 3, 16, 16 at lod 4', () => {
   const R = 64, occ = new Uint8Array(R ** 3);
   for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) occ[x + R * (y + R * 37)] = 1;
   const s = createStore(), { root, D } = s.fromDense(occ, R), counts = createCounts(s);
-  const want = { majority: 0, volume: 16, opacity: 61, adaptive: 26, any: 64 };
-  const want4 = { majority: 0, volume: 1, opacity: 14, adaptive: 3, any: 16 };
+  const want = { majority: 0, volume: 16, opacity: 61, adaptive: 26, any: 64, shadow: 64 };
+  const want4 = { majority: 0, volume: 1, opacity: 14, adaptive: 3, any: 16, shadow: 16 };
   for (const rule of LOD_RULES){
     const [c] = expandWorld(s, root, D, 2, { lodRule: rule, counts, cells: true }).concat([{ occupied: 0 }]);
     assert.equal(c.occupied, 4 * want[rule], `${rule}: 4 bricks × ${want[rule]}`);
     const [c4] = expandWorld(s, root, D, 4, { lodRule: rule, counts, cells: true }).concat([{ occupied: 0 }]);
     assert.equal(c4.occupied, want4[rule], `${rule} lod 4: one brick of 4³`);
   }
+});
+
+/* What shadow promises (docs/lodacne.md §6 A), checked on the job's own
+   cells rather than through the oracle: it keeps every cell adaptive keeps;
+   each 8³ brick's projection along x, y and z is its occupied cells'; so the
+   whole world's projection along each axis is any's, and no axis-aligned
+   hole opens at any lod. The worlds where that matters are the one-voxel
+   ones, and adaptive must open holes in them or the case proves nothing. */
+test('LOD rules: shadow keeps adaptive\'s cells and every brick\'s shadow, so no axis-aligned hole opens', () => {
+  const proj = (grid, N, B) => {
+    // Per axis, per brick, which columns hold a cell: keyed (axis, brick, u, v).
+    const out = new Set();
+    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){
+      if (!grid[x + N * (y + N * z)]) continue;
+      const b = `${Math.floor(x / B)},${Math.floor(y / B)},${Math.floor(z / B)}`;
+      out.add(`x ${b} ${y % B},${z % B}`); out.add(`y ${b} ${x % B},${z % B}`); out.add(`z ${b} ${x % B},${y % B}`);
+    }
+    return out;
+  };
+  const world = (grid, N) => {
+    const out = [new Uint8Array(N * N), new Uint8Array(N * N), new Uint8Array(N * N)];
+    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++)
+      if (grid[x + N * (y + N * z)]){ out[0][y + N * z] = 1; out[1][x + N * z] = 1; out[2][x + N * y] = 1; }
+    return out;
+  };
+  let adaptiveHoles = 0;
+  for (const { label, occ, R } of ruleCases()){
+    const s = createStore(), { root, D } = s.fromDense(occ, R), counts = createCounts(s);
+    for (const l of [1, 2, 3]){
+      const N = R >> l, B = Math.min(8, N);
+      const grid = rule => keptGrid(expandWorld(s, root, D, l, { lodRule: rule, counts, cells: true }), N);
+      const any = grid('any'), adaptive = grid('adaptive'), shadow = grid('shadow');
+      for (let i = 0; i < N ** 3; i++) if (adaptive[i]) assert.equal(shadow[i], 1, `${label} lod ${l}: shadow dropped adaptive's cell ${i}`);
+      const want = proj(any, N, B), got = proj(shadow, N, B);
+      assert.equal(got.size, want.size, `${label} lod ${l}: a brick's shadow changed`);
+      for (const k of want) assert.ok(got.has(k), `${label} lod ${l}: column ${k} lost its cell`);
+      const wa = world(any, N), ws = world(shadow, N), wd = world(adaptive, N);
+      for (let a = 0; a < 3; a++) for (let i = 0; i < N * N; i++){
+        assert.equal(ws[a][i], wa[a][i], `${label} lod ${l}: a hole along axis ${a} at ${i}`);
+        if (wa[a][i] && !wd[a][i]) adaptiveHoles++;
+      }
+    }
+  }
+  assert.ok(adaptiveHoles > 0, 'adaptive opened no hole in any case: the test would pass without shadow');
+});
+
+/* Mutants of chunk-core.js's shadow rule, the job-core way: each is one
+   string replaced in the module's text, written to a numbered temp file,
+   imported, and held to the dense oracle on the cases where shadow acts.
+   The oracle states the rule as "the best cell of each column in which
+   adaptive keeps nothing", the code as "the best cell of each column":
+   the run found them equal (addShadow's comment says why), so refilling
+   every column isn't a mutant any more, it's the code.
+   Each must be caught, and its text must occur exactly once, so change a
+   mutant along with the code. */
+const SHADOW_MUTANTS = [
+  ['ties to the higher rank', 'TIE_RANK[local[i]] < TIE_RANK[local[b]]', 'TIE_RANK[local[i]] > TIE_RANK[local[b]]'],
+  ['the emptier cell wins', 'count[i] > count[b] ||', 'count[i] < count[b] ||'],
+  ['an axis forgotten', 'shadowColumn(128 + (x | y << 3), i, local, count);', ';'],
+  ['columns shared by two axes', 'shadowColumn(64 + (x | z << 3), i, local, count);', 'shadowColumn(x | z << 3, i, local, count);'],
+  ['x decoded wrong', 'const x = (l & 1) | (l >> 2 & 2) | (l >> 4 & 4)', 'const x = (l & 1) | (l >> 3 & 2) | (l >> 4 & 4)'],
+  ['the last cell never a best', 'for (let i = 0; i < m; i++){\n    // The local Morton', 'for (let i = 0; i < m - 1; i++){\n    // The local Morton'],
+  ['z decoded wrong', 'z = (l >> 2 & 1) | (l >> 4 & 2) | (l >> 6 & 4)', 'z = (l >> 2 & 1) | (l >> 4 & 2) | (l >> 5 & 4)'],
+  ['never called', "if (ctx.rule === 'shadow') addShadow(", 'if (false) addShadow('],
+  ['k as opacity', "if (rule === 'adaptive' || rule === 'shadow') depth", "if (rule === 'adaptive') depth"],
+];
+test('LOD rules: every mutant of the shadow rule is caught', async t => {
+  const src = readFileSync(new URL('../chunk-core.js', import.meta.url), 'utf8');
+  // Every relative import made absolute, since the copy lives in a temp folder.
+  const abs = text => text.replace(/from '\.\/([\w-]+\.js)'/g, (_, f) => `from '${pathToFileURL(new URL(`../${f}`, import.meta.url).pathname).href}'`);
+  const cases = ruleCases().filter(c => /sheet|skin|random/.test(c.label)).map(({ label, occ, R }) => {
+    const s = createStore(), { root, D } = s.fromDense(occ, R);
+    return { label, s, root, D, R, want: [1, 2, 3].map(l => ruleDownsample(occ, R, l, 'shadow')) };
+  });
+  const run = M => {
+    for (const { label, s, root, D, R, want } of cases){
+      const counts = createCounts(s);
+      for (const l of [1, 2, 3]){
+        const got = keptGrid(M.expandWorld(s, root, D, l, { lodRule: 'shadow', counts, cells: true }), R >> l);
+        const i = firstDiff(got, want[l - 1]);
+        if (i >= 0) throw new Error(`${label} lod ${l}: cell ${i} is ${got[i]}, want ${want[l - 1][i]}`);
+      }
+    }
+  };
+  run({ expandWorld });                                   // the real one passes
+  const dir = mkdtempSync(join(tmpdir(), 'shadow-mutants-'));
+  try {
+    for (const [k, [name, from, to]] of SHADOW_MUTANTS.entries()){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in chunk-core.js`);
+      const file = join(dir, `${k}.mjs`);
+      writeFileSync(file, abs(src.replace(from, to)));
+      const M = await import(pathToFileURL(file).href);
+      let caught = null;
+      try { run(M); } catch (e) { caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('LOD rules: an unknown rule, or a rule without counts, is refused', () => {
