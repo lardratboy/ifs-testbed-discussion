@@ -393,6 +393,8 @@ This is the next sketch step if you want moving worlds and crews before the view
 
 **Decided (round 3, 2026-11-10).** Next is placing a knight, or any `.vdag` from the shelf, in the viewer's kit world: `scene-core.js` promoted from the sketch with its oracle as a test, then aim, drop, bake and undo in the viewer. The placed world draws in its own colours (baked words or its named field), so the placement table and an `editedField` that keeps `mean` come with it. A flier keeps its size in the parent's units, so entering a ½-scale world doubles its size in that world's voxels. Into a ×2 world, a size that doesn't halve evenly is still open, and it waits for the 1/256 step. A drop snaps to the voxel or to 16, relative to the other copies of the same world, with both modes offered. Kit contact is left to be seen in use.
 
+The plan for it is [scene-plan.md](scene-plan.md), and what's built is logged in [scene-log.md](scene-log.md).
+
 ## How far to trust this
 
 - **Measured:** §3.1's table (six specimens of R = 48, one turn), and §11, on one asset (the knight at D = 8) in one kit (D = 12, seed 1), on one machine, in one JS thread. Other assets will differ in degree. The rules (alignment is relative, a turn pays once, contact costs) follow from how hash-consing works.

@@ -1,7 +1,12 @@
 /* A sketch for docs/scenegraph.md §9 and §11: worlds placed in a world, the
    knight in the kit (§10 Q1, "level design, knight in the kit world sounds
-   awesome"). Not an engine change: no core file is touched, nothing imports
-   this, nothing is drawn.
+   awesome"). Nothing imports this, nothing is drawn.
+
+   **Promoted** (2026-11-10, docs/scene-plan.md step 1): bakeScene,
+   compositeWorld and their helpers are scene-core.js now, and section a's
+   oracle is test/scene-core.test.js, with the mutants made from the core's
+   text. This file imports them, and keeps its tables and its own dense
+   stamp. The description below is the sketch's, and holds for the core.
 
    A *placement* is a child world (a store, a root, a depth) put into a
    parent: `at` (whole voxels of the parent, any integer, so it may hang off
@@ -35,7 +40,7 @@
         turns, offsets that hang off every edge); the composite's solid and
         fill against the bake's on random boxes, its rooms empty in the bake;
         fliers on the composite (shuffled, rooms on and off) against the
-        bake, byte for byte. Then mutants, each of which must be caught.
+        bake, byte for byte. (The mutants are the test's now.)
      b. baking the knight into the kit, D = 12: what one knight costs by
         where it lands (alignment, turn, scale), then 64 of them.
      c. colliding with overlays, D = 12: fliers round 16 knights, overlaid
@@ -58,11 +63,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStore, prune, storeView, EMPTY, FULL, FIRST_NODE } from '../dag-core.js';
+import { createStore, prune, storeView, EMPTY } from '../dag-core.js';
 import { kitDesc, buildKit, ornamentOcc, PART, Y_TURNS } from '../kit-core.js';
 import { buildRecipe } from '../lattice-core.js';
 import { rotateOcc, PROPER } from '../scatter-core.js';
-import { dagWorld, boxHits, createActors, spawnNear, tickFliers, restHits, rescue, FLIER, mix, ONE } from '../actor-core.js';
+import { dagWorld, createActors, spawnNear, tickFliers, restHits, rescue, FLIER, mix } from '../actor-core.js';
+import { bakeScene, compositeWorld, prepared, contentBox, isSolidId } from '../scene-core.js';
 import { readVdag } from '../vdag-core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.dirname(HERE);
@@ -76,367 +82,7 @@ const row = cells => say('| ' + cells.join(' | ') + ' |');
 const now = () => performance.now();
 const rng = seed => () => (seed = mix(seed, 0x51ce)) / 2 ** 32;
 
-/* The sketch's mutants are switches, as actor-sketch's were. Each one is a
-   mistake §4 expects someone to make; section a must catch every one. */
-let MUT = null;
-
-/* ---- the Oh encoding, read for boxes --------------------------------------
-   dag-core's: e >> 3 picks the permutation, e & 7 the flips. A turned
-   child's axis i is its source's axis P[i], flipped about the cube's
-   centre if bit i is set (rotateOcc's map). */
-const PERM = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
-
-/* ---- worlds ---------------------------------------------------------------- */
-function contentBox(store, root, D){
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  const walk = (id, k, x, y, z) => {
-    if (id === EMPTY) return;
-    const s = 2 ** k;
-    if (x >= lo[0] && y >= lo[1] && z >= lo[2] && x + s <= hi[0] && y + s <= hi[1] && z + s <= hi[2]) return;
-    if (id === FULL || isSolidId(store, id)){
-      lo[0] = Math.min(lo[0], x); lo[1] = Math.min(lo[1], y); lo[2] = Math.min(lo[2], z);
-      hi[0] = Math.max(hi[0], x + s); hi[1] = Math.max(hi[1], y + s); hi[2] = Math.max(hi[2], z + s);
-      return;
-    }
-    const h = s / 2;
-    for (let o = 0; o < 8; o++) walk(store.child(id, o), k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h);
-  };
-  walk(root, D, 0, 0, 0);
-  return lo[0] <= hi[0] ? { lo, hi } : null;
-}
-/* A solid node has eight equal children, each solid, down to FULL. A store
-   that interns can be asked directly; a storeView (a file's world) can't,
-   so it's walked, memoized: dag-core's isFull, minus the count. */
-const solidMemo = new WeakMap();
-function isSolidId(store, id){
-  if (id === FULL) return true;
-  if (id === EMPTY) return false;
-  if (store.solid) return store.solid(store.levelOf(id)) === id;
-  let m = solidMemo.get(store);
-  if (!m) solidMemo.set(store, m = new Map());
-  let r = m.get(id);
-  if (r !== undefined) return r;
-  const c = store.child(id, 0);
-  r = true;
-  for (let o = 1; o < 8 && r; o++) if (store.child(id, o) !== c) r = false;
-  r = r && isSolidId(store, c);
-  m.set(id, r);
-  return r;
-}
 const nodesOf = (store, root) => prune(store.snapshot().keys, [root]).keys.length / 9;
-
-/* ---- bake ------------------------------------------------------------------- */
-// The child's nodes in `store`: its own store's keys, pruned to what its root reaches.
-function importChild(store, child){
-  const { keys, map } = prune(child.store.snapshot().keys, [child.root]);
-  return store.importKeys(keys)[map[child.root]];
-}
-/* Scaled up by 2^s: every node s levels higher, every voxel a solid level-s
-   node. Memoized per node, so it costs the child's node count, and the
-   result is hash-consed like anything else: a lifted solid is solid(k+s). */
-function lift(store, id, s, memo = new Map()){
-  if (id === EMPTY) return EMPTY;
-  if (id === FULL) return store.solid(MUT === 'lift' ? s - 1 : s);
-  let r = memo.get(id);
-  if (r !== undefined) return r;
-  const ch = new Uint32Array(8);
-  for (let o = 0; o < 8; o++) ch[o] = lift(store, store.child(id, o), s, memo);
-  r = store.intern(store.levelOf(id) + s, ch);
-  memo.set(id, r);
-  return r;
-}
-/* Scaled down by 2^t, by the *any* rule: a node t levels above the voxels
-   becomes one voxel, solid if anything is under it. The lod rule *any*
-   at lod t, as a DAG (chunk-core's 'any', which keeps a coarse cell with
-   any voxel in it). */
-function coarsen(store, id, l, t, memo = new Map()){
-  if (id === EMPTY) return EMPTY;
-  if (l === t) return FULL;
-  let r = memo.get(id);
-  if (r !== undefined) return r;
-  const ch = new Uint32Array(8);
-  for (let o = 0; o < 8; o++) ch[o] = coarsen(store, store.child(id, o), l - 1, t, memo);
-  r = store.intern(l - t, ch);
-  memo.set(id, r);
-  return r;
-}
-// Every voxel of node ∩ box solid (the box's part outside the node doesn't count).
-function boxFull(store, id, k, x, y, z, lo, hi){
-  const s = 2 ** k;
-  if (x >= hi[0] || y >= hi[1] || z >= hi[2] || x + s <= lo[0] || y + s <= lo[1] || z + s <= lo[2]) return true;
-  if (id === EMPTY) return false;
-  if (isSolidId(store, id)) return true;
-  const h = s / 2;
-  for (let o = 0; o < 8; o++)
-    if (!boxFull(store, store.child(id, o), k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h, lo, hi)) return false;
-  return true;
-}
-// The level-k node of T (level Dc) whose corner is P.
-function nodeAt(store, T, Dc, P, k){
-  let id = T;
-  for (let l = Dc; l > k && id >= FIRST_NODE; l--){
-    const b = l - 1;
-    id = store.child(id, (P[0] >> b & 1) | (P[1] >> b & 1) << 1 | (P[2] >> b & 1) << 2);
-  }
-  return id;
-}
-// The smallest node of T holding the box [lo, hi) (inside T's cube), and its corner.
-const ENC = { id: 0, k: 0, x: 0, y: 0, z: 0 };
-function enclosing(store, T, Dc, lo, hi){
-  let id = T, k = Dc, x = 0, y = 0, z = 0;
-  while (k > 0 && id >= FIRST_NODE && !isSolidId(store, id)){
-    const h = 2 ** (k - 1), c0 = x + h, c1 = y + h, c2 = z + h;
-    const o0 = lo[0] >= c0 ? 1 : hi[0] <= c0 ? 0 : -1, o1 = lo[1] >= c1 ? 1 : hi[1] <= c1 ? 0 : -1, o2 = lo[2] >= c2 ? 1 : hi[2] <= c2 ? 0 : -1;
-    if (o0 < 0 || o1 < 0 || o2 < 0) break;
-    id = store.child(id, o0 | o1 << 1 | o2 << 2);
-    x += o0 * h; y += o1 * h; z += o2 * h; k--;
-  }
-  ENC.id = id; ENC.k = k; ENC.x = x; ENC.y = y; ENC.z = z;
-  return ENC;
-}
-/* T (level Dc, already turned and scaled, in `store`) with its corner at
-   `at`, as a level-Dp root. Top down over the parent's nodes. A node the
-   child's cube doesn't reach is EMPTY; one that lands exactly on a child
-   node (inside the cube, its corner a multiple of its side from `at`) is
-   that node, which is the whole of §3.1's sharing; one the child has
-   nothing in is EMPTY, one it fills is solid; anything else is split. At
-   level 0 every voxel is the second case, so nothing is left undecided. */
-/* A node's answer depends only on (T, its level, its corner relative to the
-   child), never on the parent, so it's memoized on that, per store: 64
-   knights 256 apart cut the same nodes, and the second one reads them all.
-   (Without it, 64 aligned knights took 4.5 s to bake, 70 ms each, all of it
-   rebuilding what the first had made.) */
-const placeMemo = new WeakMap();
-function placeRoot(store, T, Dc, at, Dp){
-  const side = 2 ** Dc, lo = [0, 0, 0], hi = [0, 0, 0], P = [0, 0, 0];
-  let memo = placeMemo.get(store);
-  if (!memo) placeMemo.set(store, memo = new Map());
-  const rec = (k, x, y, z) => {
-    const s = 2 ** k;
-    P[0] = x - at[0]; P[1] = y - at[1]; P[2] = z - at[2];
-    const key = `${T}|${k}|${P[0]}|${P[1]}|${P[2]}`, hit = memo.get(key);
-    if (hit !== undefined) return hit;
-    const r = recNode(k, x, y, z, s);
-    memo.set(key, r);
-    return r;
-  };
-  const recNode = (k, x, y, z, s) => {
-    let clipped = false;
-    for (let a = 0; a < 3; a++){
-      lo[a] = Math.max(0, P[a]); hi[a] = Math.min(side, P[a] + s);
-      if (lo[a] >= hi[a]) return EMPTY;
-      if (lo[a] !== P[a] || hi[a] !== P[a] + s) clipped = true;
-    }
-    /* No `!clipped` here: a node aligned to its side from `at`, at a level
-       no higher than the child's, can't be cut by the cube's edge (the cube's
-       side is a multiple of its side). The sketch had the test, and its mutant
-       was the one nothing caught. */
-    if (k <= Dc && P[0] % s === 0 && P[1] % s === 0 && (MUT === 'misaligned' || P[2] % s === 0)) return nodeAt(store, T, Dc, P, k);
-    // Both probes start at the smallest child node holding the box, not at
-    // the root: that cut the 64 unaligned knights' bake from 26 s to 16 s
-    // (the memo above took it to 6).
-    const e = enclosing(store, T, Dc, lo, hi);
-    if (!boxHits(store, e.id, e.k, e.x, e.y, e.z, lo, hi)) return EMPTY;
-    if (!clipped && boxFull(store, e.id, e.k, e.x, e.y, e.z, lo, hi)) return store.solid(k);
-    const h = s / 2, ch = new Uint32Array(8);
-    for (let o = 0; o < 8; o++) ch[o] = rec(k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h);
-    return store.intern(k, ch);
-  };
-  return rec(Dp, 0, 0, 0);
-}
-/* The child, scaled and turned, in the parent's store: what placeRoot takes. */
-function prepared(store, p){
-  let id = importChild(store, p.world), D = p.world.D;
-  const s = p.scale ?? 0;
-  if (s > 0) id = lift(store, id, s);
-  if (s < 0) id = coarsen(store, id, D, -s);
-  return { id: store.transform(id, p.turn ?? 0), D: D + s };
-}
-/* The scene as one world, in `store` (which holds the parent). */
-function bakeScene(store, root, D, placements){
-  for (const p of placements){
-    const c = prepared(store, p);
-    root = store.union(root, placeRoot(store, c.id, c.D, p.at, D));
-  }
-  return root;
-}
-
-/* ---- overlay: the composite world ---------------------------------------------
-   actor-core's world, { D, side, solid, room, fill }, made of a parent and
-   children asked in their own frames. A box of parent voxels maps to the
-   child's voxels exactly: minus `at`; divided by 2^scale (floor the low
-   corner, ceil the high one, since a child voxel covers 2^scale parent
-   voxels and the box touches every one it overlaps) or multiplied by
-   2^−scale; clipped to the child's cube; then back through the turn (axis
-   i of the turned box is the source's axis P[i], flipped about the centre
-   if bit i is set). Every step is integer, so nothing is approximated.
-
-   Outside a child is the parent's space: only the parent's edge is solid.
-   Each child is tested by its content's bounds in the parent's frame first,
-   a flat list here (§4 suggests a grid past a few hundred; part c times a
-   flat 256). */
-function childFrame(p){
-  const { store, root, D } = p.world, s = p.scale ?? 0, e = p.turn ?? 0, R = 2 ** D;
-  const P = PERM[e >> 3], fl = [e & 1, e >> 1 & 1, e >> 2 & 1];
-  const box = contentBox(store, root, D);
-  const lo = [0, 0, 0], hi = [0, 0, 0];
-  if (box) for (let i = 0; i < 3; i++){
-    // The content's box, turned, scaled, moved: the bounds every probe tests first.
-    const a = fl[i] ? R - box.hi[P[i]] : box.lo[P[i]], b = fl[i] ? R - box.lo[P[i]] : box.hi[P[i]];
-    lo[i] = p.at[i] + (s >= 0 ? a * 2 ** s : Math.floor(a / 2 ** -s));
-    hi[i] = p.at[i] + (s >= 0 ? b * 2 ** s : Math.ceil(b / 2 ** -s));
-  }
-  const cube = [0, 1, 2].map(i => [p.at[i], p.at[i] + 2 ** (D + s)]);
-  return { store, root, D, R, s, P, fl, at: p.at, lo, hi, cube, empty: !box, world: dagWorld(store, root, D) };
-}
-const meets = (c, lo, hi) => !c.empty && lo[0] < c.hi[0] && hi[0] > c.lo[0] && lo[1] < c.hi[1] && hi[1] > c.lo[1] && lo[2] < c.hi[2] && hi[2] > c.lo[2];
-// The parent box [lo, hi) in child c's own voxels, into clo/chi; false if it misses the cube.
-const TLO = [0, 0, 0], THI = [0, 0, 0];
-function toChild(c, lo, hi, clo, chi){
-  for (let i = 0; i < 3; i++){
-    const a = lo[i] - c.at[i], b = hi[i] - c.at[i];
-    let p = c.s >= 0 ? Math.floor(a / 2 ** c.s) : a * 2 ** -c.s;
-    let q = c.s >= 0 ? (MUT === 'scale-floor' ? Math.floor(b / 2 ** c.s) : Math.ceil(b / 2 ** c.s)) : b * 2 ** -c.s;
-    p = Math.max(0, p); q = Math.min(c.R, q);
-    if (p >= q) return false;
-    TLO[i] = p; THI[i] = q;
-  }
-  for (let i = 0; i < 3; i++){
-    const j = MUT === 'untransposed' ? i : c.P[i], k = MUT === 'untransposed' ? c.P[i] : i;
-    if (c.fl[k]){ clo[j] = c.R - THI[k]; chi[j] = c.R - TLO[k]; } else { clo[j] = TLO[k]; chi[j] = THI[k]; }
-  }
-  return true;
-}
-function compositeWorld(parent, placements, { stats = null } = {}){
-  const base = dagWorld(parent.store, parent.root, parent.D), side = base.side;
-  const kids = placements.map(childFrame);
-  const clo = [0, 0, 0], chi = [0, 0, 0];
-  const hitsChild = (c, lo, hi) => {
-    if (MUT === 'outside-solid'){
-      // The trap §2 names: a child's outside counted as solid, as the root's is.
-      for (let i = 0; i < 3; i++) if (lo[i] < c.cube[i][0] || hi[i] > c.cube[i][1]) return true;
-    }
-    return toChild(c, lo, hi, clo, chi) && boxHits(c.store, c.root, c.D, 0, 0, 0, clo, chi);
-  };
-  const near = (lo, hi) => {
-    if (MUT === 'outside-solid') return kids.filter(c => lo[0] < c.cube[0][1] && hi[0] > c.cube[0][0] && lo[1] < c.cube[1][1] && hi[1] > c.cube[1][0] && lo[2] < c.cube[2][1] && hi[2] > c.cube[2][0]);
-    const out = [];
-    for (const c of kids) if (meets(c, lo, hi)) out.push(c);
-    return out;
-  };
-  function solid(lo, hi){
-    for (let a = 0; a < 3; a++) if (lo[a] < 0 || hi[a] > side) return true;
-    const touch = near(lo, hi);
-    if (stats) stats.touch[Math.min(2, touch.length)]++;
-    if (boxHits(parent.store, parent.root, parent.D, 0, 0, 0, lo, hi)) return true;
-    for (const c of touch) if (hitsChild(c, lo, hi)) return true;
-    return false;
-  }
-  /* The parent's room, cut by the children it meets. A room needn't be an
-     aligned node, only an empty box holding the actor's (actor-core's inRoom
-     tests containment and nothing else), so:
-       - a child whose bounds the actor's box is in gives its own room round
-         the box, mapped into the parent's frame (child-frame rooms are where
-         a flier among the knights lives), and the room is the intersection;
-       - a child whose bounds miss the box is cut off at the face of its
-         bounds that keeps the most of the room.
-     The room only ever shrinks, so a child passed over early never meets it
-     later. The first version only halved the parent's room away from the
-     children's bounds: fliers round the knights saved 11 probes a tick of
-     298 that way, against 97 of 213 baked (§11.2). */
-  const rl = [0, 0, 0], rh = [0, 0, 0], ml = [0, 0, 0], mh = [0, 0, 0];
-  const none = (out, o) => { out[o] = 1; out[o + 3] = 0; };
-  function room(lo, hi, out, o){
-    base.room(lo, hi, out, o);
-    if (MUT === 'room-unclipped' || out[o] > out[o + 3]) return;
-    for (let a = 0; a < 3; a++){ rl[a] = out[o + a]; rh[a] = out[o + 3 + a]; }
-    for (const c of kids){
-      if (!meets(c, rl, rh)) continue;
-      if (meets(c, lo, hi)){
-        if (!childRoom(c, lo, hi, ml, mh)) return none(out, o);
-        for (let a = 0; a < 3; a++){ rl[a] = Math.max(rl[a], ml[a]); rh[a] = Math.min(rh[a], mh[a]); }
-        continue;
-      }
-      let best = -1, ax = 0, up = 0;
-      for (let a = 0; a < 3; a++){
-        const keep = (rh[0] - rl[0]) * (rh[1] - rl[1]) * (rh[2] - rl[2]) / (rh[a] - rl[a]);
-        if (hi[a] <= c.lo[a] && keep * (c.lo[a] - rl[a]) > best){ best = keep * (c.lo[a] - rl[a]); ax = a; up = 0; }
-        if (lo[a] >= c.hi[a] && keep * (rh[a] - c.hi[a]) > best){ best = keep * (rh[a] - c.hi[a]); ax = a; up = 1; }
-      }
-      if (up) rl[ax] = c.hi[ax]; else rh[ax] = c.lo[ax];
-    }
-    for (let a = 0; a < 3; a++){ out[o + a] = rl[a]; out[o + 3 + a] = rh[a]; }
-  }
-  /* Child c's room round the parent box [lo, hi), in parent voxels, into
-     ml/mh; false if there's none (the box sticks out of the child's cube, or
-     the child has no empty node round it). The child's room is an empty node
-     of its own; forward through the turn, then scaled. Down, it's rounded
-     *in*, since a parent voxel is solid if any child voxel under it is, but
-     the rounding never moves anything: the room holds the box, which is a
-     whole number of parent voxels, 2^t child voxels each, so the room, an
-     aligned node, is at least 2^t on a side and its corners divide exactly.
-     (Its mutant, rounding out, was the second one nothing caught.) */
-  const CR = new Int32Array(6);
-  function childRoom(c, lo, hi, ml, mh){
-    for (let i = 0; i < 3; i++) if (lo[i] < c.cube[i][0] || hi[i] > c.cube[i][1]) return false;
-    if (!toChild(c, lo, hi, clo, chi)) return false;
-    c.world.room(clo, chi, CR, 0);
-    if (CR[0] > CR[3]) return false;
-    for (let i = 0; i < 3; i++){
-      const j = c.P[i];
-      let a = c.fl[i] ? c.R - CR[3 + j] : CR[j], b = c.fl[i] ? c.R - CR[j] : CR[3 + j];
-      if (c.s >= 0){ a *= 2 ** c.s; b *= 2 ** c.s; }
-      else { a = Math.ceil(a / 2 ** -c.s); b = Math.floor(b / 2 ** -c.s); }
-      ml[i] = a + c.at[i]; mh[i] = b + c.at[i];
-    }
-    return true;
-  }
-  /* The parent's fill, then each child's solid nodes inside the box, walked
-     in the child's own frame and mapped forward (turned, scaled with the
-     *any* rule's outward rounding, moved) into the grid. The first version
-     asked the child one voxel at a time, and the walking knight's trap
-     floods took 12 s of a --quick flight that takes 0.3 s standing (§11.3). */
-  function fill(lo, hi){
-    const out = base.fill(lo, hi), a = [0, 0, 0], b = [0, 0, 0];
-    for (const c of near(lo, hi)){
-      if (!toChild(c, lo, hi, clo, chi)) continue;
-      const cl = clo.slice(), ch = chi.slice();
-      const walk = (id, k, x, y, z) => {
-        if (id === EMPTY) return;
-        const s = 2 ** k;
-        if (x >= ch[0] || y >= ch[1] || z >= ch[2] || x + s <= cl[0] || y + s <= cl[1] || z + s <= cl[2]) return;
-        if (isSolidId(c.store, id)){
-          const v0 = [x, y, z];
-          for (let i = 0; i < 3; i++){
-            const j = MUT === 'fill-unturned' ? i : c.P[i];
-            let p = c.fl[i] ? c.R - (v0[j] + s) : v0[j], q = c.fl[i] ? c.R - v0[j] : v0[j] + s;
-            if (c.s >= 0){ p *= 2 ** c.s; q *= 2 ** c.s; } else { p = Math.floor(p / 2 ** -c.s); q = Math.ceil(q / 2 ** -c.s); }
-            a[i] = p + c.at[i]; b[i] = q + c.at[i];
-          }
-          fillBox(out, lo, hi, a, b);
-          return;
-        }
-        const h = s / 2;
-        for (let o = 0; o < 8; o++) walk(c.store.child(id, o), k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h);
-      };
-      walk(c.root, c.D, 0, 0, 0);
-    }
-    return out;
-  }
-  return { D: parent.D, side, root: parent.root, solid, room, fill, kids };
-}
-
-// Set the part of [a, b) inside the grid's box [lo, hi) (actor-core's, which it doesn't export).
-function fillBox(out, lo, hi, a, b){
-  const n0 = hi[0] - lo[0], n1 = hi[1] - lo[1];
-  const x0 = Math.max(a[0], lo[0]) - lo[0], x1 = Math.min(b[0], hi[0]) - lo[0];
-  if (x0 >= x1) return;
-  for (let z = Math.max(a[2], lo[2]); z < Math.min(b[2], hi[2]); z++)
-    for (let y = Math.max(a[1], lo[1]); y < Math.min(b[1], hi[1]); y++){
-      const row = n0 * (y - lo[1] + n1 * (z - lo[2]));
-      out.fill(1, row + x0, row + x1);
-    }
-}
 
 /* ---- the dense stamp ------------------------------------------------------------
    The oracle's own arithmetic, sharing nothing with the bake but rotateOcc:
@@ -596,26 +242,9 @@ async function sectionA(knight){
       `The composite's answers equal the bake's on ${fmt(boxes)} boxes, ${fmt(fills)} fills and ${fmt(rooms)} rooms (each empty in the bake and holding its box). ` +
       `Fliers on the composite, shuffled and with rooms off, move byte for byte as on the bake. ${fmt((now() - t0) / 1000, 1)} s.\n`);
 
-  // Mutants: each must be caught by the same checks, on the first scenes only.
-  const MUTANTS = ['lift', 'misaligned', 'scale-floor', 'untransposed', 'outside-solid', 'room-unclipped', 'fill-unturned'];
-  row(['mutant', 'what it gets wrong', 'caught by']); row(['---', '---', '---']);
-  const WHAT = {
-    'lift': 'a lifted voxel one level too small',
-    'misaligned': 'shares a child node aligned on x and y only',
-    'scale-floor': 'floors a scaled box\'s high corner',
-    'untransposed': 'maps a box through the turn untransposed',
-    'outside-solid': 'counts a child\'s outside as solid (§2\'s trap)',
-    'room-unclipped': 'keeps the parent\'s room across a child',
-    'fill-unturned': 'fills a child\'s nodes without turning them',
-  };
-  for (const m of MUTANTS){
-    MUT = m; failures.length = 0;
-    try { scenes.slice(0, 8).forEach((s, i) => { if (!failures.length) checkScene(s, `scene ${i}`, i === 0 || i === 4); }); }
-    catch (e){ failures.push('threw: ' + e.message); }
-    MUT = null;
-    if (!failures.length) throw new Error(`scene sketch: mutant ${m} wasn't caught`);
-    row([m, WHAT[m], failures[0].replace(/^scene \d+: /, '').replace(/\(.*?\)/, '').trim()]);
-  }
+  // The mutants moved to test/scene-core.test.js with the core: made from its
+  // text there, since the core has no switches.
+  say('The mutants are test/scene-core.test.js\'s now (made from scene-core.js\'s text, all caught).');
   say('');
 }
 
