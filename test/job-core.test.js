@@ -223,6 +223,7 @@ const MUTANTS = [
   ['seam: a level short', 'for (let b = CHUNK_LEVELS - 2; b >= 0', 'for (let b = CHUNK_LEVELS - 2; b > 0'],
   ['seam: the wrong neighbour', 'const s = x > 63 ? 0 : x < 0 ? 1', 'const s = x > 63 ? 1 : x < 0 ? 0'],
   ['seam: cached answers inverted', 'if (f !== 2) return f === 1;', 'if (f !== 2) return f === 0;'],
+  ['mask: shadow made as adaptive', "if (rule === 'shadow'){", 'if (false){'],
   ['walk: the brick pose not read', 'if (classes && id >= FIRST_NODE) pose = classes.pose(id);\n      if (perBrick', 'if (perBrick'],
 ];
 function mutantCorpus(){
@@ -246,7 +247,10 @@ function mutantCorpus(){
   const h = holedWorld(); add(h, chunksOf(h), ['streamer']);
   const r = rowWorld(ROWS.find(x => x.axis === 5), 4); add(r, chunksOf(r), ['streamer']);
   const k = kitWorld(10); add(k, coarse(chunksOf(k)), ['streamer']);
-  const bk = bakedWorld(solidBaked(7, 43), 'baked solid D=7'); add(bk, chunksOf(bk), ['streamer']);
+  const sb = solidBaked(7, 43), bk = bakedWorld(sb, 'baked solid D=7'); add(bk, chunksOf(bk), ['streamer']);
+  // A one-voxel shell, the content shadow adds cells to (docs/lodacne.md):
+  // on solid terrain shadow is adaptive, and its mask's mutant would hide.
+  const hb = bakedWorld(sb, 'baked hollow D=7', true); add(hb, coarse(chunksOf(hb)), ['shadow']);
   const f = clayWorld({ D: 20, lump: 0, ground: true }); add(f, chunksOf(f, [[0.1, 0.5001, 0.3]]).filter((_, i) => i % 8 === 0), ['streamer']);
   return groups;
 }

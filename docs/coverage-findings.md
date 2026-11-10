@@ -146,6 +146,10 @@ A per-brick rule lists the brick's cells and sorts them whenever it keeps fewer 
 - The code default stays *any*, so step 3's results and the golden tests don't move. The engine would ask for `lodRule: 'adaptive'` for lod ≥ 1. At lod 0 every rule is *any* (tested).
 - The voxel count per node, which §8.1 suggested, now exists (`createCounts`), so ifsandwhats' "one word per node" is measured: a `Float64` per node, because the deepest testbed rows pass 2^32.
 
+## 8. A sixth rule, *shadow* (2026-11-10)
+
+*adaptive*, plus the best cell of every column of each brick along x, y and z, so a brick's projection along each axis is its occupied cells'. It was built for the see-through holes *adaptive* opens in one-voxel content, which a cell drawn several pixels wide makes visible ([lodacne.md](lodacne.md) §4, §9). In this corpus its slab coverage equals *any*'s exactly, at every lod and in every class, as it must, since slab coverage is that projection. Its volume and records sit between *adaptive*'s and *any*'s. The readings are in lodacne.md §9.
+
 ## Questions this raises
 
 1. *(Deferred, see Decisions.)* **Anisotropic *adaptive*.** Measure correlation per axis rather than per volume: how many of the brick's columns along x, y and z are occupied, against how many independent voxels of that density would occupy. A sheet shows full columns along one axis and almost none along the other two, and lattice dust shows far fewer occupied columns than its points would suggest. That should fix both §3's sheets and §5's dust. It costs three small projections per brick. Want me to try it?
