@@ -159,4 +159,57 @@ The union is held to the bake by root id first.
 - Run-to-run noise in the kit-field column is about ±15%: the 16-placement world's kit column took 6.9 s here against 6.5 s in the first run.
 - The bake of 16 stand-ins took 0.5 s, all off the grid, so it's §11.1's "a knight off the grid" sixteen times over.
 
-**Next: step 3**, the scene log, the tail and the runner (scene-plan §2).
+## 3. The scene log, the tail and the runner (2026-11-10)
+
+**What it is.** The road a drop takes from the main thread to the chunk workers, built the way blocks travel (docs/edit-stream-log.md). Nothing on screen yet: that's step 4.
+
+- **`createSceneLog(base)`** in [scene-core.js](../scene-core.js), with createEditLog's shape. `drop(store, D, { world, at, turn, scale })` bakes the child into the current root and returns `{ paint }` for `setRoot`, or null. `undo`, `redo`, `root`, `count`, `epoch`, `rootAt`, `placements()`, `delta()`.
+- **`createSceneTable(store, fieldOf)`**, the worker's copy: `sync(delta)` and `field(base)`, which is `sceneField` over the live drops.
+- **stream-core**: `createTailer(store, { …, scene })` adds `scene`, the log's delta, to every tail that has one. `createJobRunner`'s `tail` gives it to a table and rebuilds the colour from it. The pool and the worker needed no change, since a tail is posted whole.
+
+**A drop is seven int32 words**: the world's index in the log, `at` (three words), the turn, the scale, and **T**, the prepared child's id in the parent's store. T is there because a worker can't compute it: `prepared` interns, and a worker holds a storeView. Its nodes are in the same tail's keys, ahead of it, so CLAUDE.md's ordering rule holds unchanged.
+
+**Choices the plan didn't settle:**
+
+- **A drop into solid rock is an op.** For a block, "changes no voxel" means "changes nothing", so it isn't an op. A child in rock leaves every node as it was but recolours what's under it. So a drop is an op unless it has no voxel in the world: an empty child, or one dropped wholly off the edge. That case returns null and keeps the redo steps, as a click that changes nothing does. The streamer already handles "same root, with paint" (stream-core §3: a root alone can't see colour), and a test drops a child wholly inside flat ground to hold it: the root doesn't move, the surface over it changes colour, and undo puts the ground's colours back.
+- **Paint** is the child's content bounds, placed and clipped to the world, rounded out to level-6 blocks (plan §1.4). Inside the world that's exactly the box of the blocks holding the child's voxels. Off the edge it can be wider, since the bounds belong to the whole child: more jobs, never a wrong colour.
+- **Worlds are registered on their first drop and never removed.** Undo takes the drop out, not the world. A delta carries the worlds a follower hasn't seen, and the epoch never restarts them, so a baked child's words cross once a world (plan §1.5). The log rewrites a baked child's `skin` to its id in the parent's store, since that's the store a worker's field reads.
+- **One parent store a log.** T and the skin are ids in it, so a drop into another store is refused.
+- **Blocks and drops in one world are refused by the runner.** "The latest op wins" needs one log for both, which is plan §4 Q3, still open. Wrapping either table around the other would make one of them wrong somewhere.
+- **One field a world.** Every placement of a world shares its field. A baked field's path memo is right in any order of asks (baked-core.test holds that); it's only slower when asks jump between copies.
+
+**One fix on the way.** `drop` checked the store could intern only inside `bakeScene`, after `prepared` had already tried to import into it. So a storeView parent failed with "store.importKeys is not a function". `drop` now checks first, with bakeScene's message.
+
+### 3.1 The tests
+
+[test/scene-log.test.js](../test/scene-log.test.js), ~14 s, in `npm test`. A D = 8 sphere and three children: `solidBaked(5)` with its words, a D = 5 child coloured by the torus's field, and a D = 4 child with no colour. Drops take the 24 proper turns (now and then a mirror), scales −1 to +1, and corners inside the world, hanging off an edge, or missing it.
+
+- **The root** after every one of 70 random drops, undos and redos is the live drops baked from scratch. The live list is the file's own, on its own undo and redo stacks, and `placements()` is checked against it too.
+- **Paint.** Each drop is also baked alone into an empty world and walked down to its level-6 blocks with `child` alone. Every block holding a voxel is painted, every painted block is in the world, and no block is painted twice. Inside the world the paint is the box of those blocks exactly. A drop that misses the world must be null, and a null drop must have no voxel in it. Undo and redo hand back the drop's paint.
+- **The follower** takes deltas at random moments, as the tailer does (by epoch, count and worlds), structured-cloned as a worker would get them. Its list must be the expected one: T as `prepared(store, p).id`, D, `at`, turn and scale, with one field object a world. The baked words cross once. Its scene field is compared with one built from the expected list and fields of the file's own, at 1,000-plus sampled cells of every placement at levels 0–3, 300-plus of them in a child's colour.
+- **The rules.** A lost delta throws, and so does a gap in the worlds. A new epoch has to start at drop 0. A drop naming a world nobody sent throws. Undo then a different drop leaves the same count, and the follower must end with the new drop.
+- **Refusals:** a storeView parent, a second store, a baked colour whose skin isn't the world's, a child larger than its parent, turn 48.
+
+**18 mutants** of the log's and the table's text, each run through all five suites, are all caught, each for its own reason:
+
+- the epoch, undo's paint, redo's paint;
+- the delta by count alone, every world in every delta, a world registered on every drop, the skin left in the child's ids;
+- paint's high corner floored, not moved by `at`, not clipped to the world, one block a drop;
+- an off-world drop made an op, a drop baked on the first root, T as the unturned import, a second store let in;
+- the table letting a gap through, keeping its list across an epoch, swapping turn and scale.
+
+**One mutant looked caught for the wrong reason at first.** The paint suite wanted more than five drops hanging off an edge. The generator picked each axis over the whole range in its "hanging" mode, so most of those drops landed inside anyway, and the suite failed on the core itself. That made every mutant "caught" by the same count. The hanging mode now puts the x axis over an edge, and each mutant fails at its own assertion.
+
+[test/stream-core.test.js](../test/stream-core.test.js) gains seven tests, about 1 min of its run:
+
+- **Tails against a fresh snapshot.** A runner fed tails at random through 60 drops, undos and redos is compared with a runner given the whole delta at once over a fresh snapshot. Records, pages and words are compared at lods 0–2, and more than 20 chunks must really draw a child's colour.
+- **Same stamp, same bytes** with drops, on the terrain at lods 0–2, both kinds. At least one drop has to leave the root as it was, so paint alone is tested.
+- **A drop into solid ground**, as above.
+- **The twin.** Random drops, undos and redos on a flying eye with checkerboard kinds, on the ball and the terrain. Every frame keeps the invariants. At rest every chunk of the cut is byte for byte a scene baked from scratch in a store of its own, coloured by a scene field over fields of its own. The bake and the field have their own dense oracles in steps 1 and 2, so this one holds the road between: the log, the tails, the follower, paint and the flip. A drop the log refuses must bake to EMPTY alone.
+- **One root a frame**, through a burst of drops on a still eye, and every flip a root the log held.
+- **Blocks and drops in one world** throw.
+- **6 mutants of the road** (stream-core.js's text: drops ignored by the runner, its first scene field kept, a child's field built at the parent's depth, the tailer not counting worlds, following by count alone, always asking from epoch 0). Each runs a quick fed-against-fresh check with an undo and a different drop between two tails, and all are caught.
+
+**What isn't tested here:** real workers and the pool replaying tails to a restarted worker. Step 4's `sceneSelftest()` kills one part way, as `editSelftest()` does for blocks.
+
+**Next: step 4**, the viewer (scene-plan §2). §4's questions are answered (2026-11-10): the recommended controls with only the four turns about y, the box centred on the hit, blocks in the kit after this goal, export off until `SCNE`.

@@ -38,6 +38,12 @@
    each voxel takes the latest placement solid there, asked in its own
    frame, else the parent's field.
 
+   And the road a drop takes to the workers (step 3): createSceneLog holds
+   the drops as an edit log holds blocks (root, undo, redo, a paint for
+   setRoot, an epoch, a delta), and createSceneTable is a worker's copy of
+   it, which builds the scene field. stream-core's tailer and runner carry
+   one to the other.
+
    What this costs (§11.1, the knight at D = 8 in the D = 12 kit, one JS
    thread): a knight off the grid bakes in about 0.1 s, a ×4 giant in 0.5 s,
    and an aligned repeat almost nothing, because of the place memo below.
@@ -583,5 +589,180 @@ export function sceneField(store, base, list){
       return c.colour ? childColour(c, l) : base(x, y, z, l);
     }
     return base(x, y, z, l);
+  };
+}
+
+
+/* ---- the scene log (docs/scene-plan.md §1.4, step 3) --------------------------
+   Every drop in order, the truth, the way edit-core's createEditLog holds
+   blocks: an undo step is (root, drop count), with the root after drop n in
+   `roots[n]`, and the root is what the drops made (bakeScene of the live
+   placements gives it back, by hash-consing). A drop is seven int32 words,
+   so a worker can take them as a buffer and a SCNE section can write them:
+
+     world  the index of the dropped world in this log's `worlds`
+     at     x, y, z, the child's cube corner in parent voxels
+     turn   dag-core's Oh element
+     scale  2^scale parent voxels a child voxel
+     T      the prepared child's id in the parent's store (prepared(store, p).id),
+            which a worker can't compute (a storeView can't intern), and
+            whose nodes travel in the same tail, ahead of it
+
+   **A drop is an op even when the root doesn't move.** A child dropped into
+   solid rock leaves the parent's nodes as they were, and the voxels under it
+   are the child's colour now. So unlike a block, "changes no voxel" isn't
+   "changes nothing". What isn't an op is a drop with no voxel inside the
+   world (an empty child, or one dropped wholly off the edge): nothing to
+   colour, nothing to undo. It keeps the redo steps, as a click that changes
+   nothing does.
+
+   **Paint is the placed content's bounds, in level-6 blocks** (the chunk's
+   side at lod 0; createPaint's `touch` marks each block's path up the tree,
+   so a coarse chunk holding one sees it). Ids can't see colour, and the
+   scene field (above) only ever gives a cell a child's colour inside that
+   child's bounds, so a chunk outside them has the same bytes. The bounds are
+   the whole child's, clipped to the world: wider than the shape, which costs
+   jobs, never correctness (§3's trap: under-painting would leave a kit colour
+   on a knight). A knight is about 4 × 5 × 5 blocks, a ×4 giant 16³. Undo and
+   redo paint the same cover.
+
+   **Worlds are registered once, on their first drop, and never removed**:
+   undo takes the drop out, not the world. The delta carries the worlds a
+   follower hasn't seen (`worldsFrom` onwards), so a baked child's words cross
+   to a worker once a world, not once a drop (§1.5). A world here is
+     { store, root, D, skin?, colour? }
+   with `colour` its descriptor in its own store's terms (colours.js): named,
+   or { kind: 'baked', skin, words, bits } with `skin` the world's own skin
+   root. The log rewrites a baked skin to its id in the parent's store
+   (importWorld imported it beside the shape), since that's the store a
+   worker's field reads.
+
+   **One parent store a log.** T and the skin are ids in it, so a drop into
+   another store would name nodes that aren't there; refused.
+
+   **The epoch**, as createEditLog's: undo, then a different drop, leaves the
+   same count with a different drop on the end, so every undo starts a new
+   epoch and a follower seeing one rebuilds from drop 0. Redo appends what
+   was there and needs none. */
+export const SCENE_WORDS = 7;
+const PAINT_LEVEL = 6;                     // chunk-core's CHUNK_LEVELS; not imported, this file has no chunk-core
+function paintOf(store, T, Dt, at, D){
+  const box = placedBounds(store, T, Dt);
+  if (!box) return [];
+  const side = 2 ** PAINT_LEVEL, n = Math.ceil(2 ** D / side), lo = [0, 0, 0], hi = [0, 0, 0];
+  for (let i = 0; i < 3; i++){
+    lo[i] = Math.max(0, Math.floor((box.lo[i] + at[i]) / side));
+    hi[i] = Math.min(n, Math.ceil((box.hi[i] + at[i]) / side));
+    if (lo[i] >= hi[i]) return [];
+  }
+  const out = [];
+  for (let Z = lo[2]; Z < hi[2]; Z++) for (let Y = lo[1]; Y < hi[1]; Y++) for (let X = lo[0]; X < hi[0]; X++)
+    out.push({ level: PAINT_LEVEL, X, Y, Z });
+  return out;
+}
+export function createSceneLog(base){
+  let cap = 64, ops = new Int32Array(cap * SCENE_WORDS), roots = new Uint32Array(cap + 1);
+  let n = 0, top = 0, epoch = 0, parent = null;
+  roots[0] = base;
+  const worlds = [], indexOf = new Map(), paints = [];
+  // A world's index, registering it on its first drop: { world, D, colour },
+  // colour the descriptor a follower gets (a baked skin as the parent's id).
+  function register(store, world){
+    let i = indexOf.get(world);
+    if (i !== undefined) return i;
+    let colour = world.colour ?? null;
+    if (colour && colour.kind === 'baked'){
+      if (world.skin === undefined || colour.skin !== world.skin) throw new Error(`scene log: a baked world's colour names skin ${colour.skin}, and the world's skin is ${world.skin}`);
+      colour = { ...colour, skin: importWorld(store, world).skin };
+    }
+    worlds.push({ world, D: world.D, colour });
+    indexOf.set(world, i = worlds.length - 1);
+    return i;
+  }
+  function push(root, w, p, T, paint){
+    if (n === cap){
+      const o2 = new Int32Array(cap * 2 * SCENE_WORDS), r2 = new Uint32Array(cap * 2 + 1);
+      o2.set(ops); r2.set(roots); ops = o2; roots = r2; cap *= 2;
+    }
+    const j = n * SCENE_WORDS;
+    ops[j] = w; ops[j + 1] = p.at[0]; ops[j + 2] = p.at[1]; ops[j + 3] = p.at[2];
+    ops[j + 4] = p.turn ?? 0; ops[j + 5] = p.scale ?? 0; ops[j + 6] = T;
+    paints[n] = paint;
+    roots[++n] = root;
+    top = n;     // a new drop ends the redo branch
+  }
+  const entryOf = i => {
+    const j = i * SCENE_WORDS;
+    return { world: worlds[ops[j]].world, at: [ops[j + 1], ops[j + 2], ops[j + 3]], turn: ops[j + 4], scale: ops[j + 5] };
+  };
+  return {
+    /* Drop `p` ({ world, at, turn, scale }) on the current root. Returns null
+       if it has no voxel in the world, or { paint } for setRoot. */
+    drop(store, D, p){
+      // Before prepared(), which imports into the store and would fail less clearly.
+      if (typeof store.intern !== 'function') throw new Error('scene log: the parent\'s store must intern (a storeView can\'t: import its keys into a createStore first)');
+      if (parent && store !== parent) throw new Error('scene log: one parent store a log (its drops name ids in it)');
+      checkPlacement(p, D);
+      const c = prepared(store, p), paint = paintOf(store, c.id, c.D, p.at, D);
+      if (!paint.length) return null;
+      const root = bakeScene(store, roots[n], D, [p]);
+      parent = store;
+      push(root, register(store, p.world), p, c.id, paint);
+      return { paint };
+    },
+    undo(){ if (!n) return null; n--; epoch++; return { paint: paints[n] }; },
+    redo(){ if (n === top) return null; n++; return { paint: paints[n - 1] }; },
+    get root(){ return roots[n]; }, get count(){ return n; }, get epoch(){ return epoch; },
+    get canUndo(){ return n > 0; }, get canRedo(){ return n < top; },
+    get worldCount(){ return worlds.length; },
+    rootAt: i => roots[i],
+    // The live drops, as placements: what a twin or a file bakes from scratch.
+    placements: () => Array.from({ length: n }, (_, i) => entryOf(i)),
+    /* What a follower that has seen `seen` drops at `seenEpoch`, and the
+       first `seenWorlds` worlds, still needs, as a copy it can be posted.
+       All the drops if the epoch has moved on; worlds never start over. */
+    delta(seenEpoch = -1, seen = 0, seenWorlds = 0){
+      const from = seenEpoch === epoch ? seen : 0;
+      return { epoch, from, count: n, ops: ops.slice(from * SCENE_WORDS, n * SCENE_WORDS),
+               worldsFrom: seenWorlds, worlds: worlds.slice(seenWorlds).map(w => ({ D: w.D, colour: w.colour })) };
+    },
+    ops: () => ops.subarray(0, n * SCENE_WORDS),
+  };
+}
+
+/* ---- the follower: a scene log's deltas on the other side ----------------------
+   What a chunk worker (stream-core's createJobRunner) keeps of a scene: the
+   worlds with their fields, built once a world by `fieldOf(desc, D)` (the
+   runner's colourOf over its own view, so a baked child reads its skin
+   through the parent's ids), and the live drops as sceneField's list. The
+   rules are createBlockTable's: a new epoch starts at drop 0, a delta has to
+   start where this one stopped, and so does its world list. A follower
+   quietly missing a drop would draw the parent's colour on a child until
+   something else repainted the chunk, so a gap throws, and the pool restarts
+   the worker with every tail. One field object a world, shared by its
+   placements: a baked field's path memo is correct in any order of asks
+   (baked-core.test holds it so), only slower when they jump about. */
+export function createSceneTable(store, fieldOf){
+  const worlds = [];
+  let epoch = 0, seen = 0, list = [];
+  return {
+    sync({ epoch: e, from, count, ops, worldsFrom, worlds: ws }){
+      if (worldsFrom !== worlds.length) throw new Error(`scene table: this table has ${worlds.length} worlds, the delta starts at ${worldsFrom}`);
+      if (e !== epoch){
+        if (from !== 0) throw new Error(`scene table: a new epoch has to start at drop 0, not ${from}`);
+        list = []; epoch = e;
+      } else if (from !== seen) throw new Error(`scene table: this table has ${seen} drops, the delta starts at ${from}`);
+      for (const w of ws) worlds.push({ D: w.D, colour: w.colour ? fieldOf(w.colour, w.D) : null });
+      for (let s = from, j = 0; s < count; s++, j += SCENE_WORDS){
+        const w = worlds[ops[j]];
+        if (!w) throw new Error(`scene table: drop ${s} names world ${ops[j]}, and there are ${worlds.length}`);
+        list.push({ T: ops[j + 6], D: w.D, at: [ops[j + 1], ops[j + 2], ops[j + 3]], turn: ops[j + 4], scale: ops[j + 5], colour: w.colour });
+      }
+      seen = count;
+    },
+    // The parent's field with the drops over it; the base itself when there are none.
+    field: base => sceneField(store, base, list),
+    get list(){ return list.slice(); },
+    get seen(){ return seen; }, get epoch(){ return epoch; }, get worldCount(){ return worlds.length; },
   };
 }

@@ -153,14 +153,32 @@ Each step ends tested.
 
 ## 4. Questions
 
+**Answered 2026-11-10** (your notes below each). Decided for step 4:
+
+- Edit mode (`B`) on the kit, `Tab` between *block* and *world*. With *world*: left drops, right undoes, the wheel sets the scale (−2 to +2), `Q` / `E` turn about y, `G` toggles the snap between 16 and the voxel, and a "place:" picker over the shelf. **Only the four turns about y** to start.
+- The box lands **against the face you aim at, centred on the hit** (§1.3).
+- **Blocks in the kit wait** until after this goal.
+- **Export stays off** while placements exist, until `SCNE`.
+
 1. **Controls.** I'd put this inside edit mode (`B`) on the kit, with `Tab` switching the tool between *block* and *world*.
    - With *world*: left drops, right undoes, the wheel sets the scale (−2 to +2), and `Q` / `E` turn about y. `G` toggles the snap between 16 and the voxel.
    - The world comes from a "place:" picker over the shelf.
    - All 24 turns behind a modifier, or only the four about y to start?
+
+[BPT: you recommendation sounds good, the four about the y axes is fine at first ]
+
 2. **Where the box lands.** Against the face you aim at, centred on the hit, as §1.3 says. Or always on the ground under the crosshair (statues only)?
+
+[BPT: I think it is best centered on the hit, I could be wrong but we have to pick one so I pick centered ]
+
 3. **Blocks in the kit.** Once the kit has a real store, block editing there is nearly free. But the order between blocks and placements needs one log for both. I'd leave it for after this goal. Is that right?
+
+[BPT: yes leave it until after this goal ]
+
 4. **Saving.** Export stays off while placements exist, until `SCNE`. Is that fine for now, or is saving a placed knight wanted soon? Baking the root into a plain world file would be possible today, but without the knight's colours.
+
+[BPT: fine we will wait until `SCNE` ]
 
 ## 5. Step 1, as built
 
-See [scene-log.md](scene-log.md) §1. Step 2, the scene field, is §2 there. One choice the plan left open: when `at` doesn't divide a coarse cell's side, a parent cell straddles child cells, and it takes the child cell holding its centre (exact at lod 0 and wherever the snap aligns).
+See [scene-log.md](scene-log.md) §1. Step 2, the scene field, is §2 there, and step 3, the log, the tail and the runner, is §3. One choice the plan left open: when `at` doesn't divide a coarse cell's side, a parent cell straddles child cells, and it takes the child cell holding its centre (exact at lod 0 and wherever the snap aligns).
