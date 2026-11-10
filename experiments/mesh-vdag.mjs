@@ -64,7 +64,12 @@
    be touched, so there is no bake (--bake=off skips it anywhere).
    --hollow writes the skin as the world's shape: the inside is dropped, and
    the words' DAG is the shape (glb-colour-plan §3, decision 5). Seen from
-   outside it's the same voxels, so the previews don't change.
+   outside it's the same voxels, so the previews don't change. But coarse
+   lods aren't: a hollow body is a one-voxel sheet everywhere, and the
+   adaptive rule opens see-through holes in sheets. On the barbarian at
+   D = 10 that's 14.5% of the opaque columns at lod 3, against 7.4% built
+   solid, to save 12% of the file. So build solid (docs/lodacne.md,
+   decided 2026-11-09).
 
    The pieces (the reader, the analysis, the bake, the previews) live in
    mesh-asset.mjs, shared with label-mesh.mjs. */
