@@ -395,14 +395,14 @@ The HUD's edit line shows the store's nodes and the memo's size after a drop.
 
 **Answered 2026-11-10** (your notes below each):
 
-- Q1, a drop on a wall: your note stops mid-sentence ("currently dropping is quite"), so nothing is decided and hanging stays.
+- Q1, a drop on a wall: wider than the wall. Dropping is unpredictable on the real GPU: where you click and where the copy goes seem finicky. Not diagnosed yet; it's the next thing to look at, before anything new is built on the tool.
 - Q2, the first-drop stall: left until it annoys.
 - Q3, the turn's keys: new keys, so `Q` / `E` fly again. You suggest `U I O J K L`, laid out as `Q W E A S D` is. Not built yet.
 - Q4, what's next: agreed on the list. [scenegraph.md](scenegraph.md) §11.3–11.5 is what's written already (a moving overlay, what 1/256 needs, `SCNE` and `ACTR`), and scene-plan §4 Q3 is blocks in the kit. None of them has a plan of its own; the next one to build should get one first.
 
 1. **A drop on a wall.** It hangs off the face, centred on the hit (the fourth picture). Step 4 also found that in a tight kit the box often reaches back to the eye and is refused. The other choice is that a world always stands: aimed at a wall, it lands on the floor at the wall's foot, its back to the wall. I'd keep hanging for now and add the standing rule only if you find yourself fighting it. What does it feel like?
 
-[BPT: currently dropping is quite ]
+[BPT: currently dropping is quite unpredictable, where I click and where the instance goes seems finicky ]
 
 2. **The stall on a world's first drop** (0.4 s for D = 8, 2 s for D = 10) is the poses of nodes nobody draws. Three ways out, cheapest first: classify only the nodes the new root reaches (a third of them); import the child without its skin's nodes into the pose table; or bake and tail in a worker, which §11.1 already suggested. Worth doing before step 6, or leave it until it annoys?
 
