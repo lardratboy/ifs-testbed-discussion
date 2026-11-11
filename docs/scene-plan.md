@@ -181,4 +181,4 @@ Each step ends tested.
 
 ## 5. Step 1, as built
 
-See [scene-log.md](scene-log.md) §1. Step 2, the scene field, is §2 there, and step 3, the log, the tail and the runner, is §3. One choice the plan left open: when `at` doesn't divide a coarse cell's side, a parent cell straddles child cells, and it takes the child cell holding its centre (exact at lod 0 and wherever the snap aligns).
+See [scene-log.md](scene-log.md) §1. Step 2, the scene field, is §2 there, and step 3, the log, the tail and the runner, is §3. Step 4, the viewer, is §4: the landing and the snap went into scene-core (`dropAt`, `snapRef`, `Y_TURNS`) so Node holds them, and one tool a world (clay blocks, the kit worlds) until Q3's one log. One choice the plan left open: when `at` doesn't divide a coarse cell's side, a parent cell straddles child cells, and it takes the child cell holding its centre (exact at lod 0 and wherever the snap aligns).
