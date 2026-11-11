@@ -227,10 +227,23 @@ function enclosing(store, T, Dc, lo, hi){
    that, per store: 64 knights 256 apart cut the same nodes, and the second
    one reads them all. Without it, 64 aligned knights took 4.5 s to bake,
    70 ms each, all of it rebuilding what the first had made; with it, 0.2 s.
-   It's never cleared, and it grows with every distinct cut. That's harmless
-   to correctness, since an id never changes meaning, but a long session of
-   drops should count it (docs/scene-plan.md §3). */
+   It grows with every distinct cut. That's harmless to correctness, since an
+   id never changes meaning, but step 5 counted it (docs/scene-log.md §5.3):
+   one knight (D = 8) off the grid in the D = 14 kit was 341,513 entries, 67%
+   of them level 0 and 24% level 1, and the D = 10 knight 5.6 million. A Map
+   holds 2^24, so the fiftieth knight, or the third large one, would have
+   thrown. Two limits, in PLACE_MEMO:
+   - **floor**: levels below it aren't memoized. A level-0 node is always
+     aligned, so its entry only ever repeated nodeAt. A level-1 entry serves
+     a copy whose offset from an earlier one is 2 mod 4 and nothing coarser,
+     which then rebuilds its level-1 nodes as an unaligned copy does. With
+     the floor at 2 the knight is 30,617 entries.
+   - **max**: at that size the memo is emptied, mid-bake if need be: every
+     entry is only an id that can be found again. */
 const placeMemo = new WeakMap();
+export const PLACE_MEMO = { floor: 2, max: 2 ** 22 };
+// How many cuts the place memo holds for this store (the HUD's edit line).
+export const placeMemoSize = store => placeMemo.get(store)?.size ?? 0;
 function placeRoot(store, T, Dc, at, Dp){
   const side = 2 ** Dc, lo = [0, 0, 0], hi = [0, 0, 0], P = [0, 0, 0];
   let memo = placeMemo.get(store);
@@ -238,9 +251,11 @@ function placeRoot(store, T, Dc, at, Dp){
   const rec = (k, x, y, z) => {
     const s = 2 ** k;
     P[0] = x - at[0]; P[1] = y - at[1]; P[2] = z - at[2];
+    if (k < PLACE_MEMO.floor) return recNode(k, x, y, z, s);
     const key = `${T}|${k}|${P[0]}|${P[1]}|${P[2]}`, hit = memo.get(key);
     if (hit !== undefined) return hit;
     const r = recNode(k, x, y, z, s);
+    if (memo.size >= PLACE_MEMO.max) memo.clear();
     memo.set(key, r);
     return r;
   };

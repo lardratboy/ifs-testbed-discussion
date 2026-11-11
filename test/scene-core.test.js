@@ -31,7 +31,8 @@
      numbered temp file, imported, and run through the suite, which must
      throw. A mutant whose text no longer occurs exactly once fails here, so
      a refactor can't quietly retire one; change it along with the code.
-     15 of them: the sketch's seven, and eight new. One of the new ones (a
+     18 of them: the sketch's seven, eight new with the core, and three of
+     the place memo's limits (step 5). One of the new ones (a
      turn's flipped bounds keeping their low corner) lived until the
      off-centre specimen came in: bounds that are too wide are only a looser
      filter, so a nearly centred child can't tell.
@@ -208,8 +209,39 @@ function checkScene(M, placements, label, { deep = false, boxes = 1500 } = {}){
   for (const [name, o] of [['shuffled', { shuffle: 9 }], ['no rooms', { rooms: false }], ['shuffled, no rooms', { shuffle: 4, rooms: false }]])
     if (flight(C, centres, o) !== ref) throw new Error(`${label}: fliers on the composite (${name}) differ from the bake`);
 }
+/* The place memo's limits change nothing but its size (scene-log §5.3). One
+   store: equal voxels are equal ids, so every setting must give the first
+   bake's root. No memo at all (a floor above every level), a memo of 8
+   entries that empties over and over, mid-bake, and the limits as they
+   ship. Then the sizes: never over max, nothing below the floor (an
+   unaligned child with the floor at 0 holds over four times what it holds
+   at 2: its level-0 and level-1 cuts), and a floor above the world holds
+   nothing. */
+function memoSuite(M){
+  const { kit, spec, off } = worlds(), saved = { ...M.PLACE_MEMO };
+  const ps = [{ world: spec, at: [37, 3, 101], turn: PROPER[0], scale: 0 }, { world: spec, at: [39, 3, 133], turn: PROPER[0], scale: 0 },
+              { world: off, at: [100, 41, 7], turn: PROPER[9], scale: 1 }, { world: spec, at: [150, 9, 60], turn: PROPER[4], scale: -1 }];
+  try {
+    const sizes = {};
+    let want = null;
+    for (const [name, floor, max] of [['shipped', saved.floor, saved.max], ['floor 0', 0, 2 ** 22], ['no memo', D + 1, 2 ** 22], ['max 8', 0, 8], ['floor 2, max 8', 2, 8]]){
+      M.PLACE_MEMO.floor = floor; M.PLACE_MEMO.max = max;
+      const { store, root } = freshKit(kit), r = M.bakeScene(store, root, D, ps);
+      // Stores built the same way in the same order: equal ids for equal voxels.
+      want ??= r;
+      if (r !== want) throw new Error(`place memo (${name}): root ${r}, and ${want} as shipped`);
+      // And again in the same store, over whatever memo the first bake left.
+      if (M.bakeScene(store, root, D, ps) !== r) throw new Error(`place memo (${name}): a second bake differs`);
+      sizes[name] = M.placeMemoSize(store);
+      if (sizes[name] > max) throw new Error(`place memo (${name}): ${sizes[name]} entries, over max ${max}`);
+    }
+    if (sizes['no memo'] !== 0) throw new Error(`place memo: ${sizes['no memo']} entries with the floor above every level`);
+    if (!(sizes['floor 0'] > 4 * sizes.shipped && sizes.shipped > 0)) throw new Error(`place memo: ${sizes['floor 0']} entries with no floor, ${sizes.shipped} as shipped`);
+  } finally { Object.assign(M.PLACE_MEMO, saved); }
+}
 // The first scenes, deep on two of them: what each mutant must fail.
 function quickSuite(M){
+  memoSuite(M);
   const { scenes } = worlds();
   scenes.slice(0, 8).forEach((s, i) => checkScene(M, s, `scene ${i}`, { deep: i === 0 || i === 4 }));
   checkScene(M, worlds().all, 'all at once');
@@ -220,6 +252,8 @@ test('every bake is the dense stamp, and the composite answers as the bake does'
   scenes.forEach((s, i) => checkScene(core, s, `scene ${i}`, { deep: i < 7, boxes: i < 7 ? 4000 : 1500 }));
   checkScene(core, all, 'all at once', { deep: true, boxes: 4000 });
 });
+
+test('the place memo\'s floor and cap change its size and nothing else', () => memoSuite(core));
 
 test('a storeView child bakes as the same child in a real store, and two roots of one store stay apart', () => {
   const { kit, knight, spec, orn } = worlds();
@@ -303,6 +337,9 @@ const MUTANTS = [
   ['bounds: a flipped axis keeps its low corner', 'const a = fl[i] ? R - box.hi[P[i]] : box.lo[P[i]]', 'const a = fl[i] ? box.lo[P[i]] : box.lo[P[i]]'],
   ['import: one import a store, whatever the root', 'const hit = m.get(key);', 'const hit = m.values().next().value;'],
   ['prepared: the memo forgets the turn', 'const key = `${root}|${s}|${e}`', 'const key = `${root}|${s}`'],
+  ['memo-floor: every level memoized', 'if (k < PLACE_MEMO.floor) return recNode(k, x, y, z, s);', ''],
+  ['memo-max: the memo never emptied', 'if (memo.size >= PLACE_MEMO.max) memo.clear();', ''],
+  ['memo-stale: an emptied memo keeps its last answer for every key', 'if (memo.size >= PLACE_MEMO.max) memo.clear();', 'if (memo.size >= PLACE_MEMO.max){ memo.clear(); memo.get = () => r; }'],
   ['room: a child\'s room not scaled', 'if (c.s >= 0){ a *= 2 ** c.s; b *= 2 ** c.s; }', 'if (c.s >= 0){ }'],
 ];
 test('every mutant of the core is caught', async t => {

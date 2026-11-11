@@ -88,10 +88,16 @@ class Session {
   }
 }
 
-/* Launch headless Chrome with software WebGL and connect to its first page.
-   `gpuFlags` replaces the software-GL flags, for a probe that wants a real GPU
-   (experiments/compute-sketch.mjs). */
-export async function launchChrome(chrome, gpuFlags = ['--headless=new', '--disable-gpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']){
+/* Launch headless Chrome and connect to its first page.
+   On the machine's GPU since 2026-11-10 (`--enable-gpu --headless=new`; here that's
+   ANGLE's Metal renderer on the Apple GPU). Before that it was SwiftShader, which
+   took 15 s a frame on the D = 14 kit (docs/scene-log.md §5.4). TESTBED_GL=software
+   goes back to it: a machine with no GPU, or a number to compare with an old note.
+   `gpuFlags` replaces the flags altogether (experiments/compute-sketch.mjs). */
+export const GL_FLAGS = process.env.TESTBED_GL === 'software'
+  ? ['--headless=new', '--disable-gpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+  : ['--enable-gpu', '--headless=new'];
+export async function launchChrome(chrome, gpuFlags = GL_FLAGS){
   const userDataDir = mkdtempSync(join(tmpdir(), 'testbed-chrome-'));
   const proc = spawn(chrome, [
     ...gpuFlags,
