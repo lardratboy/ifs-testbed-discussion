@@ -44,6 +44,11 @@
    it, which builds the scene field. stream-core's tailer and runner carry
    one to the other.
 
+   And where a drop lands (step 4, at the very end): dropAt puts a child's
+   box against the face the crosshair hits, snapRef says which copy a snap
+   to 16 is relative to, and Y_TURNS are the four turns the viewer offers.
+   The page only aims and draws.
+
    What this costs (§11.1, the knight at D = 8 in the D = 12 kit, one JS
    thread): a knight off the grid bakes in about 0.1 s, a ×4 giant in 0.5 s,
    and an aligned repeat almost nothing, because of the place memo below.
@@ -766,3 +771,53 @@ export function createSceneTable(store, fieldOf){
     get seen(){ return seen; }, get epoch(){ return epoch; }, get worldCount(){ return worlds.length; },
   };
 }
+
+/* ---- where a drop lands (docs/scene-plan.md §1.3, step 4) ---------------------
+   The viewer's aim, as edit-core's aimAt is a block's: the decisions, with
+   nothing drawn. The page picks a voxel (edit-core's pick) and hands the
+   hit here with the child's box.
+
+   `box` is the placed child's content box with its corner at 0 ({ lo, hi },
+   childFrame's bounds for at = [0, 0, 0]): turned and scaled, so it's the
+   box that will sit in the world. **Against the face, centred on the hit**
+   (§4 Q2, answered 2026-11-10): along the hit face's axis the box's near
+   side touches the face from the open side, so on a floor it stands on the
+   floor and on a wall it hangs off the wall; along the other two its centre
+   is the hit voxel's centre, rounded to a whole voxel (a half is rounded up,
+   Math.round's way, so the same hit gives the same corner every time).
+
+   **Snap to 16 is relative** (§1.3): `ref` is the corner of the first copy
+   of the same (world, turn, scale) still placed, and the two axes along the
+   face move to ref plus a multiple of `grid`, the nearest one. Along the
+   face's axis it stays exact, so it still stands on the surface. Relative,
+   because §11.1 measured that alignment *between* copies is what's shared:
+   1.9% a copy at Δ = 16, 85% at Δ = 2. With no ref (the first copy), or
+   grid 1, it's the voxel snap.
+
+   Returns the corner `at`, or null when the eye is inside the voxel it hit
+   (no face was crossed, so no side is open: aimAt's rule). */
+export function dropAt(hit, box, { grid = 1, ref = null } = {}){
+  if (!hit || hit.axis < 0) return null;
+  const v = [hit.x, hit.y, hit.z], at = [0, 0, 0];
+  for (let i = 0; i < 3; i++){
+    if (i === hit.axis){ at[i] = hit.normal > 0 ? v[i] + 1 - box.lo[i] : v[i] - box.hi[i]; continue; }
+    const c = Math.round(v[i] + 0.5 - (box.lo[i] + box.hi[i]) / 2);
+    at[i] = grid > 1 && ref ? ref[i] + grid * Math.round((c - ref[i]) / grid) : c;
+  }
+  return at;
+}
+/* The corner a snap to 16 is relative to: the first live copy of this world
+   at this turn and scale, or null. "Live" is what makes undo right: undoing
+   the first copy hands the grid to the next one, which sits on it already,
+   so no other copy moves (§3's trap). `placements` is the log's live list
+   (createSceneLog's placements()), in drop order. */
+export function snapRef(placements, world, turn, scale){
+  for (const p of placements) if (p.world === world && (p.turn ?? 0) === turn && (p.scale ?? 0) === scale) return p.at;
+  return null;
+}
+/* The four turns about y (§4 Q1: "the four about the y axes is fine at
+   first"), a quarter turn apart, in dag-core's Oh encoding: 0, then x and z
+   swapped with one flip (41 sends x to z and z to −x), then both flipped (5),
+   then the other quarter (44). Each fixes y, so a statue stays upright, and
+   each is proper; Q and E step through them. */
+export const Y_TURNS = [0, 41, 5, 44];

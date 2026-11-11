@@ -213,3 +213,66 @@ The union is held to the bake by root id first.
 **What isn't tested here:** real workers and the pool replaying tails to a restarted worker. Step 4's `sceneSelftest()` kills one part way, as `editSelftest()` does for blocks.
 
 **Next: step 4**, the viewer (scene-plan §2). §4's questions are answered (2026-11-10): the recommended controls with only the four turns about y, the box centred on the hit, blocks in the kit after this goal, export off until `SCNE`.
+
+## 4. The viewer (2026-11-10)
+
+**What it is.** Edit mode in the kit: pick a world from the shelf, aim, left-click, and it's baked into the kit through the same transaction a block takes on clay. §4 of the plan settled the controls.
+
+- **`B`** enters edit mode on the kit as on clay. The tool is the world's: clay takes blocks, the kit takes worlds (`W.edit.kind`, 'blocks' or 'scene'). `Tab` says why the other one isn't there: blocks in the kit wait for one log ordering both (plan §4 Q3).
+- **Left** drops, **right** undoes, `Z` / shift-`Z` undo and redo.
+- **The wheel**, or `-` `=`, sets the scale: ¼, ½, ×1, ×2, ×4, clamped to what fits (D_child + scale ≤ D_kit).
+- **`Q` / `E`** turn a quarter about y (`Y_TURNS`, below). In the world tool they turn and don't fly; `WASD`, the arrows and the mouse still move and look.
+- **`G`** toggles the snap between 16 and the voxel. 16 is the default.
+- **Which world:** the "place" picker in the panel, beside the edit button, or `1`–`8` for the shelf's first eight.
+- **The ghost** is the dropped world's content box where it would land, pale blue, drawn after the blit like the block outline. Orange when it can't land: on the eye.
+- **The bar** says what a click drops, the turn, the scale and the snap (and whether it's snapping to a first copy), how many drops, and that they aren't saved.
+- **The HUD's edit line** adds the bake's time for a drop: everything the log did on the main thread, the import, the preparation and the union.
+- **No repeat.** A held button doesn't repeat in the world tool: it would drop a world every few frames.
+
+### 4.1 Where a drop lands, in scene-core
+
+The page aims; the decisions are pure and tested in Node, as edit-core's are for a block.
+
+- **`dropAt(hit, box, { grid, ref })`.** `box` is the placed child's content box with its corner at 0, turned and scaled (childFrame's bounds for at = 0). Along the hit face's axis, the box's near side is the face, from the open side: on a floor it stands, on a wall it hangs, under a ceiling it hangs down. Along the other two its centre is the hit voxel's centre, rounded to a whole voxel, a half rounded up so the same hit always gives the same corner.
+- **The snap to 16 is relative to `ref`**, the first live copy of the same (world, turn, scale) (`snapRef`), and moves only the two axes along the face, to the nearest ref + 16k. Along the face's axis nothing moves, so the copy still stands on the surface. Undoing the first copy hands the grid to the next one, which is on it already, so no copy moves (plan §3's trap). With no copy yet, or `G` off, it's the voxel snap.
+- **`Y_TURNS = [0, 41, 5, 44]`** in dag-core's Oh encoding: the identity, x and z swapped with x flipped (x goes to z, z to −x), both flipped, then the other quarter. Each fixes y and is proper, so a statue stays upright.
+- **Refused:** an eye inside the voxel it hit (no face, aimAt's rule), a box that would hold the eye (as a block on the player), an empty child, and a child too big at ¼. A drop with no voxel in the world is the log's null, and the bar says so.
+
+[test/scene-drop.test.js](../test/scene-drop.test.js), instant, states each promise without the arithmetic (the nearest corner by `floor(v + 1 − mid)`, the snap as "≡ ref mod 16 and within (−8, 8] of the voxel snap") and checks 20,000 random hits, boxes, grids and references, then `snapRef` on a list with copies of other worlds, turns and scales, then the turns by `applyG` against `PROPER`. **7 mutants** of that text are caught: the box through the face, the snap along the face's axis too, the snap by floor, centred on the low corner, the last copy as reference, a reference that forgets the scale, and a turn that tilts y.
+
+### 4.2 In the page
+
+- **The kit's real store** (plan §1.1). On install, the assembler's pruned keys are imported into a `createStore()`. The import must give every node its own id, and the page checks it and throws if not, since a renumbered store would make every tail name the wrong nodes. The workers' snapshot is unchanged. The HUD's kit line says what it cost.
+- **A shelf entry becomes a child once** (`childOf`): a `storeView` over its keys, with a baked entry's skin from its colour. The scene log registers worlds by identity and scene-core memoizes the import and the preparation by the child's store, so the second drop of a world imports nothing.
+- **Aiming interns nothing.** The ghost's box is `childFrame` with the corner at 0, which walks the child's outer layer in its own store, memoized per (world, turn, scale). Only a drop grows the kit's store.
+- **Aim is any distance.** A block's reach exists so what you click is drawn at lod 0; a world is seen from where it's dropped, so the world tool picks the first voxel the crosshair meets, however far.
+- **The tailer carries poses** for the kit (it has them, for the pose colour mode), so new nodes have theirs.
+- **Export and "add this world" are off** while drops exist (`hasEdits`), until `SCNE` (§4 Q4).
+
+### 4.3 The tests
+
+[test/browser/scene.test.js](../test/browser/scene.test.js) drives `sceneSelftest()`. Its children are made in the page and put on the shelf as an opened file's are: a sphere with its named colour (D = 6), the same sphere with those colours baked into its skin (bakedStep's), a torus (D = 7) and a blob with no colour.
+
+- **Drops on a D = 10 kit** through `editStep('drop')`, the click's own path, from an eye 90 voxels over the topmost surface: random worlds, the four turns, ½ to ×2, either snap, with undos and redos between (a drop right after an undo is the epoch's trap) and no frames between some of them. A worker is killed half way. Every frame keeps `invariants()` with one root, and every root shown is one the log held.
+- **A second copy snaps to the first**: the sphere twice, 0.2 rad apart, lands a multiple of 16 away along the face, and not on the first.
+- **Byte for byte, raster only and ray only:** every drop undone is the kit's own frame (and its root and voxels, with export back on); every drop redone is the frame before; a **twin**, the live drops baked from scratch from the kit's keys in a store of its own and handed to fresh workers in one tail, is that frame too, and its root is `bakeScene` of the live list.
+- **The baked sphere draws the named sphere's colours in place**: the named sphere dropped a quarter turned, its frame kept, then undone, and the baked one dropped at the same corner with every worker killed as it draws. The restarted workers must replay every tail, the baked words among them. The chunks round it must be lod 0, where a baked word and the named field at the voxel's centre are the same number.
+- **On the main thread** (`?workers=0`), the same without the baked step.
+- **Real input**: `B` in the kit, `Q` `E` `G` `-` `=` the wheel `2` `Tab`, a left click to drop, the right to undo, `Z` and shift-`Z`, the picker, `Esc`. `Q` and `E` don't move the eye.
+
+### 4.4 What the runs said (headless Chrome, SwiftShader)
+
+- **Every comparison is zero pixels**, raster and ray, with workers and on the main thread: undone against the kit, redone against edited, the twin against edited, the baked sphere against the named one (whose chunks were all lod 0, and which changed 3,734 of 19,200 pixels, so the comparison sees it). No invariant broke in about 13,000 frames a run.
+- **The kit's real store costs 0.4–0.6 ms** at D = 10 (3,092 nodes) in the page.
+- **The snap:** the second sphere, 0.2 rad over, landed (0, 16, −48) from the first. It hit a wall, so the face's axis was z, and x and y moved by multiples of 16.
+- **Refusals are common in the D = 10 kit.** From 90 voxels over the lowest column, 10 of 22 aims in a run were "too close: it would land on the eye". The kit has no open ground at that size (the flattest patch 256 across still rises 240), so the crosshair often meets a wall near the eye, and a box hung off it reaches back to the eye. The refusal is right. Whether a drop on a wall should hang off it at all is a question of feel for step 5.
+- **The test's own traps, all mine:**
+  - The first spot, (300, 300), was a tower 943 high, so the eye stood over the world and most drops landed wholly outside it.
+  - The drop loop moved the camera and didn't put it back, so "undone" was compared from another view (18,453 pixels off, with the root and voxels equal).
+  - Killing every worker for the baked step killed the one already restarted, and a slot restarts once (stream-pool.js): one worker short at the end. The baked step now kills only those that can come back.
+  - The HUD's bake line was read after an undo, which has none.
+  - Random world choice dropped only two of the four children in one run. Each landed drop now moves on to the next world.
+- **Two mutant pages**, both caught: the kit's tailer without the scene (the workers never hear of a drop), and the snap without its reference.
+- **Times:** the workers test about 4 min, the main thread about 4.5 min, the input test about 2.5 min.
+
+**Next: step 5** (plan §2): regenerate the knight's D = 8 and D = 10 files with colour, drop knights in the D = 14 kit at both snaps, turned, at ½ and ×2, screenshots, the bake's ms and nodes a copy against §11.1, what contact looks like, then your real GPU.
