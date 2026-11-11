@@ -276,3 +276,151 @@ The page aims; the decisions are pure and tested in Node, as edit-core's are for
 - **Times:** the workers test about 4 min, the main thread about 4.5 min, the input test about 2.5 min.
 
 **Next: step 5** (plan §2): regenerate the knight's D = 8 and D = 10 files with colour, drop knights in the D = 14 kit at both snaps, turned, at ½ and ×2, screenshots, the bake's ms and nodes a copy against §11.1, what contact looks like, then your real GPU.
+
+## 5. Trying it: knights in the D = 14 kit (2026-11-10)
+
+Step 5 of the plan. Nothing new was designed. The knight was baked with colour, dropped into the default D = 14 kit through the page's own path, photographed and measured. One thing the count turned up was fixed: the place memo (§5.3).
+
+**To try it on your GPU:**
+
+1. `node experiments/mesh-vdag.mjs test-3d-models/armored-knight-character/source/76c262b4-d37c-4d7e-86a5-3a4ac6a172ef.glb --D=8,10 --name=knight --out=worlds/scene` (40 s). It writes `worlds/scene/knight-d8.vdag` (368 KB) and `knight-d10.vdag` (4.3 MB), each with its baked colours at six bits. The old files in `test-3d-models/` are shape only and were left alone.
+2. `npm run serve`, open `stream-viewer.html?world=kit:1&kit=14`, and drop the two files on the page. The first one opens; pick the kit again in the world menu.
+3. `B`, then aim and left-click. `1` and `2` pick the D = 8 and the D = 10 knight, the wheel scales, `Q` / `E` turn, `G` changes the snap, right-click undoes.
+4. A place to stand: `?world=kit:1&kit=14&eye=2560,8600,13080&yaw=-2.56&pitch=-0.38` looks at the roof the pictures use.
+
+### 5.1 The pictures
+
+`node test/browser/scene-shots.mjs` made them, in headless Chrome: first under SwiftShader (40 minutes), then on the GPU (54 s; §5.6), whose pictures these are. It opens the files through the file input, so they sit on the shelf as a dropped file's worlds do, and drops through `editStep('drop')`.
+
+The D = 14 kit has no open ground. Picking straight down on a 32-voxel grid, the only flat square 384 across or more is one roof, 512 wide, at half the world's height. The knights stand there.
+
+| picture | what it shows |
+| --- | --- |
+| ![](images/scene-row.png) | Seven D = 8 knights at ×1. The front three were dropped 190 apart and snapped to 192 (16 × 12) from the first. The back three are the other three turns about y. The seventh was aimed at the slab's south face and hangs off it. |
+| ![](images/scene-row-near.png) | The front row from 400 voxels. The colours are the file's baked words. |
+| ![](images/scene-row-top.png) | From above: the four turns. |
+| ![](images/scene-row-wall.png) | The drop on a wall. Its back is against the face and it's centred on the voxel that was hit, so it floats. |
+| ![](images/scene-row-aim.png) | Edit mode: the ghost box and the bar. |
+| ![](images/scene-scales.png) | The D = 8 knight at ½, ×1 and ×2, and the D = 10 knight at ¼ (front right), which is the same height as the D = 8 one at ×1. |
+| ![](images/scene-scales-pair.png) | D = 8 at ×1 (left) beside D = 10 at ¼ (right), close. |
+| ![](images/scene-contact.png) ![](images/scene-contact-feet.png) | Contact on a flat roof: the feet and the sword's tip sit on the surface with no gap, because the box that lands is the content box, not the cube. |
+
+What they say:
+
+- **The knight draws in its own colours in the kit**, at every scale and turn, near and far. That was the goal of round 3.
+- **Contact on a floor is right.** The feet are on the surface.
+- **Contact on a wall is a statue stuck to it by its back**, in mid-air. `dropAt` does what §4.1 says; whether that's wanted is Q1 below.
+- **D = 10 at ¼ against D = 8 at ×1** are the same size and nearly the same shape. Down is the *any* rule, so the coarsened one is a little fatter, and its colours are means of 64 voxels' words where the D = 8 one's are baked at that size.
+
+### 5.2 What a drop costs
+
+**In the page** (headless Chrome under SwiftShader for this table, so "click to frame" isn't in it; the bake, the nodes and the tail are real, and came out the same on the GPU). "Bake" is everything the log did on the main thread. "setRoot" is mostly the tail: the new nodes' keys, counts and poses.
+
+| drop | bake ms | setRoot ms | store + | place memo + | chunks in the flip | KB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| the first D = 8 knight, on the roof | 130 | 246 | 30,471 | 30,121 | 4 | 506 |
+| a second, snapped 192 over | 0.3 | 5.4 | 29 | 109 | 12 | 1,485 |
+| a third, 384 over | 0.2 | 5.7 | 15 | 57 | 17 | 1,252 |
+| a quarter turn | 132 | 125 | 16,619 | 29,793 | 7 | 568 |
+| a half turn | 140 | 117 | 15,481 | 30,201 | 13 | 856 |
+| three quarters | 134 | 113 | 14,857 | 30,329 | 14 | 1,072 |
+| on the wall (snapped to the first) | 168 | 58 | 7,209 | 30,233 | 25 | 3,153 |
+| D = 8 at ½ | 45 | 210 | 26,260 | 7,025 | 5 | 504 |
+| D = 8 at ×1, after it | 130 | 67 | 8,575 | 30,409 | 22 | 1,674 |
+| D = 10 at ¼ | 190 | 1,712 | 215,513 | 30,225 | 22 | 1,896 |
+| D = 8 at ×2 | 481 | 180 | 23,154 | 124,401 | 30 | 2,083 |
+| D = 8 at the voxel snap, 183 from another | 124 | 71 | 9,194 | 30,465 | 17 | 4,030 |
+
+**In Node** (`node experiments/scene-try.mjs`, ~1 min): the same path without the viewer, each row in a fresh kit, dropped on a rough roof at (7650, 3550). "Root +" is what the new root reaches that the old one didn't: what a file would hold.
+
+| child | scale | height | bake ms | store + | root + | memo + | paint | tail ms, with poses | counts only | second copy, snap 16: ms | root + | voxel snap: ms | root + |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| D = 8 | ½ | 118 | 97 | 26,753 | 2,553 | 7,273 | 12 | 172 | 3 | 13 | 1,383 (54%) | 76 | 2,426 (95%) |
+| D = 8 | 1 | 236 | 344 | 31,819 | 9,504 | 30,665 | 60 | 256 | 3 | 2 | 2,713 (29%) | 262 | 8,857 (93%) |
+| D = 8 | ×2 | 472 | 1,439 | 49,859 | 16,350 | 134,753 | 360 | 409 | 5 | 17 | 2,266 (14%) | 1,029 | 12,623 (77%) |
+| D = 8, a quarter turn | 1 | 236 | 343 | 39,890 | 9,853 | 30,113 | 60 | 318 | 4 | 1 | 1,717 (17%) | 263 | 9,026 (92%) |
+| D = 10 | ¼ | 236 | 395 | 231,065 | 9,490 | 30,649 | 60 | 1,898 | 22 | 2 | 2,750 (29%) | 269 | 8,845 (93%) |
+| D = 10 | ½ | 472 | 1,512 | 262,430 | 33,304 | 128,121 | 360 | 2,139 | 25 | 1,483 | 27,316 (82%) | 1,226 | 27,318 (82%) |
+| D = 10 | 1 | 944 | 6,057 | 295,848 | 99,490 | 534,609 | 2,025 | 2,406 | 28 | 95 | 10,292 (10%) | 5,337 | 77,238 (78%) |
+
+**A session**: 48 D = 8 knights at hashed spots over the whole kit, wherever the roof is.
+
+| snap | turns | bake ms, all 48 | median | worst | store + | root + | a copy, of the first | place memo |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | upright | 1,394 | 2 | 331 | 88,181 | 67,601 | 13% | 167,528 |
+| voxel | upright | 7,885 | 98 | 552 | 256,078 | 225,044 | 45% | 869,792 |
+| 16 | four about y | 3,528 | 4 | 396 | 163,865 | 120,652 | 24% | 381,708 |
+| voxel | four about y | 12,368 | 289 | 507 | 344,079 | 289,055 | 57% | 1,285,736 |
+
+Against scenegraph §11.1 (the D = 12 kit, Node):
+
+- **The first knight is the same: about 9,500 reachable nodes** (9,614 there). Its bake is 130 ms on the flat roof and 344 ms on the rough one, against 118 there: where it stands decides, as §11.1 said.
+- **A snapped copy on the same flat roof is free**: 0.3 ms, 29 nodes interned. §11.1 found 20–26% for a second knight in the kit and put it down to contact. That holds on rough ground (29% here). On a flat roof the ground under each copy is the same, so nothing is new.
+- **Over a session the snap is worth a factor of 3.5**: 13% of a knight a copy against 45%. §11.1 had 10% and 38% for 64 knights. The landings were at 9 different heights mod 16, since y is wherever the roof is and only the two axes along the face snap. Snapping y as well would bury or float the feet.
+- **Turns cost what §11.1 said**: each new turn pays most of a copy once (15,000–16,600 store nodes in the page), then snaps like the first.
+- **The flip is small**: 4 to 30 chunks, 0.5 to 4 MB, 6 to 16 frames in the page. A knight's paint is 60 level-6 blocks, and the cut holds most of them at coarser lods.
+
+Two costs §11.1 didn't see, because the sketch had no viewer:
+
+- **The store grows three times faster than the root.** One knight adds 31,819 nodes to the store and 9,504 to the world. The rest is the import (the child's own 10,725 nodes and its skin's 13,883, which the baked field reads) and the prepared copy. For the D = 10 knight the import is 215,000 nodes, at any scale. Undo frees nothing (plan §3).
+- **The tail's poses are most of setRoot.** The kit's tailer classifies every new node for its pose: 256 ms for a D = 8 knight's 31,819 nodes, against 3 ms for the counts alone, and 1.7–2.4 s for the D = 10 knight. So the first drop of a world stalls the page for bake + tail: 0.4 s for D = 8, 2 s for D = 10. Later drops of the same world don't import, and a snapped one costs 6 ms. This is Q2 below.
+
+### 5.3 The place memo, counted and limited
+
+The plan's §3 asked for the count. With the memo as step 1 built it:
+
+- one D = 8 knight off the grid was **341,513 entries**, 67% of them level 0 and 24% level 1;
+- the D = 10 knight at ×1 was **5.6 million**;
+- the keys are strings in a `Map`, and a `Map` holds 2²⁴. The fiftieth unsnapped knight, or the third D = 10 one, would have thrown.
+
+So the memo has two limits now, in `PLACE_MEMO`:
+
+- **`floor: 2`.** Levels 0 and 1 aren't memoized. A level-0 node is always aligned, so its entry only repeated `nodeAt`. A level-1 entry serves a copy whose offset from an earlier one is 2 mod 4 and nothing coarser, which now rebuilds its level-1 nodes, as any unaligned copy does. The knight is 30,617 entries, and its first bake in the page went from 235–247 ms to 130 ms, since most of the work was making keys.
+- **`max: 2²²`.** At that size the memo is emptied, mid-bake if need be. Every entry is an id that can be found again.
+
+After the 48-knight sessions it holds 168,000 (snapped) to 1.29 million (voxel snap, turned) entries, about 27,000 an unsnapped drop, so the cap is reached after about 155 of those. The D = 10 knight at ×1 is 534,609.
+
+`test/scene-core.test.js` holds it: with no memo at all, with a memo of 8 entries that empties over and over, and as shipped, the same placements give the same root, twice over in one store; the size never passes `max`; the floor at 0 holds over four times what the floor at 2 does; a floor above the world holds nothing. Three mutants: every level memoized, the memo never emptied, and an emptied memo that keeps its last answer. The mutant that was there already (the key forgets z) is now caught by this check first.
+
+The HUD's edit line shows the store's nodes and the memo's size after a drop.
+
+### 5.4 The script's traps, all mine
+
+- **Opening the files with the D = 14 kit on screen took over 15 minutes.** SwiftShader needs 15 s a frame there, and that holds the main thread. The script opens them on a D = 6 sphere and picks the kit after.
+- **Each drop took 190 s to show** for the same reason. The eye now looks straight up while the drops land. The cut follows the eye's place, not its direction, so the flips are the ones the view would see.
+- **The first spot was a roof at y = 758**, not the courtyard the 128-grid height map promised, and the HUD covered it anyway.
+- **A wait that looked for the script's process by name found itself**, so it never ended.
+
+### 5.5 Questions
+
+**Answered 2026-11-10** (your notes below each):
+
+- Q1, a drop on a wall: your note stops mid-sentence ("currently dropping is quite"), so nothing is decided and hanging stays.
+- Q2, the first-drop stall: left until it annoys.
+- Q3, the turn's keys: new keys, so `Q` / `E` fly again. You suggest `U I O J K L`, laid out as `Q W E A S D` is. Not built yet.
+- Q4, what's next: agreed on the list. [scenegraph.md](scenegraph.md) §11.3–11.5 is what's written already (a moving overlay, what 1/256 needs, `SCNE` and `ACTR`), and scene-plan §4 Q3 is blocks in the kit. None of them has a plan of its own; the next one to build should get one first.
+
+1. **A drop on a wall.** It hangs off the face, centred on the hit (the fourth picture). Step 4 also found that in a tight kit the box often reaches back to the eye and is refused. The other choice is that a world always stands: aimed at a wall, it lands on the floor at the wall's foot, its back to the wall. I'd keep hanging for now and add the standing rule only if you find yourself fighting it. What does it feel like?
+
+[BPT: currently dropping is quite ]
+
+2. **The stall on a world's first drop** (0.4 s for D = 8, 2 s for D = 10) is the poses of nodes nobody draws. Three ways out, cheapest first: classify only the nodes the new root reaches (a third of them); import the child without its skin's nodes into the pose table; or bake and tail in a worker, which §11.1 already suggested. Worth doing before step 6, or leave it until it annoys?
+
+[BPT: leave the fix until it annoys ]
+
+3. **`Q` and `E` turn in the world tool, so they don't fly there** (step 4). Fine in the hand, or should the turn move to other keys?
+
+[BPT: yes new keys, perhaps UIOJKL (similar layout to QWEASD just shifted over) ]
+
+4. **Next.** The plan's steps are done. What's left in sight: `SCNE` (saving a scene, which turns export back on), blocks in the kit (one log for both), and overlays that move.
+
+[BPT: I agree, do we need to chat about it or should I reference a already written .md about it ]
+
+### 5.6 Headless Chrome on the GPU
+
+Your note, the same day: `--enable-gpu --headless=new` stops headless Chrome falling back to the software renderer. It does here: the page reports "ANGLE Metal Renderer: Apple M2 Max" in place of SwiftShader. `test/browser/harness.js` launches with those flags now (`TESTBED_GL=software` goes back).
+
+- **`npm run test:browser`: 42 of 42 pass, in 11 minutes** for everything. The probes that hold a shader to the CPU exactly (classify, the record decode, the ray's classify and attribute words) pass on the real GPU, and so do the byte-for-byte frames, which compare two frames of the same run.
+- **This script: 54 s**, against 40 minutes. The drops' readings are the same numbers (the bake, the nodes and the memo never were the GPU's), and the corner reads 60 fps.
+- §5.4's first two traps were SwiftShader's. The script keeps their workarounds, since `TESTBED_GL=software` still needs them.
+- Times in older notes marked headless or SwiftShader are software times.

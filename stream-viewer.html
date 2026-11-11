@@ -240,7 +240,7 @@ pad: L stick move, R stick look, RT/LT up/down
    transaction that shows it; the section "edit mode" below is the wiring. */
 import { createStore, createClasses, createCounts, prune, storeView, OH48, EMPTY } from './dag-core.js';
 import { mortonXYZ, shownMask, quadsShown } from './chunk-core.js';
-import { createSceneLog, childFrame, dropAt, snapRef, Y_TURNS, bakeScene } from './scene-core.js';
+import { createSceneLog, childFrame, dropAt, snapRef, Y_TURNS, bakeScene, placeMemoSize } from './scene-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
 import { createWorld, createStreamer, worldSnapshot, createTailer, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
 import { aimAt, aimInAir, pick, boxOf, boxEdges, reachOf, createEditLog, createBlockTable, editedField, replay, createRepeat, PALETTE, MAX_BLOCK_LEVEL, AIR_PER_SIDE } from './edit-core.js';
@@ -2387,6 +2387,7 @@ window.__edit = {
     held: edit.repeat.held, aim: edit.aim ? { breakAt: edit.aim.breakAt, placeAt: edit.aim.placeAt, drop: edit.aim.drop ? { at: edit.aim.drop.at, turn: edit.aim.drop.turn, scale: edit.aim.drop.scale } : null,
       ghost: edit.aim.ghost ?? null, axis: edit.aim.hit?.axis ?? null, snapped: edit.aim.snapped ?? null, why: edit.aim.why ?? null } : null, far: edit.far, editable: !!E,
     kind: E?.kind ?? null, entry: placeEntry()?.id ?? null, turn: edit.turn, scale: edit.scale, grid: edit.grid, shelf: shelf.length,
+    storeNodes: E ? W.store.size : null, placeMemo: E?.kind === 'scene' ? placeMemoSize(W.store) : null,
     ops: E ? E.log.count : null, canUndo: E ? E.log.canUndo : null, canRedo: E ? E.log.canRedo : null, root: E ? E.log.root : null, shownRoot: streamer.S.world?.root ?? null,
     pending: E ? E.pending.length : null, last: E ? E.last : null, samples: E ? E.samples.length : null, editing: streamer.editing,
     yaw: cam.yaw, pitch: cam.pitch, voxels: W?.voxels ?? null, exportDisabled: $('fileExport').disabled, addDisabled: $('shelfAdd').disabled,
@@ -3081,7 +3082,7 @@ function hud(){
       `${actors.note ? `  <span class="warn">${actors.note}</span>` : ''}\n` : '') +
     `<span class="sec">frame</span> ${frameMs.toFixed(1)} ms rAF interval  cut ${S.stats.selectMs.toFixed(2)}  cover ${S.stats.coverMs.toFixed(2)}  upload ${(S.stats.lastUpload / 1024).toFixed(0)} KB` +
     (W.edit && W.edit.last ? `\n<span class="sec">edit</span> ${W.edit.last.kind}: <b>${W.edit.last.ms.toFixed(0)} ms</b> click to frame, ${W.edit.last.frames} frames, ` +
-      `${W.edit.last.chunks} chunks, ${(W.edit.last.bytes / 1024).toFixed(0)} KB, ${W.edit.last.kind === 'drop' ? `bake ${W.edit.last.logMs.toFixed(1)} ms, ` : ''}setRoot ${W.edit.last.setRootMs.toFixed(2)} ms  ` +
+      `${W.edit.last.chunks} chunks, ${(W.edit.last.bytes / 1024).toFixed(0)} KB, ${W.edit.last.kind === 'drop' ? `bake ${W.edit.last.logMs.toFixed(1)} ms, ${W.store.size.toLocaleString()} nodes, place memo ${placeMemoSize(W.store).toLocaleString()}, ` : ''}setRoot ${W.edit.last.setRootMs.toFixed(2)} ms  ` +
       `median of ${W.edit.samples.length}: ${medianOf(W.edit.samples.map(x => x.ms)).toFixed(0)} ms` : '') +
     (benchHud.status || benchHud.text ? `\n<span class="bench">${benchHud.status || benchHud.text}</span>` : '');
   window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes, buildMs: W.buildMs,
