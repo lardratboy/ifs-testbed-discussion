@@ -460,3 +460,53 @@ export function clipSegments(segs, eye, fwd, near = 0){
   }
   return new Float32Array(out);
 }
+
+/* ---- the preview: the child drawn in the box (plan step 3) --------------------
+   A wire box says nothing of which way a knight faces, and with 48 turns
+   that's most of what's chosen. So the child is drawn in the box: one chunk
+   of records (chunk-core's expandChunk, the *any* rule), made once a world
+   and lod, and turned, scaled and moved by the vertex shader, as an actor's
+   body is.
+
+   previewLod: the lod whose cells the preview draws. At most PREVIEW_CELLS
+   across, so a knight is one chunk (the D = 8 knight at 64 across is 7,800
+   cubes, 3 ms; plan §5.2), and never a cell smaller than a parent voxel.
+   **When the second rule is the one that binds (lod = −scale) the cells are
+   exactly what the bake makes**: a child at ½ is baked by the *any* rule
+   one level down, which is the *any* lod 1 of the child, cell for voxel.
+   Above that the preview is coarser than the bake, and holds all of it.
+
+   previewMap: where a cell lands. A point v of the child, in cell units of
+   lod, goes to M·(v·cell − half) + shift: about the child cube's centre,
+   through the turn (dag-core's applyG as a matrix, row-major), scaled, then
+   to the cube's place. That's scene-core's order (turn about the centre,
+   scale, move), so the cells sit where the bake puts voxels. The page hands
+   the same numbers to the shader (with the eye taken off the shift);
+   test/gizmo-core.test.js holds this map to the bake by root id, and the
+   browser test holds the shader's pixels to a ray cast of it.
+   `mirrored`: the turn isn't a rotation, so every triangle's winding flips
+   and the page culls the other face. */
+export const PREVIEW_CELLS = 64;
+export const previewLod = (D, scale, cells = PREVIEW_CELLS) => Math.max(0, D - Math.log2(cells), -(scale ?? 0));
+export function previewMap(p, D, lod){
+  const e = p.turn ?? 0, s = 2 ** (p.scale ?? 0), M = new Array(9);
+  for (let c = 0; c < 3; c++){ const col = applyG(AXES[c], e); for (let r = 0; r < 3; r++) M[3 * r + c] = col[r] + 0; }
+  const half = 2 ** D * s / 2, cell = 2 ** lod * s;
+  const det = M[0] * (M[4] * M[8] - M[5] * M[7]) - M[1] * (M[3] * M[8] - M[5] * M[6]) + M[2] * (M[3] * M[7] - M[4] * M[6]);
+  return { M, cell, half, shift: p.at.map(v => v + half), mirrored: det < 0 };
+}
+// The parent box a cell (x, y, z) of the preview covers: { lo, hi }.
+export function cellBoxOf(map, x, y, z){
+  const lo = [0, 0, 0], hi = [0, 0, 0], v = [x, y, z], { M, cell, half, shift } = map;
+  for (let r = 0; r < 3; r++){
+    let a = shift[r], b = shift[r];
+    for (let c = 0; c < 3; c++){
+      const m = M[3 * r + c];
+      if (!m) continue;
+      const p0 = m * (v[c] * cell - half), p1 = m * ((v[c] + 1) * cell - half);
+      a += Math.min(p0, p1); b += Math.max(p0, p1);
+    }
+    lo[r] = a; hi[r] = b;
+  }
+  return { lo, hi };
+}

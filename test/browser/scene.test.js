@@ -23,6 +23,12 @@
    (so the page's pointer ray and its wiring are held, not just the core again),
    Enter bakes, Z picks up, Esc closes, shift-click drops at once, and a drag off
    the box looks. The same on hills, which takes worlds since the box.
+
+   **The preview** (docs/gizmo-plan.md step 3): previewSelftest() draws the child in
+   the box and holds every pixel to a CPU ray cast of the child turned by
+   scatter-core's rotateOcc, in all 48 turns and at a coarse lod: its distance,
+   solid in front of the world and faint behind it, and its word at lod 0. Then 8
+   mutants of the preview's wiring in the page, each of which it must catch.
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -218,6 +224,7 @@ async function boxInput(s, { world, over, at, extra = async () => {}, wait = 600
   await until(`!!__edit.state().box`, 'a click to open the box');
   const opened = await st();
   assert.equal(opened.ops, 0, 'a click baked something');
+  await until(`__edit.state().previewInfo?.cubes > 0`, 'the child to be drawn in the box');
   assert.deepEqual([opened.box.at, opened.box.turn, opened.box.scale], [ghost.drop.at, ghost.drop.turn, ghost.drop.scale], 'the box didn\'t open where the ghost was');
   // The handles: each kind dragged with the real mouse must end where gizmo-core says, for this file's rays.
   const boxes = await s.evaluate('__edit.boxes()');
@@ -422,6 +429,64 @@ test('the input test catches every mutant of the page\'s wiring', { skip, timeou
       await s.waitFor(`!!window.__stream && !!window.__edit && ${HILLS.ready}`, { timeout: 120000, label: `mutant ${name} to boot` });
       let caught = null;
       try { await boxInput(s, { ...HILLS.input, wait: 8000 }); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
+});
+
+/* The preview. Its pixels against the cast are the promise; the counts say the
+   sample was worth something (the D = 5 tripod at ×2 in 48 turns, 24 of them
+   mirrors; the D = 7 one at ½, where the cells are the bake's, and at ×1). */
+function holdPreview(r, { quick = false } = {}){
+  const tot = k => r.cases.reduce((a, c) => a + c[k], 0);
+  assert.ok(r.converged, 'hills didn\'t converge');
+  assert.equal(r.glError, 0);
+  assert.equal(r.cases.length, quick ? 16 : 60);
+  for (const c of r.cases) assert.ok(c.cubes > 0 && c.covered > 100, `a case drew nothing to check: ${JSON.stringify(c)}`);
+  const bad = r.cases.filter(c => c.bad || c.wordsBad);
+  assert.deepEqual(bad, [], 'the preview isn\'t the cast of the turned child');
+  assert.ok(tot('front') > (quick ? 1500 : 5000) && tot('behind') > (quick ? 1500 : 5000), `front ${tot('front')}, behind ${tot('behind')}: half buried, both should be plenty`);
+  assert.ok(tot('words') > (quick ? 3000 : 10000), `only ${tot('words')} words checked`);
+  assert.ok(tot('edge') < tot('covered') / 50, `${tot('edge')} silhouette pixels of ${tot('covered')}`);
+  assert.ok(r.cases.filter(c => c.mirrored).length >= (quick ? 1 : 24), 'too few mirrored cases');
+  assert.ok(r.cases.some(c => c.lod === 1), 'no coarse case');
+  assert.ok(r.drawn && r.drawn.cubes > 0, 'a real frame with the box open drew no preview');
+  assert.deepEqual(r.off, { info: null, lit: 0 }, 'P off still draws');
+  assert.ok(r.ghost.aim && r.ghost.info?.cubes > 0, 'the ghost before a click has no preview');
+}
+test('previewSelftest: the child in the box is the cast of it turned, solid in front, faint behind, its words', { skip, timeout: 300000 }, async t => {
+  consoleErrors.length = 0;
+  await open(HILLS.query, HILLS.ready);
+  const r = await browser.session.evaluate('previewSelftest()', { timeout: 300000 });
+  const tot = k => r.cases.reduce((a, c) => a + c[k], 0);
+  t.diagnostic(JSON.stringify({ ms: r.ms, cases: r.cases.length, covered: tot('covered'), front: tot('front'), behind: tot('behind'), level: tot('level'), edge: tot('edge'), words: tot('words'), drawn: r.drawn }));
+  holdPreview(r);
+  assert.deepEqual(consoleErrors, []);
+});
+
+const PREVIEW_MUTANTS = [
+  ['a mirror drawn inside out', 'gl.frontFace(map.mirrored ? gl.CW : gl.CCW);', 'gl.frontFace(gl.CCW);'],
+  ['the turn transposed', 'PREVIEW_TURN[3 * c + r] = map.M[3 * r + c];', 'PREVIEW_TURN[3 * r + c] = map.M[3 * r + c];'],
+  ['half a voxel off', 'map.shift[1] - e[1], map.shift[2] - e[2]);', 'map.shift[1] - e[1] + 0.5, map.shift[2] - e[2]);'],
+  ['everything in front', 'bool front = t <= rasterTMax(', 'bool front = 0.0 <= rasterTMax('],
+  ['nothing faint', 'outColor.a = front ? 1.0 : uBehind;', 'outColor.a = 1.0;'],
+  ['the adaptive rule', "{ lodRule: 'any', counts, colour }", "{ lodRule: 'adaptive', counts, colour }"],
+  ['no words', 'if (e.attrs) both.set(e.attrs.subarray(0, n), n);', ';'],
+  ['a near plane in the child', 'Math.max(0.05, 0.5 * Math.sqrt(dn))', 'Math.max(0.05, 1.3 * Math.sqrt(dn))'],
+];
+test('previewSelftest catches every mutant of the preview\'s wiring', { skip, timeout: 900000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of PREVIEW_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-preview-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      await s.send('Page.navigate', { url: `${server.origin}/${file}?${HILLS.query}` });
+      await s.waitFor(`!!window.__stream && !!window.previewSelftest && ${HILLS.ready}`, { timeout: 120000, label: `mutant ${name} to boot` });
+      const r = await s.evaluate('previewSelftest({ quick: true })', { timeout: 300000 });
+      let caught = null;
+      try { holdPreview(r, { quick: true }); } catch (e){ caught = e; }
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
     } finally { rmSync(join(REPO_ROOT, file), { force: true }); }

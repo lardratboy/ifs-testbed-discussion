@@ -1,6 +1,6 @@
 # The placement box: a log (2026-11-11)
 
-Steps 1 and 2 of [gizmo-plan.md](gizmo-plan.md) are built, on your answers there (all seven went the recommended way). This is what was built, what went wrong on the way, where it differs from the plan, and what I'd like you to try.
+Steps 1, 2 and 3 of [gizmo-plan.md](gizmo-plan.md) are built, on your answers there (all seven went the recommended way). Steps 1 and 2 (the box, merged as PR #75) are §1–8. **Step 3, the child drawn in the box, is §9.** This is what was built, what went wrong on the way, where it differs from the plan, and what I'd like you to try.
 
 **Short version:**
 
@@ -9,11 +9,11 @@ Steps 1 and 2 of [gizmo-plan.md](gizmo-plan.md) are built, on your answers there
 - **`Z` picks the last one up.** It undoes the latest drop and opens its box where it stood.
 - **All 48 turns are in the page now**, by `U I O J K L` (as you see them), `M` (mirror) and `V` (underside to the face).
 - **The decisions are `gizmo-core.js`**, pure, held in Node with 39 mutants. The page's wiring is held in the browser with 15 more.
-- **No preview yet.** The box shows two marks for the child's underside and front. Step 3 draws the child.
+- **The child is drawn in the box** (step 3, §9), in its own colours, turned, mirrored and scaled with it, and in the ghost before a click. Whatever is buried in the world is drawn faint. `P` turns it off.
 
 ![The box open on hills](images/gizmo-open.png)
 
-*The knight's box on hills, just opened by a click. Red, green and blue are x, y and z. The orange diagonals are under his feet, and the white arrow is on the face he looks out of (the far one here).*
+*The knight's box on hills, just opened by a click, seen from behind him. Red, green and blue are x, y and z. The orange diagonals are under his feet, and the white arrow is on the face he looks out of (the far one here).*
 
 ## 1. How to try it
 
@@ -162,6 +162,52 @@ I've only seen this through headless Chrome and screenshots. It hasn't been felt
 - `npm run test:browser` on the Apple GPU: 43 of 44 on the full run. The one failure was the clay-to-sphere check above. After its fix, `edit.test.js`, `scene.test.js`, `stream.test.js` and `file.test.js` were run again and pass (19 tests). The chunk, lockstep, occlusion, ray and ui suites weren't rerun after that fix, which is three lines in `buildWorld` about leaving edit mode.
 - Not run: SwiftShader (`TESTBED_GL=software`), and any browser but headless Chrome.
 
-## 8. Next
+## 8. Next (written before step 3)
 
-Step 3 of the plan: the child drawn in the box (one chunk at 64 cells across, the turn and mirror as uniforms, depth tested by hand against the raster so the buried part is dim), with a browser test that holds its pixels to a CPU cast of the turned child.
+Step 3 of the plan: the child drawn in the box (one chunk at 64 cells across, the turn and mirror as uniforms, depth tested by hand against the raster so the buried part is dim), with a browser test that holds its pixels to a CPU cast of the turned child. Done: §9.
+
+## 9. Step 3: the child in the box (2026-11-11)
+
+![Pushed into the hill](images/gizmo-buried.png)
+
+*The box pulled 48 voxels down by the arrow on his feet. His legs and sword tip under the ground are drawn faint through the hill.*
+
+The child is drawn in the open box, and in the ghost that follows the pointer before a click, so a turn key shows its turn before you place anything. It's in its own colours: a baked knight's words, a named world's field, or a pale blue-grey for a world with none.
+
+### 9.1 What's drawn
+
+- **One chunk of the child's records**, made by `expandChunk` with the *any* rule and the child's own colour, once a world and lod, and kept while the shelf entry lives. The D = 8 knight is 7,800 cubes at lod 2, made in about 3 ms, 61 KB.
+- **The lod is gizmo-core's `previewLod`**: at most 64 cells across (plan §5.2), and never a cell smaller than a parent voxel. At ½ or ¼ the second rule binds (lod = −scale), and then **the cells are exactly the voxels the bake makes**: a child at ½ is baked by the *any* rule a level down, which is the *any* lod 1 of the child. Above that, the preview is coarser than the bake and holds all of it.
+- **The turn, the mirror, the scale and the place are uniforms** (gizmo-core's `previewMap`, the shader's twin). Dragging, turning and scaling the box cost nothing; only a new world or a new lod makes records.
+- **Faint behind the world.** Each fragment turns the raster's depth texture back into a distance along its pixel's ray, as `markTraced`'s boxes do, and is solid in front of the world and 30% opaque, tinted blue, behind it. A copy that `Z` picked up sits exactly on the baked one still in the frame until the flip; level counts as in front, so it looks solid.
+- **Two draws.** The canvas's own depth buffer, which nothing else uses, sorts the child's cubes: a depth pass, then the colour where each cube is the nearest, blended. So a pixel shows one surface of the child, never two faint ones stacked. Its near and far planes are its own, about the child's cube, so a knight far away isn't sorted in a depth range made for the whole world.
+- **A mirror turns every triangle inside out**: the cube's winding is the unmirrored one, so for the other 24 turns the front face is the clockwise one. Bodies are never mirrored, so their shader never met it.
+- **Outside the frame.** It's drawn on the canvas after the frame, before the box's lines, never in `renderView`, so no frame the tests compare holds it.
+
+### 9.2 What it doesn't do
+
+- **Ray content doesn't hide it.** The ray pass writes no depth, so with a path that traces chunks (`?ray=density`, or a lod) the preview shows through what they draw. The viewer is raster only by default, and there it's exact.
+- **It's coarser than the knight you'll get**, above ½: 64 cells across where the bake has 256. Plan §5.2 measured 128 across (8 chunks, 18–24 ms), if 64 looks too blocky up close.
+- **Its GPU buffers aren't freed** when a world leaves the shelf (the map is weak, the buffers aren't). A knight's is 61 KB.
+
+### 9.3 Tests
+
+- **Node** (`test/gizmo-core.test.js`, now ~12 s): `previewLod` by its promises at D 0–16, scales −3 to 3 and four cell counts (at most that many across, never less than a parent voxel, and no finer than those need). Then 160 placements of four lopsided children, 48 of them in all 48 turns: every cell `expandChunk` keeps, through `previewMap`, stamped into a dense D = 7 world, is **the bake of the same placement by root id** when the cells are parent voxels, and holds it when they're coarser. Seven mutants more (46 in all).
+- **Browser** (`previewSelftest()`, in `test/browser/scene.test.js`, ~4 s): on hills at D = 9, the box's content centred on the ground under the middle pixel, so about half of it is buried. The oracle shares nothing with the shader or the map: the child's occupancy coarsened by the *any* rule in the test, turned by scatter-core's `rotateOcc`, set at the box's corner, and cast by a DDA for every pixel in float64. Every pixel the cast hits must show the cast's distance, solid in front of the frame's own surface and faint behind it; every pixel it misses, nothing. At lod 0 every pixel's word must be the hit voxel's, found back through the turn by `unturn`. 60 cases: a D = 5 tripod (arms of three lengths, so no turn looks like another and a mirror isn't a turn) at ×2 in all 48 turns, and a D = 7 one with a fin one voxel thick at ½ and ×1 (lod 1). About 41,000 covered pixels, 25,000 in front and 16,000 behind, 26,000 words, no bad pixel. Then the ghost has a preview, a real frame draws one, and `P` off draws nothing.
+- **8 mutants of the page's preview code**, each a copy of the page that must fail it: a mirror drawn inside out, the turn transposed, half a voxel off, everything in front, nothing faint, the adaptive rule, no words, a near plane inside the child.
+
+The adaptive-rule mutant survived the first run. The coarse child was all thick arms, where adaptive keeps every cell too; the fin, one voxel thick, is where the two rules part.
+
+And the real-input test now waits for the child to be drawn in the box a click opens.
+
+### 9.4 What was run
+
+- `npm test`: 311 pass.
+- `npm run test:browser` on the Apple GPU: all 46 pass, the preview's two among them.
+- Not run: SwiftShader, and any browser but headless Chrome.
+
+### 9.5 What I'd like you to try
+
+1. **Is 64 cells across enough** for the knight up close, or should it be 128?
+2. **Is the faint part right**: 30% and a blue tint? Too strong and it clutters a wall drop; too weak and you can't see what's buried.
+3. **Does the ghost's preview help or get in the way** while you aim? `P` turns both off.

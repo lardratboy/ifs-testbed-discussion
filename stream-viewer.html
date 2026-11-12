@@ -165,6 +165,7 @@ B: edit mode. Esc leaves
     drag the box: slide it over the world   click elsewhere: put it there
     Enter bakes the box   Esc closes it   shift-click drops at once
     J L spin   I K tip   U O roll   M mirror   V underside to the face
+    P: the child drawn in the box, or not (?preview=0 starts with it off)
     wheel or - =: scale   G: snap 16 / voxel
     1-8: which shelf world (or the place menu)
     right click or Z: undo, and pick the last one up
@@ -245,7 +246,7 @@ pad: L stick move, R stick look, RT/LT up/down
    one step of edit-core's log, and the streamer's setRoot opens the
    transaction that shows it; the section "edit mode" below is the wiring. */
 import { createStore, createClasses, createCounts, prune, storeView, OH48, EMPTY, INV } from './dag-core.js';
-import { mortonXYZ, shownMask, quadsShown } from './chunk-core.js';
+import { mortonXYZ, shownMask, quadsShown, expandChunk } from './chunk-core.js';
 import { createSceneLog, childFrame, dropAt, snapRef, bakeScene, placeMemoSize } from './scene-core.js';
 import * as gizmo from './gizmo-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
@@ -256,14 +257,14 @@ import { StreamPool } from './stream-pool.js';
 import { GLSL_RAY, GLSL_RAY_ATTR, TREE_TEXELS, TREE_W, BRICK_ROW } from './ray-glsl.js';
 import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KIND_RASTER, PAGE_WORDS, BRICK_WORDS,
          TREE_WORDS, classifyPagesCPU, traceCPU, hitAttrCPU, createHeap, ATTR_NONE, HEAP_W } from './ray-core.js';
-import { attrRGB } from './attr-core.js';
+import { attrRGB, attrOf8 } from './attr-core.js';
 import { readPad, pickPad, PAD } from './pad-core.js';
 import { createOcclusion, nearEye, nearRadius, hiddenByTiles, OCCLUSION } from './occlusion-core.js';
 import { SHAPES, fieldOf } from './experiments/shapes.mjs';
 import { dagWorld, createActors, spawnNear, tickFliers, advanceFliers, regather, restHits, rescue, diffBox, trapped, mix as actorMix, FLIER, ONE as ACTOR_ONE, MAX_D as ACTOR_MAX_D } from './actor-core.js';
 import { actorBody, bodyRecords, makeBody, turnMap, turnedBox } from './body-core.js';
 import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
-import { scatterDesc, groundOf, rotateOcc, PROPER } from './scatter-core.js';
+import { scatterDesc, groundOf, rotateOcc, unturn, PROPER } from './scatter-core.js';
 import { buildScatterInWorkers, buildKitInWorkers, ornamentsKept, isAbort } from './scatter-build.js';
 import { latticeDesc, latticeFromParam, latticeParam, budgetOf, maxCube, stackOf, gapOf } from './lattice-core.js';
 import { kitDesc, kitFromParam, kitParam, sideOf, KIT_LIMITS } from './kit-core.js';
@@ -273,7 +274,9 @@ import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
 // No MSAA: the frame is drawn offscreen and blitted here (rasterTarget).
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+// depth: true is WebGL's default; it's asked for by name because the placement box's preview
+// sorts its own cubes in the canvas's depth buffer (drawPreview). Nothing else uses it.
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: true });
 if (!gl) throw new Error('WebGL2 is required');
 const params = new URLSearchParams(location.search);
 
@@ -1982,7 +1985,9 @@ const edit = { on: false, locked: false, noLock: params.has('nolock'), level: 0,
                // it was opened on (`rest`), the turn that face gave it (`lift`) and whether an
                // undo picked it up. Then the pointer in CSS pixels (null: the middle of the
                // view), the button that's down, and the handle under the pointer.
-               box: null, pointer: null, press: null, hot: null };
+               box: null, pointer: null, press: null, hot: null,
+               // The child drawn in the box (gizmo-plan step 3): on unless P turns it off; what the last frame drew.
+               preview: params.get('preview') !== '0', previewInfo: null };
 const newEdit = (store, root, counts) => {
   const log = createEditLog(root);
   return { kind: 'blocks', log, base: root, tailer: createTailer(store, { counts, log }), table: createBlockTable(), field: null,
@@ -2230,6 +2235,7 @@ function editKey(e){
     if (turn){ turnKey(turn); return true; }
     if (e.code === 'KeyM'){ mirrorKey(); return true; }
     if (e.code === 'KeyV' && !e.repeat){ setUnder(!edit.under); return true; }
+    if (e.code === 'KeyP' && !e.repeat){ edit.preview = !edit.preview; say(edit.preview ? 'the preview is on' : 'the preview is off: P brings it back'); return true; }
     if (e.code === 'KeyG'){ setGrid(edit.grid > 1 ? 1 : 16); return true; }
     if (e.code === 'Minus'){ scaleStep(-1); return true; }
     if (e.code === 'Equal'){ scaleStep(1); return true; }
@@ -2498,7 +2504,7 @@ function showDrop(note){
   if (B){
     const b = gizmo.boxAt(ctxOf(B.world), B);
     what = `<b>${esc(B.world.name)}</b> in the box   ${turnName(B.turn)}   scale ${scaleName(B.scale)}   ${b.hi.map((v, i) => v - b.lo[i]).join(' × ')} at ${b.lo.join(', ')}   ${snap}`;
-    how = 'drag an arrow, a ring, a corner or the box   J L I K U O turn   M mirror   - = size   Enter bakes   Esc closes';
+    how = 'drag an arrow, a ring, a corner or the box   J L I K U O turn   M mirror   - = size   P preview   Enter bakes   Esc closes';
   } else if (e){
     what = `place <b>${esc(e.name)}</b> (D = ${e.D})   ${turnName(edit.turn)}${edit.under ? ', underside to the face' : ''}   scale ${scaleName(edit.scale)}   ${snap}`;
     how = 'click opens a box   shift-click drops at once';
@@ -2587,6 +2593,184 @@ function showTriangles(){
   $('tris').innerHTML = `<b>${k(view.triangles + boxes + screen)}</b> triangles\n` +
     `raster ${k(view.triangles)} exposed of ${k(12 * view.instances)} sent` +
     (view.rayChunks ? `\ntraced ${view.rayChunks} chunks: ${k(boxes)} in boxes, ${screen} full-screen` : '');
+}
+/* ---- the preview: the child drawn in the box (docs/gizmo-plan.md step 3) --------
+   A wire box can't say which way a knight faces. So the child itself is drawn in
+   the box (and in the ghost before a click): one chunk of its records, at the lod
+   gizmo-core's previewLod picks (64 cells across at most, never a cell smaller
+   than a parent voxel), made once a world and lod by expandChunk with the *any*
+   rule and the child's own colour, and turned, scaled and moved by the vertex
+   shader through gizmo-core's previewMap, as an actor's body is turned by BODY_VS.
+   Turns, mirrors, scales and moves are uniforms: dragging the box costs nothing.
+
+   **Drawn after the frame, never in it** (CLAUDE.md: nothing edit mode draws goes
+   in renderView), on the canvas before the box's lines. The canvas's own depth
+   buffer, unused by everything else, sorts the preview's cubes against each other,
+   with a near and far of its own about the child's cube (so a knight 300 voxels
+   off isn't sorted in a depth range set for the whole world). Against the world
+   it's tested by hand, as markTraced's boxes are: each fragment turns the raster's
+   depth texture back into a distance along its pixel's ray (rasterTMax) and is
+   solid in front of it and faint behind it, so you see how much of a knight is
+   buried. Two draws: the cubes' depth first, then their colour where they're the
+   nearest, blended, so a pixel shows one surface of the child and never two
+   faint ones stacked.
+
+   **Ray content doesn't hide it.** The ray pass writes no depth, so with a path
+   that traces chunks the preview shows through what they draw. The viewer is
+   raster only by default since 2026-11-09, and there it's exact.
+
+   **A mirror turns every triangle inside out**: the cube's winding is the
+   unmirrored one, so for the other 24 turns the front face is the clockwise one
+   (previewMap's `mirrored`). Bodies are never mirrored, so BODY_VS never met it.
+
+   previewSelftest holds the pixels to a CPU ray cast of the child turned by
+   scatter-core's rotateOcc, in all 48 turns, with the words at lod 0. */
+const PREVIEW_VS = `#version 300 es
+precision highp float;
+precision highp int;
+${GLSL_DECODE}
+layout(location = 0) in uint aRec;
+layout(location = 1) in uint aAttr;
+uniform mat4 uViewProj;
+uniform mat3 uTurn;        // previewMap's M, column-major
+uniform float uCellS;      // a cell's side, parent voxels
+uniform float uHalfS;      // half the child's cube, parent voxels
+uniform vec3 uShift;       // the cube's centre, eye-relative
+const vec3 CORNER[24] = vec3[24](
+  ${glslVec3s(FACE_OFF)});
+const vec3 NORMAL[6] = vec3[6](vec3(1,0,0), vec3(-1,0,0), vec3(0,1,0), vec3(0,-1,0), vec3(0,0,1), vec3(0,0,-1));
+out vec3 vRel;
+out vec3 vNormal;
+flat out uint vAttr;
+// The depth pass and the colour pass must agree to the bit, for LEQUAL to keep the nearest.
+invariant gl_Position;
+void main(){
+  uint corner = uint(gl_VertexID), face = corner / 4u;
+  vec3 p = uTurn * ((vec3(recCell(aRec)) + 0.5 + CORNER[corner]) * uCellS - uHalfS) + uShift;
+  vRel = p;
+  vNormal = uTurn * NORMAL[face];
+  vAttr = aAttr;
+  gl_Position = uViewProj * vec4(p, 1.0);
+  if (!faceShown(aRec, face)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const PREVIEW_FS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec3 vRel;
+in vec3 vNormal;
+flat in uint vAttr;
+uniform int uHasAttr;      // the child has colour; without, a pale blue-grey
+uniform float uBehind;     // the alpha of a surface behind the world
+${GLSL_RAY_CAMERA}
+${GLSL_RASTER_TMAX}
+${GLSL_SHADE}
+${GLSL_ATTR}
+void main(){
+  // In front of the world, or level with it: a copy picked up by Z sits exactly on
+  // the one still in the frame until the flip, and should look solid there.
+  float t = length(vRel);
+  bool front = t <= rasterTMax(gl_FragCoord.xy, rayDirAt(gl_FragCoord.xy)) + 0.01 + 1e-4 * t;
+  vec3 base = uHasAttr == 1 ? attrColour(vAttr) : vec3(0.72, 0.78, 0.86);
+  outColor = shadeOut(base, vNormal, vRel);
+  if (uColorMode == 9) outColor = vec4(vec3(attrRGB(vAttr) << 2u) / 255.0, 1.0);
+  if (!front && uColorMode == 0) outColor.rgb = mix(outColor.rgb, vec3(0.55, 0.7, 1.0), 0.35);
+  outColor.a = front ? 1.0 : uBehind;
+}`;
+const previewProg = link(PREVIEW_VS, PREVIEW_FS);
+const PREVIEW_U = uniformsOf(previewProg, ['uViewProj', 'uTurn', 'uCellS', 'uHalfS', 'uShift', 'uOpenSides', 'uColorMode', 'uFog', 'uDepthScale',
+                                           'uHasAttr', 'uBehind', 'uEye', 'uFwd', 'uRightT', 'uUpT', 'uViewport', 'uRasterDepth', 'uNearFar']);
+const PREVIEW_BEHIND = 0.3;
+/* A child's records at a lod, on the GPU: records then words in one buffer, like a
+   body's. Made the first time that child is previewed at that lod, kept while the
+   shelf entry lives (the D = 8 knight's lod 2 is 7,800 cubes, 61 KB). */
+const previewGLs = new WeakMap();
+function previewGL(world, lod){
+  let m = previewGLs.get(world);
+  if (!m) previewGLs.set(world, m = new Map());
+  let g = m.get(lod);
+  if (g) return g;
+  const t0 = performance.now(), counts = createCounts(world.store);
+  let colour = null;
+  if (world.colour) try { colour = colourOf(world.colour, { store: world.store, counts, D: world.D }); } catch (err){ console.warn('the preview has no colour:', err.message); }
+  const e = expandChunk(world.store, world.root, world.D, { lod }, { lodRule: 'any', counts, colour });
+  const n = e.count, both = new Uint32Array(2 * n), vao = gl.createVertexArray(), buf = gl.createBuffer();
+  both.set(e.records.subarray(0, n));
+  if (e.attrs) both.set(e.attrs.subarray(0, n), n);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cubeIndex);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, both, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 4, 0);
+  gl.vertexAttribDivisor(0, 1);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 4, 4 * n);
+  gl.vertexAttribDivisor(1, 1);
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  g = { vao, buf, n, attr: !!e.attrs, lod, ms: performance.now() - t0 };
+  m.set(lod, g);
+  return g;
+}
+// What the preview shows: the open box, or the ghost a click would open.
+function previewPlacement(){
+  if (!isScene() || !edit.preview || !W) return null;
+  const B = edit.box;
+  if (B) return { world: B.world, ...gizmo.placementOf(ctxOf(B.world), B) };
+  return edit.aim?.drop ?? null;
+}
+/* Into framebuffer `out` (null: the canvas), which must have a depth buffer, w × h,
+   after renderView drew that size (its raster depth is what the hand test reads).
+   `mode` 0 draws it shaded and blended; 5 writes each pixel's distance and 9 its
+   word, unblended, with the alpha saying in front (1) or behind (0.5), for
+   previewSelftest. Returns what it drew, or null. */
+const PREVIEW_TURN = new Float32Array(9);
+function drawPreview(w, h, out = null, mode = 0){
+  edit.previewInfo = null;
+  const p = previewPlacement();
+  if (!p) return null;
+  const D = p.world.D, lod = gizmo.previewLod(D, p.scale), g = previewGL(p.world, lod);
+  if (!g.n) return null;
+  const map = gizmo.previewMap(p, D, lod), e = cam.eye, side = 2 ** (D + p.scale);
+  // A near and far of its own, about the child's cube: half the way to it, and just past its far corner.
+  let dn = 0, df = 0;
+  for (let a = 0; a < 3; a++){
+    const lo = p.at[a], hi = lo + side, gap = e[a] < lo ? lo - e[a] : e[a] > hi ? e[a] - hi : 0, far = Math.max(Math.abs(e[a] - lo), Math.abs(e[a] - hi));
+    dn += gap * gap; df += far * far;
+  }
+  const M = viewProj(w / h, Math.max(0.05, 0.5 * Math.sqrt(dn)), 1.01 * Math.sqrt(df) + 1), T = rasterTarget(w, h), u = PREVIEW_U;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, out);
+  gl.viewport(0, 0, w, h);
+  gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND);
+  gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+  gl.frontFace(map.mirrored ? gl.CW : gl.CCW);
+  gl.useProgram(previewProg);
+  gl.uniformMatrix4fv(u.uViewProj, false, M);
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) PREVIEW_TURN[3 * c + r] = map.M[3 * r + c];     // GL is column major
+  gl.uniformMatrix3fv(u.uTurn, false, PREVIEW_TURN);
+  gl.uniform1f(u.uCellS, map.cell); gl.uniform1f(u.uHalfS, map.half);
+  gl.uniform3f(u.uShift, map.shift[0] - e[0], map.shift[1] - e[1], map.shift[2] - e[2]);
+  gl.uniform1ui(u.uOpenSides, 0);
+  gl.uniform1i(u.uColorMode, mode);
+  gl.uniform1f(u.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(u.uDepthScale, 1 / (8 * W.side));
+  gl.uniform1i(u.uHasAttr, g.attr ? 1 : 0);
+  gl.uniform1f(u.uBehind, mode ? 0.5 : PREVIEW_BEHIND);
+  setRayCamera(u, w, h);
+  gl.uniform2f(u.uNearFar, view.near, view.far);
+  gl.activeTexture(gl.TEXTURE0 + RASTER_DEPTH_UNIT); gl.bindTexture(gl.TEXTURE_2D, T.depth); gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1i(u.uRasterDepth, RASTER_DEPTH_UNIT);
+  gl.bindVertexArray(g.vao);
+  gl.colorMask(false, false, false, false); gl.depthFunc(gl.LESS);
+  gl.drawElementsInstanced(gl.TRIANGLES, CUBE_TRIS, gl.UNSIGNED_BYTE, 0, g.n);
+  gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+  if (!mode){ gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); }
+  gl.drawElementsInstanced(gl.TRIANGLES, CUBE_TRIS, gl.UNSIGNED_BYTE, 0, g.n);
+  gl.disable(gl.BLEND); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.frontFace(gl.CCW);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+  gl.bindVertexArray(null);
+  return (edit.previewInfo = { lod, cubes: g.n, ms: g.ms, mirrored: map.mirrored, colour: g.attr });
 }
 const AXIS_COLOURS = [[0.95, 0.38, 0.38], [0.5, 0.86, 0.42], [0.42, 0.62, 1]], CORNER_COLOUR = [1, 0.84, 0.35];
 function drawOutline(w, h){
@@ -2705,7 +2889,7 @@ window.__edit = {
     kind: E?.kind ?? null, entry: placeEntry()?.id ?? null, turn: edit.turn, scale: edit.scale, grid: edit.grid, under: edit.under, shelf: shelf.length,
     box: edit.box ? { c2: edit.box.c2.slice(), turn: edit.box.turn, scale: edit.box.scale, picked: edit.box.picked, lift: edit.box.lift, rest: edit.box.rest,
                       ...(b => ({ at: gizmo.placementOf(ctxOf(edit.box.world), edit.box).at, lo: b.lo, hi: b.hi }))(gizmo.boxAt(ctxOf(edit.box.world), edit.box)) } : null,
-    hot: edit.hot, pressed: !!edit.press, side: W?.side ?? null, scales: edit.box ? scaleRange(edit.box.world) : null,
+    hot: edit.hot, pressed: !!edit.press, side: W?.side ?? null, scales: edit.box ? scaleRange(edit.box.world) : null, preview: edit.preview, previewInfo: edit.previewInfo,
     storeNodes: E ? W.store.size : null, placeMemo: E?.kind === 'scene' ? placeMemoSize(W.store) : null,
     ops: E ? E.log.count : null, canUndo: E ? E.log.canUndo : null, canRedo: E ? E.log.canRedo : null, root: E ? E.log.root : null, shownRoot: streamer.S.world?.root ?? null,
     pending: E ? E.pending.length : null, last: E ? E.last : null, samples: E ? E.samples.length : null, editing: streamer.editing,
@@ -3144,7 +3328,7 @@ function draw(){
   canvas.style.width = innerWidth + 'px'; canvas.style.height = innerHeight + 'px';
   renderView(w, h, state.color, true, undefined, 'both', null, occlusionOf());
   if (state.wire) drawWire(w, h);
-  if (edit.on){ updateAim(); drawOutline(w, h); }
+  if (edit.on){ updateAim(); if (isScene()) drawPreview(w, h); drawOutline(w, h); }
 }
 
 /* GPU time per pass (EXT_disjoint_timer_query_webgl2, where the browser
@@ -5616,6 +5800,220 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
   report.liveWorkers = pool.liveWorkers;
   report.ms = Math.round(performance.now() - t0);
   window.__sceneSelftest = report;
+  return report;
+};
+
+/* ---- previewSelftest: the child drawn in the box (docs/gizmo-plan.md step 3) ------
+   test/browser/scene.test.js. On hills at D = 9, raster only, the eye 90 voxels over
+   the ground looking down, a box is opened with its content's centre on the ground
+   where the middle pixel looks, so about half of it is buried. Then for each case
+   the frame is drawn into a probe target with a depth buffer, and the preview over
+   a cleared colour, twice: distances (mode 5) and words (mode 9).
+
+   The oracle shares nothing with the shader or gizmo-core's map: the child's own
+   occupancy, coarsened to the preview's lod by the *any* rule here, turned by
+   scatter-core's rotateOcc, set at the box's corner with cells of 2^(lod + scale)
+   parent voxels, and cast by a DDA through that grid for every pixel, in float64.
+   A pixel the cast hits must show the cast's distance, solid (alpha 255) if it's in
+   front of the frame's own surface there (renderDistances) and faint (128) if it's
+   behind; a pixel it misses must show nothing. At lod 0 the pixel's word must be
+   the hit voxel's (attrOf8 of its hashed colour), found by scatter-core's unturn.
+   Pixels on the cast's own silhouette, or where the cast and the world are level,
+   are counted, not failed.
+
+   The children are tripods, arms of three lengths from one corner, so no turn
+   looks like another and a mirror isn't a turn: D = 5 (lod 0, all 48 turns at ×2)
+   and the same four times over at D = 7, with a fin one voxel thick (lod 1 at ½,
+   where the cells are exactly what the bake makes, and at ×1, coarser). */
+function previewChildren(){
+  const out = [], hash = (x, y, z) => { let v = Math.imul(x + 1, 0x27d4eb2d) ^ Math.imul(y + 3, 0x165667b1) ^ Math.imul(z + 7, 0x9e3779b1); v = Math.imul(v ^ (v >>> 15), 0x85ebca6b); return (v ^ (v >>> 13)) & 0xffffff; };
+  const make = (name, D, k) => {
+    const R = 2 ** D, at = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < R && y < R && z < R && solid(x, y, z);
+    const solid = (x, y, z) => {
+      // The ×4 one has a fin one voxel thick past its y arm: content the *any* rule keeps at
+      // lod 1 and the per-brick rules may not (the preview's rule is the bake's).
+      if (k > 1 && y === 70 && x >= 16 && x < 64 && z >= 16 && z < 28) return true;
+      const a = Math.floor(x / k), b = Math.floor(y / k), c = Math.floor(z / k);
+      if (a < 4 || b < 4 || c < 4) return false;
+      return (a < 24 && b < 7 && c < 7) || (a < 7 && b < 17 && c < 7) || (a < 7 && b < 7 && c < 11);
+    };
+    const occ = new Uint8Array(R ** 3), skinOcc = new Uint8Array(R ** 3), words = [];
+    for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) if (solid(x, y, z)) occ[x + R * (y + R * z)] = 1;
+    // The skin in rank order: Morton order, octant-major (dag-core's digit).
+    for (let i = 0; i < R ** 3; i++){
+      let x = 0, y = 0, z = 0;
+      for (let l = 0; l < D; l++){ x |= (i >> 3 * l & 1) << l; y |= (i >> 3 * l + 1 & 1) << l; z |= (i >> 3 * l + 2 & 1) << l; }
+      if (!occ[x + R * (y + R * z)]) continue;
+      if (at(x + 1, y, z) && at(x - 1, y, z) && at(x, y + 1, z) && at(x, y - 1, z) && at(x, y, z + 1) && at(x, y, z - 1)) continue;
+      skinOcc[x + R * (y + R * z)] = 1; words.push(hash(x, y, z));
+    }
+    const st = createStore(), root = st.fromDense(occ, R).root, skin = st.fromDense(skinOcc, R).root;
+    const e = shelve({ keys: st.snapshot().keys, root, D, name, colour: { kind: 'baked', skin, words: Uint32Array.from(words) }, colourStatus: 'same', view: null, source: null,
+                       voxels: createCounts(st).of(root), nodes: st.size, fileName: null, fileBytes: null });
+    out.push({ e, D, R, occ, hash });
+  };
+  make('test: tripod', 5, 1);
+  make('test: tripod ×4', 7, 4);
+  fillWorlds();
+  return out;
+}
+// The first cell a ray o + t·d meets in an R³ grid (x fastest) of cells of side c at
+// `origin`, or null: a DDA, in float64.
+function castGrid(o, d, origin, c, R, occ){
+  const p = [0, 1, 2].map(a => (o[a] - origin[a]) / c);
+  let s0 = 0, s1 = Infinity;
+  for (let a = 0; a < 3; a++){
+    if (d[a] === 0){ if (p[a] < 0 || p[a] > R) return null; continue; }
+    const ta = -p[a] * c / d[a], tb = (R - p[a]) * c / d[a];
+    s0 = Math.max(s0, Math.min(ta, tb)); s1 = Math.min(s1, Math.max(ta, tb));
+  }
+  if (s0 > s1) return null;
+  const cell = p.map((v, a) => Math.min(R - 1, Math.max(0, Math.floor(v + s0 * d[a] / c))));
+  const step = d.map(v => v > 0 ? 1 : v < 0 ? -1 : 0);
+  const next = [0, 1, 2].map(a => step[a] ? (cell[a] + (step[a] > 0 ? 1 : 0) - p[a]) * c / d[a] : Infinity);
+  const delta = [0, 1, 2].map(a => step[a] ? c / Math.abs(d[a]) : Infinity);
+  let s = s0;
+  for (;;){
+    const idx = cell[0] + R * (cell[1] + R * cell[2]);
+    if (occ[idx]) return { t: s, cell: cell.slice() };
+    const a = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : (next[1] < next[2] ? 1 : 2);
+    s = next[a];
+    if (s > s1) return null;
+    cell[a] += step[a];
+    if (cell[a] < 0 || cell[a] >= R) return null;
+    next[a] += delta[a];
+  }
+}
+window.previewSelftest = async function previewSelftest(opts = {}){
+  const t0 = performance.now(), saved = { auto, path: state.path, world: state.world, depth: state.depth };
+  auto = false;
+  const report = { cases: [], glError: 0 }, w = 161, h = 121;
+  const kids = previewChildren(), ids = kids.map(k => k.e.id);
+  const fb = gl.createFramebuffer(), col = gl.createRenderbuffer(), dep = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, col); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, dep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
+  const read = () => { const px = new Uint8Array(4 * w * h); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const probe = mode => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    const info = drawPreview(w, h, fb, mode);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    return { info, px: read() };
+  };
+  try {
+    state.world = 'shape:hills'; state.depth = 9; fillWorlds(); fillDepth();
+    await loadWorld(true);
+    setPath('off');
+    const top = pick(W.store, W.root, W.D, [256.5, W.side - 0.5, 256.5], [0, -1, 0]);
+    cam.eye = [256.5, top.y + 90.5, 200.5]; cam.yaw = 0; cam.pitch = -1.05; dirty = true;
+    const end = performance.now() + 120000;
+    for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()) break; await sleep(16); }
+    report.converged = isConverged();
+    setEditMode(true, { lock: false });
+    edit.pointer = null; edit.preview = true;
+    view.clear = clearance();
+    const bare = renderDistances(w, h, 'raster'), basis = rayBasis(w / h), scale8 = 8 * W.side;
+    const ground = pick(W.store, W.edit.log.root, W.D, cam.eye, fwd());
+    report.ground = [ground.x, ground.y, ground.z];
+    const quick = !!opts.quick, some = [0, 1, 5, 10, 17, 41, 44, 3, 23, 30];
+    const cases = [
+      ...(quick ? some : Array.from({ length: 48 }, (_, e) => e)).map(e => ({ kid: 0, turn: e, scale: 1 })),
+      ...(quick ? some.slice(0, 4) : some).map(e => ({ kid: 1, turn: e, scale: -1 })),
+      ...[0, 41].map(e => ({ kid: 1, turn: e, scale: 0 })),
+    ];
+    for (const cs of cases){
+      const K = kids[cs.kid], world = childOf(K.e), { turn, scale } = cs, box = childBox(world, turn, scale);
+      // The content's centre on the ground under the middle pixel.
+      const at = [ground.x, ground.y, ground.z].map((v, a) => Math.round(v + 0.5 - (box.lo[a] + box.hi[a]) / 2));
+      edit.box = gizmo.fromPlacement(ctxOf(world), { world, at, turn, scale }, { world, rest: null, lift: 0, picked: false });
+      const pAt = gizmo.placementOf(ctxOf(world), edit.box).at;
+      renderView(w, h, 5, false, [0, 0, 0, 0], 'raster', fb);
+      const dist = probe(5), lod = gizmo.previewLod(K.D, scale), words = lod === 0 ? probe(9) : null;
+      // The oracle's grid: the child coarsened by the any rule, turned, cells of 2^(lod + scale).
+      const Rc = K.R >> lod, k = 1 << lod, coarse = new Uint8Array(Rc ** 3);
+      for (let z = 0; z < K.R; z++) for (let y = 0; y < K.R; y++) for (let x = 0; x < K.R; x++)
+        if (K.occ[x + K.R * (y + K.R * z)]) coarse[(x >> lod) + Rc * ((y >> lod) + Rc * (z >> lod))] = 1;
+      const turned = rotateOcc(coarse, Rc, turn), c = 2 ** (lod + scale);
+      const r = { kid: cs.kid, turn, scale, lod, mirrored: dist.info?.mirrored ?? null, cubes: dist.info?.cubes ?? 0, covered: 0, front: 0, behind: 0, level: 0, edge: 0, bad: 0, words: 0, wordsBad: 0, first: [] };
+      const cast = new Array(w * h).fill(null);
+      for (let i = 0; i < w * h; i++){
+        const px = i % w, py = (i / w) | 0, nx = (px + 0.5) / w * 2 - 1, ny = (py + 0.5) / h * 2 - 1;
+        let d = basis.fwd.map((v, a) => v + nx * basis.rightT[a] + ny * basis.upT[a]);
+        const len = Math.hypot(...d); d = d.map(v => v / len);
+        cast[i] = castGrid(cam.eye, d, pAt, c, Rc, turned);
+      }
+      const silhouette = i => {
+        const px = i % w, py = (i / w) | 0, a = cast[i];
+        return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+          const x = px + dx, y = py + dy;
+          if (x < 0 || y < 0 || x >= w || y >= h) return false;
+          const b = cast[x + w * y];
+          return !b !== !a || (a && b && (Math.abs(a.t - b.t) > 0.5 || a.cell.join() !== b.cell.join()));
+        });
+      };
+      for (let i = 0; i < w * h; i++){
+        const a = cast[i], P = dist.px, alpha = P[4 * i + 3], got = (P[4 * i] * 65536 + P[4 * i + 1] * 256 + P[4 * i + 2]) / 16777215 * scale8;
+        let why = null;
+        if (!a){ if (alpha !== 0) why = 'drawn where the cast misses'; }
+        else {
+          r.covered++;
+          const level = bare[i] >= 0 && Math.abs(a.t - bare[i]) < 0.05 + 2e-4 * a.t, front = bare[i] < 0 || a.t < bare[i];
+          if (level) r.level++; else if (front) r.front++; else r.behind++;
+          if (alpha === 0) why = 'missing where the cast hits';
+          else if (Math.abs(got - a.t) > 0.02 + 1e-4 * a.t) why = `at ${got.toFixed(3)}, the cast at ${a.t.toFixed(3)}`;
+          else if (!level && front !== (alpha === 255)) why = `alpha ${alpha}, but ${front ? 'in front of' : 'behind'} the world (${bare[i].toFixed(2)})`;
+          else if (!level && !front && (alpha < 100 || alpha > 160)) why = `alpha ${alpha} behind the world`;
+        }
+        if (why && silhouette(i)){ r.edge++; why = null; }
+        if (why){ r.bad++; if (r.first.length < 3) r.first.push({ px: [i % w, (i / w) | 0], why }); }
+        // The word: the hit voxel's, back through the turn. Not where the hit is within a
+        // sliver of its cell's edge on the face (two of its three grid coordinates whole
+        // to 2%), where the pixel can be either cell's.
+        const inside = a && (() => {
+          const px = i % w, py = (i / w) | 0, nx = (px + 0.5) / w * 2 - 1, ny = (py + 0.5) / h * 2 - 1;
+          let d = basis.fwd.map((v, k) => v + nx * basis.rightT[k] + ny * basis.upT[k]);
+          const len = Math.hypot(...d); d = d.map(v => v / len);
+          return [0, 1, 2].filter(k => { const g = (cam.eye[k] + a.t * d[k] - pAt[k]) / c, f = g - Math.floor(g); return f > 0.02 && f < 0.98; }).length >= 2;
+        })();
+        if (words && a && inside && !(!cast[i] || alpha === 0)){
+          const u = unturn(a.cell.map(v => v + 0.5), Rc, turn).map(v => Math.floor(v)), rgb = K.hash(u[0], u[1], u[2]);
+          const want = attrRGB(attrOf8(rgb & 255, rgb >> 8 & 255, rgb >> 16 & 255)).map(v => v << 2), Q = words.px;
+          r.words++;
+          if (Q[4 * i] !== want[0] || Q[4 * i + 1] !== want[1] || Q[4 * i + 2] !== want[2]){
+            r.wordsBad++;
+            if (r.first.length < 3) r.first.push({ px: [i % w, (i / w) | 0], why: `word ${[Q[4 * i], Q[4 * i + 1], Q[4 * i + 2]]}, voxel ${u}'s is ${want}` });
+          }
+        }
+      }
+      report.cases.push(r);
+    }
+    // A real frame on the canvas with the box open: drawn, and no GL error.
+    draw();
+    report.drawn = edit.previewInfo ? { ...edit.previewInfo } : null;
+    // P turns it off: nothing drawn.
+    edit.preview = false;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    report.off = { info: drawPreview(w, h, fb, 5), lit: (() => { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); const px = read(); let n = 0; for (let i = 3; i < px.length; i += 4) if (px[i]) n++; return n; })() };
+    edit.preview = true;
+    // The ghost before a click is drawn too: the box closed, the aim's drop previewed.
+    closeBox();
+    renderView(w, h, 5, false, [0, 0, 0, 0], 'raster', fb);
+    report.ghost = { aim: !!edit.aim?.drop, info: probe(5).info };
+  } finally {
+    setEditMode(false);
+    for (const id of ids){ const i = shelf.findIndex(e => e.id === id); if (i >= 0) shelf.splice(i, 1); }
+    fillWorlds();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col); gl.deleteRenderbuffer(dep);
+    setPath(saved.path);
+    auto = saved.auto;
+  }
+  report.glError = gl.getError();
+  report.ms = Math.round(performance.now() - t0);
+  window.__previewSelftest = report;
   return report;
 };
 

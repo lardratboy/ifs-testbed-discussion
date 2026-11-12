@@ -89,6 +89,10 @@ const pickWorld = (id, depth) => `const sel = document.getElementById('world'); 
   await s.waitFor(`!!__edit.state().box`, { label: 'the box to open' });
   await move(700, 200);
   await shot('open');
+  // Pushed into the hill by the arrow on his feet, to show the buried part drawn faint, and back.
+  { const h = await handle('arrow:y-');
+    if (h){ const to = [h.px[0], h.px[1] + 60]; await drag(h.px, to, 8); await drop(to); await move(900, 120); await shot('buried');
+            const h2 = await handle('arrow:y-'); if (h2){ const up = [h2.px[0], h2.px[1] - 60]; await drag(h2.px, up, 8); await drop(up); } } }
   // An arrow: to the side, held while the shot is taken.
   { const h = await handle('arrow:x-') ?? await handle('arrow:x+');
     if (h){ const to = [h.px[0] + 120, h.px[1] + 4]; await drag(h.px, to); await shot('arrow-held'); await drop(to); } }
