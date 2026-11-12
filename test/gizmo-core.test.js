@@ -35,6 +35,12 @@
    - **The keys** mean what they look like from any heading.
    - **The marks** are on the faces the child's underside and front are on, and a
      mirror puts the flag on the other side.
+   - **The preview** (plan step 3): previewLod's cells are at most `cells` across,
+     never smaller than a parent voxel, and no finer than those two need. Every
+     cell expandChunk keeps at that lod, through previewMap and stamped into a
+     dense D = 7 world, is the bake of the same placement **by root id** when the
+     cells are parent voxels (lod = −scale, or lod 0 at scale ≥ 0), and holds the
+     bake when they're coarser. `mirrored` is the turn not being one of the 24.
 
    Then the mutants, the scene-core way: each a replaced string that must occur
    exactly once in gizmo-core.js, written to a temp file, imported, run through
@@ -46,7 +52,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as core from '../gizmo-core.js';
-import { createStore, applyG, EMPTY } from '../dag-core.js';
+import { createStore, createCounts, applyG, EMPTY } from '../dag-core.js';
+import { expandChunk } from '../chunk-core.js';
 import { childFrame, createSceneLog, bakeScene, contentBox } from '../scene-core.js';
 import { rotateOcc, PROPER } from '../scatter-core.js';
 
@@ -480,6 +487,52 @@ test('the box, its handles, its drags and its keys keep their promises', () => {
   gizmoSuite(core);
 });
 
+/* The preview. The children are the three above and one at D = 7 (the L
+   four times over), whose 128 cells at lod 0 are more than 64: the lod rule's
+   first term. The parent is D = 7, so a dense stamp is 2 M bytes. */
+let BIG = null;
+const big = () => BIG ||= child('ell×4', (x, y, z) => { const a = x >> 2, b = y >> 2, c = z >> 2; return c >= 5 && c < 12 && ((a >= 3 && a < 14 && b >= 2 && b < 25) || (a >= 14 && a < 22 && b >= 2 && b < 7)); });
+big.D = 7;
+function previewSuite(G){
+  const { previewLod, previewMap, cellBoxOf, PREVIEW_CELLS } = G, q = rng(53), int = (a, b) => a + Math.floor(q() * (b - a + 1)), proper = new Set(PROPER);
+  if (PREVIEW_CELLS !== 64) fail(`PREVIEW_CELLS is ${PREVIEW_CELLS}: plan §5.2 measured 64 across`);
+  // The lod rule, by its promises.
+  for (let D = 0; D <= 16; D++) for (let scale = -3; scale <= 3; scale++) for (const cells of [8, 16, 64, 256]){
+    const lod = previewLod(D, scale, cells);
+    if (!Number.isInteger(lod) || lod < 0) fail(`previewLod(${D}, ${scale}, ${cells}) = ${lod}`);
+    if (2 ** (D - lod) > cells) fail(`previewLod(${D}, ${scale}, ${cells}) = ${lod}: ${2 ** (D - lod)} cells across, more than ${cells}`);
+    if (lod + scale < 0) fail(`previewLod(${D}, ${scale}, ${cells}) = ${lod}: a cell is 2^${lod + scale} parent voxels, less than one`);
+    // The least that keeps both: a finer lod breaks one of them.
+    if (lod > 0 && 2 ** (D - lod + 1) <= cells && lod - 1 + scale >= 0) fail(`previewLod(${D}, ${scale}, ${cells}) = ${lod}: ${lod - 1} would do`);
+  }
+  // The map, held to the bake.
+  const Dp = 7, side = 2 ** Dp, kids = [...kids3(), big()];
+  let exact = 0, coarser = 0, mirrors = 0;
+  for (let n = 0; n < 160; n++){
+    const kid = kids[n % 4], D = kid.D, scale = kid === BIG ? int(-1, 0) : n < 48 ? 1 : int(-2, 1), turn = n < 48 ? n : int(0, 47), cells = n % 7 === 6 ? 8 : 64;
+    const lod = previewLod(D, scale, cells), R = 2 ** (D + scale), at = [0, 1, 2].map(() => int(0, side - R));
+    const map = previewMap({ at, turn, scale }, D, lod);
+    if (map.mirrored === proper.has(turn)) fail(`previewMap's mirrored for turn ${turn}`);
+    if (map.mirrored) mirrors++;
+    const e = expandChunk(kid.store, kid.root, D, { lod }, { cells: true }), occ = new Uint8Array(side ** 3);
+    for (let i = 0; i < e.occupied; i++){
+      const c = e.cells[i], b = cellBoxOf(map, c & 255, c >> 8 & 255, c >> 16);
+      for (let z = Math.floor(b.lo[2]); z < Math.ceil(b.hi[2]); z++) for (let y = Math.floor(b.lo[1]); y < Math.ceil(b.hi[1]); y++)
+        for (let x = Math.floor(b.lo[0]); x < Math.ceil(b.hi[0]); x++) occ[x + side * (y + side * z)] = 1;
+    }
+    const S = createStore(), shown = S.fromDense(occ, side).root, baked = bakeScene(S, EMPTY, Dp, [{ world: kid, at, turn, scale }]);
+    const label = `the preview of ${kid.name} (D = ${D}) at turn ${turn}, scale ${scale}, lod ${lod}`;
+    if (lod === Math.max(0, -scale)){ exact++; if (shown !== baked) fail(`${label}: its cells aren't the bake`); }
+    else { coarser++; if (S.union(shown, baked) !== shown) fail(`${label}: its cells don't hold the bake`); }
+    // A cell is never smaller than a parent voxel, and its corners are whole.
+    if (map.cell < 1 || !map.shift.every(Number.isInteger) || !Number.isInteger(map.half)) fail(`${label}: the map's cell ${map.cell}, half ${map.half}, shift ${map.shift}`);
+  }
+  if (exact < 100 || coarser < 15 || mirrors < 40) fail(`the sample: ${exact} exact, ${coarser} coarser, ${mirrors} mirrored`);
+}
+const kids3 = () => kids();
+
+test('the preview\'s cells are the bake\'s voxels, turned, scaled and placed', () => previewSuite(core));
+
 const MUTANTS = [
   ['spin: a quarter about y the other way', 'export const QUARTER = [10, 44, 17];', 'export const QUARTER = [10, 41, 17];'],
   ['flip: a mirror that isn\'t one axis', 'export const MIRROR = [1, 2, 4];', 'export const MIRROR = [1, 2, 5];'],
@@ -519,6 +572,13 @@ const MUTANTS = [
   ['land: a body drag keeps the old corner', 'return landed ? fromPlacement(ctx, { at: landed, turn: s.turn, scale: s.scale }, s) : s;', 'return landed ? fromPlacement(ctx, { at: placementOf(ctx, s).at, turn: s.turn, scale: s.scale }, s) : s;'],
   ['top: the underside\'s mark on the top', 'const under = [], c = on(f.down),', 'const under = [], c = on(f.up),'],
   ['flag: the flag on the other side', '...o, ...along(o, f.side, 0.5)];', '...o, ...along(o, f.side, -0.5)];'],
+  ['fine: the preview finer than a parent voxel', 'Math.max(0, D - Math.log2(cells), -(scale ?? 0));', 'Math.max(0, D - Math.log2(cells));'],
+  ['many: the preview twice as fine', 'Math.max(0, D - Math.log2(cells), -(scale ?? 0));', 'Math.max(0, D - 1 - Math.log2(cells), -(scale ?? 0));'],
+  ['transposed: the turn\'s matrix the wrong way round', 'M[3 * r + c] = col[r] + 0;', 'M[3 * c + r] = col[r] + 0;'],
+  ['whole: the cube turned about its corner', 'const half = 2 ** D * s / 2, cell', 'const half = 0, cell'],
+  ['unscaled: cells of the child\'s voxels', 'cell = 2 ** lod * s;', 'cell = 2 ** lod;'],
+  ['winding: mirrored for rotations', 'shift: p.at.map(v => v + half), mirrored: det < 0 };', 'shift: p.at.map(v => v + half), mirrored: det > 0 };'],
+  ['shut: a cell box from its low corner only', 'a += Math.min(p0, p1); b += Math.max(p0, p1);', 'a += p0; b += p1;'],
   ['near: a segment kept though one end is near', 'if (dp < near && dq < near) continue;', 'if (dp < near || dq < near) continue;'],
 ];
 test('every mutant of the gizmo is caught', async t => {
@@ -532,7 +592,7 @@ test('every mutant of the gizmo is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      try { gizmoSuite(M); } catch (e){ caught = e; }
+      try { gizmoSuite(M); previewSuite(M); } catch (e){ caught = e; }
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${caught.message}`);
     }
