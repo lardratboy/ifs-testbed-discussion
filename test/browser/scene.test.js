@@ -27,9 +27,21 @@
    **The preview** (docs/gizmo-plan.md step 3): previewSelftest() draws the child in
    the box and holds every pixel to a CPU ray cast of the child turned by
    scatter-core's rotateOcc, in all 48 turns and at a coarse lod: its distance,
-   solid in front of the world and faint behind it, and its word at lod 0. Then 8
-   mutants of the preview's wiring in the page, each of which it must catch.
-   STREAM_PAGE picks the page (default stream-viewer.html). */
+   solid in front of the world and faint behind it, and its word at lod 0.
+
+   **Every named world** (docs/gizmo-plan.md §7 step 4, docs/gizmo-log.md §10):
+   sceneSelftest again with a testbed row as the parent, and with the kit as a file
+   off the shelf (a view, imported into a real store at install), each held as the
+   kit is. toolSelftest() says who is refused and why: a file with baked colour,
+   with none, too large, or holding a node twice. 7 mutants of that wiring.
+
+   **The preview's detail** (docs/gizmo-log.md §11): previewSelftest casts a child
+   of eight chunks at the bake's own voxels, and counts the page's frames on a
+   solid block: coarse when it's just opened, a lod at a time down to the bake's
+   while it's still, the finest lod under the moving budget when it moves or a
+   handle is held, the keys' function. The real shift - and shift = are in the
+   input test. Then 15 mutants of the preview's wiring in the page, each of which
+   it must catch. STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -69,10 +81,13 @@ const open = async (query, ready = 'window.__stream.world?.kit') => {
 };
 const SAME = { raster: 0, ray: 0, settled: true };
 
-function holdScene(r, { baked = true } = {}){
+function holdScene(r, { baked = true, parent = 'kit' } = {}){
   assert.deepEqual(r.violations, []);
-  assert.equal(r.kit.kind, 'scene', 'the kit has no scene log');
-  assert.ok(r.kit.realMs >= 0, 'the kit has no real store');
+  assert.equal(r.kit.kind, 'scene', `the ${parent} has no scene log`);
+  // The kit and a file are views made real at install; a row is built in a real store.
+  if (parent !== 'row') assert.ok(r.kit.realMs >= 0, `the ${parent} has no real store`);
+  assert.equal(r.kit.file, parent === 'file', `the parent should${parent === 'file' ? '' : 'n\'t'} be a world off the shelf`);
+  assert.match(r.kit.id, { kit: /^kit:/, row: /^row:/, file: /^file:/ }[parent]);
   assert.deepEqual(r.snap, { ...r.snap, first: true, second: true, snapped: true, aligned: true, moved: true }, `the second copy didn't snap to the first: ${JSON.stringify(r.snap)}`);
   assert.ok(r.done >= 5, `only ${r.done} drops landed`);
   // The box: closed, it left nothing; half the drops went in through one; an undo picked one up.
@@ -121,6 +136,90 @@ test('sceneSelftest on the main thread: the fallback follows drops too', { skip,
   holdScene(r, { baked: false });
   assert.equal(r.mode, 'compatibility');
   assert.deepEqual(consoleErrors, []);
+});
+
+/* Step 4: the same selftest with the other parents that take worlds now. */
+test('sceneSelftest in a testbed row: drops, undo, redo and a twin, byte for byte', { skip, timeout: 1200000 }, async t => {
+  consoleErrors.length = 0;
+  await open(`${KIT}&workers=2&nolock`);
+  const r = await browser.session.evaluate(`sceneSelftest({ parent: 'row', drops: ${process.env.SCENE_QUICK ? 6 : 8}, baked: false })`);
+  t.diagnostic(JSON.stringify(r));
+  holdScene(r, { baked: false, parent: 'row' });
+  assert.equal(r.liveWorkers, 2, 'a killed worker did not come back and stay');
+  assert.deepEqual(consoleErrors, []);
+});
+test('sceneSelftest in a file: the kit off the shelf takes worlds as the kit does', { skip, timeout: 1200000 }, async t => {
+  consoleErrors.length = 0;
+  await open(`${KIT}&workers=2&nolock`);
+  const r = await browser.session.evaluate(`sceneSelftest({ parent: 'file', drops: ${process.env.SCENE_QUICK ? 6 : 8}, baked: false })`);
+  t.diagnostic(JSON.stringify(r));
+  holdScene(r, { baked: false, parent: 'file' });
+  assert.equal(r.liveWorkers, 2, 'a killed worker did not come back and stay');
+  assert.deepEqual(consoleErrors, []);
+});
+
+/* Who takes worlds, and who is told why not. */
+function holdTool(r){
+  assert.equal(r.glError, 0);
+  for (const k of ['row', 'file']) assert.deepEqual({ kind: r[k].kind, why: r[k].why, button: r[k].button, picker: r[k].picker, entered: r[k].entered },
+    { kind: 'scene', why: null, button: true, picker: true, entered: true }, `a ${k} with a named colour should take worlds: ${JSON.stringify(r[k])}`);
+  const f = r.file;
+  assert.ok(f.real && f.sameRoot && f.sameNodes && f.realMs >= 0, `the file's store isn't its keys made real, id for id: ${JSON.stringify(f)}`);
+  assert.ok(Array.isArray(f.aim) && f.dropped && f.flipped && f.grew && f.failed === 0, `a drop into the file didn't reach the frame: ${JSON.stringify(f)}`);
+  assert.ok(f.undone, 'the drop undone isn\'t the file\'s root and voxels');
+  const no = { baked: /baked colour/, bare: /no colour/, big: /1,464 nodes: a file this large/, twice: /holds a node twice/ };
+  for (const [k, why] of Object.entries(no)){
+    assert.deepEqual({ kind: r[k].kind, entered: r[k].entered }, { kind: null, entered: false }, `${k} should take no worlds: ${JSON.stringify(r[k])}`);
+    assert.match(r[k].why ?? '', why, `${k}: the page should know why it takes none`);
+    assert.match(r[k].bar ?? '', why, `${k}: B should say why`);
+    assert.ok(r[k].voxels > 0, `${k} should still be shown`);
+  }
+  // The ones a look at the shelf entry can tell have no button; the one only the import can tell has it, and B says why.
+  assert.deepEqual([r.baked.button, r.bare.button, r.big.button, r.twice.button], [false, false, false, true]);
+  assert.ok(r.twice.sameVoxels, 'the file that holds a node twice should be the sphere it was');
+  // Flat ground off the shelf: blocks as clay, worlds as a file of it, at D = 20.
+  const g = r.ground;
+  assert.deepEqual({ blocks: g.blocks, kind: g.kind, why: g.why, D: g.D, sameRoot: g.sameRoot, entered: g.entered }, { blocks: 'blocks', kind: 'scene', why: null, D: 20, sameRoot: true, entered: true }, `flat ground off the shelf: ${JSON.stringify(g)}`);
+  assert.ok(Array.isArray(g.aim) && g.stands && g.dropped && g.flipped && g.changed && g.failed === 0 && g.undone, `a sphere dropped on flat ground at D = 20: ${JSON.stringify(g)}`);
+  // The scatter itself waits for step 5 and says so; the same world off the shelf is a named file under the limit.
+  assert.deepEqual({ kind: r.scatter.kind, entered: r.scatter.entered, button: r.scatter.button }, { kind: null, entered: false, button: false }, `the scatter: ${JSON.stringify(r.scatter)}`);
+  assert.match(r.scatter.why ?? '', /step 5/); assert.match(r.scatter.bar ?? '', /step 5/);
+  const sf = r.scatterFile;
+  assert.deepEqual({ kind: sf.kind, why: sf.why, entered: sf.entered, sameRoot: sf.sameRoot, sameNodes: sf.sameNodes, nodes: sf.nodes }, { kind: 'scene', why: null, entered: true, sameRoot: true, sameNodes: true, nodes: 29773 }, `the scatter off the shelf: ${JSON.stringify(sf)}`);
+}
+test('toolSelftest: rows and named files take worlds; baked, colourless, large and renumbered files say why not', { skip, timeout: 300000 }, async t => {
+  consoleErrors.length = 0;
+  await open(HILLS.query, HILLS.ready);
+  const r = await browser.session.evaluate('toolSelftest()', { timeout: 300000 });
+  t.diagnostic(JSON.stringify(r));
+  holdTool(r);
+  assert.deepEqual(consoleErrors, []);
+});
+const TOOL_MUTANTS = [
+  ['a file\'s tool over its view', 'if (same){ store = real; sceneKeys = file.keys;', 'if (same){ sceneKeys = file.keys;'],
+  ['a renumbered store given the tool', 'if (same){ store = real; sceneKeys = file.keys;', 'if (true){ store = real; sceneKeys = file.keys;'],
+  ['a baked parent takes worlds', "if (e.colour.kind === 'baked') return", "if (e.colour.kind === 'never') return"],
+  ['a colourless parent takes worlds', "if (!e.colour) return 'a world with no colour", "if (!e.colour) return null; if (!e) return 'a world with no colour"],
+  ['no limit on a file\'s size', 'if (nodes > tool.importMax) return', 'if (nodes > Infinity) return'],
+  ['rows take nothing', 'fromRadix4 built it here, in a real store.\n    shaped = true;', 'fromRadix4 built it here, in a real store.\n'],
+  ['B doesn\'t say why', "esc(W?.noEdit ?? 'edit mode works on", "esc(null ?? 'edit mode works on"],
+];
+test('toolSelftest catches every mutant of which worlds take worlds', { skip, timeout: 900000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of TOOL_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-tool-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      await s.send('Page.navigate', { url: `${server.origin}/${file}?${HILLS.query}` });
+      await s.waitFor(`!!window.__stream && !!window.toolSelftest && ${HILLS.ready}`, { timeout: 120000, label: `mutant ${name} to boot` });
+      // A page that throws (a drop into a view can't intern) is caught too.
+      let caught = null;
+      try { holdTool(await s.evaluate('toolSelftest()', { timeout: 300000 })); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
 });
 
 /* The real events: B, the keys, the wheel, the mouse, the picker, and the box's
@@ -199,6 +298,13 @@ async function boxInput(s, { world, over, at, extra = async () => {}, wait = 600
   await until(`__edit.state().scale === 1`, 'the wheel up for ×2');
   await s.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at[0], y: at[1], deltaX: 0, deltaY: 120 });
   await until(`__edit.state().scale === 0`, 'the wheel down for ×1');
+  // Shifted, the same keys step the preview's detail and leave the size alone (gizmo-log §11).
+  // The sphere is D = 6, one chunk: its coarse lod is the bake's, so there's nothing to step, and it says so.
+  await key('Minus', { key: '_', shift: true });
+  await until(`/the preview rests at 64 cells across: the voxels a bake makes/.test(__edit.state().bar)`, 'shift - to say where the preview rests');
+  assert.equal((await st()).scale, 0, 'shift - changed the size');
+  await key('Equal', { key: '+', shift: true });
+  assert.deepEqual([(await st()).scale, (await st()).detail], [0, 'all'], 'shift = changed the size, or the detail of a child with one lod');
   await key('Digit2', { key: '2' }); await until(`__edit.state().entry === ${JSON.stringify(ids[1])}`, '2 for the second shelf world');
   await key('Digit1', { key: '1' }); await until(`__edit.state().entry === ${JSON.stringify(ids[0])}`, '1 for the first');
   await key('Tab', { key: 'Tab' });
@@ -416,6 +522,8 @@ const PAGE_MUTANTS = [
   ['Esc leaves edit mode with a box open', "if (isScene() && edit.box) closeBox(); else setEditMode(false); return true; }", "setEditMode(false); return true; }"],
   ['E still turns', "if (e.code === 'KeyM'){ mirrorKey(); return true; }", "if (e.code === 'KeyM'){ mirrorKey(); return true; } if (e.code === 'KeyE'){ turnKey('spinRight'); return true; }"],
   ['a drag on the world opens a box', "if (p.moved){ if (!p.grab) saveView(); return; }", "if (p.moved && p.grab) return;"],
+  ['shift - halves the size', "if (e.shiftKey) detailKey(-1); else scaleStep(-1);", "scaleStep(-1);"],
+  ['shift = doubles the size', "if (e.shiftKey) detailKey(1); else scaleStep(1);", "scaleStep(1);"],
   ['a drag is a sum of moves', 'const B = p.drag.from, ctx = ctxOf(B.world);', 'const B = edit.box, ctx = ctxOf(B.world); p.drag = gizmo.startDrag(ctx, B, p.grab, pointerRay([p.lx, p.ly]));'],
 ];
 test('the input test catches every mutant of the page\'s wiring', { skip, timeout: 900000 }, async t => {
@@ -442,7 +550,7 @@ function holdPreview(r, { quick = false } = {}){
   const tot = k => r.cases.reduce((a, c) => a + c[k], 0);
   assert.ok(r.converged, 'hills didn\'t converge');
   assert.equal(r.glError, 0);
-  assert.equal(r.cases.length, quick ? 16 : 60);
+  assert.equal(r.cases.length, quick ? 18 : 68);
   for (const c of r.cases) assert.ok(c.cubes > 0 && c.covered > 100, `a case drew nothing to check: ${JSON.stringify(c)}`);
   const bad = r.cases.filter(c => c.bad || c.wordsBad);
   assert.deepEqual(bad, [], 'the preview isn\'t the cast of the turned child');
@@ -451,6 +559,24 @@ function holdPreview(r, { quick = false } = {}){
   assert.ok(tot('edge') < tot('covered') / 50, `${tot('edge')} silhouette pixels of ${tot('covered')}`);
   assert.ok(r.cases.filter(c => c.mirrored).length >= (quick ? 1 : 24), 'too few mirrored cases');
   assert.ok(r.cases.some(c => c.lod === 1), 'no coarse case');
+  // The bake's own voxels of a child wider than a chunk, a mirror among them.
+  const wide = r.cases.filter(c => c.chunks > 1);
+  assert.ok(wide.length >= 2 && wide.every(c => c.lod === 0 && c.words > 500) && wide.some(c => c.mirrored), `the cases of more than one chunk: ${JSON.stringify(wide.map(c => [c.turn, c.lod, c.chunks, c.words, c.mirrored]))}`);
+  // The detail, on the block: by the page's own plan and clock.
+  const d = r.detail, at = x => x && { lod: x.lod, making: x.making };
+  assert.equal(d.glError, 0);
+  assert.deepEqual([at(d.first), at(d.second), d.started], [{ lod: 2, making: null }, { lod: 2, making: null }, [2]], 'a box just opened should draw the coarse lod and start nothing finer');
+  assert.deepEqual(d.seen, [2, 1, 0], 'still, it should sharpen a lod at a time to the bake\'s voxels');
+  assert.deepEqual([at(d.last), at(d.after), d.last.rest, d.last.fine, d.last.held], [{ lod: 0, making: null }, { lod: 0, making: null }, 0, 0, false], 'at rest it should stay at the bake\'s lod, making nothing');
+  for (const l of d.lods){
+    assert.ok(l.done && l.cubes === l.want && l.cubes > 0, `lod ${l.lod}'s cubes aren't those of every chunk of its grid: ${JSON.stringify(l)}`);
+    assert.ok(l.made >= l.showing && l.made <= l.grid, `lod ${l.lod}: ${l.made} chunks made, ${l.showing} show something, of ${l.grid}`);
+  }
+  assert.ok(d.lods[2].made < d.lods[2].grid, 'the block\'s buried chunk was made: the walk skips nothing');
+  assert.ok(d.lods[2].cubes > d.budget && d.lods[1].cubes <= d.budget, `the block should straddle the moving budget: ${JSON.stringify(d.lods.map(l => l.cubes))} about ${d.budget}`);
+  assert.deepEqual([at(d.moved), at(d.held), at(d.flown)], [{ lod: 1, making: null }, { lod: 1, making: null }, { lod: 1, making: null }], 'moved, with a handle held, or with the camera turned, it should draw the finest lod under the moving budget and make nothing');
+  assert.deepEqual(at(d.rested), { lod: 0, making: null }, 'with the handle let go and the box still, the bake\'s lod again');
+  assert.deepEqual(d.keys, [{ k: -1, detail: 1, lod: 1 }, { k: -1, detail: 0, lod: 2 }, { k: -1, detail: 0, lod: 2 }, { k: 1, detail: 1, lod: 1 }, { k: 1, detail: 'all', lod: 0 }], 'the detail keys');
   assert.ok(r.drawn && r.drawn.cubes > 0, 'a real frame with the box open drew no preview');
   assert.deepEqual(r.off, { info: null, lit: 0 }, 'P off still draws');
   assert.ok(r.ghost.aim && r.ghost.info?.cubes > 0, 'the ghost before a click has no preview');
@@ -471,8 +597,15 @@ const PREVIEW_MUTANTS = [
   ['half a voxel off', 'map.shift[1] - e[1], map.shift[2] - e[2]);', 'map.shift[1] - e[1] + 0.5, map.shift[2] - e[2]);'],
   ['everything in front', 'bool front = t <= rasterTMax(', 'bool front = 0.0 <= rasterTMax('],
   ['nothing faint', 'outColor.a = front ? 1.0 : uBehind;', 'outColor.a = 1.0;'],
-  ['the adaptive rule', "{ lodRule: 'any', counts, colour }", "{ lodRule: 'adaptive', counts, colour }"],
-  ['no words', 'if (e.attrs) both.set(e.attrs.subarray(0, n), n);', ';'],
+  ['the adaptive rule', "{ lodRule: 'any', counts: ctx.counts, colour: ctx.colour }", "{ lodRule: 'adaptive', counts: ctx.counts, colour: ctx.colour }"],
+  ['no words', 'if (part.attrs){ all.set(part.attrs, n + at); g.attr = true; }', ';'],
+  ['every chunk drawn where the first is', '64.0 * vec3(float(aChunk & 1023u)', '0.0 * vec3(float(aChunk & 1023u)'],
+  ['a chunk\'s y and z swapped', 'where: (cx | cy << 10 | cz << 20) >>> 0', 'where: (cx | cz << 10 | cy << 20) >>> 0'],
+  ['a full chunk on the world\'s edge skipped', 'full(level, x, y, z) && full(level, x - 1, y, z) && full(level, x + 1, y, z)', 'full(level, x, y, z) && full(level, x + 1, y, z)'],
+  ['it never rests', 'moving: now - edit.previewMoved < PREVIEW_REST_MS, have', 'moving: true, have'],
+  ['it never moves', 'moving: now - edit.previewMoved < PREVIEW_REST_MS, have', 'moving: false, have'],
+  ['a held handle is at rest', '|| p.world !== edit.previewOf || edit.press?.grab){', '|| p.world !== edit.previewOf){'],
+  ['a turning camera is at rest', 'key = `${p.at}|${p.turn}|${p.scale}|${cam.eye}|${cam.yaw}|${cam.pitch}`', 'key = `${p.at}|${p.turn}|${p.scale}|${cam.eye}|${cam.pitch}`'],
   ['a near plane in the child', 'Math.max(0.05, 0.5 * Math.sqrt(dn))', 'Math.max(0.05, 1.3 * Math.sqrt(dn))'],
 ];
 test('previewSelftest catches every mutant of the preview\'s wiring', { skip, timeout: 900000 }, async t => {

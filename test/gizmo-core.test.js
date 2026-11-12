@@ -41,6 +41,14 @@
      dense D = 7 world, is the bake of the same placement **by root id** when the
      cells are parent voxels (lod = −scale, or lod 0 at scale ≥ 0), and holds the
      bake when they're coarser. `mirrored` is the turn not being one of the 24.
+   - **The preview's detail** (gizmo-log §11): previewPlan against a plan written
+     out here as a filter and a minimum (the coarse lod first; at rest the finest
+     complete lod down to the bake's or the keys', and the next finer one asked
+     for unless four times the last passes the budget; moving, nothing made and
+     nothing drawn over the moving budget but the coarse lod). Then it's run:
+     from the coarse lod alone, making what it asks for ends at the bake's own
+     lod, one lod a step, or held by the budget and nowhere else. The keys step
+     the rest one lod and come back to "all the way".
 
    Then the mutants, the scene-core way: each a replaced string that must occur
    exactly once in gizmo-core.js, written to a temp file, imported, run through
@@ -533,6 +541,79 @@ const kids3 = () => kids();
 
 test('the preview\'s cells are the bake\'s voxels, turned, scaled and placed', () => previewSuite(core));
 
+/* The preview's detail. The oracle is a filter and a minimum over the lods, with
+   its own notion of the bake's lod (the least lod whose cell is a parent voxel
+   or more), so it shares no line with previewPlan. */
+function planSuite(G){
+  const { previewPlan, previewLod, previewFine, detailStep, PREVIEW_REST_CUBES, PREVIEW_MOVE_CUBES } = G, q = rng(71), int = (a, b) => a + Math.floor(q() * (b - a + 1));
+  if (G.PREVIEW_SPAN !== 16) fail(`PREVIEW_SPAN is ${G.PREVIEW_SPAN}: the page packs a chunk's place as 10 bits an axis, 64 cells a chunk`);
+  if (PREVIEW_REST_CUBES !== 2 ** 22 || PREVIEW_MOVE_CUBES !== 2 ** 18) fail(`the budgets are ${PREVIEW_REST_CUBES} and ${PREVIEW_MOVE_CUBES}: gizmo-log §11 says 2^22 and 2^18`);
+  const bakeLod = scale => { let l = 0; while (2 ** (l + scale) < 1) l++; return l; };
+  for (let s = -4; s <= 4; s++) if (previewFine(s) !== bakeLod(s)) fail(`previewFine(${s}) = ${previewFine(s)}: the bake's cells are lod ${bakeLod(s)}`);
+  let moved = 0, held = 0, made = 0, sharp = 0, bounds = 0;
+  for (let n = 0; n < 6000; n++){
+    const D = int(0, 20), scale = int(-3, 3), cells = [16, 64, 64, 256][int(0, 3)], detail = [Infinity, Infinity, 0, 1, 2, 3, 5][int(0, 6)], moving = q() < 0.4;
+    const coarse = previewLod(D, scale, cells), fine = Math.min(coarse, bakeLod(scale));
+    const restCubes = n % 5 === 4 ? 4 * int(1, 5000) : [2 ** 22, 2 ** 22, 40000, 4000][int(0, 3)], moveCubes = [2 ** 18, 3000, 300][int(0, 2)];
+    const cubes = new Map();
+    for (let l = 0; l <= coarse; l++) if (q() < (l === coarse ? 0.9 : 0.5)) cubes.set(l, int(1, 2000) * 4 ** Math.min(6, coarse - l));
+    // The budget's edge: four times the finest complete lod exactly on it, or one over.
+    if (n % 5 === 4 && cubes.size){ const f = Math.min(...cubes.keys()); cubes.set(f, restCubes / 4 + (n % 10 === 9 ? 1 : 0)); bounds++; }
+    const p = previewPlan(D, scale, { detail, moving, have: l => cubes.get(l), cells, restCubes, moveCubes });
+    const label = `previewPlan(D ${D}, scale ${scale}, cells ${cells}, detail ${detail}, ${moving ? 'moving' : 'at rest'}, have ${JSON.stringify([...cubes])}, budgets ${restCubes} / ${moveCubes}) = ${JSON.stringify(p)}`;
+    // Never more than 2^16 cells across: the page's chunk places are 10 bits an axis.
+    let floor = fine; while (2 ** (D - floor) > 65536) floor++;
+    const rest = Math.min(coarse, Math.max(floor, detail === Infinity ? 0 : coarse - detail));
+    if (p.coarse !== coarse || p.fine !== fine || p.rest !== rest) fail(`${label}: coarse ${coarse}, fine ${fine}, rest ${rest}`);
+    if (!cubes.has(coarse)){ if (p.draw !== null || p.make !== coarse || p.held) fail(`${label}: the coarse lod comes first, and nothing is drawn before it`); continue; }
+    const done = [...cubes.keys()].filter(l => l >= rest && l <= coarse);
+    if (moving){
+      const want = Math.min(coarse, ...done.filter(l => cubes.get(l) <= moveCubes));
+      if (p.draw !== want || p.make !== null || p.held) fail(`${label}: moving draws lod ${want} and makes nothing`);
+      if (want !== Math.min(...done)) moved++;
+      continue;
+    }
+    const want = Math.min(...done), over = 4 * cubes.get(want) > restCubes;
+    const make = want > rest && !over ? want - 1 : null;
+    if (p.draw !== want || p.make !== make || p.held !== (want > rest && over)) fail(`${label}: at rest it draws lod ${want}, makes ${make}${want > rest && over ? ', held by the budget' : ''}`);
+    if (p.held) held++; if (p.make !== null) made++; if (p.draw === fine && fine < coarse) sharp++;
+  }
+  if (moved < 300 || held < 150 || made < 300 || sharp < 150 || bounds < 800) fail(`the plan's sample: ${moved} moving draws coarser than rest's, ${held} held, ${made} asking for a lod, ${sharp} at the bake's lod, ${bounds} on the budget's edge`);
+  // Run: from nothing, making what it asks for, each lod four times the last.
+  for (let D = 0; D <= 20; D++) for (let scale = -3; scale <= 3; scale++) for (const first of [1, 10, 7800, 300000, 2 ** 21]){
+    // `fine` here is where the rest ends: the bake's lod, or 2^16 cells across for the few children past D = 16.
+    const cubes = new Map(), have = l => cubes.get(l), coarse = previewLod(D, scale), fine = Math.min(coarse, Math.max(bakeLod(scale), D - 16));
+    let p = previewPlan(D, scale, { have }), steps = 0;
+    if (p.make !== coarse) fail(`the run at D ${D}, scale ${scale}: the first lod made is ${p.make}, not the coarse ${coarse}`);
+    cubes.set(coarse, first);
+    for (;;){
+      p = previewPlan(D, scale, { have });
+      if (previewPlan(D, scale, { have, moving: true }).make !== null) fail(`the run at D ${D}, scale ${scale}: a moving box made a lod`);
+      if (p.make === null) break;
+      if (p.make !== p.draw - 1 || cubes.has(p.make)) fail(`the run at D ${D}, scale ${scale}: drawing ${p.draw}, it asks for ${p.make}`);
+      cubes.set(p.make, first === 1 ? 1 : 4 * cubes.get(p.draw));       // one voxel in a big world is one cube at every lod
+      if (++steps > 20) fail('the run never ends');
+    }
+    const stopped = 4 * cubes.get(p.draw) > 2 ** 22;
+    if (p.draw !== fine && !(p.held && stopped)) fail(`the run at D ${D}, scale ${scale}, ${first} cubes: it rests at lod ${p.draw}, not the bake's ${fine}, and the budget didn't stop it`);
+    if (p.draw === fine && p.held) fail(`the run at D ${D}, scale ${scale}: held at the bake's own lod`);
+    // The keys, from all the way: one lod coarser a press down to the coarse lod, and back.
+    let detail = Infinity;
+    for (let k = 1; k <= coarse - fine + 1; k++){
+      detail = detailStep(D, scale, detail, -1);
+      const want = Math.min(coarse, fine + k);
+      if (previewPlan(D, scale, { detail, have }).rest !== want) fail(`detail ${detail} after ${k} presses down at D ${D}, scale ${scale}: the rest is lod ${previewPlan(D, scale, { detail, have }).rest}, not ${want}`);
+    }
+    for (let k = 1; k <= coarse - fine + 1; k++){
+      detail = detailStep(D, scale, detail, 1);
+      const want = Math.max(fine, coarse - k);
+      if (previewPlan(D, scale, { detail, have }).rest !== want) fail(`detail ${detail} after ${k} presses up at D ${D}, scale ${scale}: the rest is lod ${previewPlan(D, scale, { detail, have }).rest}, not ${want}`);
+    }
+    if (detail !== Infinity) fail(`at the bake's lod the detail is ${detail}, not "all the way": the next child would stop short`);
+  }
+}
+test('the preview\'s detail: coarse first, the bake\'s lod at rest, less while it moves, a budget, the keys', () => planSuite(core));
+
 const MUTANTS = [
   ['spin: a quarter about y the other way', 'export const QUARTER = [10, 44, 17];', 'export const QUARTER = [10, 41, 17];'],
   ['flip: a mirror that isn\'t one axis', 'export const MIRROR = [1, 2, 4];', 'export const MIRROR = [1, 2, 5];'],
@@ -579,6 +660,21 @@ const MUTANTS = [
   ['unscaled: cells of the child\'s voxels', 'cell = 2 ** lod * s;', 'cell = 2 ** lod;'],
   ['winding: mirrored for rotations', 'shift: p.at.map(v => v + half), mirrored: det < 0 };', 'shift: p.at.map(v => v + half), mirrored: det > 0 };'],
   ['shut: a cell box from its low corner only', 'a += Math.min(p0, p1); b += Math.max(p0, p1);', 'a += p0; b += p1;'],
+  ['bake: the rest finer than what\'s placed', 'export const previewFine = scale => Math.max(0, -(scale ?? 0));', 'export const previewFine = scale => Math.max(0, -(scale ?? 0) - 1);'],
+  ['first: drawn before the coarse lod is made', 'if (have(coarse) === undefined){ out.make = coarse; return out; }', 'if (have(coarse) === undefined){ out.make = coarse; out.draw = coarse; return out; }'],
+  ['keys: a lod finer than the keys say', 'span), coarse - Math.max(0, detail));', 'span), coarse - Math.max(0, detail) - 1);'],
+  ['blunt: at rest it never sharpens', 'out.draw = finest;', 'out.draw = coarse;'],
+  ['heavy: moving draws the finest there is', 'if (have(l) <= moveCubes) out.draw = l;', 'if (have(l) !== undefined) out.draw = l;'],
+  ['busy: a moving box makes lods', 'for (let l = coarse - 1; l >= rest; l--) if (have(l) <= moveCubes) out.draw = l;\n    return out;', 'for (let l = coarse - 1; l >= rest; l--) if (have(l) <= moveCubes) out.draw = l;\n    if (out.draw > rest) out.make = out.draw - 1;\n    return out;'],
+  ['unbounded: no budget at rest', 'if (4 * have(finest) <= restCubes) out.make', 'if (4 * have(finest) <= Infinity) out.make'],
+  ['estimate: the next lod costed as the last', 'if (4 * have(finest) <= restCubes) out.make', 'if (have(finest) <= restCubes) out.make'],
+  ['edge: a lod exactly on the budget refused', 'if (4 * have(finest) <= restCubes) out.make', 'if (4 * have(finest) < restCubes) out.make'],
+  ['leap: straight to the rest lod, no steps', 'out.make = finest - 1; else out.held = true;', 'out.make = rest; else out.held = true;'],
+  ['quiet: stopped by the budget and not said', 'out.make = finest - 1; else out.held = true;', 'out.make = finest - 1;'],
+  ['gap: a finer lod behind an unmade one ignored', 'if (have(l) !== undefined) finest = l;', 'if (have(l) !== undefined && finest === l + 1) finest = l;'],
+  ['wide: a lod of more cells across than a chunk\'s place can say', 'Math.min(coarse, Math.max(previewFine(scale), D - span));', 'Math.min(coarse, previewFine(scale));'],
+  ['down: the finer key coarsens', 'Math.min(most, Math.min(detail, most) + k));', 'Math.min(most, Math.min(detail, most) - k));'],
+  ['stuck: at the bake\'s lod the detail is a number', 'return next >= most ? Infinity : next;', 'return next;'],
   ['near: a segment kept though one end is near', 'if (dp < near && dq < near) continue;', 'if (dp < near || dq < near) continue;'],
 ];
 test('every mutant of the gizmo is caught', async t => {
@@ -592,7 +688,7 @@ test('every mutant of the gizmo is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      try { gizmoSuite(M); previewSuite(M); } catch (e){ caught = e; }
+      try { gizmoSuite(M); previewSuite(M); planSuite(M); } catch (e){ caught = e; }
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${caught.message}`);
     }

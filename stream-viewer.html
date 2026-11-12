@@ -129,7 +129,7 @@
     <label>ground <select id="clayGround"><option value="0">none, it floats</option><option value="1">flat ground</option></select></label>
     <div id="clayInfo"></div>
   </div>
-  <label id="editL" hidden>edit <button id="editToggle" title="edit mode: on clay, break and place blocks; in the kit and the shapes, place worlds from the shelf in a box with handles (B)">edit mode (B)</button></label>
+  <label id="editL" hidden>edit <button id="editToggle" title="edit mode: on clay, break and place blocks; in the kit, the shapes, the rows and files of them, place worlds from the shelf in a box with handles (B)">edit mode (B)</button></label>
   <label id="placeL" hidden title="the shelf world a click opens a box for (1-8 in edit mode)">place <select id="placeWorld"></select></label>
   <div id="fileCtl">
     <label>file <button id="fileOpen" title="open .vdag files (or drop them anywhere on the page)">open…</button><button id="fileExport" title="save the world on screen as one .vdag file">export this world</button></label>
@@ -245,7 +245,7 @@ pad: L stick move, R stick look, RT/LT up/down
    Edit mode (docs/edit-mode-log.md): B on clay or flat ground. A click is
    one step of edit-core's log, and the streamer's setRoot opens the
    transaction that shows it; the section "edit mode" below is the wiring. */
-import { createStore, createClasses, createCounts, prune, storeView, OH48, EMPTY, INV } from './dag-core.js';
+import { createStore, createClasses, createCounts, prune, storeView, isFull, OH48, EMPTY, FIRST_NODE, INV } from './dag-core.js';
 import { mortonXYZ, shownMask, quadsShown, expandChunk } from './chunk-core.js';
 import { createSceneLog, childFrame, dropAt, snapRef, bakeScene, placeMemoSize } from './scene-core.js';
 import * as gizmo from './gizmo-core.js';
@@ -1240,7 +1240,26 @@ function fillWorlds(){
 }
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
 const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id), isClay = id => id === 'clay';
-const isShape = id => id.startsWith('shape:'), takesWorlds = id => isKit(id) || isShape(id);
+const isShape = id => id.startsWith('shape:');
+/* Which worlds take worlds (gizmo-plan §7 step 4, vdagplacement §1): every world with
+   a named colour whose store is real on this thread, or small enough to make real when
+   it's installed. The kit, the shapes, the testbed rows, and a file of any of those.
+   Not yet: a file with baked colour (scene-core's sceneField refuses a parent with
+   `mean`) or with none (a drop needs the parent's colour for everything it isn't), and
+   the scatter, the lattice and the caves, whose stores are views of a million nodes
+   and wait for step 5's import when B is pressed. A file past `tool.importMax` nodes waits
+   with them: importing a view is ~290 ns a node (vdagplacement §2.3), so 2^19 is
+   about 150 ms, inside a load that already stops to prepare the nodes. */
+const tool = { importMax: 2 ** 19 };
+function fileWhyNot(e){
+  if (!e) return 'not on the shelf';
+  if (!e.colour) return 'a world with no colour can\'t take worlds yet: a drop needs its parent\'s colour for everything the child isn\'t';
+  if (e.colour.kind === 'baked') return 'a world with baked colour can\'t take worlds yet: the scene\'s colour needs a parent with a named one';
+  const nodes = e.keys.length / 9;
+  if (nodes > tool.importMax) return `${nodes.toLocaleString()} nodes: a file this large takes worlds with the scatter and the caves (gizmo-plan §7 step 5)`;
+  return null;
+}
+const takesWorlds = id => isKit(id) || isShape(id) || isRow(id) || (isFile(id) && !fileWhyNot(shelfEntry(id)));
 // The kit: 12, 14 and 16 as planned (decision 7), and 10, small enough for the self-test.
 const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: `L=${L} (${(4 ** L).toLocaleString()}³)` }))
   : isKit(id) ? [10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
@@ -1256,7 +1275,7 @@ function fillDepth(){
   $('depthL').hidden = isLattice(state.world) || isFile(state.world); $('latticeCtl').hidden = !isLattice(state.world);
   $('kitCtl').hidden = !isKit(state.world);
   $('clayCtl').hidden = !isClay(state.world);
-  // The world tool is the kit's and every shape's (gizmo-plan §7 step 2); blocks are clay's.
+  // The world tool is every named world's with a real store (takesWorlds); blocks are clay's.
   $('editL').hidden = !isClay(state.world) && !takesWorlds(state.world);
   $('placeL').hidden = !takesWorlds(state.world);
   // A world on the shelf is the depth it is.
@@ -1616,6 +1635,7 @@ function removeFromShelf(){
   const i = shelf.findIndex(e => e.id === state.world);
   if (i < 0) return Promise.resolve(false);
   const [gone] = shelf.splice(i, 1), next = shelf[i] ?? shelf[i - 1];
+  if (childWorlds.has(gone)) previewForget(childWorlds.get(gone));
   if (next){ state.world = next.id; state.depth = next.D; } else goToSource(gone.source);
   fillWorlds(); fillDepth();
   showFile(`removed from the shelf: ${esc(gone.name)}`);
@@ -1644,9 +1664,12 @@ let W = null;                    // the current world: { id, store, root, D, sid
    the newer one installs. The worker-built worlds also take `signal`, so
    a superseded build stops at once (scatter-build.js). */
 const CLASSES_MAX = 300000;
+const LATER = 'the scatter, the lattice and the caves take worlds with gizmo-plan §7 step 5: their stores are views until B imports them';
 async function buildWorld(signal, gen){
   const t0 = performance.now();
   let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, clay = null, classes = null, file = null, shaped = false;
+  // The keys a scene log starts from (a world that takes worlds), and why a world takes none.
+  let sceneKeys = null, noEdit = null;
   if (isFile(state.world)){
     // Already data: the file's worker read it, or it was added from a world
     // built here. Nothing to build but the counts and the snapshot below.
@@ -1660,6 +1683,21 @@ async function buildWorld(signal, gen){
     // restarted worker and the main-thread runner get the words too.
     ({ root, D, colour } = file);
     label = file.name;
+    /* A file with a named colour takes worlds (gizmo-plan §7 step 4), by the kit's
+       fix: its keys imported into a real store, here, and every id checked to be
+       its own. A file this page wrote is pruned keys, unique and children-first, so
+       it is; a file from elsewhere may hold a node twice, the import would merge
+       them, and every id after it would move. Then the root, a baked skin and every
+       later tail would name the wrong nodes, so that file stays a view and takes
+       nothing, and says why. */
+    noEdit = fileWhyNot(file);
+    if (!noEdit){
+      const t = performance.now(), real = createStore(), ids = real.importKeys(file.keys);
+      let same = real.size === store.size;
+      for (let i = 0; same && i < ids.length; i++) same = ids[i] === i;
+      if (same){ store = real; sceneKeys = file.keys; file.realMs = performance.now() - t; }
+      else noEdit = 'this file holds a node twice, so its nodes can\'t be imported as they are numbered: it\'s shown, and takes no worlds';
+    }
   } else if (isScatter(state.world)){
     // No poses (docs/scatter-plan.md, decision 9): classes over 1.7M nodes
     // would hold the main thread for seconds, for the pose colour mode only.
@@ -1669,6 +1707,7 @@ async function buildWorld(signal, gen){
     ({ store, root, D } = scatter);
     scatter.groundTop = groundOf(desc).top;
     label = `scatter: ${scatter.layout.cells.length.toLocaleString()} specimens on hills`;
+    noEdit = LATER;
     colour = { kind: 'scatter', ...desc, table: scatter.table };
   } else if (isLattice(state.world)){
     // No poses either, as the scatter world (the lattice reaches 2M nodes).
@@ -1679,6 +1718,7 @@ async function buildWorld(signal, gen){
     ({ store, root, D } = lattice);
     lattice.desc = desc;
     label = `lattice: ${lattice.layout.cells.length.toLocaleString()} specimens, R=${desc.R}`;
+    noEdit = LATER;
     colour = { ...desc, table: lattice.table };
   } else if (isCaves(state.world)){
     // In workers, 64 column parts (docs/caves-plan.md, decision 5). The
@@ -1690,6 +1730,7 @@ async function buildWorld(signal, gen){
     caves.desc = desc;
     const i = caves.info;
     label = `caves: ${i.chambers.toLocaleString()} chambers (${i.network.toLocaleString()} connected), ${i.pools} pools (${i.lava} lava)`;
+    noEdit = LATER;
     colour = desc;
   } else if (isKit(state.world)){
     // In workers since kit-findings §5 (it was the main thread, ~40 ms by
@@ -1726,6 +1767,8 @@ async function buildWorld(signal, gen){
     ({ root, D } = store.fromRadix4(state.depth, a.start, a.step, a.accept, a.keyOf));
     label = `${AXIS_NAMES[row.axis]}: ${row.label} ${row.depth === '-' ? '' : row.depth}`;
     colour = { kind: 'row', D };
+    // A row takes worlds as a shape does (step 4): fromRadix4 built it here, in a real store.
+    shaped = true;
   } else {
     const shape = SHAPES.find(s => 'shape:' + s.name === state.world) || SHAPES[0];
     D = state.depth;
@@ -1763,9 +1806,12 @@ async function buildWorld(signal, gen){
         // interner. A clay world or a kit off the shelf is a read-only view.
         // A shape takes worlds too (gizmo-plan §7 step 2; vdagplacement §2.1): fromField
         // built it here in a real store, and its colour is named, which is all a drop
-        // needs. Its keys as built are the snapshot's own copy.
+        // needs. Its keys as built are the snapshot's own copy. A row is the same, and a
+        // file with a named colour after its import above (step 4): `noEdit` is why not.
         edit: clay ? newEdit(store, root, counts) : kit ? newSceneEdit(store, root, counts, classes, kit.baseKeys)
-            : shaped ? newSceneEdit(store, root, counts, classes, snap.keys) : null };
+            : shaped ? newSceneEdit(store, root, counts, classes, snap.keys)
+            : sceneKeys ? newSceneEdit(store, root, counts, classes, sceneKeys) : null,
+        noEdit };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
@@ -1987,7 +2033,11 @@ const edit = { on: false, locked: false, noLock: params.has('nolock'), level: 0,
                // view), the button that's down, and the handle under the pointer.
                box: null, pointer: null, press: null, hot: null,
                // The child drawn in the box (gizmo-plan step 3): on unless P turns it off; what the last frame drew.
-               preview: params.get('preview') !== '0', previewInfo: null };
+               preview: params.get('preview') !== '0', previewInfo: null,
+               // Its detail (gizmo-log §11): how many lods finer than the coarse one it rests at
+               // (Infinity: the bake's own voxels; shift - and shift = step it), and when and
+               // where the placement last changed, which is what "moving" means.
+               detail: Infinity, previewKey: '', previewOf: null, previewMoved: 0 };
 const newEdit = (store, root, counts) => {
   const log = createEditLog(root);
   return { kind: 'blocks', log, base: root, tailer: createTailer(store, { counts, log }), table: createBlockTable(), field: null,
@@ -2178,7 +2228,7 @@ function editWheel(dy){
 }
 function say(html, ms = 2500){ edit.note = html; edit.noteUntil = performance.now() + ms; showEdit(); }
 function setEditMode(on, { lock = true } = {}){
-  if (on && !W?.edit){ say('<span class="warn">edit mode works on clay and flat ground (blocks), the kit and the shapes (worlds) so far</span>'); return false; }
+  if (on && !W?.edit){ say(`<span class="warn">${esc(W?.noEdit ?? 'edit mode works on clay and flat ground (blocks), and on the kit, the shapes, the rows and files of them (worlds) so far')}</span>`, 4000); return false; }
   edit.on = on;
   edit.repeat.clear(); edit.held.clear(); edit.wheel = 0;
   edit.box = null; edit.press = null; edit.hot = null; edit.pointer = null;
@@ -2223,7 +2273,7 @@ function editKey(e){
   // One tool a world for now (scene-plan §4 Q3), so Tab says which, and why.
   if (e.code === 'Tab'){
     e.preventDefault();
-    say(isScene() ? 'blocks in the kit and the shapes come after the box: one log has to order blocks and drops (gizmo-plan §7 step 6)' : 'worlds go into the kit and the shapes so far: clay takes blocks');
+    say(isScene() ? 'blocks here come after the box: one log has to order blocks and drops (gizmo-plan §7 step 6)' : 'worlds go into the kit, the shapes, the rows and files of them so far: clay takes blocks');
     return true;
   }
   if (isScene()){
@@ -2237,8 +2287,9 @@ function editKey(e){
     if (e.code === 'KeyV' && !e.repeat){ setUnder(!edit.under); return true; }
     if (e.code === 'KeyP' && !e.repeat){ edit.preview = !edit.preview; say(edit.preview ? 'the preview is on' : 'the preview is off: P brings it back'); return true; }
     if (e.code === 'KeyG'){ setGrid(edit.grid > 1 ? 1 : 16); return true; }
-    if (e.code === 'Minus'){ scaleStep(-1); return true; }
-    if (e.code === 'Equal'){ scaleStep(1); return true; }
+    // Shifted, the same two keys step the preview's detail and leave the size alone.
+    if (e.code === 'Minus'){ if (e.shiftKey) detailKey(-1); else scaleStep(-1); return true; }
+    if (e.code === 'Equal'){ if (e.shiftKey) detailKey(1); else scaleStep(1); return true; }
     if (e.code === 'Enter' || e.code === 'NumpadEnter'){ if (!e.repeat) bakeBox(); return true; }
     return false;
   }
@@ -2504,13 +2555,17 @@ function showDrop(note){
   if (B){
     const b = gizmo.boxAt(ctxOf(B.world), B);
     what = `<b>${esc(B.world.name)}</b> in the box   ${turnName(B.turn)}   scale ${scaleName(B.scale)}   ${b.hi.map((v, i) => v - b.lo[i]).join(' × ')} at ${b.lo.join(', ')}   ${snap}`;
-    how = 'drag an arrow, a ring, a corner or the box   J L I K U O turn   M mirror   - = size   P preview   Enter bakes   Esc closes';
+    how = 'drag a handle or the box   J L I K U O turn   M mirror   - = size   shift - = detail   P preview   Enter bakes   Esc closes';
   } else if (e){
     what = `place <b>${esc(e.name)}</b> (D = ${e.D})   ${turnName(edit.turn)}${edit.under ? ', underside to the face' : ''}   scale ${scaleName(edit.scale)}   ${snap}`;
     how = 'click opens a box   shift-click drops at once';
   }
   const why = note || (!B && a?.why) || '';
-  $('editNote').innerHTML = [what, `${n ? `${n} drop${n === 1 ? '' : 's'}, not saved: a link or a file can't hold them yet (SCNE)` : 'no drops'}`, why || how].filter(Boolean).join('\n');
+  // What the preview shows of what a bake will make (gizmo-log §11): cells across the child's cube.
+  const pv = edit.preview ? edit.previewInfo : null, D = B ? B.world.D : e?.D, across = l => (2 ** (D - l)).toLocaleString();
+  const seen = !pv || pv.fine === null ? '' : `   preview ${across(pv.lod)} across` + (pv.lod === pv.fine ? ', as baked'
+    : ` of ${across(pv.fine)}` + (pv.making ? `, sharpening ${Math.round(100 * pv.making.chunks / pv.making.of)}%` : pv.held ? ', as fine as its budget goes' : pv.lod === pv.rest ? ' (shift = for more)' : ''));
+  $('editNote').innerHTML = [what, `${n ? `${n} drop${n === 1 ? '' : 's'}, not saved: a link or a file can't hold them yet (SCNE)` : 'no drops'}${seen}`, why || how].filter(Boolean).join('\n');
 }
 /* The outline, after the frame's blit: white for the block a left click breaks,
    the colour you hold for the one a right click places. Each is drawn dark and
@@ -2596,12 +2651,17 @@ function showTriangles(){
 }
 /* ---- the preview: the child drawn in the box (docs/gizmo-plan.md step 3) --------
    A wire box can't say which way a knight faces. So the child itself is drawn in
-   the box (and in the ghost before a click): one chunk of its records, at the lod
-   gizmo-core's previewLod picks (64 cells across at most, never a cell smaller
-   than a parent voxel), made once a world and lod by expandChunk with the *any*
-   rule and the child's own colour, and turned, scaled and moved by the vertex
-   shader through gizmo-core's previewMap, as an actor's body is turned by BODY_VS.
-   Turns, mirrors, scales and moves are uniforms: dragging the box costs nothing.
+   the box (and in the ghost before a click): its records at a lod, made once a
+   world and lod by expandChunk with the *any* rule and the child's own colour, and
+   turned, scaled and moved by the vertex shader through gizmo-core's previewMap,
+   as an actor's body is turned by BODY_VS. Turns, mirrors, scales and moves are
+   uniforms: dragging the box costs nothing.
+
+   **Which lod** is gizmo-core's previewPlan (gizmo-log §11). The coarse one first
+   (previewLod: 64 cells across at most, never a cell smaller than a parent voxel,
+   one chunk); then, while the box is still, finer ones a few ms a frame down to
+   the voxels a bake makes, each drawn when it's whole. While it moves, a lod of at
+   most 2^18 cubes. shift - and shift = step where it rests.
 
    **Drawn after the frame, never in it** (CLAUDE.md: nothing edit mode draws goes
    in renderView), on the canvas before the box's lines. The canvas's own depth
@@ -2631,6 +2691,7 @@ precision highp int;
 ${GLSL_DECODE}
 layout(location = 0) in uint aRec;
 layout(location = 1) in uint aAttr;
+layout(location = 2) in uint aChunk;   // the record's chunk in the lod's grid, 10 bits an axis
 uniform mat4 uViewProj;
 uniform mat3 uTurn;        // previewMap's M, column-major
 uniform float uCellS;      // a cell's side, parent voxels
@@ -2646,7 +2707,8 @@ flat out uint vAttr;
 invariant gl_Position;
 void main(){
   uint corner = uint(gl_VertexID), face = corner / 4u;
-  vec3 p = uTurn * ((vec3(recCell(aRec)) + 0.5 + CORNER[corner]) * uCellS - uHalfS) + uShift;
+  vec3 cell = vec3(recCell(aRec)) + 64.0 * vec3(float(aChunk & 1023u), float(aChunk >> 10u & 1023u), float(aChunk >> 20u));
+  vec3 p = uTurn * ((cell + 0.5 + CORNER[corner]) * uCellS - uHalfS) + uShift;
   vRel = p;
   vNormal = uTurn * NORMAL[face];
   vAttr = aAttr;
@@ -2680,37 +2742,125 @@ const previewProg = link(PREVIEW_VS, PREVIEW_FS);
 const PREVIEW_U = uniformsOf(previewProg, ['uViewProj', 'uTurn', 'uCellS', 'uHalfS', 'uShift', 'uOpenSides', 'uColorMode', 'uFog', 'uDepthScale',
                                            'uHasAttr', 'uBehind', 'uEye', 'uFwd', 'uRightT', 'uUpT', 'uViewport', 'uRasterDepth', 'uNearFar']);
 const PREVIEW_BEHIND = 0.3;
-/* A child's records at a lod, on the GPU: records then words in one buffer, like a
-   body's. Made the first time that child is previewed at that lod, kept while the
-   shelf entry lives (the D = 8 knight's lod 2 is 7,800 cubes, 61 KB). */
-const previewGLs = new WeakMap();
-function previewGL(world, lod){
-  let m = previewGLs.get(world);
-  if (!m) previewGLs.set(world, m = new Map());
-  let g = m.get(lod);
-  if (g) return g;
-  const t0 = performance.now(), counts = createCounts(world.store);
-  let colour = null;
-  if (world.colour) try { colour = colourOf(world.colour, { store: world.store, counts, D: world.D }); } catch (err){ console.warn('the preview has no colour:', err.message); }
-  const e = expandChunk(world.store, world.root, world.D, { lod }, { lodRule: 'any', counts, colour });
-  const n = e.count, both = new Uint32Array(2 * n), vao = gl.createVertexArray(), buf = gl.createBuffer();
-  both.set(e.records.subarray(0, n));
-  if (e.attrs) both.set(e.attrs.subarray(0, n), n);
+/* A child's records at a lod, on the GPU: records, then words, then each record's
+   chunk, in one buffer. Kept while the shelf entry lives (the D = 8 knight's lod 2
+   is 7,800 cubes, 94 KB; its lod 0 is 134,000 and 1.6 MB).
+
+   **Finer than one chunk** (gizmo-log §11, asked for after the first try: low while
+   it moves, the size that will be placed when it stops). The coarse lod is one chunk
+   and is made at once. A finer lod is a grid of chunks, made a few ms a frame while
+   the box is still (previewMake), and drawn when all of it is there: half a lod over
+   the coarse one would be two surfaces. Which lod is drawn and which is made next is
+   gizmo-core's previewPlan; this only makes what it's asked for.
+
+   The chunks made are those that can show something (previewChunks): a walk down
+   the child's DAG that skips what's empty, and what's full with six full
+   neighbours, at every level, so a solid child's inside costs nothing. A chunk's
+   records are expandChunk's with its default border, the apron, so a face against
+   the next chunk's cell is hidden exactly as in the whole child, and the chunks
+   need no seams: they're all one lod. */
+const previewCtx = new WeakMap();
+const PREVIEW_SLICE_MS = 6, PREVIEW_REST_MS = 200;
+function previewWorld(world){
+  let c = previewCtx.get(world);
+  if (!c){
+    const counts = createCounts(world.store);
+    let colour = null;
+    if (world.colour) try { colour = colourOf(world.colour, { store: world.store, counts, D: world.D }); } catch (err){ console.warn('the preview has no colour:', err.message); }
+    previewCtx.set(world, c = { counts, colour, lods: new Map() });
+  }
+  return c;
+}
+function previewChunks(world, lod, counts){
+  const { store, root, D } = world, top = lod + 6;
+  if (D <= top) return [[0, 0, 0]];
+  // The node of side 2^level at (x, y, z), in its own units. Outside the child is empty.
+  const nodeAt = (level, x, y, z) => {
+    const n = 2 ** (D - level);
+    if (x < 0 || y < 0 || z < 0 || x >= n || y >= n || z >= n) return EMPTY;
+    let id = root;
+    for (let k = D - level - 1; k >= 0 && id >= FIRST_NODE; k--) id = store.child(id, (x >> k & 1) | (y >> k & 1) << 1 | (z >> k & 1) << 2);
+    return id;
+  };
+  const full = (level, x, y, z) => { const id = nodeAt(level, x, y, z); return id !== EMPTY && (id < FIRST_NODE || isFull(store, counts, id, level)); };
+  const buried = (level, x, y, z) => full(level, x, y, z) && full(level, x - 1, y, z) && full(level, x + 1, y, z) && full(level, x, y - 1, z) && full(level, x, y + 1, z) && full(level, x, y, z - 1) && full(level, x, y, z + 1);
+  const out = [];
+  (function walk(id, level, x, y, z){
+    if (id === EMPTY || buried(level, x, y, z)) return;
+    if (level === top){ out.push([x, y, z]); return; }
+    for (let o = 0; o < 8; o++) walk(id < FIRST_NODE ? id : store.child(id, o), level - 1, 2 * x + (o & 1), 2 * y + (o >> 1 & 1), 2 * z + (o >> 2));
+  })(root, D, 0, 0, 0);
+  return out;
+}
+function previewLodOf(world, lod){
+  const ctx = previewWorld(world);
+  let g = ctx.lods.get(lod);
+  if (!g) ctx.lods.set(lod, g = { lod, chunks: previewChunks(world, lod, ctx.counts), next: 0, parts: [], n: 0, attr: false, done: false, vao: null, buf: null, ms: 0 });
+  return g;
+}
+/* More of a lod: chunks until `ms` have gone (Infinity: the rest of it), then the
+   upload when the last one is in. True when it's whole. */
+function previewMake(world, g, ms = Infinity){
+  if (g.done) return true;
+  const ctx = previewWorld(world), t0 = performance.now();
+  while (g.next < g.chunks.length){
+    const [cx, cy, cz] = g.chunks[g.next++];
+    const e = expandChunk(world.store, world.root, world.D, { lod: g.lod, cx, cy, cz }, { lodRule: 'any', counts: ctx.counts, colour: ctx.colour });
+    if (e.count) g.parts.push({ n: e.count, records: e.records.slice(0, e.count), attrs: e.attrs ? e.attrs.slice(0, e.count) : null, where: (cx | cy << 10 | cz << 20) >>> 0 });
+    g.n += e.count;
+    if (performance.now() - t0 >= ms) break;
+  }
+  g.ms += performance.now() - t0;
+  if (g.next < g.chunks.length) return false;
+  const n = g.n, all = new Uint32Array(3 * n), vao = gl.createVertexArray(), buf = gl.createBuffer();
+  let at = 0;
+  for (const part of g.parts){
+    all.set(part.records, at);
+    if (part.attrs){ all.set(part.attrs, n + at); g.attr = true; }
+    all.fill(part.where, 2 * n + at, 2 * n + at + part.n);
+    at += part.n;
+  }
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cubeIndex);
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-  gl.bufferData(gl.ARRAY_BUFFER, both, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, 4, 0);
-  gl.vertexAttribDivisor(0, 1);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 4, 4 * n);
-  gl.vertexAttribDivisor(1, 1);
+  gl.bufferData(gl.ARRAY_BUFFER, all, gl.STATIC_DRAW);
+  for (let a = 0; a < 3; a++){
+    gl.enableVertexAttribArray(a);
+    gl.vertexAttribIPointer(a, 1, gl.UNSIGNED_INT, 4, 4 * n * a);
+    gl.vertexAttribDivisor(a, 1);
+  }
   gl.bindVertexArray(null);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
-  g = { vao, buf, n, attr: !!e.attrs, lod, ms: performance.now() - t0 };
-  m.set(lod, g);
-  return g;
+  g.vao = vao; g.buf = buf; g.parts = null; g.done = true;
+  return true;
+}
+// A child off the shelf takes its buffers with it (the map is weak; GL's objects aren't).
+function previewForget(world){
+  const c = previewCtx.get(world);
+  if (!c) return;
+  for (const g of c.lods.values()) if (g.done){ gl.deleteVertexArray(g.vao); gl.deleteBuffer(g.buf); }
+  previewCtx.delete(world);
+}
+/* The plan for this frame: gizmo-core's, with the page's part of it, whether the box
+   is moving. It is while a handle is held, and for PREVIEW_REST_MS after the
+   placement or the camera last changed (the ghost follows the pointer, so it rests
+   when the pointer does). The camera counts because the cost is the draw: the
+   D = 10 knight's lod 0 is 2.2 million cubes and 11.4 ms a frame on the Apple GPU
+   in Chrome, which took a frame at rest from 60 fps to 33. Still, that's the
+   picture asked for; flying round it at 33 isn't. */
+function previewNow(p){
+  const now = performance.now(), key = `${p.at}|${p.turn}|${p.scale}|${cam.eye}|${cam.yaw}|${cam.pitch}`, lods = previewWorld(p.world).lods;
+  if (key !== edit.previewKey || p.world !== edit.previewOf || edit.press?.grab){ edit.previewKey = key; edit.previewOf = p.world; edit.previewMoved = now; }
+  const have = l => { const g = lods.get(l); return g?.done ? g.n : undefined; };
+  return gizmo.previewPlan(p.world.D, p.scale, { detail: edit.detail, moving: now - edit.previewMoved < PREVIEW_REST_MS, have });
+}
+// shift - and shift =: the lod the preview rests at, one coarser or finer (gizmo-core's detailStep).
+function detailKey(k){
+  const p = previewPlacement();
+  if (!p){ say('the preview\'s detail is set with a box or a ghost to look at'); return; }
+  edit.detail = gizmo.detailStep(p.world.D, p.scale, edit.detail, k);
+  const plan = gizmo.previewPlan(p.world.D, p.scale, { detail: edit.detail });
+  say(`the preview rests at ${(2 ** (p.world.D - plan.rest)).toLocaleString()} cells across${plan.rest === plan.fine ? ': the voxels a bake makes' : ` (a bake makes ${(2 ** (p.world.D - plan.fine)).toLocaleString()})`}`);
 }
 // What the preview shows: the open box, or the ghost a click would open.
 function previewPlacement(){
@@ -2723,13 +2873,23 @@ function previewPlacement(){
    after renderView drew that size (its raster depth is what the hand test reads).
    `mode` 0 draws it shaded and blended; 5 writes each pixel's distance and 9 its
    word, unblended, with the alpha saying in front (1) or behind (0.5), for
-   previewSelftest. Returns what it drew, or null. */
+   previewSelftest. `force` is a lod to make whole and draw, whatever the plan says
+   (the selftest's); without it the plan picks the lod, and a slice of the next one
+   is made. Returns what it drew, or null. */
 const PREVIEW_TURN = new Float32Array(9);
-function drawPreview(w, h, out = null, mode = 0){
+function drawPreview(w, h, out = null, mode = 0, force = null){
   edit.previewInfo = null;
   const p = previewPlacement();
   if (!p) return null;
-  const D = p.world.D, lod = gizmo.previewLod(D, p.scale), g = previewGL(p.world, lod);
+  const D = p.world.D, plan = force === null ? previewNow(p) : null;
+  // The coarse lod is one chunk, a few ms: made here, so there's always something to draw.
+  if (plan && plan.draw === null) previewMake(p.world, previewLodOf(p.world, plan.coarse));
+  else if (plan && plan.make !== null) previewMake(p.world, previewLodOf(p.world, plan.make), PREVIEW_SLICE_MS);
+  const lod = plan ? plan.draw ?? plan.coarse : force, g = previewLodOf(p.world, lod);
+  if (!plan) previewMake(p.world, g);
+  const making = plan && plan.make !== null ? previewLodOf(p.world, plan.make) : null;
+  const info = { lod, cubes: g.n, ms: g.ms, mirrored: false, colour: g.attr, coarse: plan?.coarse ?? null, fine: plan?.fine ?? null, rest: plan?.rest ?? null, held: plan?.held ?? false,
+                 making: making && !making.done ? { lod: making.lod, chunks: making.next, of: making.chunks.length } : null };
   if (!g.n) return null;
   const map = gizmo.previewMap(p, D, lod), e = cam.eye, side = 2 ** (D + p.scale);
   // A near and far of its own, about the child's cube: half the way to it, and just past its far corner.
@@ -2770,7 +2930,8 @@ function drawPreview(w, h, out = null, mode = 0){
   gl.disable(gl.BLEND); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.frontFace(gl.CCW);
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   gl.bindVertexArray(null);
-  return (edit.previewInfo = { lod, cubes: g.n, ms: g.ms, mirrored: map.mirrored, colour: g.attr });
+  info.mirrored = map.mirrored;
+  return (edit.previewInfo = info);
 }
 const AXIS_COLOURS = [[0.95, 0.38, 0.38], [0.5, 0.86, 0.42], [0.42, 0.62, 1]], CORNER_COLOUR = [1, 0.84, 0.35];
 function drawOutline(w, h){
@@ -2842,8 +3003,17 @@ window.__edit = {
   // The box, for the console and scene.test.js: click, bake, close, the keys' functions,
   // the pointer, and what the page would hand gizmo-core (the view, the handles with
   // where each is on the page, the child's box at every turn and scale).
-  click: sceneClick, bake: bakeBox, close: closeBox, undo: sceneUndo, redo: sceneRedo, turnKey, mirrorKey, scaleStep,
+  click: sceneClick, bake: bakeBox, close: closeBox, undo: sceneUndo, redo: sceneRedo, turnKey, mirrorKey, scaleStep, detailKey,
   pointer: px => { edit.pointer = px ? px.slice() : null; updateAim(); }, project: screenOf,
+  // What a draw of the preview costs on this GPU (test/browser/preview-detail.mjs, gizmo-log §11):
+  // n draws on the canvas, then one pixel read back, which waits for all of them.
+  previewCost: (n = 20) => {
+    const px = new Uint8Array(4), t = performance.now();
+    let info = null;
+    for (let i = 0; i < n; i++) info = drawPreview(canvas.width, canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return { ms: (performance.now() - t) / n, lod: info?.lod ?? null, cubes: info?.cubes ?? 0 };
+  },
   view: () => ({ eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch, width: innerWidth, height: innerHeight, half: 0.45 }),
   handles: () => edit.box ? gizmoNow().handles.map(h => {
     // A point to take each by: an arrow's middle, a corner, and of a ring the point on its
@@ -2889,7 +3059,8 @@ window.__edit = {
     kind: E?.kind ?? null, entry: placeEntry()?.id ?? null, turn: edit.turn, scale: edit.scale, grid: edit.grid, under: edit.under, shelf: shelf.length,
     box: edit.box ? { c2: edit.box.c2.slice(), turn: edit.box.turn, scale: edit.box.scale, picked: edit.box.picked, lift: edit.box.lift, rest: edit.box.rest,
                       ...(b => ({ at: gizmo.placementOf(ctxOf(edit.box.world), edit.box).at, lo: b.lo, hi: b.hi }))(gizmo.boxAt(ctxOf(edit.box.world), edit.box)) } : null,
-    hot: edit.hot, pressed: !!edit.press, side: W?.side ?? null, scales: edit.box ? scaleRange(edit.box.world) : null, preview: edit.preview, previewInfo: edit.previewInfo,
+    hot: edit.hot, pressed: !!edit.press, side: W?.side ?? null, scales: edit.box ? scaleRange(edit.box.world) : null, preview: edit.preview, previewInfo: edit.previewInfo, detail: Number.isFinite(edit.detail) ? edit.detail : 'all',
+    noEdit: W?.noEdit ?? null,
     storeNodes: E ? W.store.size : null, placeMemo: E?.kind === 'scene' ? placeMemoSize(W.store) : null,
     ops: E ? E.log.count : null, canUndo: E ? E.log.canUndo : null, canRedo: E ? E.log.canRedo : null, root: E ? E.log.root : null, shownRoot: streamer.S.world?.root ?? null,
     pending: E ? E.pending.length : null, last: E ? E.last : null, samples: E ? E.samples.length : null, editing: streamer.editing,
@@ -5512,10 +5683,18 @@ window.editSelftest = async function editSelftest(opts = {}){
     { state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
       await loadWorld(true);
       report.toShape = { leftMode: !edit.on, kind: W.edit?.kind ?? null, entered: setEditMode(true, { lock: false }) === true && isScene(), cross: !$('cross').hidden }; }
-    // To a world that can't be edited (a testbed row): refused, and the mode doesn't stick.
-    { state.world = ROWS.length ? 'row:0' : 'caves:1'; state.depth = ROWS.length ? 6 : 10; fillWorlds(); fillDepth();
+    // To a world that can't be edited: refused, and the mode doesn't stick. It was a testbed
+    // row until rows took worlds (gizmo-plan §7 step 4); a file with no colour still can't.
+    { const st = createStore(), root = st.fromField(6, fieldOf(SHAPES[0], 6)).root;
+      const e = shelve({ keys: st.snapshot().keys, root, D: 6, name: 'test: no colour', colour: null, colourStatus: 'none', view: null, source: null,
+                         voxels: createCounts(st).of(root), nodes: st.size, fileName: null, fileBytes: null });
+      setEditMode(true, { lock: false });      // on, in the shape before it, so there's a mode to drop
+      state.world = e.id; fillWorlds(); fillDepth();
       await loadWorld(true);
-      report.offClay = { leftMode: !edit.on, refused: setEditMode(true) === false, still: !edit.on, step: editStep('break') }; }
+      report.offClay = { leftMode: !edit.on, refused: setEditMode(true) === false, still: !edit.on, step: editStep('break') };
+      shelf.splice(shelf.indexOf(e), 1);
+      state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
+      await loadWorld(true); }
   } finally {
     setEditMode(false);
     state.clay = saved.clay; setPath(saved.path);
@@ -5626,9 +5805,21 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
      (300, 300), which is a tower 943 high: the eye was over the world's top, and
      most drops landed wholly outside it. */
   const topAt = (x, z) => pick(W.store, W.root, W.D, [x, W.side - 0.5, z], [0, -1, 0])?.y ?? 0;
+  /* The parent (gizmo-plan §7 step 4). The kit; or a testbed row (row 20 at L = 5, `O·EV
+     uniform`, a tenth full, D = 10: its lowest top is the floor of a shaft 687 up, so the
+     eye stands in the shaft); or the kit as a file, added to the shelf and opened from
+     there, where its store is a view the page imports at install. Everything below is the
+     same for all three. Row 4, half full, passes too and takes 4.5 minutes for its
+     surface; row 28, 3% full, has too little under the second copy's aim (`opts.row`). */
+  const parent = opts.parent ?? 'kit';
+  let fileId = null;
   const openKit = async () => {
-    state.world = 'kit:1'; state.kit = kitDesc({ D: 10 }); fillWorlds(); fillDepth();
+    if (parent === 'row'){ state.world = `row:${opts.row ?? 20}`; state.depth = 5; }
+    else if (fileId) state.world = fileId;
+    else { state.world = 'kit:1'; state.kit = kitDesc({ D: 10 }); }
+    fillWorlds(); fillDepth();
     await loadWorld(true);
+    if (parent === 'file' && !fileId){ fileId = addToShelf().id; state.world = fileId; fillWorlds(); fillDepth(); await loadWorld(true); }
     // The D = 10 kit has no open ground (the flattest patch 256 wide still rises 240),
     // so this stands by walls, and some drops hang off one back onto the eye: refused,
     // rightly. The loop below aims until enough have landed.
@@ -5645,7 +5836,7 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
   const kids = sceneChildren(), ids = kids.map(k => k.id);
   try {
     const look = await openKit(), E0 = W.edit;
-    report.kit = { param: kitParam(W.kit.desc), kind: E0?.kind, realMs: W.kit.realMs, top: look.top, mode: pool.mode };
+    report.kit = { id: W.id, file: !!W.file, param: W.kit ? kitParam(W.kit.desc) : null, kind: E0?.kind, realMs: W.kit?.realMs ?? W.file?.realMs ?? null, nodes: W.nodes, top: look.top, mode: pool.mode };
     const root0 = W.root, voxels0 = W.voxels, base = await frames('kit');
     await settle('kit density');
     const rootsHeld = new Set([root0]), drops = opts.drops ?? 12, killAt = pool.liveWorkers > 1 ? drops >> 1 : -1;
@@ -5741,7 +5932,8 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
     const steps = W.edit.log.count;
     for (let i = 0; i < steps; i++){ editStep('undo'); await pump(Math.floor(rand() * 3), 'undo'); }
     await settle('undone');
-    report.undone = { root: W.root === root0, voxels: W.voxels === voxels0, exportEnabled: !$('fileExport').disabled && !$('shelfAdd').disabled, canRedo: W.edit.log.canRedo };
+    // (A world that is a file is on the shelf already: "add" stays off for it.)
+    report.undone = { root: W.root === root0, voxels: W.voxels === voxels0, exportEnabled: !$('fileExport').disabled && (!!W.file || !$('shelfAdd').disabled), canRedo: W.edit.log.canRedo };
     report.undoneVsKit = compare(await frames('undone'), base);
     await settle('undone density');
     for (let i = 0; i < steps; i++){ editStep('redo'); await pump(Math.floor(rand() * 3), 'redo'); }
@@ -5790,8 +5982,11 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
     }
   } finally {
     setEditMode(false);
-    for (const id of ids){ const i = shelf.findIndex(e => e.id === id); if (i >= 0) shelf.splice(i, 1); }
-    fillWorlds();
+    for (const id of [...ids, fileId]){ const i = shelf.findIndex(e => e.id === id); if (i >= 0) shelf.splice(i, 1); }
+    // The file it stood in is off the shelf: somewhere that still exists.
+    if (fileId){ state.world = 'kit:1'; state.kit = kitDesc({ D: 10 }); }
+    fillWorlds(); fillDepth();
+    if (fileId) await loadWorld(true);
     state.kit = saved.kit; setPath(saved.path);
     auto = saved.auto;
   }
@@ -5800,6 +5995,101 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
   report.liveWorkers = pool.liveWorkers;
   report.ms = Math.round(performance.now() - t0);
   window.__sceneSelftest = report;
+  return report;
+};
+
+/* ---- toolSelftest: which worlds take worlds (docs/gizmo-plan.md §7 step 4) ---------
+   test/browser/scene.test.js. Quick, and what sceneSelftest's row and file runs
+   don't say: who is refused, and why.
+     - a testbed row and a file with a named colour (a D = 6 sphere) have the scene
+       tool, the button and the picker; the file's store is real, with the file's
+       root and exactly its nodes; a blob dropped into it at ½ reaches the frame's
+       root with no job failed, and undone it's the file's root again;
+     - a file with baked colour, one with none, one over the size limit (lowered
+       to 100 nodes for the one load) and one that holds a node twice (the
+       sphere's keys with its root written again, and the copy named as the root:
+       a fine view, which an import would renumber) have no tool; B is refused
+       and the bar says which of the four it is; and each still draws its voxels;
+     - flat ground at D = 20, added to the shelf and opened from there, takes a
+       sphere: the general rule's odd case (the clay world itself takes blocks;
+       its file is a named world like any other), and the deepest parent there is;
+     - the scatter (D = 9) takes none and says it waits for step 5, and the same
+       world added to the shelf and opened from there takes worlds: a file of
+       29,773 nodes, under the limit. */
+window.toolSelftest = async function toolSelftest(){
+  const t0 = performance.now(), saved = { auto, importMax: tool.importMax };
+  auto = false;
+  const report = { glError: 0 }, kids = sceneChildren(), ids = kids.map(k => k.id), savedClay = state.clay;
+  const flip = async ms => { const end = performance.now() + ms; while (performance.now() < end){ frame({ draw: false }); if (W.edit && streamer.S.world.root === W.edit.log.root && !streamer.editing) return true; await sleep(4); } return false; };
+  const open = async (id, depth) => {
+    state.world = id; if (depth) state.depth = depth;
+    fillWorlds(); fillDepth();
+    await loadWorld(true);
+    const r = { kind: W.edit?.kind ?? null, why: W.noEdit ?? null, button: !$('editL').hidden, picker: !$('placeL').hidden, voxels: W.voxels, root: W.root, nodes: W.store.size,
+                entered: setEditMode(true, { lock: false }) === true, bar: $('editBar').hidden ? null : $('editBar').textContent };
+    return r;
+  };
+  try {
+    report.row = await open('row:20', 4);
+    setEditMode(false);
+    // The named sphere, as a file: a drop, its flip, and back.
+    { const e = kids[0], r = report.file = await open(e.id);
+      r.sameRoot = W.root === e.root; r.sameNodes = W.store.size === e.keys.length / 9; r.real = typeof W.store.intern === 'function'; r.realMs = W.file?.realMs ?? null;
+      cam.eye = [32.5, 90.5, 32.5]; cam.yaw = 0; cam.pitch = -1.5; dirty = true; edit.pointer = null;
+      setEntry(ids[3]); setTurn(0); setScale(-1); setGrid(1); setUnder(false);
+      const a = updateAim();
+      r.aim = a?.drop ? a.drop.at : a?.why ?? null;
+      r.dropped = editStep('drop'); r.flipped = r.dropped && await flip(60000);
+      r.grew = W.voxels > e.voxels; r.failed = streamer.S.stats.failed;
+      r.undone = editStep('undo') && await flip(60000) && W.root === e.root && W.voxels === e.voxels;
+      setEditMode(false); }
+    report.baked = await open(ids[1]);
+    report.bare = await open(ids[3]);
+    tool.importMax = 100;
+    report.big = await open(ids[2]);
+    tool.importMax = saved.importMax;
+    // The sphere's keys with its root written twice, the copy named as the root.
+    { const e = kids[0], n = e.keys.length, keys = new Uint32Array(n + 9);
+      keys.set(e.keys); keys.set(e.keys.subarray((e.root - FIRST_NODE) * 9, (e.root - FIRST_NODE) * 9 + 9), n);
+      const twice = shelve({ ...e, keys, root: n / 9 + FIRST_NODE, name: 'test: a node twice', nodes: n / 9 + 1 });
+      ids.push(twice.id); fillWorlds();
+      report.twice = await open(twice.id);
+      report.twice.sameVoxels = W.voxels === e.voxels; }
+    // Flat ground at D = 20, off the shelf.
+    { state.world = 'clay'; state.clay = clayDesc({ lump: 0, ground: true }); fillWorlds(); fillDepth();
+      await loadWorld(true);
+      const blocks = W.edit?.kind ?? null, e = addToShelf();
+      ids.push(e.id);
+      const r = report.ground = await open(e.id), c = W.side / 2;
+      r.blocks = blocks; r.D = W.D; r.sameRoot = W.root === e.root;
+      cam.eye = [c + 3.5, c + 70.5, c + 5.5]; cam.yaw = 0; cam.pitch = -1.5; dirty = true; edit.pointer = null;
+      setEntry(ids[0]); setTurn(0); setScale(0); setGrid(16); setUnder(false);
+      const a = updateAim();
+      r.aim = a?.drop ? a.drop.at : a?.why ?? null;
+      // It stands on the ground: the sphere's content box has its foot on y = side / 2.
+      r.stands = !!a?.ghost && a.ghost.lo[1] === c;
+      r.dropped = editStep('drop'); r.flipped = r.dropped && await flip(120000);
+      r.changed = W.root !== e.root; r.failed = streamer.S.stats.failed;
+      r.undone = editStep('undo') && await flip(120000) && W.root === e.root;
+      setEditMode(false); }
+    // The scatter waits for step 5; its file doesn't.
+    { report.scatter = await open('scatter:1', 9);
+      const e = addToShelf();
+      ids.push(e.id);
+      const r = report.scatterFile = await open(e.id);
+      r.sameRoot = W.root === e.root; r.sameNodes = W.store.size === e.keys.length / 9; r.realMs = W.file?.realMs ?? null;
+      setEditMode(false); }
+  } finally {
+    setEditMode(false);
+    tool.importMax = saved.importMax; state.clay = savedClay;
+    for (const id of ids){ const i = shelf.findIndex(e => e.id === id); if (i >= 0) shelf.splice(i, 1); }
+    state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
+    await loadWorld(true);
+    auto = saved.auto;
+  }
+  report.glError = gl.getError();
+  report.ms = Math.round(performance.now() - t0);
+  window.__toolSelftest = report;
   return report;
 };
 
@@ -5824,7 +6114,18 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
    The children are tripods, arms of three lengths from one corner, so no turn
    looks like another and a mirror isn't a turn: D = 5 (lod 0, all 48 turns at ×2)
    and the same four times over at D = 7, with a fin one voxel thick (lod 1 at ½,
-   where the cells are exactly what the bake makes, and at ×1, coarser). */
+   where the cells are exactly what the bake makes, and at ×1, coarser).
+
+   **The detail** (gizmo-log §11). Every case names its lod (`force`), so the plan's
+   clock isn't in the pixels. The D = 7 tripod is cast again at ×1 at lod 0: eight
+   chunks, the bake's own voxels, words and all. Then a solid block (D = 8, 224
+   across, one chunk of its 64 buried, 301,000 cubes at lod 0) is opened in a box
+   and the page's own frames are counted: just opened it draws the coarse lod and
+   starts nothing; still, it sharpens a lod at a time to lod 0 and stops; every
+   lod's cubes are those of every chunk of its grid made here one by one, with
+   fewer chunks made than hold anything; moved again, with a handle held, or with
+   the camera turned, it draws lod 1, the finest under the moving budget; and the
+   keys' function steps where it rests and comes back. */
 function previewChildren(){
   const out = [], hash = (x, y, z) => { let v = Math.imul(x + 1, 0x27d4eb2d) ^ Math.imul(y + 3, 0x165667b1) ^ Math.imul(z + 7, 0x9e3779b1); v = Math.imul(v ^ (v >>> 15), 0x85ebca6b); return (v ^ (v >>> 13)) & 0xffffff; };
   const make = (name, D, k) => {
@@ -5854,6 +6155,12 @@ function previewChildren(){
   };
   make('test: tripod', 5, 1);
   make('test: tripod ×4', 7, 4);
+  // The detail's block: [0, 224)³ of a D = 8 cube, no colour. Chunk (1, 1, 1) at lod 0 is full
+  // with six full neighbours; (0, 1, 1) is full too, but its low x face is the world's edge.
+  { const D = 8, st = createStore(), root = st.fromField(D, (k, x, y, z) => { const n = 2 ** k, lo = Math.max(x, y, z) * n; return lo >= 224 ? 0 : lo + n <= 224 ? 1 : -1; }).root;
+    const e = shelve({ keys: st.snapshot().keys, root, D, name: 'test: block', colour: null, colourStatus: 'none', view: null, source: null,
+                       voxels: createCounts(st).of(root), nodes: st.size, fileName: null, fileBytes: null });
+    out.push({ e, D, R: 256 }); }
   fillWorlds();
   return out;
 }
@@ -5896,10 +6203,10 @@ window.previewSelftest = async function previewSelftest(opts = {}){
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, col);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, dep);
   const read = () => { const px = new Uint8Array(4 * w * h); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
-  const probe = mode => {
+  const probe = (mode, lod = null) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    const info = drawPreview(w, h, fb, mode);
+    const info = drawPreview(w, h, fb, mode, lod);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     return { info, px: read() };
   };
@@ -5923,6 +6230,8 @@ window.previewSelftest = async function previewSelftest(opts = {}){
       ...(quick ? some : Array.from({ length: 48 }, (_, e) => e)).map(e => ({ kid: 0, turn: e, scale: 1 })),
       ...(quick ? some.slice(0, 4) : some).map(e => ({ kid: 1, turn: e, scale: -1 })),
       ...[0, 41].map(e => ({ kid: 1, turn: e, scale: 0 })),
+      // The bake's own voxels of a child wider than a chunk: eight chunks at lod 0.
+      ...(quick ? [1, 30] : [0, 1, 5, 17, 30, 41, 44, 46]).map(e => ({ kid: 1, turn: e, scale: 0, lod: 0 })),
     ];
     for (const cs of cases){
       const K = kids[cs.kid], world = childOf(K.e), { turn, scale } = cs, box = childBox(world, turn, scale);
@@ -5931,13 +6240,13 @@ window.previewSelftest = async function previewSelftest(opts = {}){
       edit.box = gizmo.fromPlacement(ctxOf(world), { world, at, turn, scale }, { world, rest: null, lift: 0, picked: false });
       const pAt = gizmo.placementOf(ctxOf(world), edit.box).at;
       renderView(w, h, 5, false, [0, 0, 0, 0], 'raster', fb);
-      const dist = probe(5), lod = gizmo.previewLod(K.D, scale), words = lod === 0 ? probe(9) : null;
+      const lod = cs.lod ?? gizmo.previewLod(K.D, scale), dist = probe(5, lod), words = lod === 0 ? probe(9, lod) : null;
       // The oracle's grid: the child coarsened by the any rule, turned, cells of 2^(lod + scale).
       const Rc = K.R >> lod, k = 1 << lod, coarse = new Uint8Array(Rc ** 3);
       for (let z = 0; z < K.R; z++) for (let y = 0; y < K.R; y++) for (let x = 0; x < K.R; x++)
         if (K.occ[x + K.R * (y + K.R * z)]) coarse[(x >> lod) + Rc * ((y >> lod) + Rc * (z >> lod))] = 1;
       const turned = rotateOcc(coarse, Rc, turn), c = 2 ** (lod + scale);
-      const r = { kid: cs.kid, turn, scale, lod, mirrored: dist.info?.mirrored ?? null, cubes: dist.info?.cubes ?? 0, covered: 0, front: 0, behind: 0, level: 0, edge: 0, bad: 0, words: 0, wordsBad: 0, first: [] };
+      const r = { kid: cs.kid, turn, scale, lod, chunks: previewLodOf(world, lod).chunks.length, mirrored: dist.info?.mirrored ?? null, cubes: dist.info?.cubes ?? 0, covered: 0, front: 0, behind: 0, level: 0, edge: 0, bad: 0, words: 0, wordsBad: 0, first: [] };
       const cast = new Array(w * h).fill(null);
       for (let i = 0; i < w * h; i++){
         const px = i % w, py = (i / w) | 0, nx = (px + 0.5) / w * 2 - 1, ny = (py + 0.5) / h * 2 - 1;
@@ -5969,15 +6278,20 @@ window.previewSelftest = async function previewSelftest(opts = {}){
         }
         if (why && silhouette(i)){ r.edge++; why = null; }
         if (why){ r.bad++; if (r.first.length < 3) r.first.push({ px: [i % w, (i / w) | 0], why }); }
-        // The word: the hit voxel's, back through the turn. Not where the hit is within a
-        // sliver of its cell's edge on the face (two of its three grid coordinates whole
-        // to 2%), where the pixel can be either cell's.
-        const inside = a && (() => {
-          const px = i % w, py = (i / w) | 0, nx = (px + 0.5) / w * 2 - 1, ny = (py + 0.5) / h * 2 - 1;
+        /* The word: the hit voxel's, back through the turn. Only where rays a 32nd of a
+           pixel either way hit that same cell: nearer a cell's edge than that, the pixel can
+           be either cell's (the rasterizer places a vertex to a 256th of a pixel). It was
+           "not within 2% of the cell's edge" until the eight-chunk cases, whose cells are
+           one voxel and a pixel wide: on a face seen at a low angle a 256th of a pixel is
+           more than 2% of a voxel along the face, and 2 words of 2,498 at turn 46 were the
+           next voxel's. */
+        const inside = a && [[-1, -1], [1, -1], [-1, 1], [1, 1]].every(([sx, sy]) => {
+          const px = i % w, py = (i / w) | 0, nx = (px + 0.5 + sx / 32) / w * 2 - 1, ny = (py + 0.5 + sy / 32) / h * 2 - 1;
           let d = basis.fwd.map((v, k) => v + nx * basis.rightT[k] + ny * basis.upT[k]);
           const len = Math.hypot(...d); d = d.map(v => v / len);
-          return [0, 1, 2].filter(k => { const g = (cam.eye[k] + a.t * d[k] - pAt[k]) / c, f = g - Math.floor(g); return f > 0.02 && f < 0.98; }).length >= 2;
-        })();
+          const b = castGrid(cam.eye, d, pAt, c, Rc, turned);
+          return !!b && b.cell[0] === a.cell[0] && b.cell[1] === a.cell[1] && b.cell[2] === a.cell[2];
+        });
         if (words && a && inside && !(!cast[i] || alpha === 0)){
           const u = unturn(a.cell.map(v => v + 0.5), Rc, turn).map(v => Math.floor(v)), rgb = K.hash(u[0], u[1], u[2]);
           const want = attrRGB(attrOf8(rgb & 255, rgb >> 8 & 255, rgb >> 16 & 255)).map(v => v << 2), Q = words.px;
@@ -5993,6 +6307,58 @@ window.previewSelftest = async function previewSelftest(opts = {}){
     // A real frame on the canvas with the box open: drawn, and no GL error.
     draw();
     report.drawn = edit.previewInfo ? { ...edit.previewInfo } : null;
+    // The detail: the block in a box, by the page's own plan and clock.
+    { const K = kids[2], world = childOf(K.e), box = childBox(world, 0, 0);
+      const at = [ground.x, ground.y, ground.z].map((v, a) => Math.round(v + 0.5 - (box.lo[a] + box.hi[a]) / 2));
+      previewForget(world);
+      edit.detail = Infinity; edit.press = null;
+      edit.box = gizmo.fromPlacement(ctxOf(world), { world, at, turn: 0, scale: 0 }, { world, rest: null, lift: 0, picked: false });
+      renderView(w, h, 5, false, [0, 0, 0, 0], 'raster', fb);
+      const shot = () => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+        const i = drawPreview(w, h, fb, 0);
+        return i && { lod: i.lod, cubes: i.cubes, making: i.making ? i.making.lod : null, coarse: i.coarse, fine: i.fine, rest: i.rest, held: i.held };
+      };
+      const still = () => { shot(); edit.previewMoved = -1e9; return shot(); };
+      // Just opened: the coarse lod, twice, and no finer lod so much as listed.
+      const first = shot(), second = shot(), started = [...previewWorld(world).lods.keys()].sort();
+      edit.previewMoved = -1e9;
+      const seen = [];
+      let frames = 0, last = null;
+      for (; frames < 5000; frames++){
+        last = shot();
+        if (seen[seen.length - 1] !== last.lod) seen.push(last.lod);
+        if (last.lod === last.rest && last.making === null) break;
+      }
+      const after = shot();
+      // Every lod's cubes against every chunk of its grid, made one by one here.
+      const ctx = previewWorld(world), lods = [2, 1, 0].map(lod => {
+        const g = ctx.lods.get(lod), n = 2 ** Math.max(0, K.D - lod - 6);
+        let want = 0, showing = 0;
+        for (let cz = 0; cz < n; cz++) for (let cy = 0; cy < n; cy++) for (let cx = 0; cx < n; cx++){
+          const c = expandChunk(world.store, world.root, K.D, { lod, cx, cy, cz }, { lodRule: 'any', counts: ctx.counts }).count;
+          want += c; if (c) showing++;
+        }
+        return { lod, done: !!g?.done, cubes: g?.n ?? null, want, made: g?.chunks.length ?? null, showing, grid: n ** 3 };
+      });
+      // Moved: the finest lod under the moving budget. A held handle is moving too.
+      edit.previewMoved = performance.now();
+      const moved = shot();
+      edit.previewMoved = -1e9; edit.press = { grab: { kind: 'arrow', id: 'arrow:0:1' } };
+      const held = shot();
+      edit.press = null;
+      // So is a camera that turned (the box is where it was), and it rests again after.
+      shot(); edit.previewMoved = -1e9;
+      const rested = shot();
+      cam.yaw += 0.001;
+      const flown = shot();
+      cam.yaw -= 0.001;
+      shot(); edit.previewMoved = -1e9;
+      // The keys' function: a lod coarser twice, a third time nothing, then back to the bake's.
+      const keys = [];
+      for (const k of [-1, -1, -1, 1, 1]){ detailKey(k); keys.push({ k, detail: Number.isFinite(edit.detail) ? edit.detail : 'all', lod: still().lod }); }
+      report.detail = { first, second, started, seen, frames, last, after, lods, moved, held, rested, flown, keys, budget: gizmo.PREVIEW_MOVE_CUBES, glError: gl.getError() };
+      edit.note = ''; edit.noteUntil = 0; }
     // P turns it off: nothing drawn.
     edit.preview = false;
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -6004,8 +6370,9 @@ window.previewSelftest = async function previewSelftest(opts = {}){
     report.ghost = { aim: !!edit.aim?.drop, info: probe(5).info };
   } finally {
     setEditMode(false);
-    for (const id of ids){ const i = shelf.findIndex(e => e.id === id); if (i >= 0) shelf.splice(i, 1); }
+    for (const id of ids){ const i = shelf.findIndex(e => e.id === id); if (i >= 0){ const [gone] = shelf.splice(i, 1); if (childWorlds.has(gone)) previewForget(childWorlds.get(gone)); } }
     fillWorlds();
+    edit.detail = Infinity;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(col); gl.deleteRenderbuffer(dep);
     setPath(saved.path);

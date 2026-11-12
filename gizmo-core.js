@@ -510,3 +510,65 @@ export function cellBoxOf(map, x, y, z){
   }
   return { lo, hi };
 }
+
+/* ---- the preview's detail (2026-11-11, gizmo-log §9.5 Q1 and §11) --------------
+   Asked for after the first try: "when moving it can be low, when stopped it
+   should show the actual size that will be placed", with keys to choose. 64
+   cells across is a knight you can aim; it isn't the knight you get.
+
+   previewFine: the lod whose cells are the bake's own voxels. At ×1 and up
+   that's lod 0 (a child voxel is a 2^scale cube of parent voxels, and the
+   cube is drawn whole); at ½ and ¼ it's −scale, the *any* rule's lod, which
+   is what the bake makes (previewLod's note). Nothing finer can be shown,
+   since nothing finer is placed.
+
+   previewPlan: what to draw this frame, and what to make next. A lod is made
+   once a world, a few ms a frame, and kept, so the plan only reads which
+   lods are complete (`have(lod)`: its cubes, or undefined).
+     - The coarse lod (previewLod's, one chunk) comes first, whole, at once:
+       there's always something to draw.
+     - At rest it draws the finest complete lod down to `rest`, and asks for
+       the next finer one: each step is about four times the cubes of the
+       last, so the steps before the last cost a third of it, and the
+       picture sharpens as they land.
+     - `rest` is the bake's lod, or `detail` lods finer than the coarse one
+       if that's less (the keys; Infinity: all the way).
+     - It stops short of `rest` where the next lod would pass `restCubes` by
+       the estimate (four times the last): `held`. The D = 10 knight's lod 0
+       is 2.2 million cubes and 5 s of jobs (plan §5.2), which the default
+       2^22 lets through; a D = 12 child's would be ten times that.
+     - Moving, nothing is made, and it draws the finest complete lod of at
+       most `moveCubes` (2^18: the D = 8 knight's lod 0 is 134,000, so a
+       small child never changes while it moves), or the coarse one. The
+       turn and the place are uniforms either way; what's saved is the draw.
+     - No lod is more than 2^`span` cells across (16): the page packs a
+       chunk's place in the lod's grid as 10 bits an axis, and a chunk is 64
+       cells. Only a child of D > 16 meets it (flat ground from a file). */
+export const PREVIEW_REST_CUBES = 2 ** 22, PREVIEW_MOVE_CUBES = 2 ** 18, PREVIEW_SPAN = 16;
+const restFloor = (D, scale, coarse, span) => Math.min(coarse, Math.max(previewFine(scale), D - span));
+export const previewFine = scale => Math.max(0, -(scale ?? 0));
+export function previewPlan(D, scale, { detail = Infinity, moving = false, have = () => undefined, cells = PREVIEW_CELLS,
+                                        restCubes = PREVIEW_REST_CUBES, moveCubes = PREVIEW_MOVE_CUBES, span = PREVIEW_SPAN } = {}){
+  const coarse = previewLod(D, scale, cells), fine = Math.min(coarse, previewFine(scale)), rest = Math.max(restFloor(D, scale, coarse, span), coarse - Math.max(0, detail));
+  const out = { coarse, fine, rest, draw: null, make: null, held: false };
+  if (have(coarse) === undefined){ out.make = coarse; return out; }
+  let finest = coarse;
+  for (let l = coarse - 1; l >= rest; l--) if (have(l) !== undefined) finest = l;
+  if (moving){
+    out.draw = coarse;
+    for (let l = coarse - 1; l >= rest; l--) if (have(l) <= moveCubes) out.draw = l;
+    return out;
+  }
+  out.draw = finest;
+  if (finest > rest){ if (4 * have(finest) <= restCubes) out.make = finest - 1; else out.held = true; }
+  return out;
+}
+/* The keys: one lod coarser or finer at rest. `detail` is counted from the
+   coarse lod, so 0 is the 64 across of step 3; at the bake's own lod it's
+   Infinity again, which is "all the way" for whatever child and scale come
+   next. */
+export function detailStep(D, scale, detail, k, cells = PREVIEW_CELLS, span = PREVIEW_SPAN){
+  const coarse = previewLod(D, scale, cells), most = coarse - restFloor(D, scale, coarse, span);
+  const next = Math.max(0, Math.min(most, Math.min(detail, most) + k));
+  return next >= most ? Infinity : next;
+}
