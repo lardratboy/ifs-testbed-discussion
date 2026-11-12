@@ -129,8 +129,8 @@
     <label>ground <select id="clayGround"><option value="0">none, it floats</option><option value="1">flat ground</option></select></label>
     <div id="clayInfo"></div>
   </div>
-  <label id="editL" hidden>edit <button id="editToggle" title="edit mode: on clay, break and place blocks; in the kit, drop worlds from the shelf (B)">edit mode (B)</button></label>
-  <label id="placeL" hidden title="the shelf world a left click drops into the kit (1-8 in edit mode)">place <select id="placeWorld"></select></label>
+  <label id="editL" hidden>edit <button id="editToggle" title="edit mode: on clay, break and place blocks; in the kit and the shapes, place worlds from the shelf in a box with handles (B)">edit mode (B)</button></label>
+  <label id="placeL" hidden title="the shelf world a click opens a box for (1-8 in edit mode)">place <select id="placeWorld"></select></label>
   <div id="fileCtl">
     <label>file <button id="fileOpen" title="open .vdag files (or drop them anywhere on the page)">open…</button><button id="fileExport" title="save the world on screen as one .vdag file">export this world</button></label>
     <label>shelf <button id="shelfAdd" title="keep the world on screen, and this view of it, on the shelf">add this world</button><button id="shelfRemove" title="take the world on screen off the shelf">remove</button><button id="shelfExport" title="save every world on the shelf in one .vdag file">export all</button></label>
@@ -157,12 +157,18 @@ shift: ×8   wheel: speed   F: freeze cut
 H: show or hide these panels   T: wireframe
 [ / ]: seed − / +   R: a random seed
 drop .vdag files anywhere to open them
-B: edit mode, on clay, flat ground and the kit. Esc leaves
-  clay: left break, right place, middle take a colour
+B: edit mode. Esc leaves
+  clay, flat ground: left break, right place, middle take a colour
     wheel or - =: block side   1-8: colour
-  kit: left drops the shelf world, right undoes
-    wheel or - =: scale   Q / E: turn   G: snap 16 / voxel
+  the kit, the shapes: a click opens a box for the shelf world
+    drag an arrow: move   a ring: turn   a corner: double or halve
+    drag the box: slide it over the world   click elsewhere: put it there
+    Enter bakes the box   Esc closes it   shift-click drops at once
+    J L spin   I K tip   U O roll   M mirror   V underside to the face
+    wheel or - =: scale   G: snap 16 / voxel
     1-8: which shelf world (or the place menu)
+    right click or Z: undo, and pick the last one up
+    drag anywhere else, or right drag: look
   Z / shift-Z: undo / redo   alt-wheel: speed
 pad: L stick move, R stick look, RT/LT up/down
      A or L3 ×8, RB/LB speed ×2/÷2, Y freeze cut
@@ -238,9 +244,10 @@ pad: L stick move, R stick look, RT/LT up/down
    Edit mode (docs/edit-mode-log.md): B on clay or flat ground. A click is
    one step of edit-core's log, and the streamer's setRoot opens the
    transaction that shows it; the section "edit mode" below is the wiring. */
-import { createStore, createClasses, createCounts, prune, storeView, OH48, EMPTY } from './dag-core.js';
+import { createStore, createClasses, createCounts, prune, storeView, OH48, EMPTY, INV } from './dag-core.js';
 import { mortonXYZ, shownMask, quadsShown } from './chunk-core.js';
-import { createSceneLog, childFrame, dropAt, snapRef, Y_TURNS, bakeScene, placeMemoSize } from './scene-core.js';
+import { createSceneLog, childFrame, dropAt, snapRef, bakeScene, placeMemoSize } from './scene-core.js';
+import * as gizmo from './gizmo-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
 import { createWorld, createStreamer, worldSnapshot, createTailer, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
 import { aimAt, aimInAir, pick, boxOf, boxEdges, reachOf, createEditLog, createBlockTable, editedField, replay, createRepeat, PALETTE, MAX_BLOCK_LEVEL, AIR_PER_SIDE } from './edit-core.js';
@@ -1230,6 +1237,7 @@ function fillWorlds(){
 }
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
 const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id), isClay = id => id === 'clay';
+const isShape = id => id.startsWith('shape:'), takesWorlds = id => isKit(id) || isShape(id);
 // The kit: 12, 14 and 16 as planned (decision 7), and 10, small enough for the self-test.
 const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: `L=${L} (${(4 ** L).toLocaleString()}³)` }))
   : isKit(id) ? [10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
@@ -1245,8 +1253,9 @@ function fillDepth(){
   $('depthL').hidden = isLattice(state.world) || isFile(state.world); $('latticeCtl').hidden = !isLattice(state.world);
   $('kitCtl').hidden = !isKit(state.world);
   $('clayCtl').hidden = !isClay(state.world);
-  $('editL').hidden = !isClay(state.world) && !isKit(state.world);
-  $('placeL').hidden = !isKit(state.world);
+  // The world tool is the kit's and every shape's (gizmo-plan §7 step 2); blocks are clay's.
+  $('editL').hidden = !isClay(state.world) && !takesWorlds(state.world);
+  $('placeL').hidden = !takesWorlds(state.world);
   // A world on the shelf is the depth it is.
   if (isFile(state.world)){ state.depth = shelfEntry(state.world)?.D ?? state.depth; return; }
   if (isLattice(state.world)){ state.depth = state.lattice.D; fillLattice(); return; }
@@ -1634,7 +1643,7 @@ let W = null;                    // the current world: { id, store, root, D, sid
 const CLASSES_MAX = 300000;
 async function buildWorld(signal, gen){
   const t0 = performance.now();
-  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, clay = null, classes = null, file = null;
+  let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, clay = null, classes = null, file = null, shaped = false;
   if (isFile(state.world)){
     // Already data: the file's worker read it, or it was added from a world
     // built here. Nothing to build but the counts and the snapshot below.
@@ -1720,6 +1729,7 @@ async function buildWorld(signal, gen){
     ({ root } = store.fromField(D, fieldOf(shape, D)));
     label = shape.name;
     colour = { kind: 'shape', name: shape.name, D };
+    shaped = true;
   }
   if (gen !== buildGen) return false;
   // The counts and the snapshot hold the main thread (the build's last
@@ -1741,14 +1751,18 @@ async function buildWorld(signal, gen){
   const poseless = scatter || lattice || caves || clay || (file && ['scatter', 'lattice', 'caves', 'clay'].includes(file.colour?.kind));
   if (!poseless && store.size <= CLASSES_MAX) classes = createClasses(store, OH48);
   const snap = worldSnapshot(store, root, D, { counts, classes, colour });
-  const t2 = performance.now();
+  const t2 = performance.now(), toolWas = W?.edit?.kind;
   W = { id: state.world, label, store, root, D, side: 2 ** D, top: Math.max(0, D - 6), nodes: store.size, voxels: counts.of(root), counts,
         buildMs: tBuilt - t0, prepMs: t2 - t1, scatter, lattice, kit, caves, clay, file, colour, source: sourceOf(), classes: classes ? classes.size : null,
         // Made with the snapshot, as a tailer starts from what the snapshot holds.
         // Clay takes blocks and the kit takes worlds (scene-plan §4 Q3: blocks in the
         // kit wait for one log ordering both). Both have real stores, here, with an
         // interner. A clay world or a kit off the shelf is a read-only view.
-        edit: clay ? newEdit(store, root, counts) : kit ? newSceneEdit(store, root, counts, classes, kit.baseKeys) : null };
+        // A shape takes worlds too (gizmo-plan §7 step 2; vdagplacement §2.1): fromField
+        // built it here in a real store, and its colour is named, which is all a drop
+        // needs. Its keys as built are the snapshot's own copy.
+        edit: clay ? newEdit(store, root, counts) : kit ? newSceneEdit(store, root, counts, classes, kit.baseKeys)
+            : shaped ? newSceneEdit(store, root, counts, classes, snap.keys) : null };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
@@ -1757,7 +1771,12 @@ async function buildWorld(signal, gen){
   if (kit) showKit();
   if (clay) showClay();
   fillShelf();
-  if (edit.on && !W.edit) setEditMode(false);
+  // A box is of the world it was opened in. And edit mode doesn't stick to a world that
+  // can't be edited, or to one with the other tool: blocks hold the pointer's lock and
+  // the world tool has none, so going from clay to a shape with the mode on would leave
+  // a locked pointer with nothing to aim.
+  edit.box = null; edit.press = null; edit.hot = null;
+  if (edit.on && W.edit?.kind !== toolWas) setEditMode(false);
   showEdit();
   return true;
 }
@@ -1955,8 +1974,15 @@ function padInput(){
    log before the next frame starts. Held buttons repeat from the frame loop. */
 const edit = { on: false, locked: false, noLock: params.has('nolock'), level: 0, slot: 0, colour: PALETTE[0],
                aim: null, far: null, repeat: createRepeat(), held: new Map(), wheel: 0, note: '', noteUntil: 0,
-               // The world tool (scene-plan step 4): which shelf world, which of Y_TURNS, 2^scale, the snap.
-               entry: null, turn: 0, scale: 0, grid: 16 };
+               // The world tool (scene-plan step 4, gizmo-plan step 2): which shelf world, the turn
+               // you hold (one of dag-core's 48, in the floor's frame), 2^scale, the snap, and
+               // "underside to the face" (V).
+               entry: null, turn: 0, scale: 0, grid: 16, under: false,
+               // The placement box when one is open: a gizmo-core state, with its world, the face
+               // it was opened on (`rest`), the turn that face gave it (`lift`) and whether an
+               // undo picked it up. Then the pointer in CSS pixels (null: the middle of the
+               // view), the button that's down, and the handle under the pointer.
+               box: null, pointer: null, press: null, hot: null };
 const newEdit = (store, root, counts) => {
   const log = createEditLog(root);
   return { kind: 'blocks', log, base: root, tailer: createTailer(store, { counts, log }), table: createBlockTable(), field: null,
@@ -1973,8 +1999,9 @@ const newSceneEdit = (store, root, counts, classes, baseKeys) => {
 };
 const isScene = () => W?.edit?.kind === 'scene';
 
-/* ---- the world tool: shelf worlds dropped into the kit ----------------------
-   docs/scene-plan.md §1.3 and step 4. A shelf entry is data (its keys), so a child
+/* ---- the world tool: shelf worlds placed in the kit, or in a shape ------------
+   docs/scene-plan.md §1.3 and step 4; the placement box, further down, is
+   docs/gizmo-plan.md step 2. A shelf entry is data (its keys), so a child
    is a storeView over them, made once an entry: the scene log registers a world
    by identity, and scene-core's memos (the import, the prepared child) are keyed
    by its store, so the tenth knight imports nothing. A baked entry's skin comes
@@ -2004,8 +2031,10 @@ function childBox(world, turn, scale){
   return b;
 }
 const placeEntry = () => shelfEntry(edit.entry) ?? shelf[0] ?? null;
-// Scales from ¼ to ×4, where the child still fits in the kit (D_child + scale ≤ D).
+// Scales from ¼ to ×4, where the child still fits in the world (D_child + scale ≤ D).
 const scaleRange = e => [Math.max(-2, -e.D), Math.min(2, W.D - e.D)];
+// What gizmo-core asks of a child: its box at a turn and a scale, and where it may go.
+const ctxOf = world => ({ boxOf: (turn, scale) => childBox(world, turn, scale), side: W.side, scales: scaleRange(world), grid: edit.grid });
 function fillPlace(){
   const sel = $('placeWorld'), e = placeEntry();
   sel.innerHTML = '';
@@ -2013,33 +2042,66 @@ function fillPlace(){
   else { sel.disabled = false; for (const s of shelf) sel.add(new Option(s.name, s.id)); sel.value = e.id; }
 }
 function setEntry(id){
-  if (!shelfEntry(id)) return false;
-  edit.entry = id; fillPlace(); updateAim(); showEdit();
+  const e = shelfEntry(id);
+  if (!e) return false;
+  edit.entry = id; fillPlace();
+  // An open box takes the new world where it stands: the same pivot, turn and (if it fits) scale.
+  const B = edit.box, world = B && childOf(e);
+  if (B && world !== B.world){
+    const [lo, hi] = scaleRange(world), scale = Math.max(lo, Math.min(hi, B.scale));
+    if (lo > hi || childBox(world, B.turn, scale).empty) say(`<span class="warn">${esc(e.name)} can't go in this box (${lo > hi ? 'too large for this world' : 'it\'s empty'})</span>`);
+    else edit.box = gizmo.settle(ctxOf(world), { ...B, world, scale });
+  }
+  updateAim(); showEdit();
   return true;
 }
-const setTurn = i => { edit.turn = (i % 4 + 4) % 4; updateAim(); showEdit(); };
+// One of the 48 (dag-core's Oh encoding): 0 upright and unturned, 41 a quarter about y, 1 a mirror.
+const setTurn = e => { edit.turn = ((e % 48) + 48) % 48; updateAim(); showEdit(); };
+const setUnder = on => { edit.under = !!on; updateAim(); showEdit(); };
 const setScale = v => { edit.scale = v; updateAim(); showEdit(); };
 const setGrid = g => { edit.grid = g; updateAim(); showEdit(); };
-/* The aim of the world tool: the first voxel the crosshair meets, any distance
-   away (a block's reach is about lod 0; a drop is seen from where it's made), and
-   the placement dropAt makes of it, or why not. */
+/* The pointer's ray. The world tool has a free cursor (gizmo-plan §4, answered A), so
+   it aims where the pointer is, not at the middle of the view. With no pointer yet (a
+   page that hasn't seen the mouse, a selftest) it's the middle, and the direction is
+   fwd() itself, bit for bit, which is what the crosshair aimed with. The same
+   arithmetic as viewProj: half the field of view is 0.45 rad, up and down. */
+function pointerRay(px = edit.pointer){
+  const f = fwd();
+  if (!px) return { o: cam.eye, d: f };
+  const k = Math.tan(0.45), r = norm(cross(f, [0, 1, 0])), u = cross(r, f);
+  const x = (2 * px[0] / innerWidth - 1) * k * innerWidth / innerHeight, y = (1 - 2 * px[1] / innerHeight) * k;
+  return { o: cam.eye, d: [f[0] + r[0] * x + u[0] * y, f[1] + r[1] * x + u[1] * y, f[2] + r[2] * x + u[2] * y] };
+}
+// Where a point of the world is on the page, in CSS pixels, or null behind the eye.
+function screenOf(p){
+  const f = fwd(), r = norm(cross(f, [0, 1, 0])), u = cross(r, f), v = [p[0] - cam.eye[0], p[1] - cam.eye[1], p[2] - cam.eye[2]], d = dot(v, f);
+  if (d <= 0) return null;
+  const k = Math.tan(0.45);
+  return [(dot(v, r) / d / (k * innerWidth / innerHeight) + 1) / 2 * innerWidth, (1 - dot(v, u) / d / k) / 2 * innerHeight];
+}
+/* The aim of the world tool: the first voxel under the pointer, any distance away (a
+   block's reach is about lod 0; a drop is seen from where it's made), and the placement
+   dropAt makes of it, or why not. With a box open it's where a click would move the box,
+   so it's the box's world, turn and scale. With none, the turn is the one you hold, lifted
+   onto the face if "underside to the face" is on (`lift`, gizmo-core's upTo). */
 function dropAim(){
-  const E = W.edit, e = placeEntry();
-  if (!e) return { why: 'the shelf is empty: open a .vdag file, or add a world, to drop it here' };
-  const [lo, hi] = scaleRange(e);
-  if (lo > hi) return { why: `<span class="warn">${esc(e.name)} is D = ${e.D}, larger than the kit (D = ${W.D}) even at ¼</span>` };
-  edit.scale = Math.max(lo, Math.min(hi, edit.scale));
-  const hit = pick(W.store, E.log.root, W.D, cam.eye, fwd());
+  const E = W.edit, B = edit.box, e = B ? null : placeEntry();
+  if (!B && !e) return { why: 'the shelf is empty: open a .vdag file, or add a world, to drop it here' };
+  const world = B ? B.world : childOf(e), [lo, hi] = scaleRange(world);
+  if (lo > hi) return { why: `<span class="warn">${esc(world.name)} is D = ${world.D}, larger than this world (D = ${W.D}) even at ¼</span>` };
+  if (!B) edit.scale = Math.max(lo, Math.min(hi, edit.scale));
+  const ray = pointerRay(), hit = pick(W.store, E.log.root, W.D, ray.o, ray.d);
   if (!hit) return { why: 'nothing to drop on that way' };
-  const world = childOf(e), turn = Y_TURNS[edit.turn], scale = edit.scale, box = childBox(world, turn, scale);
-  if (box.empty) return { hit, why: `<span class="warn">${esc(e.name)} is empty</span>` };
+  const lift = !B && edit.under && hit.axis >= 0 ? gizmo.upTo(hit.axis, hit.normal) : 0;
+  const turn = B ? B.turn : gizmo.openTurn(edit.turn, hit, edit.under), scale = B ? B.scale : edit.scale, box = childBox(world, turn, scale);
+  if (box.empty) return { hit, why: `<span class="warn">${esc(world.name)} is empty</span>` };
   const ref = edit.grid > 1 ? snapRef(E.log.placements(), world, turn, scale) : null;
   const at = dropAt(hit, box, { grid: edit.grid, ref });
   if (!at) return { hit, why: 'the eye is inside what it hit' };
   const ghost = { lo: at.map((v, i) => v + box.lo[i]), hi: at.map((v, i) => v + box.hi[i]) };
   // As a block on the player is refused: the eye would be inside rock.
   if (cam.eye.every((v, i) => v >= ghost.lo[i] && v <= ghost.hi[i])) return { hit, ghost, why: 'too close: it would land on the eye' };
-  return { hit, ghost, drop: { world, at, turn, scale }, snapped: !!ref };
+  return { hit, ghost, drop: { world, at, turn, scale }, snapped: !!ref, lift };
 }
 const hasEdits = () => !!W?.edit && (W.edit.log.count > 0 || W.root !== W.edit.base);
 function updateAim(){
@@ -2054,8 +2116,9 @@ function updateAim(){
   return edit.aim;
 }
 /* One step of the log, and the transaction that shows it. `kind`: break, place,
-   undo, redo. Returns true if the world changed. */
-function editStep(kind){
+   drop (at the aim), bake (the placement `p`, a box's), undo, redo. Returns true if
+   the world changed. */
+function editStep(kind, p = null){
   const E = W?.edit;
   if (!E) return false;
   const t0 = performance.now();
@@ -2065,9 +2128,11 @@ function editStep(kind){
   else if (E.kind === 'scene'){
     // The first drop of a world imports it, and each new turn or scale prepares it:
     // the bake is all of logMs, on this thread (scene-plan §1.1).
-    const a = updateAim();
-    if (kind === 'drop' && a?.drop) step = E.log.drop(W.store, W.D, a.drop);
-    if (kind === 'drop' && a?.drop && !step) say(`${esc(a.drop.world.name)} would land wholly outside the world`);
+    const drop = kind === 'bake' ? p : kind === 'drop' ? updateAim()?.drop : null;
+    if (drop) step = E.log.drop(W.store, W.D, drop);
+    if (drop && !step) say(`${esc(drop.world.name)} would land wholly outside the world`);
+    // To the log, the tail and the HUD's edit line a baked box is a drop like any other.
+    if (kind === 'bake') kind = 'drop';
   } else {
     const a = updateAim();
     if (kind === 'break' && a?.breakAt) step = E.log.erase(W.store, W.D, a.breakAt);
@@ -2102,18 +2167,21 @@ const setLevel = l => { edit.level = Math.max(0, Math.min(MAX_BLOCK_LEVEL, l)); 
 function editWheel(dy){
   edit.wheel += dy;
   if (Math.abs(edit.wheel) < 60) return;
-  if (isScene()) setScale(edit.scale - Math.sign(edit.wheel));
+  if (isScene()) scaleStep(-Math.sign(edit.wheel));
   else setLevel(edit.level - Math.sign(edit.wheel));
   edit.wheel = 0;
 }
 function say(html, ms = 2500){ edit.note = html; edit.noteUntil = performance.now() + ms; showEdit(); }
 function setEditMode(on, { lock = true } = {}){
-  if (on && !W?.edit){ say('<span class="warn">edit mode works on clay, flat ground and the kit so far</span>'); return false; }
+  if (on && !W?.edit){ say('<span class="warn">edit mode works on clay and flat ground (blocks), the kit and the shapes (worlds) so far</span>'); return false; }
   edit.on = on;
   edit.repeat.clear(); edit.held.clear(); edit.wheel = 0;
+  edit.box = null; edit.press = null; edit.hot = null; edit.pointer = null;
+  canvas.style.cursor = '';
   keys.clear();
-  $('cross').hidden = !on;
-  if (on){ canvas.focus(); edit.noLock = params.has('nolock') || !lock; lockPointer(); updateAim(); }
+  // The world tool has a free cursor and no crosshair (gizmo-plan §4): handles need a pointer.
+  $('cross').hidden = !on || isScene();
+  if (on){ canvas.focus(); edit.noLock = params.has('nolock') || !lock; if (!isScene()) lockPointer(); updateAim(); }
   else { if (document.pointerLockElement === canvas) document.exitPointerLock(); edit.aim = null; saveView(); }
   showEdit();
   return on;
@@ -2137,24 +2205,35 @@ function editKey(e){
   const mod = e.metaKey || e.ctrlKey || e.altKey;
   if (e.code === 'KeyB' && !mod && !e.repeat){ setEditMode(!edit.on); return true; }
   if (!edit.on) return false;
-  if (e.code === 'Escape'){ setEditMode(false); return true; }
+  // Esc closes an open box first, and bakes nothing; then it leaves edit mode.
+  if (e.code === 'Escape'){ if (isScene() && edit.box) closeBox(); else setEditMode(false); return true; }
   // Held Z repeats at the keyboard's rate: an edit that's waiting jumps to the latest.
-  if (e.code === 'KeyZ'){ e.preventDefault(); editStep(e.shiftKey ? 'redo' : 'undo'); return true; }
+  if (e.code === 'KeyZ'){
+    e.preventDefault();
+    if (isScene()){ if (e.shiftKey) sceneRedo(); else sceneUndo(); }
+    else editStep(e.shiftKey ? 'redo' : 'undo');
+    return true;
+  }
   if (mod) return false;
   // One tool a world for now (scene-plan §4 Q3), so Tab says which, and why.
   if (e.code === 'Tab'){
     e.preventDefault();
-    say(isScene() ? 'blocks in the kit come after this goal: one log has to order blocks and drops (scene-plan §4 Q3)' : 'worlds go into the kit so far: clay takes blocks');
+    say(isScene() ? 'blocks in the kit and the shapes come after the box: one log has to order blocks and drops (gizmo-plan §7 step 6)' : 'worlds go into the kit and the shapes so far: clay takes blocks');
     return true;
   }
   if (isScene()){
     const digit = /^Digit([1-8])$/.exec(e.code);
     if (digit){ const s = shelf[+digit[1] - 1]; if (s) setEntry(s.id); else say(`no world ${digit[1]} on the shelf`); return true; }
-    if (e.code === 'KeyQ'){ setTurn(edit.turn - 1); return true; }
-    if (e.code === 'KeyE'){ setTurn(edit.turn + 1); return true; }
+    // Q and E fly again (they turned about y until the box came): the turns are U I O J K L, laid
+    // out as Q W E A S D, and they mean what they look like from where you stand.
+    const turn = TURN_KEYS[e.code];
+    if (turn){ turnKey(turn); return true; }
+    if (e.code === 'KeyM'){ mirrorKey(); return true; }
+    if (e.code === 'KeyV' && !e.repeat){ setUnder(!edit.under); return true; }
     if (e.code === 'KeyG'){ setGrid(edit.grid > 1 ? 1 : 16); return true; }
-    if (e.code === 'Minus'){ setScale(edit.scale - 1); return true; }
-    if (e.code === 'Equal'){ setScale(edit.scale + 1); return true; }
+    if (e.code === 'Minus'){ scaleStep(-1); return true; }
+    if (e.code === 'Equal'){ scaleStep(1); return true; }
+    if (e.code === 'Enter' || e.code === 'NumpadEnter'){ if (!e.repeat) bakeBox(); return true; }
     return false;
   }
   const digit = /^Digit([1-8])$/.exec(e.code);
@@ -2166,13 +2245,9 @@ function editKey(e){
 canvas.addEventListener('mousedown', e => {
   if (!edit.on) return;
   e.preventDefault();
+  // The world tool has no lock, and acts on release: a press may be a drag (a handle, or a look).
+  if (isScene()){ scenePress(e); return; }
   if (!edit.locked && !edit.noLock){ lockPointer(); return; }   // this click only takes the mouse back
-  // The world tool doesn't repeat: a held button would drop a world every few frames.
-  if (isScene()){
-    if (e.button === 0 && !e.ctrlKey) editStep('drop');
-    else if (e.button === 2 || e.button === 0) editStep('undo');
-    return;
-  }
   if (e.button === 1){ takeColour(); return; }
   // Ctrl-click is a Mac's right click, and arrives as button 0.
   const kind = e.button === 2 || (e.button === 0 && e.ctrlKey) ? 'place' : e.button === 0 ? 'break' : null;
@@ -2185,12 +2260,169 @@ addEventListener('mouseup', e => {
   const kind = edit.held.get(e.button);
   if (kind){ edit.held.delete(e.button); edit.repeat.release(kind); }
 });
-addEventListener('blur', () => { edit.repeat.clear(); edit.held.clear(); });
+addEventListener('blur', () => { edit.repeat.clear(); edit.held.clear(); edit.press = null; });
 canvas.addEventListener('contextmenu', e => { if (edit.on) e.preventDefault(); });
 canvas.addEventListener('mousemove', e => {
-  if (!edit.on) return;
+  if (!edit.on || isScene()) return;
   cam.yaw -= e.movementX * 0.002;
   cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch - e.movementY * 0.002));
+});
+/* ---- the placement box (docs/gizmo-plan.md step 2, docs/gizmo-log.md) ------------
+   A click used to be a drop. Now a click opens a box where the drop would have
+   landed, handles and keys change it, and Enter bakes it: one log.drop, one flip, as
+   before. Nothing below the page changed. Every decision about the box is
+   gizmo-core.js's (what a handle is, what a drag ends in, what a key turns), held in
+   Node by test/gizmo-core.test.js; this section passes it the pointer's ray and the
+   child's boxes, and draws what comes back.
+
+   **A free cursor** (plan §4, answered A): the world tool takes no pointer lock.
+   Left on a handle drags it; left anywhere else, or right, drags the view as the
+   page does outside edit mode; a press that doesn't move four pixels is a click.
+   So the tool acts on release, not on press as blocks do.
+
+   **Nothing is baked during a drag**: a bake is 0.1 to 0.3 s for a knight's first
+   copy at a turn (vdagplacement §6). The box is lines; the DAG is touched once, at
+   Enter. Opening, turning and dragging a box interns nothing in the world's store
+   (the child's boxes are walked in its own), which sceneSelftest holds.
+
+   **Undo picks the last one up** (plan §8 Q4): Z or a right click undoes the latest
+   drop and opens its box where it stood. Enter puts it back (the same root id, if
+   it wasn't moved), Esc leaves it undone, and Z again goes on to the one before. A
+   box a click opened is only closed by Z: there's nothing of it in the log. */
+const TURN_KEYS = { KeyJ: 'spinLeft', KeyL: 'spinRight', KeyI: 'tipAway', KeyK: 'tipToward', KeyU: 'rollLeft', KeyO: 'rollRight' };
+function openBox(p, { rest = null, lift = 0, picked = false } = {}){
+  edit.box = gizmo.fromPlacement(ctxOf(p.world), p, { world: p.world, rest, lift, picked });
+  edit.hot = null;
+  showEdit();
+}
+function closeBox(){ edit.box = null; edit.press = null; edit.hot = null; updateAim(); showEdit(); }
+/* A click on the world. With no box it opens one at the aim; with one, the box
+   goes there ("no, over there" is one click). Shift drops at once, as a click
+   always did, for stamping copies. */
+function sceneClick(shift = false){
+  const a = updateAim();
+  if (shift) return editStep('drop');
+  if (!a?.drop){ if (a?.why) say(a.why); return false; }
+  const B = edit.box, rest = { axis: a.hit.axis, normal: a.hit.normal };
+  if (B) edit.box = gizmo.fromPlacement(ctxOf(B.world), a.drop, { ...B, rest });
+  else openBox(a.drop, { rest, lift: a.lift });
+  showEdit();
+  return true;
+}
+function bakeBox(){
+  const B = edit.box;
+  if (!B) return false;
+  const ctx = ctxOf(B.world), p = { world: B.world, ...gizmo.placementOf(ctx, B) }, b = gizmo.boxAt(ctx, B);
+  // As a drop on the eye is refused: the eye would be inside rock.
+  if (cam.eye.every((v, i) => v >= b.lo[i] && v <= b.hi[i])){ say('<span class="warn">the eye is inside the box: fly out of it, then Enter</span>'); return false; }
+  if (!editStep('bake', p)) return false;
+  // The next box opens turned and sized as this one was.
+  edit.turn = gizmo.closeTurn(B.turn, B.lift); edit.scale = B.scale;
+  closeBox();
+  return true;
+}
+function sceneUndo(){
+  const B = edit.box;
+  if (B){ closeBox(); if (!B.picked) return true; }
+  const live = W.edit.log.placements(), last = live[live.length - 1];
+  if (!editStep('undo')) return !!B;
+  openBox(last, { picked: true });
+  return true;
+}
+function sceneRedo(){ if (edit.box) closeBox(); return editStep('redo'); }
+/* The keys. With a box open they turn the box. With none they turn what you hold,
+   which is in the floor's frame: so with "underside to the face" on a wall, a spin
+   is about the wall's normal, and the others are still as you see them (the lift
+   on, the turn, the lift off). */
+function turnKey(name){
+  const [axis, quarters] = gizmo.viewTurn(cam.yaw, name), B = edit.box;
+  if (B){ edit.box = gizmo.turnAbout(ctxOf(B.world), B, axis, quarters); showEdit(); return; }
+  const lift = edit.aim?.lift ?? 0;
+  setTurn(name.startsWith('spin') ? gizmo.turned(edit.turn, 1, quarters) : gizmo.closeTurn(gizmo.turned(gizmo.closeTurn(edit.turn, INV[lift]), axis, quarters), lift));
+}
+// Left for right as you see it: across the horizontal axis nearest your right.
+function mirrorKey(){
+  const axis = gizmo.viewAxes(cam.yaw).right[0], B = edit.box;
+  if (B){ edit.box = gizmo.mirrorAcross(ctxOf(B.world), B, axis); showEdit(); return; }
+  const lift = edit.aim?.lift ?? 0;
+  setTurn(gizmo.closeTurn(gizmo.mirrored(gizmo.closeTurn(edit.turn, INV[lift]), axis), lift));
+}
+/* Halve or double. An open box keeps the face it rests on and its pivot across
+   that face, so a knight on a floor grows up from the floor (a box an undo picked
+   up has no face on record, and keeps its low y). */
+function scaleStep(k){
+  const B = edit.box;
+  if (!B){ setScale(edit.scale + k); return; }
+  const anchor = [0, 0, 0];
+  if (B.rest && B.rest.axis >= 0) anchor[B.rest.axis] = B.rest.normal > 0 ? -1 : 1; else anchor[1] = -1;
+  edit.box = gizmo.scaleBy(ctxOf(B.world), B, k, anchor);
+  showEdit();
+}
+/* The handles now, for the pointer and for the draw. `pixel` is in CSS pixels, as
+   the pointer is, so a handle is the same size on any screen density. */
+const gizmoView = () => ({ eye: cam.eye, fwd: fwd(), pixel: 2 * Math.tan(0.45) / innerHeight });
+function gizmoNow(){
+  const B = edit.box, ctx = ctxOf(B.world), held = edit.press?.grab;
+  return { ctx, box: gizmo.boxAt(ctx, B), handles: gizmo.handlesOf(ctx, B, gizmoView(), held && held.kind !== 'body' ? held.id : null) };
+}
+const CLICK_PX = 4;      // a press that moves less is a click
+function scenePress(e){
+  canvas.focus();
+  edit.pointer = [e.clientX, e.clientY];
+  // Ctrl-click is a Mac's right click, and arrives as button 0.
+  const button = e.button === 2 || (e.button === 0 && e.ctrlKey) ? 'right' : e.button === 0 ? 'left' : null;
+  if (!button || edit.press) return;
+  const p = edit.press = { button, raw: e.button, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, shift: e.shiftKey, grab: null, drag: null, off: [0, 0] };
+  if (button !== 'left' || !edit.box) return;
+  const B = edit.box, g = gizmoNow(), ray = pointerRay(), hit = gizmo.hitHandle(g.handles, ray, g.box);
+  if (!hit) return;
+  p.grab = hit;
+  p.drag = gizmo.startDrag(g.ctx, B, hit, ray);
+  if (hit.kind === 'body'){
+    /* The body slides over the world by the click's own rule: dropAt on what's under
+       the pointer. Under the pointer less where it took hold, or the box would jump
+       to put its foot there: the pick goes through where the foot's middle would be.
+       The foot is the middle of the face the box rests on, a quarter voxel inside
+       the surface and off the voxel's edge, so a box that hasn't been moved picks
+       the voxel it stands on. */
+    const rest = B.rest && B.rest.axis >= 0 ? B.rest : { axis: 1, normal: 1 };
+    const foot = g.box.lo.map((lo, i) => i === rest.axis ? (rest.normal > 0 ? lo : g.box.hi[i]) - 0.25 * rest.normal : (lo + g.box.hi[i]) / 2 - 0.25), at = screenOf(foot);
+    if (at) p.off = [e.clientX - at[0], e.clientY - at[1]];
+  }
+}
+function sceneDrag(p){
+  const B = p.drag.from, ctx = ctxOf(B.world);
+  if (p.grab.kind !== 'body'){ edit.box = gizmo.dragTo(ctx, p.drag, pointerRay()); return; }
+  const ray = pointerRay([edit.pointer[0] - p.off[0], edit.pointer[1] - p.off[1]]), hit = pick(W.store, W.edit.log.root, W.D, ray.o, ray.d);
+  const ref = edit.grid > 1 ? snapRef(W.edit.log.placements(), B.world, B.turn, B.scale) : null;
+  const at = hit ? dropAt(hit, childBox(B.world, B.turn, B.scale), { grid: edit.grid, ref }) : null;
+  edit.box = gizmo.dragTo(ctx, p.drag, ray, at);
+  if (at) edit.box = { ...edit.box, rest: { axis: hit.axis, normal: hit.normal } };
+}
+// On the window, so a drag goes on when the pointer leaves the canvas.
+addEventListener('mousemove', e => {
+  if (!edit.on || !isScene()) return;
+  const p = edit.press;
+  if (p || e.target === canvas) edit.pointer = [e.clientX, e.clientY];
+  if (!p) return;
+  if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) < CLICK_PX) return;
+  p.moved = true;
+  if (p.grab && edit.box) sceneDrag(p);
+  else {
+    cam.yaw -= (e.clientX - p.lx) * 0.004;
+    cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch - (e.clientY - p.ly) * 0.004));
+  }
+  p.lx = e.clientX; p.ly = e.clientY;
+  showEdit();
+});
+addEventListener('mouseup', e => {
+  const p = edit.press;
+  if (!p || e.button !== p.raw) return;
+  edit.press = null;
+  if (!edit.on || !isScene()) return;
+  if (p.moved){ if (!p.grab) saveView(); return; }       // a drag: it was done as it went
+  if (p.button === 'right') sceneUndo();
+  else if (!p.grab) sceneClick(p.shift);                  // a click on a handle or the box does nothing
 });
 /* After service: did the frame just move to a new root? This frame's draw shows
    it. The near plane follows the distance to the nearest voxel, and a block placed
@@ -2226,6 +2458,7 @@ const medianOf = a => { const s = [...a].sort((x, y) => x - y); return s.length 
 function showEdit(){
   const bar = $('editBar'), E = W?.edit, now = performance.now(), note = now < edit.noteUntil ? edit.note : '';
   $('editToggle').textContent = edit.on ? 'leave edit mode (B)' : 'edit mode (B)';
+  $('cross').hidden = !edit.on || isScene();
   bar.hidden = !edit.on && !note;
   if (bar.hidden) return;
   const sw = $('editSwatches');
@@ -2250,14 +2483,28 @@ function showEdit(){
     : 'nothing to click that way';
   $('editNote').innerHTML = `block side ${side}   ${ops ? `${ops} edit${ops === 1 ? '' : 's'}, not saved: a link or a file can't hold them yet` : 'no edits'}` + (why ? `\n${why}` : '');
 }
-/* The world tool's bar: what a left click drops, how, and why it won't. */
-const TURN_NAMES = ['unturned', 'a quarter turn', 'half a turn', 'three quarters'];
+/* The world tool's bar: what a click opens or what the box holds, how it's turned,
+   and why a click won't. A turn is named by where it sends the child's underside
+   and its front (+z), which is what the box's two marks show. */
+function turnName(e){
+  const f = gizmo.frameOf(e), dir = ([a, sign]) => (sign > 0 ? '+' : '−') + 'xyz'[a];
+  return `${f.down[0] === 1 ? (f.down[1] < 0 ? 'upright' : 'upside down') : `underside to ${dir(f.down)}`}, front to ${dir(f.front)}${f.mirrored ? ', mirrored' : ''}`;
+}
 const scaleName = s => s === 0 ? '×1' : s > 0 ? `×${2 ** s}` : `${s === -1 ? '½' : '¼'}`;
 function showDrop(note){
-  const E = W.edit, e = placeEntry(), a = edit.aim, n = E.log.count;
-  const what = e ? `place <b>${esc(e.name)}</b> (D = ${e.D})   ${TURN_NAMES[edit.turn]}   scale ${scaleName(edit.scale)}   snap ${edit.grid > 1 ? `${edit.grid}${a?.drop ? a.snapped ? ', to the first copy' : ', first copy: to the voxel' : ''}` : 'to the voxel'}` : '';
-  const why = note || a?.why || '';
-  $('editNote').innerHTML = [what, `${n ? `${n} drop${n === 1 ? '' : 's'}, not saved: a link or a file can't hold them yet (SCNE)` : 'no drops'}`, why].filter(Boolean).join('\n');
+  const E = W.edit, B = edit.box, e = placeEntry(), a = edit.aim, n = E.log.count;
+  const snap = `snap ${edit.grid > 1 ? `${edit.grid}${!B && a?.drop ? a.snapped ? ', to the first copy' : ', first copy: to the voxel' : ''}` : 'to the voxel'}`;
+  let what = '', how = '';
+  if (B){
+    const b = gizmo.boxAt(ctxOf(B.world), B);
+    what = `<b>${esc(B.world.name)}</b> in the box   ${turnName(B.turn)}   scale ${scaleName(B.scale)}   ${b.hi.map((v, i) => v - b.lo[i]).join(' × ')} at ${b.lo.join(', ')}   ${snap}`;
+    how = 'drag an arrow, a ring, a corner or the box   J L I K U O turn   M mirror   - = size   Enter bakes   Esc closes';
+  } else if (e){
+    what = `place <b>${esc(e.name)}</b> (D = ${e.D})   ${turnName(edit.turn)}${edit.under ? ', underside to the face' : ''}   scale ${scaleName(edit.scale)}   ${snap}`;
+    how = 'click opens a box   shift-click drops at once';
+  }
+  const why = note || (!B && a?.why) || '';
+  $('editNote').innerHTML = [what, `${n ? `${n} drop${n === 1 ? '' : 's'}, not saved: a link or a file can't hold them yet (SCNE)` : 'no drops'}`, why || how].filter(Boolean).join('\n');
 }
 /* The outline, after the frame's blit: white for the block a left click breaks,
    the colour you hold for the one a right click places. Each is drawn dark and
@@ -2341,9 +2588,10 @@ function showTriangles(){
     `raster ${k(view.triangles)} exposed of ${k(12 * view.instances)} sent` +
     (view.rayChunks ? `\ntraced ${view.rayChunks} chunks: ${k(boxes)} in boxes, ${screen} full-screen` : '');
 }
+const AXIS_COLOURS = [[0.95, 0.38, 0.38], [0.5, 0.86, 0.42], [0.42, 0.62, 1]], CORNER_COLOUR = [1, 0.84, 0.35];
 function drawOutline(w, h){
-  const a = edit.aim;
-  if (!a) return;
+  const a = edit.aim, B = isScene() ? edit.box : null;
+  if (!a && !B) return;
   const near = 0.05, M = viewProj(w / h, near, view.far), f = fwd(), dpr = Math.min(devicePixelRatio || 1, 2);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, w, h);
@@ -2363,9 +2611,42 @@ function drawOutline(w, h){
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, edges.length / 6);
     }
   };
-  // The world tool's ghost: the dropped world's content box where it would land,
-  // pale blue, or orange when it can't (on the eye).
+  // Any lines (gizmo-core's segments, in voxels), dark and wide first like the boxes.
+  const lines = (segs, width, rgb) => {
+    const edges = gizmo.clipSegments(segs, cam.eye, f, near * 1.01);
+    if (!edges.length) return;
+    gl.bufferData(gl.ARRAY_BUFFER, edges, gl.STREAM_DRAW);
+    for (const [wd, colour] of [[(width + 1.75) * dpr, [0, 0, 0]], [width * dpr, rgb]]){
+      gl.uniform1f(LU.uWidth, wd);
+      gl.uniform3fv(LU.uColour, colour);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, edges.length / 6);
+    }
+  };
+  // Where the child's underside (orange diagonals) and front (a white arrow up its
+  // middle, a flag toward its +x) are: all a wire box can say of a turn.
+  const marks = (ctx, state) => { const m = gizmo.marksOf(ctx, state); lines(m.under, 1.25, [0.95, 0.6, 0.3]); lines(m.front, 1.5, [1, 1, 1]); };
+  if (B){
+    /* The open box: its edges, its marks, then every handle far to near (there's no
+       depth test, so the near ones go on top, which is also the order a ray takes
+       them in). The handle under the pointer, or the one held, is white. */
+    const g = gizmoNow(), p = edit.press, inside = cam.eye.every((v, i) => v >= g.box.lo[i] && v <= g.box.hi[i]);
+    const over = p ? p.grab : edit.pointer ? gizmo.hitHandle(g.handles, pointerRay(), g.box) : null;
+    edit.hot = over ? over.id : null;
+    canvas.style.cursor = !over ? '' : over.kind === 'body' ? 'move' : p ? 'grabbing' : 'grab';
+    box(g.box, inside ? [0.85, 0.55, 0.35] : over?.kind === 'body' ? [0.8, 0.9, 1] : [0.55, 0.75, 1]);
+    marks(g.ctx, B);
+    for (const hd of g.handles){
+      const hot = hd.id === edit.hot;
+      lines(hd.segs, hd.width ?? (hot ? 3 : 2), hot ? [1, 1, 1] : hd.kind === 'corner' ? CORNER_COLOUR : AXIS_COLOURS[hd.axis]);
+    }
+    gl.bindVertexArray(null);
+    return;
+  }
+  if (isScene()) canvas.style.cursor = '';
+  // The world tool's ghost: the dropped world's content box where a click would open
+  // it, pale blue with its marks, or orange when it can't (on the eye).
   if (a.ghost) box(a.ghost, a.drop ? [0.55, 0.75, 1] : [0.85, 0.55, 0.35]);
+  if (a.drop) marks(ctxOf(a.drop.world), gizmo.fromPlacement(ctxOf(a.drop.world), a.drop));
   if (a.placeAt) box(a.placeAt, [(edit.colour & 255) / 255, (edit.colour >> 8 & 255) / 255, (edit.colour >> 16 & 255) / 255]);
   if (a.breakAt) box(a.breakAt, [1, 1, 1]);
   gl.bindVertexArray(null);
@@ -2373,7 +2654,31 @@ function drawOutline(w, h){
 // For the console and the tests.
 window.__edit = {
   mode: setEditMode, step: editStep, take: takeColour, aim: updateAim, slot: setSlot, level: setLevel,
-  entry: setEntry, turn: setTurn, scale: setScale, grid: setGrid,
+  entry: setEntry, turn: setTurn, scale: setScale, grid: setGrid, under: setUnder,
+  // The box, for the console and scene.test.js: click, bake, close, the keys' functions,
+  // the pointer, and what the page would hand gizmo-core (the view, the handles with
+  // where each is on the page, the child's box at every turn and scale).
+  click: sceneClick, bake: bakeBox, close: closeBox, undo: sceneUndo, redo: sceneRedo, turnKey, mirrorKey, scaleStep,
+  pointer: px => { edit.pointer = px ? px.slice() : null; updateAim(); }, project: screenOf,
+  view: () => ({ eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch, width: innerWidth, height: innerHeight, half: 0.45 }),
+  handles: () => edit.box ? gizmoNow().handles.map(h => {
+    // A point to take each by: an arrow's middle, a corner, and of a ring the point on its
+    // near side whose tangent lies most across the view (where a pull says most).
+    let at = h.kind === 'arrow' ? h.shape[0][0].map((v, i) => (v + h.shape[0][1][i]) / 2) : h.shape[0][0];
+    if (h.kind === 'ring'){
+      const toEye = norm(cam.eye.map((v, i) => v - h.centre[i])), axis = [0, 1, 2].map(i => i === h.axis ? 1 : 0);
+      let best = -Infinity;
+      for (const [p] of h.shape){
+        const r = p.map((v, i) => (v - h.centre[i]) / h.R), score = Math.hypot(...cross(norm(cross(axis, r)), norm(p.map((v, i) => v - cam.eye[i])))) + 0.25 * dot(r, toEye);
+        if (score > best){ best = score; at = p; }
+      }
+    }
+    return { id: h.id, kind: h.kind, axis: h.axis ?? null, sign: h.sign ?? null, bits: h.bits ?? null, centre: h.centre ?? null, at, px: screenOf(at), r: h.r }; }) : [],
+  boxes: () => {
+    const B = edit.box, out = {};
+    if (B) for (let s = scaleRange(B.world)[0]; s <= scaleRange(B.world)[1]; s++) for (let e = 0; e < 48; e++){ const b = childBox(B.world, e, s); out[`${e}|${s}`] = { lo: b.lo, hi: b.hi }; }
+    return out;
+  },
   // For scene.test.js's real input: sceneSelftest's children on the shelf, and the eye
   // `h` voxels over the topmost surface at (x, z).
   children: () => sceneChildren().map(e => e.id),
@@ -2383,10 +2688,24 @@ window.__edit = {
     return cam.eye.slice();
   },
   look: (eye, yaw, pitch) => { cam.eye = eye.slice(); cam.yaw = yaw; cam.pitch = pitch; dirty = true; updateAim(); },
+  // The lowest ground on a 32 grid, with the ground 64 on (+z) no higher: sceneSelftest's spot.
+  // The kit at D = 10 is mostly towers, and a drop on one near the world's top lands outside it.
+  low: () => {
+    const topAt = (x, z) => pick(W.store, W.edit ? W.edit.log.root : W.root, W.D, [x, W.side - 0.5, z], [0, -1, 0])?.y ?? 0;
+    let best = [0, 0, Infinity];
+    for (let a = 256; a <= W.side - 256; a += 32) for (let b = 256; b <= W.side - 256; b += 32){
+      const t = Math.max(topAt(a + 0.5, b + 0.5), topAt(a + 0.5, b + 64.5));
+      if (t < best[2]) best = [a + 0.5, b + 0.5, t];
+    }
+    return best;
+  },
   state: () => { const E = W?.edit; return { on: edit.on, locked: edit.locked, noLock: edit.noLock, level: edit.level, slot: edit.slot, colour: edit.colour,
     held: edit.repeat.held, aim: edit.aim ? { breakAt: edit.aim.breakAt, placeAt: edit.aim.placeAt, drop: edit.aim.drop ? { at: edit.aim.drop.at, turn: edit.aim.drop.turn, scale: edit.aim.drop.scale } : null,
       ghost: edit.aim.ghost ?? null, axis: edit.aim.hit?.axis ?? null, snapped: edit.aim.snapped ?? null, why: edit.aim.why ?? null } : null, far: edit.far, editable: !!E,
-    kind: E?.kind ?? null, entry: placeEntry()?.id ?? null, turn: edit.turn, scale: edit.scale, grid: edit.grid, shelf: shelf.length,
+    kind: E?.kind ?? null, entry: placeEntry()?.id ?? null, turn: edit.turn, scale: edit.scale, grid: edit.grid, under: edit.under, shelf: shelf.length,
+    box: edit.box ? { c2: edit.box.c2.slice(), turn: edit.box.turn, scale: edit.box.scale, picked: edit.box.picked, lift: edit.box.lift, rest: edit.box.rest,
+                      ...(b => ({ at: gizmo.placementOf(ctxOf(edit.box.world), edit.box).at, lo: b.lo, hi: b.hi }))(gizmo.boxAt(ctxOf(edit.box.world), edit.box)) } : null,
+    hot: edit.hot, pressed: !!edit.press, side: W?.side ?? null, scales: edit.box ? scaleRange(edit.box.world) : null,
     storeNodes: E ? W.store.size : null, placeMemo: E?.kind === 'scene' ? placeMemoSize(W.store) : null,
     ops: E ? E.log.count : null, canUndo: E ? E.log.canUndo : null, canRedo: E ? E.log.canRedo : null, root: E ? E.log.root : null, shownRoot: streamer.S.world?.root ?? null,
     pending: E ? E.pending.length : null, last: E ? E.last : null, samples: E ? E.samples.length : null, editing: streamer.editing,
@@ -5004,8 +5323,13 @@ window.editSelftest = async function editSelftest(opts = {}){
       r.farPlace = editStep('place');
       r.ops = W.edit.log.count - ops0;
       report.worlds.push(r); }
-    // Off clay: refused, and the mode doesn't stick to a world that can't.
+    // Off clay, to a shape: it has the other tool (worlds, since the placement box), so the
+    // mode doesn't stick, but it can be entered there.
     { state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
+      await loadWorld(true);
+      report.toShape = { leftMode: !edit.on, kind: W.edit?.kind ?? null, entered: setEditMode(true, { lock: false }) === true && isScene(), cross: !$('cross').hidden }; }
+    // To a world that can't be edited (a testbed row): refused, and the mode doesn't stick.
+    { state.world = ROWS.length ? 'row:0' : 'caves:1'; state.depth = ROWS.length ? 6 : 10; fillWorlds(); fillDepth();
       await loadWorld(true);
       report.offClay = { leftMode: !edit.on, refused: setEditMode(true) === false, still: !edit.on, step: editStep('break') }; }
   } finally {
@@ -5039,7 +5363,15 @@ window.editSelftest = async function editSelftest(opts = {}){
        and restarted as it draws, is the named sphere's frame (their colours are
        the same words at lod 0, and the drop is seen from inside lod 0's range).
    And: a second copy snaps to the first by 16 along the face; export is off while
-   drops exist and back after; the HUD's edit line says what the bake cost. */
+   drops exist and back after; the HUD's edit line says what the bake cost.
+
+   **The box** (docs/gizmo-plan.md step 2, docs/gizmo-log.md): every other drop goes
+   in through a box: a click opens it, the keys' own functions turn it (any of the
+   48 now, mirrors among them), size it and move it, and Enter's function bakes it.
+   So the twin, the undos and the redos above hold boxes too. Before any drop, a box
+   is opened, turned, sized and closed with Esc's function: the root and the store's
+   size are what they were, and the frame is the kit's, byte for byte. And an undo
+   picks the last drop up into a box, which baked again unmoved is the same root id. */
 function sceneChildren(){
   const morton = (i, D) => { const p = [0, 0, 0]; for (let l = 0; l < D; l++) for (let a = 0; a < 3; a++) p[a] |= (i >> 3 * l + a & 1) << l; return p; };
   const named = (name, D) => {
@@ -5133,10 +5465,21 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
     const root0 = W.root, voxels0 = W.voxels, base = await frames('kit');
     await settle('kit density');
     const rootsHeld = new Set([root0]), drops = opts.drops ?? 12, killAt = pool.liveWorkers > 1 ? drops >> 1 : -1;
-    let done = 0, misses = 0, afterUndo = 0, lastUndo = false;
-    const missWhy = [];
+    let done = 0, misses = 0, afterUndo = 0, lastUndo = false, boxed = 0, mirrors = 0;
+    const missWhy = [], turnsUsed = new Set();
+    edit.pointer = null;       // the aim is the middle of the view, as the crosshair's was
+    // A box opened, changed and closed: nothing of it in the world.
+    { setEntry(ids[0]); setTurn(0); setScale(0); setGrid(16); setUnder(false);
+      const nodes0 = W.store.size, opened = sceneClick(), at0 = edit.box && gizmo.placementOf(ctxOf(edit.box.world), edit.box).at;
+      turnKey('spinRight'); turnKey('tipAway'); mirrorKey(); scaleStep(-1);
+      if (edit.box) edit.box = gizmo.moveBy(ctxOf(edit.box.world), edit.box, 1, 40);
+      const changed = !!edit.box && (edit.box.turn !== 0 || edit.box.scale !== 0), drawn = (drawOutline(canvas.width, canvas.height), gl.getError());
+      closeBox();
+      report.esc = { opened, changed, at0, closed: !edit.box, root: W.edit.log.root === root0 && W.root === root0, ops: W.edit.log.count, nodes: W.store.size - nodes0, drawn,
+                     held: edit.turn === 0 && edit.scale === 0, vsKit: compare(await frames('a box closed'), base) };
+      await settle('a box closed, density'); }
     // A second copy snaps to the first: the sphere unturned at ×1, twice, 0.2 rad apart.
-    { setEntry(ids[0]); setTurn(0); setScale(0); setGrid(16);
+    { setEntry(ids[0]); setTurn(0); setScale(0); setGrid(16); setUnder(false);
       const a = updateAim(), first = editStep('drop');
       cam.yaw = look.yaw + 0.2;
       const b = updateAim(), second = editStep('drop');
@@ -5157,13 +5500,34 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
       // Each landed drop moves on to the next world, so all four go in; a refused one
       // tries the same world again with a new aim.
       const kid = ids[done % ids.length], big = shelfEntry(kid).D > 6;
-      setEntry(kid); setTurn(Math.floor(rand() * 4)); setScale([-1, 0, 0, big ? 0 : 1][Math.floor(rand() * 4)]); setGrid(rand() < 0.5 ? 16 : 1);
-      const u = rand(), E = W.edit;
+      // Any of the 48 turns: the mirrors and the lying-down ones were the core's alone until the box.
+      setEntry(kid); setTurn(Math.floor(rand() * 48)); setScale([-1, 0, 0, big ? 0 : 1][Math.floor(rand() * 4)]); setGrid(rand() < 0.5 ? 16 : 1);
+      setUnder(rand() < 0.3);
+      const u = rand(), E = W.edit, viaBox = i % 2 === 1;
       // An undo every fifth step at least, so a drop after an undo (the epoch's trap) always runs.
       if ((u < 0.1 || i % 5 === 2) && E.log.canUndo){ editStep('undo'); lastUndo = true; }
       else if (u < 0.15 && E.log.canRedo){ editStep('redo'); lastUndo = false; }
-      else if (editStep('drop')){ done++; if (lastUndo) afterUndo++; lastUndo = false; }
-      else { misses++; missWhy.push(edit.aim?.why ?? 'outside the world'); }
+      else {
+        /* Through the box, every other time: opened by the click's function, then two or
+           three of what the keys and handles do (the keys' own functions; an arrow's
+           move by the core, as a drag ends in), then Enter's. The eye must be out of it. */
+        let landed = false;
+        if (viaBox && sceneClick()){
+          for (let k = 2 + Math.floor(rand() * 2); k > 0; k--){
+            const op = Math.floor(rand() * 4);
+            if (op === 0) turnKey(Object.values(TURN_KEYS)[Math.floor(rand() * 6)]);
+            else if (op === 1) mirrorKey();
+            else if (op === 2 && !big) scaleStep(rand() < 0.5 ? -1 : 1);
+            else edit.box = gizmo.moveBy(ctxOf(edit.box.world), edit.box, Math.floor(rand() * 3), (Math.floor(rand() * 5) - 2) * (edit.grid > 1 ? 16 : 3));
+          }
+          const turn = edit.box.turn;
+          landed = bakeBox();
+          if (landed){ boxed++; turnsUsed.add(turn); if (gizmo.frameOf(turn).mirrored) mirrors++; if (edit.box || (!edit.under && edit.turn !== turn)) report.violations.push('a baked box stayed open, or the next box wouldn\'t open turned as it was'); }
+          else closeBox();
+        } else if (!viaBox){ const turn = edit.aim?.drop?.turn; landed = editStep('drop'); if (landed){ turnsUsed.add(turn); if (gizmo.frameOf(turn).mirrored) mirrors++; } }
+        if (landed){ done++; if (lastUndo) afterUndo++; lastUndo = false; }
+        else { misses++; missWhy.push(edit.aim?.why ?? 'outside the world, or the eye in the box'); }
+      }
       for (let k = 0; k <= E.log.count; k++) rootsHeld.add(E.log.rootAt(k));
       if (i === killAt){ const slot = pool.slots.find(sl => !sl.dead && sl.ready); slot.fail('sceneSelftest: a worker died'); report.killedAt = i; }
       await pump(Math.floor(rand() * 4), 'drops');
@@ -5171,7 +5535,19 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
     }
     // The frames below are from where the kit's were.
     cam.yaw = look.yaw; cam.pitch = look.pitch; dirty = true;
-    Object.assign(report, { done, misses, missWhy, afterUndo, drops: W.edit.log.count, worlds: W.edit.log.worldCount, exportDisabled: $('fileExport').disabled && $('shelfAdd').disabled });
+    Object.assign(report, { done, misses, missWhy, afterUndo, boxed, mirrors, turns: turnsUsed.size, drops: W.edit.log.count, worlds: W.edit.log.worldCount, exportDisabled: $('fileExport').disabled && $('shelfAdd').disabled });
+    // An undo picks the last drop up into a box where it stood; baked again unmoved, it's the root it was.
+    if (W.edit.log.count){
+      const E = W.edit, before = E.log.root, n = E.log.count, last = E.log.placements()[n - 1], picked = sceneUndo(), B = edit.box;
+      const same = !!B && B.picked && B.world === last.world && gizmo.placementOf(ctxOf(B.world), B).at.join() === last.at.join() && B.turn === last.turn && B.scale === last.scale;
+      // The eye may be in that box (it wasn't refused when it was dropped from elsewhere): step out for the bake.
+      const eye = cam.eye.slice();
+      if (B){ const b = gizmo.boxAt(ctxOf(B.world), B); if (cam.eye.every((v, i) => v >= b.lo[i] && v <= b.hi[i])) cam.eye = [cam.eye[0], b.hi[1] + 8, cam.eye[2]]; }
+      const undone = E.log.count === n - 1, baked = bakeBox();
+      cam.eye = eye; dirty = true;
+      report.pickup = { picked, same, undone, baked, root: E.log.root === before, ops: E.log.count === n, open: !!edit.box };
+      for (let k = 0; k <= E.log.count; k++) rootsHeld.add(E.log.rootAt(k));
+    }
     await settle('drops rest');
     report.voxelsEqualLog = (W.counts.update(), W.voxels === W.counts.of(W.edit.log.root));
     const edited = await frames('edited');
@@ -5211,7 +5587,7 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
       await openKit();
       await settle('kit again');
       const plain = await frames('kit again');
-      setEntry(ids[0]); setTurn(1); setScale(0); setGrid(1);
+      setEntry(ids[0]); setTurn(41); setScale(0); setGrid(1); setUnder(false);
       const a = updateAim(), named = editStep('drop');
       const namedFrames = await frames('named sphere');
       const meets = d => d.lo.every((v, i) => v < a.ghost.hi[i] && v + d.size > a.ghost.lo[i]);

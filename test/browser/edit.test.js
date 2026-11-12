@@ -96,6 +96,7 @@ test('editSelftest with workers: tails, undo, redo and a twin, byte for byte', {
   const misses = r.worlds.find(w => w.name === 'misses');
   assert.deepEqual([misses.skyPlace, misses.skyBreak, misses.farPlace, misses.ops], [false, false, false, 0], 'a click on nothing changed something');
   assert.ok(misses.far > misses.reach, 'the default view should be out of a voxel\'s reach');
+  assert.deepEqual(r.toShape, { leftMode: true, kind: 'scene', entered: true, cross: false }, 'from clay to a shape: the mode should drop (another tool), and the world tool should be there');
   assert.deepEqual(r.offClay, { leftMode: true, refused: true, still: true, step: false });
   assert.equal(r.glError, 0);
   assert.equal(r.mode, 'workers');

@@ -25,6 +25,19 @@
    - Repeats: a second import and a second preparation intern nothing, and an
      aligned copy costs only the levels above its alignment.
    - What can't be baked is refused.
+   - **Mirrors** (docs/gizmo-plan.md §6): the 24 turns above are the proper
+     ones, and the viewer is about to offer the other 24. Six scenes hold
+     them, four mirrored children each, by the same suite. No line of the
+     core is special to a mirror, so there's no new mutant: the dense stamp
+     is the check.
+   - **The scatter world is a scene** (docs/vdagplacement.md §3, where it was
+     a hand check in experiments/placement-sketch.mjs): hills from fromField
+     plus one bakeScene placement a specimen, read from the scatter's own
+     table, is the scatter's root id. D = 9, 16 specimens, ~1 s. It's a
+     second oracle for the bake, with nothing of the dense stamp's in it
+     (rotateOcc, splitBlocks and graft on one side; transform, placeRoot and
+     union on the other), and the first check of the scatter's graft that
+     isn't its own stamp.
    - **The mutants.** The sketch broke itself through a global switch; the
      core has none, so this file breaks the core's text, as
      actor-core.test.js does: each mutant is one replaced string, written to a
@@ -49,7 +62,8 @@ import * as core from '../scene-core.js';
 import { createStore, prune, storeView, EMPTY, FULL, FIRST_NODE } from '../dag-core.js';
 import { kitDesc, buildKit, ornamentOcc, PART } from '../kit-core.js';
 import { buildRecipe } from '../lattice-core.js';
-import { rotateOcc, PROPER } from '../scatter-core.js';
+import { rotateOcc, PROPER, scatterDesc, buildScatter, groundOf, TABLE_WORDS } from '../scatter-core.js';
+import { createSpecimenCore, sampleRecipe, binaryLevels } from '../specimen-core.js';
 import { dagWorld, createActors, spawnNear, tickFliers, FLIER, mix } from '../actor-core.js';
 
 const D = 8, N = 256;
@@ -254,6 +268,45 @@ test('every bake is the dense stamp, and the composite answers as the bake does'
 });
 
 test('the place memo\'s floor and cap change its size and nothing else', () => memoSuite(core));
+
+/* The other 24 elements: a knight with his sword in the other hand. Every one
+   of them once, on the three children, at scales -2 to 1 and offsets off the
+   grid, some over the world's edge. rotateOcc takes any of the 48, so the
+   stamp needs nothing new. */
+test('mirrored children bake as the dense stamp, and the composite answers as the bake does', () => {
+  const { orn, spec, off } = worlds(), proper = new Set(PROPER);
+  const mirrors = Array.from({ length: 48 }, (_, e) => e).filter(e => !proper.has(e));
+  assert.equal(mirrors.length, 24);
+  const r = rng(29);
+  for (let i = 0; i < 6; i++){
+    const list = [];
+    for (let j = 0; j < 4; j++){
+      const k = 4 * i + j, w = [orn, spec, off][k % 3], scale = Math.floor(r() * 4) - 2, side = 2 ** (w.D + scale), margin = side / 2;
+      list.push({ world: w, at: [0, 1, 2].map(() => Math.floor(r() * (N + 2 * margin - side)) - margin), turn: mirrors[k], scale });
+    }
+    checkScene(core, list, `mirrors ${i}`, { deep: i === 0, boxes: 3000 });
+  }
+});
+
+test('the scatter world is hills plus one placement a specimen, by root id', () => {
+  const Ds = 9, desc = scatterDesc({ D: Ds }), w = buildScatter(desc), cells = w.layout.cells.length;
+  assert.equal(cells, 16);
+  // The children as a shelf holds them: a store each, the specimen unturned in its 64 cube.
+  const sc = createSpecimenCore(), levels = binaryLevels(6), placements = [], turns = new Set();
+  for (let c = 0; c < cells; c++){
+    const o = TABLE_WORDS * c, rec = sampleRecipe(sc, w.table[o], levels), child = createStore();
+    placements.push({ world: { store: child, root: child.fromDense(sc.buildBlock(rec.P, rec.levels).occ, 64).root, D: 6 },
+                      at: [w.table[o + 2], w.table[o + 3], w.table[o + 4]], turn: w.table[o + 1], scale: 0 });
+    turns.add(w.table[o + 1]);
+  }
+  // Or it would hold only the identity, and say nothing of the turn.
+  assert.ok(turns.size >= 8, `the table has ${turns.size} different turns`);
+  const S = createStore(), ground = S.fromField(Ds, groundOf(desc).field).root;
+  const baked = core.bakeScene(S, ground, Ds, placements);
+  assert.notEqual(baked, ground);
+  // The scatter's own root in this store: equal voxels are the equal id.
+  assert.equal(S.importKeys(w.store.snapshot().keys)[w.root], baked, 'the baked scene isn\'t the scatter world');
+});
 
 test('a storeView child bakes as the same child in a real store, and two roots of one store stay apart', () => {
   const { kit, knight, spec, orn } = worlds();

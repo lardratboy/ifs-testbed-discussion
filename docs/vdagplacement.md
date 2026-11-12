@@ -294,7 +294,7 @@ Left for later, each with a plan of its own first: one log for blocks and drops 
 
 8. **The turn keys.** View-relative `U I O J K L` as in §5, and the underside toggle as well? Which key for the toggle? `F` freezes the streamer already; `V`, `X`, `C` and `N` are free, and so are all six of yours and `M`.
 
-[BPT: ]
+[BPT: your proposal is good ]
 
 9. **Mirrors.** Offer them (`M`), or leave the 24?
 
@@ -302,8 +302,8 @@ Left for later, each with a plan of its own first: one log for blocks and drops 
 
 10. **The scatter's import at D = 12 is a second.** At install, or when `B` is first pressed?
 
-[BPT: ]
+[BPT: I'm thinking when `B` is pressed - if `B` is expected to be a long time a progress like all the other long indicators ]
 
 11. **The order.** Step 2 (flat ground) before the landing and the keys, so there's a control to try them on? Scene-log §5.5 said the drop's feel comes before anything new on the tool. This puts one small thing ahead of it.
 
-[BPT: ]
+[BPT: agree, we need to make our placement and transform gizmo and I believe it will take care of our issues ]
