@@ -379,3 +379,11 @@ node --test test/browser/stream.test.js   # the page's D = 10 kit against Node's
 node experiments/kit.mjs                  # rewrites kit-results.md and the previews (~2 min)
 npm run serve                             # then http://localhost:8000/stream-viewer.html?world=kit:1
 ```
+
+# The mouse camera
+
+2026-11-12: the stream viewer's mouse now works as sol-v4's. Left drag orbits about what the middle of the view is on, right drag (or shift and left) pans, middle drag and the wheel dolly, and the wheel pushes through walls; two fingers pinch and pan. The fly speed moved to alt-wheel. See [camera.md](camera.md). The decisions are `camera-core.js` (20 mutants in Node); the page is held by `test/browser/camera.test.js` with real input against the core run in the test (11 mutants).
+
+# One log for blocks and drops
+
+2026-11-12, a plan with four questions: [onelog-plan.md](onelog-plan.md). Blocks and drops in one list, so flat ground and clay take worlds, every world that takes worlds takes blocks, and a dropped knight can be carved. Moved ahead of the scatter and the caves. The open choice is the carved knight's inside: 85% of the D = 8 knight is inside and has no baked colour of its own.

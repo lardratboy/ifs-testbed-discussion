@@ -367,4 +367,6 @@ Your answer to §9.5 Q1: keys should choose the preview's lod; "when moving it c
 
 ## 13. Next
 
+**Changed 2026-11-12**: the one log for blocks and drops comes first (plan step 6, your call), planned in [onelog-plan.md](onelog-plan.md). What was written here before that:
+
 Step 5 of the plan: the scatter, the lattice and the caves take worlds, by an import when `B` is first pressed, in slices with the toast (and a file over the limit with them). The thing to hold first is in the plan: tails from a tailer made late against tails from one made at install.

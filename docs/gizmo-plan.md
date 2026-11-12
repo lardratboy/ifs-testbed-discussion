@@ -183,6 +183,8 @@ Each ends tested, and I stop for you to try after 2 and 3.
 5. **The scatter, lattice and caves**: the identity import when `B` is first pressed, in slices with the toast. CLAUDE.md says a snapshot and its tailer are made together. What that protects is that the tailer starts where the snapshot ends, and `createTailer` starts at `store.maxId + 1`. An import that keeps every id (checked, as the kit's is) gives the same start later. I'll hold that with a test before relying on it: tails from a late tailer against tails from one made at install.
 6. **One log for blocks and drops**, so a knight can be carved, and flat ground and clay take worlds. Its own plan first. Two things I can already see: the log's undo is one stack over two kinds of op, and a carved knight shows voxels that were never skin, so they have no baked words. The baked field already answers those with a nearby mean (`climb`), so a knight's inside would be the colour of the skin near it. And `editedField` must keep `mean` before it wraps a scene field with baked children (CLAUDE.md's note).
 
+**Reordered 2026-11-12**: you put step 6 (the one log, flat ground with worlds, the carved knight) ahead of step 5 (the scatter and the caves). Its plan is [onelog-plan.md](onelog-plan.md).
+
 **Parked, by your answers:** the shelf and the world menu (Q4), `SCNE`, picking up any older copy (Q4 below).
 
 ## 8. Questions
