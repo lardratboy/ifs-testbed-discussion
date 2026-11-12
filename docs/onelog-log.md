@@ -58,6 +58,50 @@ So `createSceneLog` and `createEditLog` both stay, as oracles, until the page st
 
 None for the job yet; that's step 2 ("the colour job's cost with both kinds in a world, against each alone"). What the field does per sample: one block-table probe a block size in use, then the drop walk as before, stopping early at the first drop older than the block.
 
+## 2. Step 2: the road (stream-core)
+
+### What's there
+
+**stream-core.js** follows the one log, beside the two old roads:
+
+- **`createTailer(store, { counts, oneLog })`** follows a `createOneLog` by epoch, count and world count, as it follows the scene log, and puts the log's delta in the tail's **`ops`**.
+- **The runner's `tail`** takes `ops` into a `createOneTable` (made on the first, kept for the snapshot's life), and draws with `one.field(base)`. A world with no colour ignores it, as it ignores blocks.
+- **Each dropped world's field** is built by one `fieldOf` (the child's own depth, this side's view and counts), shared now by the scene road and the one log's, so the scene road's "child's field at the parent's depth" mutant covers both.
+- **One road a world.** The old refusal (a block log's world won't take a scene log, and back) stays, since the page still uses those logs until step 3. A world following the one log refuses either old road, and a world on an old road refuses the one log. When the page moves (step 3), the old roads have no users and can go.
+
+Nothing moved in `stream-pool.js` or `chunk-worker.js`: a tail is an object they pass along, and the pool keeps every tail for a restarted worker, `ops` included.
+
+### What holds it: `test/stream-core.test.js`
+
+On flat ground and a lump on the ground at D = 8 (the two worlds that take both tools, plan Q1), with random places, breaks, drops, undos and redos. A third of the blocks are aimed at a live drop's centre, so blocks cut into children and sit on them, and drops land on blocks:
+
+- **Tails against a fresh snapshot.** A runner fed cloned tails at random moments, against a runner given the whole log at once, on every chunk at lods 0–2, records and pages, words included. The mixed trap is in it: a tail, then undo a drop and place a block (the same count), then a tail.
+- **Same stamp, same bytes** through blocks and drops in one log, on every chunk at lods 0–2.
+- **The twin.** Random ops on a flying eye with checkerboard kinds, every frame held to the invariants. At rest, every chunk of the cut is byte for byte a world rebuilt from scratch by the twin: its own list of live ops (its own undo and redo), replayed in a fresh store, `place` for a block and `bakeScene` of one placement for a drop, coloured by `sceneField` with a block table of its own. At least five blocks a flight meet a child.
+- **One root a frame** through a burst of 100 mixed ops at D = 9, and every flip a root the log held.
+- **A carved drop, by hand.** A solid 32³ cube (the torus's named colours) dropped half into flat ground. Then a level-2 block broken into its top: the floor of the hole is the child's colour there. Then a block in the hole: its own colour. The child dropped again over it: the child's colour again, since the drop is later. Then undo, undo, undo, back to the first drop's colours. Each step against the twin at rest.
+- **The refusals**, both ways round.
+- **7 mutants** of the new tailer and runner text (`ONE_ROAD_MUTANTS`, the scene road's way), each caught.
+
+### What went wrong
+
+- **My trap wasn't one at first.** I sent a tail between the undo and the block, so the count moved twice and a tailer going by count alone sent a delta anyway: its mutant survived. The trap is undo and a different op *with no tail between*. Then "always from epoch 0" survived, because nothing after the trap sent a second delta in the same epoch. So the suite now adds one more op and checks the words again. That op also *heals* the count-alone mutant (the next delta comes from a stale epoch, so it's sent whole), so the words are checked both after the trap and one op later.
+- **A flight's workers end with the flight** (the simulator's rule). My burst test flew the burst, then settled in a second flight, and four jobs in flight at the end of the first were lost: "never settled". The test is one flight now, as "clicking faster than jobs land" is.
+
+### Numbers: what colour costs a job
+
+`node experiments/onelog-cost.mjs` (~25 s). Flat ground at D = 10; 64 blocks (levels 0–3, two in three placed and one in three broken, by a pick straight down), 16 drops of a baked D = 6 stand-in at scales −1 to +1, or both interleaved in one log, all in the middle 256². Every non-empty chunk meeting that region, through `fastChunk` (shadow, meanDepth 1), best of five, on an M-series laptop not otherwise idle:
+
+| lod | chunks | ground | blocks: old | one | drops: old | one | both: one |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 43 | 30.8 ms | 47.2 | 47.2 | 462.0 | 463.5 | 477.2 |
+| 1 | 8 | 14.4 | 25.9 | 27.8 | 614.5 | 601.6 | 628.0 |
+| 2 | 8 | 15.8 | 23.4 | 25.6 | 177.6 | 175.1 | 180.5 |
+
+- **The one log costs what each old road costs**, within 10%: blocks alone through the one table are editedField's time, drops alone the scene table's.
+- **Both kinds together cost what drops alone do**, plus 3–4%: the block probe on top. The plan expected "the slower of today's two", and that's it.
+- **Drops are the cost, not the log.** On flat ground the clay field is cheap, so a baked child's colour shows: 15× the ground at lod 0 and 40× at lod 1, where each coarse cell takes the child's exact skin mean. On the kit (scene-log §2.2) the same children cost 1.15–1.5×, because the kit's own field is dear. That's the baked field's cost, not this step's, and it's paid only by chunks a drop meets. I note it for when carving knights at D = 20 is tried (step 4).
+
 ## Next
 
-Step 2, the road: stream-core's tailer follows one log, a tail carries one delta, the runner's refusal of blocks and drops in one world goes, and `test/stream-core.test.js`'s flights mix clicks and drops.
+Step 3, the page: one log in clay and flat ground with both tools and `Tab`, the block tool on the free cursor, `Z` that picks up only drops, then the old roads removed.

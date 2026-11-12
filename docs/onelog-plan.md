@@ -1,6 +1,6 @@
 # One log for blocks and drops: a plan (2026-11-12)
 
-A plan. Its four questions (§7) were answered on 2026-11-12, and **step 1 is built**: see [onelog-log.md](onelog-log.md). Where an answer changed the plan, the change is marked *(answered)*:
+A plan. Its four questions (§7) were answered on 2026-11-12, and **steps 1 and 2 are built**: see [onelog-log.md](onelog-log.md). Where an answer changed the plan, the change is marked *(answered)*:
 
 - both tools only on clay and flat ground (Q1); the kit, the shapes, the rows and files keep the world tool alone;
 - a carved knight's inside is the baked field's mean for now (Q2, A);
