@@ -1,6 +1,6 @@
 # The placement gizmo: a plan (2026-11-11)
 
-**Status, 2026-11-11: the questions in §8 are answered, and steps 1 and 2 are built. See [gizmo-log.md](gizmo-log.md), which also lists where the build differs from this plan (§5 there).** What follows is the plan as it was written.
+**Status, 2026-11-11: the questions in §8 are answered, and steps 1 to 4 are built. See [gizmo-log.md](gizmo-log.md), which also lists where the build differs from this plan (§5 there; step 3 is its §9, step 4 its §10, and the preview's detail, asked for after step 3, its §11).** What follows is the plan as it was written.
 
 A plan, with questions at the end. The gizmo isn't built. Two tests that don't wait on your answers are (§7 step 1). It follows your answers in [vdagplacement.md](vdagplacement.md) §8, where five of the eleven say the same thing: a placement box with handles, as in Blender, Maya or Unity, with the chosen `.vdag` inside it.
 

@@ -1,6 +1,6 @@
 # The placement box: a log (2026-11-11)
 
-Steps 1, 2 and 3 of [gizmo-plan.md](gizmo-plan.md) are built, on your answers there (all seven went the recommended way). Steps 1 and 2 (the box, merged as PR #75) are §1–8. **Step 3, the child drawn in the box, is §9.** This is what was built, what went wrong on the way, where it differs from the plan, and what I'd like you to try.
+Steps 1 to 4 of [gizmo-plan.md](gizmo-plan.md) are built, on your answers there (all seven went the recommended way). Steps 1 and 2 (the box, merged as PR #75) are §1–8. Step 3, the child drawn in the box, is §9. **Step 4, rows and files, is §10. Your answer to §9.5, the preview's detail, is §11.** This is what was built, what went wrong on the way, where it differs from the plan, and what I'd like you to try.
 
 **Short version:**
 
@@ -10,6 +10,8 @@ Steps 1, 2 and 3 of [gizmo-plan.md](gizmo-plan.md) are built, on your answers th
 - **All 48 turns are in the page now**, by `U I O J K L` (as you see them), `M` (mirror) and `V` (underside to the face).
 - **The decisions are `gizmo-core.js`**, pure, held in Node with 39 mutants. The page's wiring is held in the browser with 15 more.
 - **The child is drawn in the box** (step 3, §9), in its own colours, turned, mirrored and scaled with it, and in the ghost before a click. Whatever is buried in the world is drawn faint. `P` turns it off.
+- **Testbed rows and files with a named colour take worlds too** (step 4, §10). A file with baked colour or none doesn't yet, and `B` says why.
+- **The preview sharpens to the voxels a bake will make when the box stops** (§11), and shift-`-` / shift-`=` choose how far.
 
 ![The box open on hills](images/gizmo-open.png)
 
@@ -39,6 +41,8 @@ Steps 1, 2 and 3 of [gizmo-plan.md](gizmo-plan.md) are built, on your answers th
 | `M` | mirror, left for right as you see it |
 | `V` | underside to the face: on a wall the box opens with the child's underside against the wall |
 | `-` `=`, wheel | halve and double. An open box grows from the face it rests on |
+| shift-`-`, shift-`=` | the preview's detail at rest: a lod coarser, a lod finer (§11) |
+| `P` | the preview on and off |
 | `G` | snap 16 or 1 |
 | `1`–`8`, the "place" menu | which shelf world. An open box takes the new world where it stands |
 | `W A S D`, `Q` / `E` | fly |
@@ -188,7 +192,7 @@ The child is drawn in the open box, and in the ghost that follows the pointer be
 
 - **Ray content doesn't hide it.** The ray pass writes no depth, so with a path that traces chunks (`?ray=density`, or a lod) the preview shows through what they draw. The viewer is raster only by default, and there it's exact.
 - **It's coarser than the knight you'll get**, above ½: 64 cells across where the bake has 256. Plan §5.2 measured 128 across (8 chunks, 18–24 ms), if 64 looks too blocky up close.
-- **Its GPU buffers aren't freed** when a world leaves the shelf (the map is weak, the buffers aren't). A knight's is 61 KB.
+- **Its GPU buffers aren't freed** when a world leaves the shelf (the map is weak, the buffers aren't). A knight's is 61 KB. *(Freed since §11, where a knight's can be 35 MB.)*
 
 ### 9.3 Tests
 
@@ -209,5 +213,158 @@ And the real-input test now waits for the child to be drawn in the box a click o
 ### 9.5 What I'd like you to try
 
 1. **Is 64 cells across enough** for the knight up close, or should it be 128?
+
+[BPT: I think `-` and `=` or some key combination should control the preview LOD choice, when moving it can be low when stopped it should show the actual size that will be placed ]
+
+*Built: §11. shift-`-` and shift-`=` (plain `-` and `=` are the size). Still, it sharpens to the voxels a bake makes.*
+
 2. **Is the faint part right**: 30% and a blue tint? Too strong and it clutters a wall drop; too weak and you can't see what's buried.
+
+[BPT: it is fine, no complaints yet ]
+
 3. **Does the ghost's preview help or get in the way** while you aim? `P` turns both off.
+
+[BPT: preview is good and useful ]
+
+## 10. Step 4: rows and files take worlds (2026-11-11)
+
+Plan §7 step 4: "rows and files with a named colour get the tool (the general rule, where the store is real or small)". It's one rule in the page now, `takesWorlds`, and one function that says why a file doesn't, `fileWhyNot`.
+
+| world | tool | how its store is real | if not, what `B` says |
+| --- | --- | --- | --- |
+| clay, flat ground | blocks | built here | |
+| the kit | worlds | imported at install (step 2 of scene-plan) | |
+| a shape | worlds | built here (step 2) | |
+| **a testbed row** | **worlds** | built here, by `fromRadix4` | |
+| **a file with a named colour**, up to 2^19 nodes | **worlds** | **imported at install** | |
+| a file with baked colour (the knight) | none | | "a world with baked colour can't take worlds yet: the scene's colour needs a parent with a named one" |
+| a file with no colour | none | | "a world with no colour can't take worlds yet: …" |
+| a larger file | none until step 5 | | its node count, and step 5 |
+| a file that holds a node twice | none | the import would renumber it | "this file holds a node twice, …: it's shown, and takes no worlds" |
+| the scatter, the lattice, the caves | none until step 5 | views | "…take worlds with gizmo-plan §7 step 5" |
+
+### 10.1 Rows
+
+A row's store was real already: `fromRadix4` builds it in the page. So it's one line, the same as a shape's. Rows are tiny DAGs (10 to 45 nodes at L = 5, a 1,024³ world), so they have poses and the tail classifies a drop's new nodes, as in the kit.
+
+A row isn't ground. Row 20 (`O·EV uniform`, a tenth full) is a sponge: the lowest "top" a ray from above finds is the floor of a shaft, 687 up. The test stands in that shaft. Rows that are mostly air (`OF·· uniform`, 3% full) give most rays nothing to hit, and the bar says "nothing to drop on that way" until you aim at something.
+
+Which row the test uses was a matter of time. Row 4 (half full) passes every comparison and takes 4.5 minutes, because a sponge that full has a great deal of surface to stream. Row 28 (3% full) takes 38 s and fails the "second copy snaps to the first" check, because the second aim finds no ground. Row 20 takes 1 minute 45.
+
+### 10.2 Files
+
+A file's world is a `storeView` over the file's keys, which can't intern. The kit's fix carries over: import the keys into a `createStore()` and check that every node kept its id.
+
+- **Cost.** About 290 ns a node (vdagplacement §2.3). The limit is 2^19 nodes, about 150 ms, inside a load that already stops to prepare the nodes for the workers. `W.file.realMs` says what it was. The D = 10 kit off the shelf (3,092 nodes) is under a millisecond.
+- **A file that doesn't import as itself takes nothing.** A file this page wrote has pruned keys, unique and children-first, so the import is the identity. A file from elsewhere may hold the same node twice. Then the import merges the two, every later id moves, and the root and every tail would name the wrong nodes. That file stays a view, is drawn as before, and `B` says why. The test makes one: the sphere's keys with its root written a second time, and the copy named as the root.
+- **Baked and colourless files wait**, as vdagplacement §1 said. `sceneField` refuses a parent with `mean`, and a parent with no colour has nothing for the scene field to fall back on. Both are step 6's neighbours ("a baked or colourless parent", each with a plan first).
+
+Three things follow from the rule that I didn't plan, and I'd like you to know before you find them:
+
+1. **The kit off the shelf takes worlds.** CLAUDE.md said "a clay world or a kit off the shelf is a read-only view". The kit's file isn't any more. Its drops aren't saved with it (no `SCNE` yet), as in the kit.
+2. **The scatter off the shelf takes worlds, at D ≤ 11.** Add the D = 10 scatter to the shelf (113,004 nodes) and open it from there: it's a file with a named colour under the limit. The scatter itself still waits for step 5. At D = 12 (1.6 million nodes) the file waits too.
+3. **Flat ground off the shelf takes worlds, at D = 20.** The clay world takes blocks. Its file is a named world like any other, so it takes worlds. That's option C of vdagplacement §2.2 ("a second flat world that's for scenes"), which I said I wouldn't build, arriving by the general rule. I've left it in and tested it (a sphere stands on the ground, the flip, the undo), since it lets you see a knight on flat ground today. It isn't the carved knight: that's still step 6. Say if you'd rather a clay file took nothing until then.
+
+### 10.3 What went wrong
+
+- **`editSelftest` used a row as "a world that can't be edited".** It can now. The check stands on a file with no colour.
+- **"Export is back after every undo" asked for the shelf's add button too.** A world that is a file is on the shelf already, so its add button is always off. The check knows a file now.
+- **The edit button didn't know about files.** It was shown by the world's id (`kit:`, `shape:`), before the world is built. A file's id says nothing, so `takesWorlds` asks the shelf entry: its colour and its size. The one thing only the import can tell, a node held twice, leaves the button showing, and `B` says why.
+
+### 10.4 Tests
+
+- **`sceneSelftest({ parent: 'row' })`** and **`({ parent: 'file' })`**, in `test/browser/scene.test.js`: the kit's whole selftest with row 20 at L = 5 as the parent, and with the D = 10 kit added to the shelf and opened from there. Drops through the box and at once, any of the 48 turns, undos, a worker killed; then, raster only and ray only, byte for byte: a box closed is the parent's frame, every drop undone is the parent's frame, redone is the frame before, and a twin baked from scratch in its own store is that frame too.
+- **`toolSelftest()`** (a few seconds): a row and a named file have the tool, the button and the picker. The file's store is real, with the file's root and exactly its nodes; a drop into it reaches the frame with no job failed, and undone it's the file's root. The four files that take none (baked, colourless, over the limit, a node twice) refuse `B` with their own reason in the bar, and are still drawn. Flat ground off the shelf at D = 20 takes a sphere, which stands on the ground. The D = 9 scatter takes none and says "step 5"; added to the shelf and opened from there, it takes worlds (29,773 nodes, the root and every id kept).
+- **7 mutants of the page** (`TOOL_MUTANTS`), each a copy that must fail `toolSelftest`: the tool given over the view, a renumbered store given the tool, a baked parent, a colourless parent, no size limit, rows left out, `B` not saying why.
+
+## 11. The preview's detail (2026-11-11)
+
+Your answer to §9.5 Q1: keys should choose the preview's lod; "when moving it can be low, when stopped it should show the actual size that will be placed".
+
+| | |
+| --- | --- |
+| ![](images/gizmo-detail-knight-d8-coarse.png) | ![](images/gizmo-detail-knight-d8-fine.png) |
+| *Step 3's preview: 64 cells across. The bar says "preview 64 across of 256".* | *The same box left still: 256 across, the voxels `Enter` will bake. 180 ms after it was asked for.* |
+
+![The D = 10 knight at 1,024 across](images/gizmo-detail-knight-d10-fine.png)
+
+*The D = 10 knight's box on hills, at rest: 2.2 million cubes, every one a voxel the bake will make.*
+
+### 11.1 What it does
+
+- **Just opened or moving, it's coarse**, as in step 3: one chunk, 64 cells across, made in a few ms.
+- **Still for 0.2 s, it sharpens**, a lod at a time (128 across, 256, …), down to **the voxels a bake makes**. Each lod is made in the background, 6 ms a frame, and shown when all of it is there.
+- **Moving again, it draws the finest lod it has of at most 262,144 cubes.** So a small child doesn't change at all when you drag it (the D = 8 knight's finest lod is 134,000 cubes), and a large one drops to a lod that's cheap to draw.
+- **"Moving"** is a handle held, or the placement or the camera changed in the last 0.2 s.
+- **shift-`-` and shift-`=`** step where it rests: a lod coarser, a lod finer. All the way down is the default. All the way up is step 3's 64 across.
+- **The bar says what you're looking at**: "preview 256 across, as baked", or "preview 128 across of 1,024, sharpening 40%".
+
+"The voxels a bake makes" has an exact meaning. At ×1 and larger a child voxel becomes a cube of 2^scale parent voxels, and lod 0 draws that cube whole. At ½ and ¼ the bake keeps a cell if anything is in it (the *any* rule), which is the *any* lod 1 or 2 of the child. Step 3's Node test already holds those cells to the bake by root id. So at rest the preview isn't close to the bake. It's the bake.
+
+### 11.2 What it costs
+
+`node test/browser/preview-detail.mjs`, headless Chrome on the Apple GPU, 1000 × 680, the knight's files on hills at D = 10. "Shown after" is from the key press that asked for the lod to the frame that drew it.
+
+| child | lod | cells across | cubes | its jobs, ms | shown after, ms | one draw, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| knight, D = 8 | 2 | 64 | 7,784 | 6 | (at once) | 0.18 |
+| | 1 | 128 | 32,377 | 18 | 63 | 0.46 |
+| | 0 | **256** | 133,620 | 80 | 180 | 1.01 |
+| knight, D = 10 | 4 | 64 | 7,788 | 9 | (at once) | 0.20 |
+| | 3 | 128 | 32,372 | 24 | 73 | 0.27 |
+| | 2 | 256 | 133,615 | 96 | 230 | 1.02 |
+| | 1 | 512 | 544,450 | 544 | 1,042 | 3.28 |
+| | 0 | **1,024** | 2,197,149 | 3,660 | 6,477 | **11.4** |
+
+- **The D = 8 knight is as baked about a quarter of a second after it's asked for** (63 + 180 ms through both steps; add the 0.2 s rest when it's the box stopping that asks), and a draw of it is a millisecond. With an arrow held it stays at 256 across.
+- **The D = 10 knight takes 7.8 s in all to reach 1,024 across**, sharpening four times on the way (the last step is 6.5 s of it). A lod is made once and kept, so the second time it's there at once.
+- **Its lod 0 costs 11.4 ms a draw.** A frame at rest went from 60 fps to 33. That's why "moving" matters, and why the camera counts as moving: with an arrow held, or flying, it's drawn at 256 across (1 ms), and it's back at 1,024 across 0.2 s after you stop.
+- A lod's jobs take about twice as long to show as they take to run, because they get 6 ms of each 16 ms frame.
+- Memory: 12 bytes a cube on the GPU. The D = 10 knight's five lods are 35 MB, kept while the knight is on the shelf. They're freed when it's removed from the shelf (they weren't in step 3: §9.2's last point is fixed).
+
+### 11.3 How
+
+- **The decisions are `gizmo-core.js`'s** (`previewPlan`, `previewFine`, `detailStep`), pure, as the box's are. The page tells the plan which lods are complete and whether the box is moving, and makes what it's asked for.
+- **A budget.** The plan won't ask for a lod it estimates at more than 2^22 cubes (four times the last one). The D = 10 knight's lod 0 passes it. A D = 12 child's wouldn't, and then the bar says "as fine as its budget goes".
+- **A finer lod is many chunks**: 34 hold anything of the D = 8 knight at lod 0. The page lists the chunks that can show something by a walk down the child's DAG (`previewChunks`). It skips what's empty, and what's full with six full neighbours, so the inside of a solid child costs nothing.
+- **One buffer a lod**, with a third word a cube saying which chunk it's in, so a lod is still one draw (two, with the depth pass).
+- **Chunks need no seams.** They're all one lod, and `expandChunk` hides a face against the next chunk's cell as it would inside one chunk.
+- **No lod is more than 65,536 cells across**: a chunk's place is 10 bits an axis. Only a child deeper than D = 16 meets that (flat ground from a file).
+
+### 11.4 Where it differs from what you asked
+
+- **The keys are shift-`-` and shift-`=`**, since `-` and `=` are the size. Say if you'd like others.
+- **"Low while moving" is "cheap while moving".** I read the reason for low as speed. So a child whose finest lod is cheap to draw isn't made coarser when you drag it. If you'd rather it always went to 64 across while it moves, that's one number (`PREVIEW_MOVE_CUBES` = 0).
+- **The camera moving counts as moving.** You didn't ask for that. I added it when the D = 10 knight halved the frame rate.
+
+### 11.5 Tests
+
+- **Node** (`test/gizmo-core.test.js`, 61 mutants now): `previewPlan` against a plan written out in the test as a filter and a minimum, over 6,000 random states (which lods exist, their cubes, the budgets, the keys, moving or not, some exactly on the budget's edge). Then it's run: from nothing, making whatever it asks for, it ends at the bake's lod one lod a step, or is held by the budget and nowhere else. The keys step one lod a press and come back to "all the way". 15 mutants more.
+- **Browser** (`previewSelftest`): the D = 7 tripod at ×1 at lod 0, eight chunks, in eight turns (two of them mirrors), every pixel against the DDA cast and every word against the voxel's, as in step 3. Then a solid block (D = 8, 224 across, 298,000 cubes at lod 0) in a box, by the page's own plan and clock: just opened it draws lod 2 and starts nothing; still, it goes 2, 1, 0 and stops; each lod's cubes are those of every chunk of its grid made one by one in the test (63 chunks made of 64, the buried one skipped); moved, held, or with the camera turned, it draws lod 1; the keys step it.
+- **Real keys** (the input test): shift-`-` and shift-`=` change the detail and not the size.
+- **7 mutants more of the preview's code** (15 in all), and 2 of the keys' wiring: every chunk drawn at the first one's place, a chunk's y and z swapped, a full chunk at the world's edge skipped, never resting, never moving, a held handle at rest, a turning camera at rest, shift-`-` halving the size.
+
+### 11.6 What went wrong
+
+- **The first full run failed on 2 words of 2,498**, in one of the eight-chunk cases (turn 46). The page was right. The test skipped a pixel's word when the hit was within 2% of its cell's edge, which was plenty in step 3, where a cell was two or more pixels wide. In the eight-chunk cases a cell is one voxel and about a pixel wide, and on a face seen at a low angle the rasterizer's 256th of a pixel is more than 2% of a voxel along the face. The rule is now in pixels: a word is held where rays a 32nd of a pixel either way hit the same cell. 46,345 words are checked, all right.
+- **The frame rate at rest.** I only saw it because the screenshot script's picture of the D = 10 knight had "33 fps" in its corner. That's where the camera counting as moving came from (§11.4).
+- **A first plan that would have flashed.** My first draft drew the coarse lod whenever anything moved. A key turn is a move, so every `J` would have flashed the knight blocky for a fifth of a second. The moving budget replaced that before any of it was built.
+
+### 11.7 What I'd like you to try
+
+1. **Is 0.2 s the right rest?** It's how long the box must be still before the preview sharpens, and how long a big preview stays cheap after you stop.
+2. **The steps on the way down.** The D = 10 knight sharpens four times over 8 s. Is that pleasant, or would you rather it waited and changed once?
+3. **The D = 10 knight at rest costs half the frame rate here in Chrome.** Safari was about twice as fast on this GPU in the benches. If it's too much on your screen, shift-`-` once (512 across, 3 ms) is the fix today, and a lower default budget is one number.
+4. **The keys.**
+
+## 12. What was run (steps 4 and §11)
+
+- `npm test`: 312 pass (6.5 minutes), `test/gizmo-core.test.js`'s 61 mutants among them.
+- `npm run test:browser` on the Apple GPU: all 50 pass (18 minutes). `test/browser/scene.test.js` is 11 of them and about 11 minutes: the selftest in the kit, on the main thread, in a row and in a file; `toolSelftest` and its 7 mutants; the real input in the kit and on hills and its 17 mutants; `previewSelftest` and its 15 mutants.
+- After that run two things changed in the page: the bar's hint line was shortened (it ran under the frame rate tag once "shift - = detail" was in it), and a comment's number. The hills input test was run again and passes.
+- `node test/browser/gizmo-shots.mjs` into a scratch folder: it still drives the box end to end. The pictures in §1 weren't regenerated, so they show step 3's 64 across.
+- Not run: SwiftShader, and any browser but headless Chrome. **I haven't felt any of this**: every number above is from headless Chrome, and the frame rates are Chrome's, which was about half Safari's on this GPU in the benches.
+
+## 13. Next
+
+Step 5 of the plan: the scatter, the lattice and the caves take worlds, by an import when `B` is first pressed, in slices with the toast (and a file over the limit with them). The thing to hold first is in the plan: tails from a tailer made late against tails from one made at install.
