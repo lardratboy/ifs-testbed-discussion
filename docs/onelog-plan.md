@@ -1,12 +1,17 @@
 # One log for blocks and drops: a plan (2026-11-12)
 
-A plan, with questions at the end. Nothing here is built yet.
+A plan. Its four questions (§7) were answered on 2026-11-12, and **step 1 is built**: see [onelog-log.md](onelog-log.md). Where an answer changed the plan, the change is marked *(answered)*:
+
+- both tools only on clay and flat ground (Q1); the kit, the shapes, the rows and files keep the world tool alone;
+- a carved knight's inside is the baked field's mean for now (Q2, A);
+- the block tool moves to the free cursor and the orbit camera, so the two tools feel like one (Q3);
+- one undo stack for both kinds (Q4).
 
 You moved this ahead of the scatter and the caves (2026-11-12): "the flatworld (the one with block editing) would probably be better than (scatter and caves)". In [gizmo-plan.md](gizmo-plan.md) §7 it was step 6, after step 5's imports. It's next now, and step 5 waits. The plan said this step needs a plan of its own first. This is it.
 
 **Short version:**
 
-- **What you get:** flat ground and clay take worlds, every world that takes worlds takes blocks too, and a dropped knight can be carved with the block tool. `Tab` switches between the two tools in any of them.
+- **What you get:** flat ground and clay take worlds as well as blocks, and a dropped knight can be carved with the block tool. `Tab` switches between the two tools there. *(Answered, Q1: the other worlds keep the world tool alone.)*
 - **One log.** Every edit, a block or a drop, goes into one list in the order you made it. Undo is one stack: `Z` takes back the latest edit of either kind. The world's shape is the edits applied in order.
 - **One colour rule:** a voxel takes the colour of the latest edit that made it solid. That's what each tool does now on its own. The only new thing is comparing a block's place in the list against a drop's.
 - **A carved knight's inside has no colours of its own.** Measured on the D = 8 knight: 85% of its voxels are inside, and the file has words only for the skin. Today they'd show an average of the skin around them, taken over aligned cubes, so the inside looks blocky and muddy. That's Q2, and I'd build with it first and look at it before choosing.
@@ -17,7 +22,8 @@ You moved this ahead of the scatter and the caves (2026-11-12): "the flatworld (
 | | today | after |
 | --- | --- | --- |
 | clay, flat ground | blocks only | blocks and worlds, `Tab` to switch |
-| the kit, the shapes, the rows, files | worlds only (`Tab` says blocks wait) | worlds and blocks, `Tab` to switch |
+| the kit, the shapes, the rows, files | worlds only (`Tab` says blocks wait) | worlds only, as now *(answered, Q1)* |
+| the block tool | pointer lock, crosshair, first person | the free cursor and the orbit camera, as the world tool *(answered, Q3)* |
 | `Z` / shift-`Z` | undo / redo the tool's own log | undo / redo the latest edit of either kind. Undoing a drop still picks it up into its box |
 | colour | the latest block, or the latest drop | the latest edit of either kind that made the voxel solid |
 | flat ground off the shelf (gizmo-log §10.2) | takes worlds by the general rule | no longer a special case: flat ground itself does |
@@ -61,8 +67,9 @@ Each side has this rule already. The block table answers "the latest block over 
 
 | | change |
 | --- | --- |
-| `scene-core.js` | the scene log becomes the one log (`place`, `erase` beside `drop`), and its follower keeps the block table too. It imports edit-core's `place` and `createBlockTable` (edit-core imports only dag-core, so there's no cycle) |
-| `edit-core.js` | `createEditLog` stays, as the oracle for histories of blocks only, until nothing else uses it |
+| `log-core.js` *(new, as built)* | the one log (`place`, `erase`, `drop`), its follower and `replayLog`. A file of its own, not scene-core: scene-log.test.js's 18 mutants must each occur once in scene-core.js, and a second log in the same idiom repeats their text. It imports edit-core and scene-core (neither imports it) |
+| `scene-core.js` | `createSceneLog` stays, as the oracle for histories of drops only. `sceneField` takes the block table as an optional fourth argument and weighs it by `seq` |
+| `edit-core.js` | `createEditLog` stays, as the oracle for histories of blocks only, until nothing else uses it. The block table's `lookup` says which op answered (`seq`) |
 | `stream-core.js` | the tailer follows one log, a tail carries one delta, and the runner's refusal ("blocks in a world with drops in it need one log for both") goes |
 | `stream-viewer.html` | every editable world gets the one log and both tools; `Tab`; `Z`; the HUD's edit line |
 
@@ -108,7 +115,7 @@ Each ends tested, and I stop for you to try after 4.
    - the follower fed deltas at random against the log, and the epoch's trap (undo, then the other kind of op);
    - mutants of the new text.
 2. **The road** (stream-core). One delta in a tail, the runner following it, the refusal gone. `test/stream-core.test.js`'s flights with mixed clicks and drops on a moving eye: one root a frame, same stamp same bytes, and the frame at rest equal to a world baked from scratch. Then the colour job's cost with both kinds in a world, against each alone.
-3. **The page.** One log in every editable world, both tools, `Tab`, `Z` that picks up only drops. `editSelftest` and `sceneSelftest` gain flat ground with both kinds mixed, byte for byte against a twin, raster only and ray only; real input for `Tab`. Page mutants.
+3. **The page.** One log in every editable world, both tools on clay and flat ground, `Tab`, `Z` that picks up only drops. The block tool on the free cursor: the pointer aims, a click acts on release, a drag is the camera *(answered, Q3)*. `editSelftest` and `sceneSelftest` gain flat ground with both kinds mixed, byte for byte against a twin, raster only and ray only; real input for `Tab`. Page mutants.
 4. **The carved knight.** Drop the knight on flat ground at D = 20, carve into it with blocks, and screenshot it. The inside as A gives it.
    - Then you try it, and we choose the inside (Q2).
 5. **The inside**, by your answer to Q2.
@@ -119,16 +126,16 @@ Each ends tested, and I stop for you to try after 4.
 
 1. **Both tools everywhere?** Every world that can be edited gets blocks and worlds, with `Tab` (recommended: it's one code path, and blocks in the kit and the shapes come free). Or only clay and flat ground get both, and the kit and the shapes keep worlds alone?
 
-[BPT: ]
+[BPT: only clay and flat ground get both ]
 
 2. **A carved knight's inside** (§5): A, the mean as it is (build with it first and look); B, one chosen colour; C, the nearest skin colour baked into the file; or D, the nearest looked up when drawn? I'd start with A and expect to want C.
 
-[BPT: ]
+[BPT: the mean is working let's go with it for now ]
 
 3. **The block tool and the new camera.** The block tool still takes the pointer lock and looks first person: the crosshair aims, left breaks, right places, and holding a button keeps digging. The world tool has the free cursor and the orbit camera. With `Tab` between them in one world, the lock comes and goes as you switch. Should the block tool move to the free cursor too? Then a block is aimed by the pointer, a click acts on release (as the world tool's does), drags are the camera, and holding still keeps digging. Or keep the lock for blocks? I'd move it, so the two tools feel like one mode, but it changes the block tool you've used most.
 
-[BPT: ]
+[BPT: let's make them feel like one tool, I wasn't entirely happy with the block tool so it is fine to change to work like the gizmo ]
 
 4. **One `Z` for both.** Undo takes back the latest edit, block or drop, in one stack (recommended: "latest" is what the colour rule means, so the stack and the colours agree). Or a separate undo for each tool?
 
-[BPT: ]
+[BPT: one stack one undo ]
