@@ -4,6 +4,8 @@ Step 4 of [realtimecsg.md §11.8](realtimecsg.md#118-the-order). You can now fly
 
 **To try it:** `npm run serve`, then open `http://localhost:8000/stream-viewer.html?world=clay`, fly close and press `B`.
 
+> **Since 2026-11-12** ([onelog-log.md §3](onelog-log.md#3-step-3-the-page)) the block tool described here has changed: no pointer lock and no crosshair. The pointer aims, a click acts on release, a drag is the orbit camera, and a button held still digs. Clay takes worlds too (`Tab`), and one `Z` undoes blocks and drops. What follows is the tool as it was built.
+
 | | |
 |---|---|
 | `B` | enter or leave edit mode (`Esc` leaves too) |
