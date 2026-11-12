@@ -10,7 +10,12 @@
    (real jobs, virtual clock), and every simulated frame is held to the
    invariants the plan promises: no overlap, nothing drawn that isn't
    resident, budgets kept, nothing wanted or drawn evicted, and §6's tiny
-   cache with no holes. */
+   cache with no holes.
+
+   Edits come by three roads: a block log, a scene log, and the one log for
+   both (log-core.js, docs/onelog-plan.md step 2). Each road has its flights
+   against a twin rebuilt from scratch, "same stamp, same bytes" on every
+   chunk, one root a frame, and mutants of its tailer and runner. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -35,6 +40,7 @@ import { createBaked } from '../baked-core.js';
 import { prune } from '../dag-core.js';
 import { PROPER } from '../scatter-core.js';
 import { solidBaked } from './baked-worlds.js';
+import { createOneLog, createOneTable } from '../log-core.js';
 
 /* ---- worlds --------------------------------------------------------------- */
 const tb = loadTestbed(), ROWS = rowsOf(tb);
@@ -1470,7 +1476,7 @@ const sceneBall = (D = 8, name = 'sphere') => {
 function randomSceneDrop(rand, w, eye = null){
   const K = sceneKids(), r = rand(), world = r < 0.5 ? K[0] : r < 0.8 ? K[1] : K[2];
   const scale = [-1, 0, 0, 1][Math.floor(rand() * 4)], side = 2 ** (world.D + scale), N = 2 ** w.D;
-  const hit = eye && rand() < 0.5 ? aimAt(w.store, w.scene.root, w.D, eye, [rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1], 0)?.hit : null;
+  const hit = eye && rand() < 0.5 ? aimAt(w.store, (w.scene ?? w.log).root, w.D, eye, [rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1], 0)?.hit : null;
   const at = [0, 1, 2].map(i => {
     let v = hit ? [hit.x, hit.y, hit.z][i] - side / 2 : Math.floor(rand() * (N + side - 1)) - side + 1;
     if (rand() < 0.2) v -= v % 16;
@@ -1709,20 +1715,366 @@ const ROAD_MUTANTS = [
   ['tailer: by count alone', 'if (scene && (scene.epoch !== sEpoch || scene.count !== sSeen', 'if (scene && (scene.count !== sSeen'],
   ['tailer: always from epoch 0', 'drops = scene.delta(sEpoch, sSeen, sWorlds);', 'drops = scene.delta(0, sSeen, sWorlds);'],
 ];
-test('every mutant of the scene road (tailer and runner) is caught', async t => {
-  sceneRoadSuite(await import('../stream-core.js'));
+/* Mutants of stream-core.js's text, each run through `suite` (a road's quick
+   check), which must throw. Shared by the scene road and the one log's road. */
+async function roadMutants(t, suite, mutants, tag){
+  suite(await import('../stream-core.js'));
   const src = readFileSync(new URL('../stream-core.js', import.meta.url), 'utf8');
   const href = f => pathToFileURL(new URL(`../${f}`, import.meta.url).pathname).href;
-  const dir = mkdtempSync(join(tmpdir(), 'scene-road-mutants-'));
+  const dir = mkdtempSync(join(tmpdir(), `${tag}-mutants-`));
   try {
-    for (const [k, [name, from, to]] of ROAD_MUTANTS.entries()){
+    for (const [k, [name, from, to]] of mutants.entries()){
       assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in stream-core.js`);
       const file = join(dir, `${k}-${name.split(':')[0]}.mjs`);
       writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       let caught = null;
-      try { sceneRoadSuite(await import(pathToFileURL(file).href)); } catch (e){ caught = e; }
+      try { suite(await import(pathToFileURL(file).href)); } catch (e){ caught = e; }
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+test('every mutant of the scene road (tailer and runner) is caught', t => roadMutants(t, sceneRoadSuite, ROAD_MUTANTS, 'scene-road'));
+
+/* ---- one log for blocks and drops (log-core.js; docs/onelog-plan.md step 2) ------
+   The road the page will take on clay and flat ground: one createOneLog, one
+   tailer with `oneLog`, a tail's `ops`, and the runner's createOneTable. The
+   twin keeps its own list of live ops (its own undo and redo) and rebuilds the
+   world from scratch in a store of its own: the ops in order, a block by
+   `place` and a drop by `bakeScene` of that one placement onto the root so far,
+   coloured by sceneField with a block table of its own, each op numbered by its
+   place in the twin's list. What the colour rule is, on a dense grid, is
+   one-log.test.js's business; this holds the road between: the log, the tails,
+   the runner's follower, paint and the flip. */
+function oneWorld({ store, root, D, colour }){
+  const counts = createCounts(store), snap = worldSnapshot(store, root, D, { counts, colour });
+  const log = createOneLog(root), tailer = createTailer(store, { counts, oneLog: log });
+  const sim = createSim({ world: createWorld(store, root, D), snap });
+  const step = (st, change) => { if (change) st.setRoot(log.root, change); return change; };
+  return { store, root, D, counts, snap, log, tailer, sim, publish: () => sim.tail(tailer()),
+           place: (st, t, c) => step(st, log.place(store, D, t, c)), erase: (st, t) => step(st, log.erase(store, D, t)),
+           drop: (st, p) => step(st, log.drop(store, D, p)), undo: st => step(st, log.undo()), redo: st => step(st, log.redo()) };
+}
+// Flat ground, and a lump on it: the two worlds that take both tools (plan Q1).
+const clayWorld = over => { const desc = clayDesc({ D: 8, lump: 0, ground: true, ...over }), { store, root } = buildClay(desc); return oneWorld({ store, root, D: 8, colour: desc }); };
+function oneTwin(w){
+  const live = [], redo = [];
+  const push = op => { live.push(op); redo.length = 0; };
+  return {
+    place: (t, colour) => push({ kind: 'block', t, colour }),
+    erase: t => push({ kind: 'block', t, colour: BREAK }),
+    drop: p => push({ kind: 'drop', p }),
+    undo(){ redo.push(live.pop()); },
+    redo(){ live.push(redo.pop()); },
+    get live(){ return live; },
+    build(){
+      const store = createStore(), { keys, map } = prune(w.store.snapshot().keys, [w.root]), base = store.importKeys(keys)[map[w.root]];
+      let root = base;
+      for (const op of live){
+        if (op.kind === 'block'){ const { level, X, Y, Z } = op.t; root = place(store, root, w.D, level, X, Y, Z, op.colour === BREAK ? EMPTY : store.solid(level)); }
+        else root = bakeScene(store, root, w.D, [op.p]);
+      }
+      const counts = createCounts(store), fields = new Map(), table = createBlockTable(), list = [];
+      const fieldOf = k => {
+        if (!fields.has(k)) fields.set(k, k.colour === null ? null : k.colour.kind === 'baked'
+          ? createBaked(store, importWorld(store, k).skin, k.D, k.colour.words, { counts }) : colourOf(k.colour));
+        return fields.get(k);
+      };
+      let places = 0;
+      live.forEach((op, seq) => {
+        if (op.kind === 'drop') list.push({ T: preparedChild(store, op.p).id, D: op.p.world.D, at: op.p.at, turn: op.p.turn, scale: op.p.scale, colour: fieldOf(op.p.world), seq });
+        else if (op.colour !== BREAK){ const { level, X, Y, Z } = op.t; table.add(level, X, Y, Z, op.colour, seq); places++; }
+      });
+      const field = sceneField(store, colourOf(w.snap.colour), list, places ? table : null);
+      const snap = worldSnapshot(store, root, w.D, { counts, colour: { kind: 'twin' } });
+      return { store, root, run: createJobRunner(snap, () => field), world: createWorld(store, root, w.D) };
+    },
+  };
+}
+/* A random op on a world with a one log: undo, redo, a block (aimed from the eye
+   most of the time, so blocks land on drops and drops on blocks), or a drop. The
+   twin follows what the log takes. Returns { kind, t?, paint } for an op that
+   took (paint is the log's own, for setRoot), or null. */
+function randomOneOp(rand, w, twin, st, eye){
+  const r = rand();
+  let c;
+  if (r < 0.1) return (c = w.undo(st)) ? (twin.undo(), { kind: 'undo', paint: c.paint }) : null;
+  if (r < 0.17) return (c = w.redo(st)) ? (twin.redo(), { kind: 'redo', paint: c.paint }) : null;
+  if (r < 0.6){
+    const level = [0, 0, 0, 1, 1, 2, 3][Math.floor(rand() * 7)], colour = Math.floor(rand() * 0xffffff);
+    // A third aimed at a live drop's centre, so blocks cut into children and sit on them.
+    const live = w.log.placements(), at = live.length && rand() < 0.35 ? live[Math.floor(rand() * live.length)] : null;
+    const dir = at ? [0, 1, 2].map(i => at.at[i] + 2 ** (at.world.D + at.scale - 1) - eye[i]) : [rand() * 2 - 1, rand() * 2 - 1.4, rand() * 2 - 1];
+    const aim = aimAt(w.store, w.log.root, w.D, eye, dir, level);
+    const breaking = rand() < 0.45, side = 2 ** (w.D - level);
+    const t = aim && rand() < 0.85 ? (breaking ? aim.breakAt : aim.placeAt)
+                                   : { level, X: Math.floor(rand() * side), Y: Math.floor(rand() * side), Z: Math.floor(rand() * side) };
+    if (!t) return null;
+    const into = meetsDrop(w, t);
+    if (!(c = breaking ? w.erase(st, t) : w.place(st, t, colour))) return null;
+    breaking ? twin.erase(t) : twin.place(t, colour);
+    return { kind: breaking ? 'break' : 'place', t, into, paint: c.paint };
+  }
+  const p = randomSceneDrop(rand, w, eye);
+  return (c = w.drop(st, p)) ? (twin.drop(p), { kind: 'drop', paint: c.paint }) : null;
+}
+// Does block t meet a live drop's placed bounds? (a block cut into, or put on, a child)
+const meetsDrop = (w, t) => {
+  const { lo, hi } = boxOf(t);
+  return w.log.placements().some(p => {
+    const c = preparedChild(w.store, p), b = contentBox(w.store, c.id, c.D);
+    return b && [0, 1, 2].every(i => lo[i] < b.hi[i] + p.at[i] && hi[i] > b.lo[i] + p.at[i]);
+  });
+};
+
+test('a runner fed one-log tails equals a runner given a fresh snapshot: blocks and drops, records, pages and words', () => {
+  const D = 8, w = clayWorld({ lump: 64 }), rand = seeded(61), fed = createJobRunner(w.snap, colourOf), twin = oneTwin(w);
+  const st = { setRoot(){} }, eye = [70, 150, 60];
+  let tails = 0;
+  const kinds = { place: 0, break: 0, drop: 0, undo: 0, redo: 0 };
+  for (let i = 0; i < 130; i++){
+    const k = randomOneOp(rand, w, twin, st, eye);
+    if (k) kinds[k.kind]++;
+    if (rand() < 0.3){ fed.tail(structuredClone(w.tailer())); tails++; }
+  }
+  // The epoch's mixed trap: a tail, then undo a drop and place a block, then a
+  // tail. The same count, a different op on the end; a follower going by count
+  // alone keeps the drop.
+  while (w.log.last()?.kind !== 'drop') w.drop(st, randomSceneDrop(rand, w, eye));
+  fed.tail(w.tailer());
+  const n = w.log.count;
+  assert.equal(w.undo(st).op.kind, 'drop');
+  // A block in the air near the top, at the first place nothing has reached.
+  assert.ok([0, 9, 21, 33, 45, 57].some(X => w.place(st, { level: 2, X, Y: 61, Z: 61 - X }, 0x40c0ff)), 'the trap\'s block changed nothing');
+  assert.equal(w.log.count, n);
+  fed.tail(structuredClone(w.tailer()));
+  assert.ok(tails > 15 && kinds.place > 10 && kinds.break > 8 && kinds.drop > 10 && kinds.undo > 3, `${tails} tails, ${JSON.stringify(kinds)}`);
+  const desc = w.snap.colour, snap = () => worldSnapshot(w.store, w.log.root, D, { counts: w.counts, colour: desc });
+  // The fresh side: the whole log's delta at once, over its own view.
+  const fresh = createJobRunner(snap(), (d, v) => {
+    const t = createOneTable(v.store, (cd, cD) => colourOf(cd, { ...v, D: cD }));
+    t.sync(w.log.delta());
+    return t.field(colourOf(d));
+  });
+  const plain = createJobRunner(snap(), colourOf);
+  let coloured = 0;
+  for (const [lod, x, y, z] of everyChunk(D, [0, 1, 2])) for (const kind of ['records', 'page']){
+    const job = { lod, cx: x, cy: y, cz: z, lodRule: lod ? 'shadow' : 'any', kind, root: w.log.root }, at = `lod ${lod} chunk ${x},${y},${z} ${kind}`;
+    const a = fed(job), b = fresh(job), c = plain(job);
+    if (kind === 'page'){
+      assert.deepEqual(Array.from(a.bits), Array.from(b.bits), `${at}: bits`);
+      assert.deepEqual(Array.from(a.attr), Array.from(b.attr), `${at}: words`);
+      if (a.attr.some((v, i) => v !== c.attr[i])) coloured++;
+    } else {
+      assert.deepEqual(Array.from(a.records), Array.from(b.records), `${at}: records`);
+      assert.deepEqual(Array.from(a.attrs), Array.from(b.attrs), `${at}: words`);
+      if (a.attrs.some((v, i) => v !== c.attrs[i])) coloured++;
+    }
+  }
+  assert.ok(coloured > 20, `only ${coloured} chunks drew an op's colour`);
 });
+
+/* "Same stamp, same bytes" (stream-core §2c) with both kinds in one log: an
+   entry whose seven ids and colour revision say it's still right must have the
+   same bytes, through blocks, breaks, drops (into rock too), undos and redos. */
+test('same stamp, same bytes: on every chunk, through blocks and drops in one log', () => {
+  const D = 8, w = clayWorld({ lump: 128, shape: 'block' }), run = createJobRunner(w.snap, colourOf), twin = oneTwin(w);
+  const paint = createPaint(D), rand = seeded(2026), chunks = everyChunk(D, [0, 1, 2]), st = { setRoot(){} }, eye = [128, 220, 40];
+  const look = () => new Map(chunks.flatMap(([lod, x, y, z]) => ['records', 'page'].map(kind => {
+    const r = run({ lod, cx: x, cy: y, cz: z, lodRule: lod ? 'shadow' : 'any', kind, root: w.log.root });
+    return [`${lod}:${x},${y},${z}/${kind}`, kind === 'page' ? [r.bits, r.attr, r.attrAt] : [r.records, r.attrs]];
+  })));
+  const stamps = () => new Map(chunks.map(([lod, x, y, z]) => [`${lod}:${x},${y},${z}`, stampOf(w.store, w.log.root, D, lod, x, y, z)]));
+  let before = look(), oldStamp = stamps(), rev = 0, heldBack = 0, changed = 0, rootStill = 0, steps = 0;
+  for (let i = 0; i < 28; i++){
+    const root = w.log.root, k = randomOneOp(rand, w, twin, st, eye);
+    if (!k) continue;
+    steps++;
+    if (w.log.root === root) rootStill++;
+    rev++;
+    for (const b of k.paint) paint.touch(b, rev);
+    run.tail(w.tailer());
+    const after = look(), newStamp = stamps();
+    for (const [lod, x, y, z] of chunks){
+      const key = `${lod}:${x},${y},${z}`, same = oldStamp.get(key).every((v, j) => v === newStamp.get(key)[j]) && paint.revOf(lod, x, y, z) < rev;
+      for (const kind of ['records', 'page']){
+        const a = before.get(`${key}/${kind}`), b = after.get(`${key}/${kind}`);
+        const equal = a.every((v, j) => v.length === b[j].length && v.every((u, m) => u === b[j][m]));
+        if (same){ heldBack++; assert.ok(equal, `step ${i} (${k.kind}): ${key} ${kind} has the same stamp and different bytes`); }
+        else if (!equal) changed++;
+      }
+    }
+    before = after; oldStamp = newStamp;
+  }
+  assert.ok(steps > 16, `only ${steps} steps took`);
+  assert.ok(heldBack > 600, `only ${heldBack} chunks were held back by their stamps`);
+  assert.ok(changed > 80, `only ${changed} chunks changed`);
+  assert.ok(rootStill > 0, 'no op left the root as it was, so paint alone was never tested');
+});
+
+/* Random blocks, breaks, drops, undos and redos on a flying eye with checkerboard
+   kinds, against the twin rebuilt from scratch. Every frame keeps the invariants;
+   at rest, every chunk of the cut is the twin's byte for byte. Blocks are aimed
+   from the eye, so some cut into a child or sit on one, and drops land on blocks. */
+test('the twin: random blocks and drops on a moving eye rest byte for byte equal to the ops replayed from scratch', () => {
+  for (const [label, over, seed] of [['flat ground', {}, 71], ['a lump on the ground', { lump: 64 }, 72]]){
+    const w = clayWorld(over), D = w.D, s = 2 ** D, twin = oneTwin(w), rand = seeded(seed);
+    const eye0 = [s * 0.2, s * 0.62, s * 0.15], eye1 = [s * 0.65, s * 0.58, s * 0.4];
+    const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish, kindRule: checkerKinds });
+    settle(w, st, eye0, `${label} start`);
+    const kinds = { place: 0, break: 0, drop: 0, undo: 0, redo: 0, into: 0 };
+    const click = eye => { const k = randomOneOp(rand, w, twin, st, eye); if (k){ kinds[k.kind]++; if (k.into) kinds.into++; } };
+    const path = waitThen(0, eye0, eye1, 0.1 * s);
+    const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path, frames: 900,
+                                before: (f, _, eye) => { if (f % 7 === 0) click(eye); if (f % 200 === 100){ click(eye); click(eye); } },
+                                check: frameChecker(label, { noHolesAfterTop: true }) });
+    const k = JSON.stringify(kinds);
+    assert.ok(kinds.place > 10 && kinds.break > 8 && kinds.drop > 10 && kinds.undo > 3, `${label}: ${k}`);
+    assert.ok(kinds.into > 4, `${label}: only ${kinds.into} blocks met a child (${k})`);
+    assert.ok(log[log.length - 1].flips > 20, `${label}: ${log[log.length - 1].flips} flips`);
+    const eye = path(1e9);
+    settle(w, st, eye, `${label} rest`, 1200);
+    assert.equal(w.log.root, st.S.world.root);
+    assert.equal(w.log.count, twin.live.length);
+    const built = twin.build();
+    assert.equal(createCounts(built.store).of(built.root), w.counts.of(w.log.root), `${label}: voxels`);
+    assertSameAsTwin(st, built, eye, label);
+    assert.equal(st.S.stats.failed, 0);
+  }
+});
+
+test('a still eye never sees two roots at once through a burst of blocks and drops, and every flip is a root the log held', () => {
+  const D = 9, desc = clayDesc({ D, lump: 128, ground: true }), { store, root } = buildClay(desc);
+  const w = oneWorld({ store, root, D, colour: desc }), s = 2 ** D, eye = [s * 0.3, s * 0.6, s * 0.2], rand = seeded(29), twin = oneTwin(w);
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'start');
+  const held = new Set([w.log.root]), checker = frameChecker('mixed', { oneRoot: () => true });
+  // One flight, the burst and then rest, as a flight's workers end with the flight.
+  const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 1400, jobScale: 4,
+    before: f => {
+      if (f > 200 || f % 2) return;
+      randomOneOp(rand, w, twin, st, eye);
+      held.add(w.log.root);
+    },
+    check: (row, ctx) => {
+      checker(row, ctx);
+      assert.ok(held.has(st.S.world.root), 'a flip showed a root the log never held');
+    } });
+  assert.ok(converged(log.slice(201)) >= 0, 'never caught up');
+  assert.equal(st.S.world.root, w.log.root);
+  const blocks = w.log.ops().filter((v, i) => i % 8 === 0 && v === 0).length;
+  assert.ok(blocks > 10 && w.log.count - blocks > 10, `${blocks} blocks and ${w.log.count - blocks} drops took`);
+});
+
+/* A carved drop, by hand, on flat ground: what the plan's colour rule says a
+   voxel shows, step by step. A child dropped half into the ground; a block broken
+   into its top and another placed in the hole; the child dropped again over that
+   block; then undone back. Each step at rest against the twin, and the words of
+   the voxels the rule names. */
+test('a carved drop: a break into a child, a block in the hole, a drop over the block, and undos', () => {
+  const w = clayWorld({}), D = w.D, twin = oneTwin(w), eye = [60, 200, 50];
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
+  settle(w, st, eye, 'ground');
+  // A solid 32³ cube with the torus's named colours, so its top is flat.
+  const cs = createStore(), kid = { store: cs, root: cs.solid(5), D: 5, colour: { kind: 'shape', name: 'torus', D: 5 } };
+  const p = { world: kid, at: [96, 112, 96], turn: 0, scale: 0 };      // half in the ground: y 112 to 144
+  assert.ok(w.drop(st, p)); twin.drop(p);
+  const rest = label => { settle(w, st, eye, label); assertSameAsTwin(st, twin.build(), eye, label); };
+  rest('dropped');
+  const hole = { level: 2, X: 28, Y: 35, Z: 28 };                     // voxels 112–115 × 140–143 × 112–115
+  const inTop = { level: 0, X: 113, Y: 143, Z: 113 }, beside = { level: 0, X: 120, Y: 143, Z: 120 };
+  const kidTop = wordAt(st, inTop, D), kidBeside = wordAt(st, beside, D);
+  assert.notEqual(kidTop, wordAt(st, { level: 0, X: 60, Y: 127, Z: 60 }, D), 'the child is the ground\'s colour, so this tells nothing');
+  // Break a block into its top: the voxels under the hole show, the child's inside.
+  assert.ok(w.erase(st, hole)); twin.erase(hole);
+  rest('carved');
+  const under = { level: 0, X: 113, Y: 139, Z: 113 };
+  assert.equal(wordAt(st, under, D), attrOfRgb(colourOf(kid.colour)(113 - 96 + 0.5, 139 - 112 + 0.5, 113 - 96 + 0.5)), 'the carved floor isn\'t the child\'s colour there');
+  // A block in the hole: its voxels take its colour.
+  assert.ok(w.place(st, hole, 0x0000ff)); twin.place(hole, 0x0000ff);
+  rest('filled');
+  assert.equal(wordAt(st, inTop, D), attrOfRgb(0x0000ff), 'the block in the child isn\'t its own colour');
+  assert.equal(wordAt(st, beside, D), kidBeside);
+  // The child dropped again over the block: the later op, so the child's colour.
+  assert.ok(w.drop(st, p)); twin.drop(p);
+  rest('dropped again');
+  assert.equal(wordAt(st, inTop, D), kidTop, 'the later drop didn\'t colour the block');
+  // Undo the second drop: the block's colour is back. Undo the block: the hole.
+  assert.equal(w.undo(st).op.kind, 'drop'); twin.undo();
+  rest('drop undone');
+  assert.equal(wordAt(st, inTop, D), attrOfRgb(0x0000ff), 'undoing the drop lost the block\'s colour');
+  assert.equal(w.undo(st).op.kind, 'block'); twin.undo();
+  rest('block undone');
+  assert.equal(wordAt(st, under, D), attrOfRgb(colourOf(kid.colour)(113 - 96 + 0.5, 139 - 112 + 0.5, 113 - 96 + 0.5)));
+  assert.equal(w.undo(st).op.kind, 'block'); twin.undo();
+  rest('break undone');
+  assert.equal(wordAt(st, inTop, D), kidTop, 'the child\'s top came back another colour');
+});
+
+test('a world follows one road: the one log takes both kinds, and refuses to share with an old log', () => {
+  const D = 8, w = clayWorld({}), run = createJobRunner(w.snap, colourOf);
+  assert.ok(w.log.drop(w.store, D, { world: sceneKids()[1], at: [40, 110, 40], turn: 0, scale: 0 }));
+  assert.ok(w.log.place(w.store, D, { level: 1, X: 22, Y: 72, Z: 22 }, 7));
+  run.tail(w.tailer());                                       // both kinds, one follower: no refusal
+  const blocks = createEditLog(w.log.root);
+  blocks.place(w.store, D, { level: 0, X: 1, Y: 200, Z: 1 }, 7);
+  const tail = w.tailer();
+  tail.edits = blocks.delta();
+  assert.throws(() => run.tail(tail), /follows one log/);
+  // The other way round: a block log's world can't take the one log.
+  const v = ballWorld(D), r2 = createJobRunner(v.snap, colourOf), blockTailer = createTailer(v.store, { counts: v.counts, log: v.log });
+  assert.ok(v.log.place(v.store, D, { level: 0, X: 1, Y: 1, Z: 1 }, 7));
+  r2.tail(blockTailer());
+  const one = createOneLog(v.log.root), oneTailer = createTailer(v.store, { counts: v.counts, oneLog: one });
+  assert.ok(one.place(v.store, D, { level: 0, X: 2, Y: 250, Z: 2 }, 9));
+  assert.throws(() => r2.tail(oneTailer()), /the one log can't join it/);
+});
+
+/* The one log's road mutants, the scene road's way: a mutant's runner fed by the
+   mutant's tailer at random moments on flat ground, against this file's runner
+   given the whole log at once, on every lod-0 chunk, with the mixed trap (undo a
+   drop, then a block: the same count) between two tails, and no tail between. */
+function oneRoadSuite(M){
+  const D = 8, desc = clayDesc({ D, lump: 0, ground: true }), { store, root } = buildClay(desc), counts = createCounts(store);
+  const log = createOneLog(root), tailer = M.createTailer(store, { counts, oneLog: log });
+  const fed = M.createJobRunner(worldSnapshot(store, root, D, { counts, colour: desc }), colourOf), rand = seeded(88);
+  const w = { store, D, log }, twin = oneTwin({ ...w, root, snap: { colour: desc } }), st = { setRoot(){} }, eye = [60, 170, 60];
+  const me = { ...w, undo: () => log.undo(), redo: () => log.redo(), place: (_, t, c) => log.place(store, D, t, c), erase: (_, t) => log.erase(store, D, t), drop: (_, p) => log.drop(store, D, p) };
+  for (let i = 0; i < 30; i++){
+    randomOneOp(rand, me, twin, st, eye);
+    if (rand() < 0.4) fed.tail(tailer());
+  }
+  while (log.last()?.kind !== 'drop') log.drop(store, D, randomSceneDrop(rand, w, eye));
+  fed.tail(tailer());
+  const n = log.count;
+  assert.equal(log.undo().op.kind, 'drop');
+  assert.ok([0, 9, 21, 33, 45, 57].some(X => log.place(store, D, { level: 2, X, Y: 61, Z: 61 - X }, 0x40c0ff)));
+  assert.equal(log.count, n);
+  fed.tail(tailer());
+  const check = when => {
+    const fresh = createJobRunner(worldSnapshot(store, log.root, D, { counts, colour: desc }), (d, v) => {
+      const t = createOneTable(v.store, (cd, cD) => colourOf(cd, { ...v, D: cD }));
+      t.sync(log.delta());
+      return t.field(colourOf(d));
+    });
+    for (const [lod, x, y, z] of everyChunk(D, [0])){
+      const job = { lod, cx: x, cy: y, cz: z, lodRule: 'any', root: log.root }, a = fed(job), b = fresh(job);
+      assert.deepEqual(Array.from(a.attrs), Array.from(b.attrs), `${when}, chunk ${x},${y},${z}: words`);
+    }
+  };
+  check('after the trap');
+  // One more op in the same epoch: its delta has to start where the last stopped.
+  assert.ok(log.place(store, D, { level: 1, X: 3, Y: 120, Z: 3 }, 0xff8000));
+  fed.tail(tailer());
+  check('one op later');
+}
+const ONE_ROAD_MUTANTS = [
+  ['runner: the one log ignored', 'if (ops && base){', 'if (false){'],
+  ['runner: the first one-log field kept', 'colour = one.field(base);', 'if (colour === base) colour = one.field(base);'],
+  ['runner: a new follower each tail', 'one ??= createOneTable(store, fieldOf);', 'one = createOneTable(store, fieldOf);'],
+  ['tailer: ops not sent', 'edits, scene: drops, ops };', 'edits, scene: drops };'],
+  ['tailer: one-log worlds not counted', 'oSeen = ops.count; oWorlds += ops.worlds.length;', 'oSeen = ops.count;'],
+  ['tailer: the one log by count alone', 'if (oneLog && (oneLog.epoch !== oEpoch || oneLog.count !== oSeen', 'if (oneLog && (oneLog.count !== oSeen'],
+  ['tailer: the one log always from epoch 0', 'ops = oneLog.delta(oEpoch, oSeen, oWorlds);', 'ops = oneLog.delta(0, oSeen, oWorlds);'],
+];
+test('every mutant of the one log\'s road (tailer and runner) is caught', t => roadMutants(t, oneRoadSuite, ONE_ROAD_MUTANTS, 'one-road'));
