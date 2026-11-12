@@ -11,11 +11,25 @@
    sphere is the named sphere's frame with every worker killed as it draws. Twice:
    with workers, and on the main thread (?workers=0).
 
-   The input test drives the real keys, wheel and mouse through DevTools.
+   **The placement box** (docs/gizmo-plan.md step 2, docs/gizmo-log.md): half the
+   selftest's drops go in through a box (opened, turned by the keys' functions to any
+   of the 48, sized, moved, baked), so the comparisons above hold them; a box opened,
+   changed and closed leaves the root, the store and the frame as they were; and an
+   undo picks the last drop up into a box that bakes back to the same root.
+
+   The input test drives the real keys, wheel and mouse through DevTools: a click
+   opens the box, a drag on each kind of handle must end in the state gizmo-core
+   gives **in this file**, for the rays this file works out from the page's camera
+   (so the page's pointer ray and its wiring are held, not just the core again),
+   Enter bakes, Z picks up, Esc closes, shift-click drops at once, and a drag off
+   the box looks. The same on hills, which takes worlds since the box.
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { findChrome, serveStatic, launchChrome } from './harness.js';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
+import * as gizmo from '../../gizmo-core.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -42,10 +56,10 @@ after(async () => {
   await server?.close();
 });
 
-const open = async query => {
+const open = async (query, ready = 'window.__stream.world?.kit') => {
   const s = browser.session;
   await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?${query}` });
-  await s.waitFor(`!!window.__stream && !!window.__edit && window.__stream.world?.kit`, { timeout: 120000, label: 'the stream viewer to boot on the kit' });
+  await s.waitFor(`!!window.__stream && !!window.__edit && ${ready}`, { timeout: 120000, label: 'the stream viewer to boot on its world' });
 };
 const SAME = { raster: 0, ray: 0, settled: true };
 
@@ -55,6 +69,11 @@ function holdScene(r, { baked = true } = {}){
   assert.ok(r.kit.realMs >= 0, 'the kit has no real store');
   assert.deepEqual(r.snap, { ...r.snap, first: true, second: true, snapped: true, aligned: true, moved: true }, `the second copy didn't snap to the first: ${JSON.stringify(r.snap)}`);
   assert.ok(r.done >= 5, `only ${r.done} drops landed`);
+  // The box: closed, it left nothing; half the drops went in through one; an undo picked one up.
+  assert.deepEqual(r.esc, { ...r.esc, opened: true, changed: true, closed: true, root: true, ops: 0, nodes: 0, drawn: 0, held: true, vsKit: SAME }, `a box opened and closed changed something: ${JSON.stringify(r.esc)}`);
+  assert.ok(r.boxed >= 2, `only ${r.boxed} drops went in through a box`);
+  assert.ok(r.mirrors >= 1 && r.turns >= 3, `${r.turns} turns and ${r.mirrors} mirrors among the drops`);
+  assert.deepEqual(r.pickup, { picked: true, same: true, undone: true, baked: true, root: true, ops: true, open: false }, `an undo didn't pick the last drop up, or it didn't bake back: ${JSON.stringify(r.pickup)}`);
   assert.ok(r.afterUndo >= 1, 'no drop after an undo: the epoch went untested');
   assert.ok(r.worlds === 4, `${r.worlds} of the 4 worlds were dropped`);
   assert.ok(r.exportDisabled, 'export should be off while drops exist');
@@ -98,73 +117,313 @@ test('sceneSelftest on the main thread: the fallback follows drops too', { skip,
   assert.deepEqual(consoleErrors, []);
 });
 
-/* The real events: B, the keys, the wheel, the mouse, the picker. Waits count what
-   the page did, not milliseconds. */
-test('real input: B in the kit, Q E G - = 1-8 Tab, the wheel, drop, undo, redo, the picker', { skip, timeout: 300000 }, async () => {
-  consoleErrors.length = 0;
-  await open(`${KIT}&workers=2&nolock&ray=off`);
-  const s = browser.session;
+/* The real events: B, the keys, the wheel, the mouse, the picker, and the box's
+   handles. Waits count what the page did, not milliseconds.
+
+   **A drag is held to gizmo-core here, not in the page.** This file asks the page for
+   its camera, its handles and the child's boxes, works out the pointer's rays with
+   its own arithmetic (the half field of view is 0.45 rad, up and down), and runs
+   startDrag and dragTo itself. If the page's ray were off by a pixel's worth of
+   aspect, or it handed the core the wrong grid or box, the states would differ. */
+const sub = (a, b) => a.map((v, i) => v - b[i]), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+function rayOf(view, px){
+  const f = [Math.cos(view.pitch) * Math.sin(view.yaw), Math.sin(view.pitch), Math.cos(view.pitch) * Math.cos(view.yaw)];
+  const r = unit(cross(f, [0, 1, 0])), u = cross(r, f), k = Math.tan(view.half);
+  const x = (2 * px[0] / view.width - 1) * k * view.width / view.height, y = (1 - 2 * px[1] / view.height) * k;
+  return { o: view.eye, d: f.map((v, i) => v + r[i] * x + u[i] * y) };
+}
+// Where a point of the world is on the page, or null behind the eye.
+function pageOf(view, p){
+  const f = [Math.cos(view.pitch) * Math.sin(view.yaw), Math.sin(view.pitch), Math.cos(view.pitch) * Math.cos(view.yaw)];
+  const r = unit(cross(f, [0, 1, 0])), u = cross(r, f), k = Math.tan(view.half), v = sub(p, view.eye), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], d = dot(v, f);
+  return d > 0 ? [(dot(v, r) / d / (k * view.width / view.height) + 1) / 2 * view.width, (1 - dot(v, u) / d / k) / 2 * view.height] : null;
+}
+// `n` pixels from `from`, the way the world direction `dir` at `p` goes on the page.
+function along(view, p, dir, from, n){
+  const a = pageOf(view, p), b = pageOf(view, p.map((v, i) => v + dir[i])), d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d) || 1;
+  return [Math.round(from[0] + n * d[0] / l), Math.round(from[1] + n * d[1] / l)];
+}
+async function boxInput(s, { world, over, at, extra = async () => {}, wait = 60000 }){
   const st = () => s.evaluate('__edit.state()');
   const key = async (code, { key: k = code, shift = false } = {}) => {
     const modifiers = shift ? 8 : 0;
     await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: k, modifiers, windowsVirtualKeyCode: 0 });
     await s.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, modifiers });
   };
-  const X = 430, Y = 60;
-  const mouse = (type, button = 'left') => s.send('Input.dispatchMouseEvent', { type, x: X, y: Y, button, buttons: { none: 0, left: 1, right: 2, middle: 4 }[button], clickCount: 1 });
-  const click = async button => { await mouse('mousePressed', button); await mouse('mouseReleased', button); };
-  const until = (expr, label) => s.waitFor(expr, { timeout: 60000, label });
-  await until(`window.__stream.resident > 0`, 'the kit to stream');
+  const mouse = (type, [x, y], button = 'none', modifiers = 0) => s.send('Input.dispatchMouseEvent', { type, x, y, button, buttons: { none: 0, left: 1, right: 2 }[button], clickCount: type === 'mouseMoved' ? 0 : 1, modifiers });
+  const click = async (px, button = 'left', modifiers = 0) => { await mouse('mouseMoved', px); await mouse('mousePressed', px, button, modifiers); await mouse('mouseReleased', px, button, modifiers); };
+  // A wait that times out says what the page's bar and aim were, which is usually why.
+  const until = async (expr, label) => {
+    try { return await s.waitFor(expr, { timeout: wait, label }); }
+    catch (e){ const x = await s.evaluate('__edit.state()'); throw new Error(`${e.message}; ops ${x.ops}, box ${JSON.stringify(x.box)}, aim ${JSON.stringify(x.aim)}, bar: ${x.bar}`); }
+  };
+  await until(`window.__stream.resident > 0`, `${world} to stream`);
   const ids = await s.evaluate('__edit.children()');
   assert.equal(ids.length, 4);
-  assert.deepEqual(await s.evaluate(`['editL', 'placeL'].map(id => document.getElementById(id).hidden)`), [false, false], 'the edit button and the picker should show in the kit');
-  await s.evaluate('__edit.over(300.5, 300.5, 90.5)');
-  await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: X, y: Y });
+  assert.deepEqual(await s.evaluate(`['editL', 'placeL'].map(id => document.getElementById(id).hidden)`), [false, false], `the edit button and the picker should show in ${world}`);
+  await s.evaluate(over);
+  await mouse('mouseMoved', at);
   await key('KeyB', { key: 'b' });
   await until(`__edit.state().on`, 'B to enter edit mode');
   const a = await st();
   assert.equal(a.kind, 'scene');
-  assert.equal(a.entry, ids[0], 'the first shelf world should be the one to drop');
-  assert.ok(a.aim?.drop && a.aim.ghost, `nothing to drop on from here: ${JSON.stringify(a.aim)}`);
-  assert.ok(a.cross && a.bar, 'no crosshair or bar');
-  // Turns, the snap, the scale.
-  await key('KeyQ', { key: 'q' }); await until(`__edit.state().turn === 3`, 'Q to turn back');
-  await key('KeyE', { key: 'e' }); await until(`__edit.state().turn === 0`, 'E to turn on');
-  await key('KeyE', { key: 'e' }); await until(`__edit.state().turn === 1 && __edit.state().aim.drop.turn === 41`, 'E to a quarter turn (41)');
+  assert.equal(a.entry, ids[0], 'the first shelf world should be the one to place');
+  assert.ok(a.aim?.drop && a.aim.ghost, `nothing to place on from here: ${JSON.stringify(a.aim)}`);
+  // A free cursor: no lock, no crosshair, the bar.
+  assert.ok(!a.cross && a.bar && !a.locked, 'the world tool should have a bar, no crosshair and no pointer lock');
+  // The turn keys mean what they look like from this heading: gizmo-core's, worked out here.
+  let turn = 0;
+  for (const [code, name] of [['KeyL', 'spinRight'], ['KeyI', 'tipAway'], ['KeyO', 'rollRight'], ['KeyJ', 'spinLeft'], ['KeyK', 'tipToward'], ['KeyU', 'rollLeft']]){
+    turn = gizmo.turned(turn, ...gizmo.viewTurn(a.yaw, name));
+    await key(code, { key: code.slice(3).toLowerCase() });
+    await until(`__edit.state().turn === ${turn} && __edit.state().aim.drop.turn === ${turn}`, `${code} to turn what's held to ${turn}`);
+  }
+  const mirrored = gizmo.mirrored(turn, gizmo.viewAxes(a.yaw).right[0]);
+  await key('KeyM', { key: 'm' }); await until(`__edit.state().turn === ${mirrored}`, 'M to mirror');
+  await key('KeyM', { key: 'm' }); await until(`__edit.state().turn === ${turn}`, 'M to mirror back');
+  await key('KeyV', { key: 'v' }); await until(`__edit.state().under === true`, 'V for underside to the face');
+  await key('KeyV', { key: 'v' }); await until(`__edit.state().under === false`, 'V again');
+  await s.evaluate('__edit.turn(0)');
   await key('KeyG', { key: 'g' }); await until(`__edit.state().grid === 1`, 'G to the voxel snap');
   await key('KeyG', { key: 'g' }); await until(`__edit.state().grid === 16`, 'G back to 16');
   await key('Equal', { key: '=' }); await until(`__edit.state().scale === 1`, '= for ×2');
   await key('Minus', { key: '-' }); await until(`__edit.state().scale === 0`, '- for ×1');
-  await s.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: X, y: Y, deltaX: 0, deltaY: -120 });
+  await s.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at[0], y: at[1], deltaX: 0, deltaY: -120 });
   await until(`__edit.state().scale === 1`, 'the wheel up for ×2');
-  await s.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: X, y: Y, deltaX: 0, deltaY: 120 });
+  await s.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: at[0], y: at[1], deltaX: 0, deltaY: 120 });
   await until(`__edit.state().scale === 0`, 'the wheel down for ×1');
   await key('Digit2', { key: '2' }); await until(`__edit.state().entry === ${JSON.stringify(ids[1])}`, '2 for the second shelf world');
-  // Q and E turn here: they don't fly.
-  const eye0 = await s.evaluate('__stream.eye');
+  await key('Digit1', { key: '1' }); await until(`__edit.state().entry === ${JSON.stringify(ids[0])}`, '1 for the first');
   await key('Tab', { key: 'Tab' });
-  await until(`/blocks in the kit/.test(__edit.state().bar)`, 'Tab to say blocks wait');
-  assert.equal((await st()).kind, 'scene');
-  // Drop, undo with the right button, redo and undo with the keys.
-  await click('left');
-  await until(`__edit.state().ops === 1`, 'a left click to drop');
+  await until(`/one log has to order blocks and drops/.test(__edit.state().bar)`, 'Tab to say blocks wait');
+  // Q and E fly again: E held goes up.
+  const y0 = (await s.evaluate('__edit.view()')).eye[1];
+  await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code: 'KeyE', key: 'e', windowsVirtualKeyCode: 0 });
+  await until(`__edit.view().eye[1] > ${y0}`, 'E to fly up');
+  await s.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyE', key: 'e' });
+  assert.equal((await st()).turn, 0, 'E turned what\'s held: it flies now');
+  await s.evaluate(over);
+  // A drag off any box looks, and opens nothing.
+  { const yaw0 = (await st()).yaw;
+    await mouse('mouseMoved', at); await mouse('mousePressed', at, 'left');
+    await mouse('mouseMoved', [at[0] + 40, at[1] + 10], 'left'); await mouse('mouseReleased', [at[0] + 40, at[1] + 10], 'left');
+    const b = await st();
+    assert.ok(b.yaw !== yaw0 && !b.box && b.ops === 0, `a drag on the world should look and open nothing: ${JSON.stringify({ yaw0, yaw: b.yaw, box: b.box })}`);
+    await s.evaluate(over); }
+  // A click opens the box where the ghost was, and bakes nothing.
+  await mouse('mouseMoved', at);
+  const ghost = (await st()).aim;
+  await click(at);
+  await until(`!!__edit.state().box`, 'a click to open the box');
+  const opened = await st();
+  assert.equal(opened.ops, 0, 'a click baked something');
+  assert.deepEqual([opened.box.at, opened.box.turn, opened.box.scale], [ghost.drop.at, ghost.drop.turn, ghost.drop.scale], 'the box didn\'t open where the ghost was');
+  // The handles: each kind dragged with the real mouse must end where gizmo-core says, for this file's rays.
+  const boxes = await s.evaluate('__edit.boxes()');
+  const ctxOf = st1 => ({ boxOf: (e, sc) => boxes[`${e}|${sc}`], side: st1.side, scales: st1.scales, grid: st1.grid });
+  const dragged = [];
+  // The box as this file sees it: the page's camera and state, the core's handles for them.
+  const scene = async () => {
+    const state = await st(), view = await s.evaluate('__edit.view()'), ctx = ctxOf(state), s0 = { c2: state.box.c2, turn: state.box.turn, scale: state.box.scale };
+    const f = [Math.cos(view.pitch) * Math.sin(view.yaw), Math.sin(view.pitch), Math.cos(view.pitch) * Math.cos(view.yaw)];
+    const H = gizmo.handlesOf(ctx, s0, { eye: view.eye, fwd: f, pixel: 2 * Math.tan(view.half) / view.height }), box = gizmo.boxAt(ctx, s0);
+    const onPage = px => px && px[0] > 20 && px[0] < view.width - 20 && px[1] > 20 && px[1] < view.height - 70;
+    return { state, view, ctx, s0, H, box, onPage, under: px => gizmo.hitHandle(H, rayOf(view, px), box) };
+  };
+  const dragHandle = async (choose) => {
+    await mouse('mouseMoved', [5, 5]);
+    const sc = await scene(), listed = await s.evaluate('__edit.handles()');
+    // The page lists the handles this file's core has, and each one that's alone under its own point can be taken there.
+    assert.deepEqual(listed.map(x => x.id).sort(), sc.H.map(x => x.id).sort(), 'the page\'s handles aren\'t the core\'s for its camera');
+    const free = listed.map(x => ({ ...x, px: x.px && x.px.map(Math.round) })).filter(x => sc.onPage(x.px) && sc.under(x.px)?.id === x.id);
+    const chosen = choose(free, sc);
+    assert.ok(chosen?.h, `no handle to take: ${JSON.stringify(free.map(x => x.id))} of ${JSON.stringify(listed.map(x => x.id))}${chosen?.why ? `; ${chosen.why}` : ''}`);
+    const { h, to } = chosen, from = h.px, ray0 = rayOf(sc.view, from);
+    const want = gizmo.dragTo(sc.ctx, gizmo.startDrag(sc.ctx, sc.s0, sc.under(from), ray0), rayOf(sc.view, to));
+    await mouse('mouseMoved', from);
+    await until(`__edit.state().hot === ${JSON.stringify(h.id)}`, `${h.id} to light up under the pointer`);
+    await mouse('mousePressed', from, 'left');
+    for (let i = 1; i <= 4; i++) await mouse('mouseMoved', from.map((v, k) => Math.round(v + (to[k] - v) * i / 4)), 'left');
+    const held = await st();
+    await mouse('mouseReleased', to, 'left');
+    const after = await st();
+    assert.deepEqual([after.box.c2, after.box.turn, after.box.scale], [want.c2, want.turn, want.scale], `${h.id} dragged from ${from} to ${to}: the page's box isn't the core's`);
+    assert.deepEqual([held.box.c2, held.box.turn, held.box.scale], [want.c2, want.turn, want.scale], `${h.id}: the box didn't follow the drag before the release`);
+    assert.equal(after.ops, 0, 'a drag baked something');
+    dragged.push({ id: h.id, moved: !gizmo.sameState(want, sc.s0) });
+    return { before: sc.state, after };
+  };
+  const E3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  // An arrow, 70 pixels the way it points on the page.
+  { const { before, after } = await dragHandle((hs, sc) => {
+      const h = hs.find(x => x.kind === 'arrow' && x.axis !== 1) ?? hs.find(x => x.kind === 'arrow');
+      return h && { h, to: along(sc.view, h.at, E3[h.axis].map(v => v * h.sign), h.px, 70) };
+    });
+    const moved = after.box.at.map((v, i) => v - before.box.at[i]);
+    assert.equal(moved.filter(v => v !== 0).length, 1, `an arrow moved ${moved}: one axis, and not nothing`);
+    assert.ok(moved.every(v => v % 16 === 0), `an arrow on the 16 snap moved ${moved}`); }
+  // The ring about y, pulled a quarter of the way round along its tangent: a turn that keeps y.
+  { const { before, after } = await dragHandle((hs, sc) => {
+      const h = hs.find(x => x.id === 'ring:y');
+      return h && { h, to: along(sc.view, h.at, cross([0, 1, 0], sub(h.at, h.centre)), h.px, 105) };
+    });
+    assert.notEqual(after.box.turn, before.box.turn, 'the ring about y didn\'t turn the box');
+    assert.deepEqual(gizmo.frameOf(after.box.turn).down, gizmo.frameOf(before.box.turn).down, 'a turn about y moved the underside'); }
+  /* A corner, pulled along the box's diagonal as the page shows it: out for a doubling or in
+     for a halving, whichever corner and pull this view has room for (a diagonal that points
+     near the eye moves little on the page, and past its vanishing point it can't say). */
+  { const { before, after } = await dragHandle((hs, sc) => {
+      const tried = [];
+      for (const h of hs.filter(x => x.kind === 'corner')){
+        const far = [0, 1, 2].map(i => h.bits >> i & 1 ? sc.box.lo[i] : sc.box.hi[i]), c = pageOf(sc.view, far), from = h.px;
+        if (!c) continue;
+        const drag = gizmo.startDrag(sc.ctx, sc.s0, sc.under(from), rayOf(sc.view, from));
+        for (const k of [0.9, 1.4, 2, -0.4, -0.6, -0.8]){
+          const to = [Math.round(from[0] + (from[0] - c[0]) * k), Math.round(from[1] + (from[1] - c[1]) * k)], scale = gizmo.dragTo(sc.ctx, drag, rayOf(sc.view, to)).scale;
+          if (sc.onPage(to) && scale !== sc.s0.scale) return { h, to };
+          tried.push({ id: h.id, k, to, scale });
+        }
+      }
+      return { why: `no pull of a corner along its diagonal changes the scale from this view: ${JSON.stringify(tried)}` };
+    });
+    assert.ok(after.box.scale !== before.box.scale, `a corner didn't change the scale (${before.box.scale})`);
+    // The opposite corner is where it was.
+    const moved = [0, 1, 2].filter(i => after.box.lo[i] !== before.box.lo[i] && after.box.hi[i] !== before.box.hi[i]);
+    assert.deepEqual(moved, [], `a corner drag moved both faces of axes ${moved}`); }
+  assert.ok(dragged.every(d => d.moved), `a drag that changed nothing proves nothing: ${JSON.stringify(dragged)}`);
+  // The keys turn the box now, not what's held.
+  { const b = await st(), t = gizmo.turned(b.box.turn, ...gizmo.viewTurn(b.yaw, 'spinLeft'));
+    await key('KeyJ', { key: 'j' });
+    await until(`__edit.state().box.turn === ${t}`, 'J to spin the box');
+    assert.equal((await st()).turn, 0, 'J turned what\'s held, with a box open'); }
+  await extra({ st, key, click, mouse, until, scene });
+  // Esc closes it, and the world is as it was. Then again, and Enter bakes.
+  await key('Escape', { key: 'Escape' });
+  await until(`!__edit.state().box && __edit.state().on`, 'Esc to close the box and stay in edit mode');
+  assert.equal((await st()).ops, 0);
+  await click(at);
+  await until(`!!__edit.state().box`, 'a click to open a box again');
+  const again = await st();
+  // The pointer goes elsewhere first: Enter bakes the box, not what's under the pointer.
+  await mouse('mouseMoved', [at[0] + 70, at[1] - 50]);
+  await key('Enter', { key: 'Enter' });
+  await until(`__edit.state().ops === 1 && !__edit.state().box`, 'Enter to bake');
   await until(`__edit.state().shownRoot === __edit.state().root`, 'the flip');
-  const dropped = await st();
-  assert.ok(dropped.exportDisabled && dropped.addDisabled, 'export stays on with a drop');
-  assert.equal(dropped.last.kind, 'drop');
-  assert.equal(dropped.held.length, 0, 'a drop shouldn\'t repeat');
-  await click('right');
-  await until(`__edit.state().ops === 0`, 'a right click to undo');
-  await key('KeyZ', { key: 'Z', shift: true });
-  await until(`__edit.state().ops === 1`, 'shift-Z to redo');
+  const baked = await st();
+  assert.ok(baked.exportDisabled && baked.addDisabled, 'export stays on with a drop');
+  assert.equal(baked.last.kind, 'drop');
+  // Z picks it up where it stood; Enter puts it back: the same root.
   await key('KeyZ', { key: 'z' });
-  await until(`__edit.state().ops === 0 && __edit.state().canRedo`, 'Z to undo');
-  assert.deepEqual(await s.evaluate('__stream.eye'), eye0, 'the eye moved: Q or E flew');
+  await until(`__edit.state().ops === 0 && !!__edit.state().box`, 'Z to undo and pick it up');
+  const picked = await st();
+  assert.ok(picked.box.picked, 'the box Z opened isn\'t a picked-up one');
+  assert.deepEqual([picked.box.at, picked.box.turn, picked.box.scale], [again.box.at, again.box.turn, again.box.scale], 'Z didn\'t open the box where the drop stood');
+  await mouse('mouseMoved', [at[0] - 60, at[1] + 30]);
+  await key('Enter', { key: 'Enter' });
+  await until(`__edit.state().ops === 1 && !__edit.state().box`, 'Enter to put it back');
+  assert.equal((await st()).root, baked.root, 'a drop picked up and put back unmoved isn\'t the root it was');
+  // A right click picks up too; Z on a picked-up box closes it (and there's none before it); shift-Z puts the drop back.
+  await click(at, 'right');
+  await until(`__edit.state().ops === 0 && !!__edit.state().box?.picked`, 'a right click to undo and pick up');
+  await key('KeyZ', { key: 'z' });
+  await until(`!__edit.state().box && __edit.state().ops === 0 && __edit.state().canRedo`, 'Z to close a picked-up box');
+  await key('KeyZ', { key: 'Z', shift: true });
+  await until(`__edit.state().ops === 1 && !__edit.state().box`, 'shift-Z to redo');
+  // A box a click opened: Z only closes it.
+  await click(at);
+  await until(`!!__edit.state().box`, 'a third box');
+  await key('KeyZ', { key: 'z' });
+  await until(`!__edit.state().box && __edit.state().ops === 1`, 'Z to close a box a click opened, and undo nothing');
+  // Shift-click drops at once.
+  await click(at, 'left', 8);
+  await until(`__edit.state().ops === 2 && !__edit.state().box`, 'shift-click to drop at once');
+  assert.equal((await st()).held.length, 0, 'a drop shouldn\'t repeat');
   // The picker in the panel.
   await s.evaluate(`(() => { const el = document.getElementById('placeWorld'); el.value = ${JSON.stringify(ids[2])}; el.dispatchEvent(new Event('change')); })()`);
   await until(`__edit.state().entry === ${JSON.stringify(ids[2])}`, 'the picker');
+  await key('KeyZ', { key: 'z' }); await key('Escape', { key: 'Escape' });
+  await key('KeyZ', { key: 'z' }); await key('Escape', { key: 'Escape' });
+  await until(`__edit.state().ops === 0 && !__edit.state().box && __edit.state().on`, 'both drops undone, their boxes closed');
   await key('Escape', { key: 'Escape' });
   await until(`!__edit.state().on`, 'Esc to leave edit mode');
   await until(`!__edit.state().exportDisabled`, 'export back with every drop undone');
+}
+
+test('real input in the kit: the keys, the box and its handles, Enter, Z, Esc, shift-click', { skip, timeout: 300000 }, async () => {
+  consoleErrors.length = 0;
+  await open(`${KIT}&workers=2&nolock&ray=off`);
+  // Over the kit's lowest ground, as sceneSelftest stands (most of the D = 10 kit is towers, and
+  // a drop on one that reaches the world's top lands outside the world: a first run stood on one).
+  await boxInput(browser.session, { world: 'the kit', over: '(() => { const [x, z] = __edit.low(); return __edit.over(x, z + 40, 110.5); })()', at: [240, 180],
+    // The body slides the box over the world: somewhere else, still a placement, the turn and scale kept.
+    extra: async ({ st, mouse, scene }) => {
+      const sc = await scene(), b = sc.state;
+      // A point of the box with no handle before it, by this file's core.
+      let px = null;
+      for (const fx of [0.5, 0.3, 0.7]) for (const fy of [0.5, 0.3, 0.7]) for (const fz of [0.5, 0.3, 0.7]){
+        const p = pageOf(sc.view, [fx, fy, fz].map((f, i) => sc.box.lo[i] + f * (sc.box.hi[i] - sc.box.lo[i])))?.map(Math.round);
+        if (!px && sc.onPage(p) && sc.under(p)?.kind === 'body') px = p;
+      }
+      assert.ok(px, 'no point of the box is clear of its handles');
+      await mouse('mouseMoved', px);
+      await browser.session.waitFor(`__edit.state().hot === 'body'`, { timeout: 60000, label: 'the box to light up under the pointer' });
+      await mouse('mousePressed', px, 'left');
+      for (let i = 1; i <= 4; i++) await mouse('mouseMoved', [px[0] - 12 * i, px[1] + 6 * i], 'left');
+      await mouse('mouseReleased', [px[0] - 48, px[1] + 24], 'left');
+      const a = await st();
+      assert.ok(a.box && a.ops === 0 && a.box.turn === b.box.turn && a.box.scale === b.box.scale, 'a body drag closed the box, baked, turned or sized it');
+      assert.notDeepEqual(a.box.at, b.box.at, 'a body drag left the box where it was');
+    } });
   assert.deepEqual(consoleErrors, []);
+});
+
+/* Hills, heading nearly +x (yaw 1.7), so a key that read the heading wrong would turn about the wrong axis. */
+const HILLS = { query: 'world=shape:hills&depth=9&workers=2&nolock&ray=off', ready: `window.__stream.world?.id === 'shape:hills'`,
+                input: { world: 'hills', over: '__edit.over(200.5, 256.5, 120.5, 1.7, -0.6)', at: [250, 200] } };
+test('real input on hills: a shape takes worlds, by the same box', { skip, timeout: 300000 }, async () => {
+  consoleErrors.length = 0;
+  await open(HILLS.query, HILLS.ready);
+  await boxInput(browser.session, HILLS.input);
+  assert.deepEqual(consoleErrors, []);
+});
+
+/* The input test bites. Each mutant is one string of the page replaced, written beside
+   it as mutant-scene-<k>.html (.gitignore keeps mutant-*.html out) and removed after:
+   the wiring between the mouse, the keys and gizmo-core, which no Node test sees. Each
+   must fail the hills run above. A mutant whose text no longer occurs exactly once
+   fails the test, so change it with the page. Waits are 8 s here, since several
+   mutants are caught by one that never comes true. */
+const PAGE_MUTANTS = [
+  ['the pointer\'s ray forgets the page\'s shape', '(2 * px[0] / innerWidth - 1) * k * innerWidth / innerHeight', '(2 * px[0] / innerWidth - 1) * k'],
+  ['handles sized by the page\'s width', 'pixel: 2 * Math.tan(0.45) / innerHeight });', 'pixel: 2 * Math.tan(0.45) / innerWidth });'],
+  ['the core isn\'t told the snap', 'scales: scaleRange(world), grid: edit.grid });', 'scales: scaleRange(world), grid: 1 });'],
+  ['a click drops at once, as it used to', 'else openBox(a.drop, { rest, lift: a.lift });', 'else editStep(\'drop\');'],
+  ['Enter bakes what\'s under the pointer, not the box', "if (!editStep('bake', p)) return false;", "if (!editStep('drop')) return false;"],
+  ['an undo picks nothing up', 'openBox(last, { picked: true });', ';'],
+  ['Z undoes a drop when it should only close a box', 'if (B){ closeBox(); if (!B.picked) return true; }', 'if (B){ closeBox(); }'],
+  ['the keys turn what\'s held with a box open', 'if (B){ edit.box = gizmo.turnAbout(ctxOf(B.world), B, axis, quarters); showEdit(); return; }', 'if (false){ edit.box = gizmo.turnAbout(ctxOf(B.world), B, axis, quarters); showEdit(); return; }'],
+  ['the keys forget the heading', 'gizmo.viewTurn(cam.yaw, name), B = edit.box;', 'gizmo.viewTurn(0, name), B = edit.box;'],
+  ['a mirror across the forward axis', 'const axis = gizmo.viewAxes(cam.yaw).right[0], B = edit.box;', 'const axis = gizmo.viewAxes(cam.yaw).forward[0], B = edit.box;'],
+  ['shift-click opens a box', "if (shift) return editStep('drop');", "if (false) return editStep('drop');"],
+  ['Esc leaves edit mode with a box open', "if (isScene() && edit.box) closeBox(); else setEditMode(false); return true; }", "setEditMode(false); return true; }"],
+  ['E still turns', "if (e.code === 'KeyM'){ mirrorKey(); return true; }", "if (e.code === 'KeyM'){ mirrorKey(); return true; } if (e.code === 'KeyE'){ turnKey('spinRight'); return true; }"],
+  ['a drag on the world opens a box', "if (p.moved){ if (!p.grab) saveView(); return; }", "if (p.moved && p.grab) return;"],
+  ['a drag is a sum of moves', 'const B = p.drag.from, ctx = ctxOf(B.world);', 'const B = edit.box, ctx = ctxOf(B.world); p.drag = gizmo.startDrag(ctx, B, p.grab, pointerRay([p.lx, p.ly]));'],
+];
+test('the input test catches every mutant of the page\'s wiring', { skip, timeout: 900000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of PAGE_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-scene-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      await s.send('Page.navigate', { url: `${server.origin}/${file}?${HILLS.query}` });
+      await s.waitFor(`!!window.__stream && !!window.__edit && ${HILLS.ready}`, { timeout: 120000, label: `mutant ${name} to boot` });
+      let caught = null;
+      try { await boxInput(s, { ...HILLS.input, wait: 8000 }); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
 });

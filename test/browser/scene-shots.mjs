@@ -26,7 +26,8 @@ for (const f of FILES) if (!existsSync(join(REPO_ROOT, f))){ console.error(`no $
    (x 1792–2336, z 12032–12528, its top at y = 8191), with ground 800 below it to
    the south and pits to the north. The knights stand there; one hangs off its
    south wall; and one stands on a bumpy roof (heights 8163–8191 under its feet).
-   A drop: { world (a file's index), turn (0–3, a quarter about y each), scale
+   A drop: { world (a file's index), turn (0–3, a quarter about y each: the page takes one of the 48
+   since the box, so they're mapped to 0, 41, 5, 44 below), scale
    (−2…2), grid (16 or 1), and either `down: [x, z]` (aimed straight down from
    above everything) or `ray: [eye, at]` }. A view: { eye, at }, with `edit` to
    leave edit mode on (the ghost and the bar) and `hud` for the panels. The first
@@ -120,7 +121,7 @@ for (const [name, def] of Object.entries(SHOTS)){
   let landed = 0;
   for (const [i, d] of (def.drops || []).entries()){
     const before = await s.evaluate(`(() => {
-      __edit.entry(${J(ids[d.world ?? 0])}); __edit.turn(${d.turn ?? 0}); __edit.scale(${d.scale ?? 0}); __edit.grid(${d.grid ?? 16});
+      __edit.entry(${J(ids[d.world ?? 0])}); __edit.turn(${[0, 41, 5, 44][d.turn ?? 0]}); __edit.scale(${d.scale ?? 0}); __edit.grid(${d.grid ?? 16});
       ${d.down ? `__edit.look([${d.down[0] + 0.5}, ${d.up ?? 16000}, ${d.down[1] + 0.5}], 0, -Math.PI / 2 + 1e-4);` : lookOf({ eye: d.ray[0], at: d.ray[1] })}
       const st = __edit.state(), ok = __edit.step('drop'), after = __edit.state();
       return { ok, why: st.aim?.why ?? null, at: st.aim?.drop?.at ?? null, ghost: st.aim?.ghost ?? null, axis: st.aim?.axis, snapped: st.aim?.snapped,
