@@ -177,9 +177,10 @@ function holdTool(r){
   // The ones a look at the shelf entry can tell have no button; the one only the import can tell has it, and B says why.
   assert.deepEqual([r.baked.button, r.bare.button, r.big.button, r.twice.button], [false, false, false, true]);
   assert.ok(r.twice.sameVoxels, 'the file that holds a node twice should be the sphere it was');
-  // Flat ground off the shelf: blocks as clay, worlds as a file of it, at D = 20.
+  // Flat ground: both tools as clay (onelog-plan Q1), opening in blocks; worlds alone as a file of it, at D = 20.
   const g = r.ground;
-  assert.deepEqual({ blocks: g.blocks, kind: g.kind, why: g.why, D: g.D, sameRoot: g.sameRoot, entered: g.entered }, { blocks: 'blocks', kind: 'scene', why: null, D: 20, sameRoot: true, entered: true }, `flat ground off the shelf: ${JSON.stringify(g)}`);
+  assert.deepEqual({ blocks: g.blocks, clayTools: g.clayTools, kind: g.kind, why: g.why, D: g.D, sameRoot: g.sameRoot, entered: g.entered },
+    { blocks: 'blocks', clayTools: ['blocks', 'scene'], kind: 'scene', why: null, D: 20, sameRoot: true, entered: true }, `flat ground off the shelf: ${JSON.stringify(g)}`);
   assert.ok(Array.isArray(g.aim) && g.stands && g.dropped && g.flipped && g.changed && g.failed === 0 && g.undone, `a sphere dropped on flat ground at D = 20: ${JSON.stringify(g)}`);
   // The scatter itself waits for step 5 and says so; the same world off the shelf is a named file under the limit.
   assert.deepEqual({ kind: r.scatter.kind, entered: r.scatter.entered, button: r.scatter.button }, { kind: null, entered: false, button: false }, `the scatter: ${JSON.stringify(r.scatter)}`);
@@ -307,8 +308,9 @@ async function boxInput(s, { world, over, at, extra = async () => {}, wait = 600
   assert.deepEqual([(await st()).scale, (await st()).detail], [0, 'all'], 'shift = changed the size, or the detail of a child with one lod');
   await key('Digit2', { key: '2' }); await until(`__edit.state().entry === ${JSON.stringify(ids[1])}`, '2 for the second shelf world');
   await key('Digit1', { key: '1' }); await until(`__edit.state().entry === ${JSON.stringify(ids[0])}`, '1 for the first');
+  // Blocks are clay's and flat ground's (onelog-plan Q1): Tab says so, and the tool stays.
   await key('Tab', { key: 'Tab' });
-  await until(`/one log has to order blocks and drops/.test(__edit.state().bar)`, 'Tab to say blocks wait');
+  await until(`/worlds alone/.test(__edit.state().bar) && __edit.state().kind === 'scene'`, 'Tab to say blocks are clay\'s');
   // Q and E fly again: E held goes up.
   const y0 = (await s.evaluate('__edit.view()')).eye[1];
   await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code: 'KeyE', key: 'e', windowsVirtualKeyCode: 0 });
@@ -513,7 +515,7 @@ const PAGE_MUTANTS = [
   ['the core isn\'t told the snap', 'scales: scaleRange(world), grid: edit.grid });', 'scales: scaleRange(world), grid: 1 });'],
   ['a click drops at once, as it used to', 'else openBox(a.drop, { rest, lift: a.lift });', 'else editStep(\'drop\');'],
   ['Enter bakes what\'s under the pointer, not the box', "if (!editStep('bake', p)) return false;", "if (!editStep('drop')) return false;"],
-  ['an undo picks nothing up', 'openBox(last, { picked: true });', ';'],
+  ['an undo picks nothing up', 'openBox(op, { picked: true }); }', '}'],
   ['Z undoes a drop when it should only close a box', 'if (B){ closeBox(); if (!B.picked) return true; }', 'if (B){ closeBox(); }'],
   ['the keys turn what\'s held with a box open', 'if (B){ edit.box = gizmo.turnAbout(ctxOf(B.world), B, axis, quarters); showEdit(); return; }', 'if (false){ edit.box = gizmo.turnAbout(ctxOf(B.world), B, axis, quarters); showEdit(); return; }'],
   ['the keys forget the heading', 'gizmo.viewTurn(cam.yaw, name), B = edit.box;', 'gizmo.viewTurn(0, name), B = edit.box;'],
