@@ -249,8 +249,9 @@ No engine code changed, so no new test. A carved baked child's inside was alread
 
 Then the inside (Q2). You chose A, "for now". From the pictures, the cheapest change that would look better is C, the nearest skin voxel's word baked into the file for every voxel of the shape. The armour would carry its colours in: a cut through a plate shows the plate. The cost is 6.8× the words for the D = 8 knight, and the ATTR section with them. B (one chosen inside colour) would at least be even, with no squares. D (looked up when drawn) costs every job that draws a carved voxel. All three are in plan §5.
 
+**Your answer (2026-11-12): A stays.** "I don't want to eat 6.8x as many words for something that doesn't bother me that much." So plan step 5 has nothing to build, and a baked file keeps words for its skin only.
+
 ## Next
 
-- **The inside (plan step 5)**, if you'd like it changed from A. Nothing to do if A stays.
 - **The open stream-core question** from step 3: a pinned chunk drawn out of date in a flip during a big eye jump with an edit open. The next step is a `test/stream-core.test.js` flight that jumps mid-edit.
 - **Then gizmo-plan's step 5**: the scatter, the lattice and the caves take worlds.
