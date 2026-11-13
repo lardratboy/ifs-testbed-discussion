@@ -167,7 +167,7 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.ok(r.clay.lump.ctlShown, 'clay\'s controls are hidden');
   assert.equal(r.clay.lump.url, '20,256,ball,0', 'the permalink lost the descriptor');
   assert.ok(r.clay.lump.words > 0, 'the clay streamed without colour words');
-  assert.equal(r.clay.flat.voxels, 2 ** 59, 'flat ground isn\'t half the world');
+  assert.equal(r.clay.flat.voxels, 2 ** 46, 'flat ground isn\'t a slab 64 deep (2^20 × 2^20 × 64)');
   assert.equal(r.clay.flat.nodes, 20, 'flat ground isn\'t one node a level');
   assert.ok(r.clay.flat.words > 0, 'the ground streamed without colour words');
   assert.equal(r.clay.empty.voxels, 0);

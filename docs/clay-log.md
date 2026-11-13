@@ -12,7 +12,7 @@ You said, on the default block: *"Start with one and give the user some volume t
 |---:|---|---|---:|
 | 256 (default) | no | a ball of clay floating at the centre | 12,985 nodes, 8.78M voxels |
 | 256 | yes | the same, pressed onto flat ground | 12,276 nodes |
-| 0 | yes | flat ground: the lower half of the world is solid | 20 nodes, 2⁵⁹ voxels |
+| 0 | yes | flat ground: a slab 64 deep under the centre plane (§7; it was the lower half of the world) | 20 nodes, 2⁴⁶ voxels |
 | 0 | no | empty: nothing to draw | 0 nodes |
 
 Open it from the world menu ("clay, flat ground or empty", under *to sculpt*), or with `?world=clay&clay=D,lump,shape,ground`. It has controls for lump size (64 to 1,024), ball or block, and ground, which rebuild in place. Depth rebuilds and resets the view, because the lump moves with the centre.
@@ -78,8 +78,8 @@ Pixels where raster and ray disagree: *hit by one path only*, then *colour diffe
 
 ## 5. Tests
 
-- **[test/clay-core.test.js](../test/clay-core.test.js)**: every world against a dense stamp with its own arithmetic at D = 7, so a slip in clay-core has to be made twice to pass. `clayVoxel` is held to that, and the cell test's claims to `clayVoxel` at every level at D = 8. One node a level at any depth, the lump's surface at D = 20, the colour field, the permalink.
-- **`stream.test.js`**: the page's default clay equals Node's (8,783,848 voxels, 12,985 nodes), and flat ground at D = 20 (2⁵⁹ voxels, 20 nodes), both with colour words made in workers from the descriptor. The empty world draws nothing and has no chunks. Every frame is held to the streamer's invariants.
+- **[test/clay-core.test.js](../test/clay-core.test.js)**: every world against a dense stamp with its own arithmetic at D = 7 (and the ground worlds at D = 8, where there's air under the slab, §7), so a slip in clay-core has to be made twice to pass. `clayVoxel` is held to that, and the cell test's claims to `clayVoxel` at every level at D = 8. One node a level at any depth, the lump's surface at D = 20, the colour field, the permalink.
+- **`stream.test.js`**: the page's default clay equals Node's (8,783,848 voxels, 12,985 nodes), and flat ground at D = 20 (2⁴⁶ voxels since §7, 20 nodes), both with colour words made in workers from the descriptor. The empty world draws nothing and has no chunks. Every frame is held to the streamer's invariants.
 - **`file.test.js`**: clay on the ground at D = 20 through the real buttons, and reopened from a file, draws its original's frame **byte for byte**, raster only and ray only. `vdag-core.test.js` has a clay case as well.
 
 ## 6. What's next
@@ -87,3 +87,28 @@ Pixels where raster and ray disagree: *hit by one path only*, then *colour diffe
 §11.8 step 2, the pure core: `place`, `pick`, the colour table and its log, promoted from the sketch with dense oracles. Then `setRoot` and stamps in the streamer, then edit mode here, where you can first feel it.
 
 **Please look at this on your GPU.** I've only seen it in software GL at 800 × 600. The questions only you can answer: does a traced chunk swim at D = 20 up close, how long does flat ground take to load, and does the lump feel like a good size? It's side 256 by default, and at one voxel a click that's a lot of clay to carve. Larger blocks arrive with edit mode.
+
+## 7. The ground, 64 deep (2026-11-13)
+
+You said the terrain, the hills and flat ground were too deep, and to make them about 64 deep. They were solid to the floor of the world: flat ground was the whole lower half (2¹⁹ voxels deep at D = 20), the terrain 35–65% of the world's height, the hills 35–47%. Now all three are a crust 64 voxels deep with air under it. **The surface hasn't moved, and neither has its colour**: from above, the worlds look as they did. You see the change from below, at the world's edge, and when you dig.
+
+- **Flat ground** ([clay-core.js](../clay-core.js), `GROUND_DEPTH = 64`): solid for c − 64 ≤ y < c. Still one node a level at any depth, now 2⁴⁶ voxels at D = 20 (2²⁰ × 2²⁰ × 64). A ball on the ground sinks r/8, at most 1,024/16 = 64 for the largest lump, so a pressed ball never pokes out under the slab. The colour field didn't change: under the slab nothing is solid but placed blocks and drops, which take their colour from the edit table, not the field.
+- **The terrain and the hills** ([experiments/shapes.mjs](../experiments/shapes.mjs), `crustOf`): each column is solid for H − 64 < j + ½ ≤ H, where H is the surface, so it follows the hills down. The two shapes gained a `height(x, z)`, and `crustOf(shape, D, depth)` makes a new shape from one: `inside` is y ≤ h and y > h − T, and the bound is max(y − h, h − T − y). The second term's gradient is the first's with y's sign flipped, so the Lipschitz constant stands. Only the stream viewer uses it (`CRUST = 64`). **`SHAPES` is unchanged**, so the experiments' corpus and the scatter's hills (whose voxels `stream.test.js` pins) are still solid to the floor.
+
+**What it cost, and a trap.**
+
+- **The crust doubles a heightfield's nodes**, because it has two surfaces: the D = 11 terrain went from 111,165 nodes to 221,241, the hills from 73,613 to 146,831. The voxels went from 4.3 billion to 2²⁸ (2²² columns × 64). 
+- **What the view draws** (the cut at detail 4 from each world's default eye, every leaf through `expandChunk` with the shadow rule and seams, main records counted; a script in the scratchpad, not kept):
+
+  | world | chunks before → after | full chunks | records before → after |
+  |---|---:|---:|---:|
+  | terrain, D = 11 | 731 → 349 | 436 → 0 | 1.79M → 1.47M |
+  | hills, D = 11 | 791 → 317 | 602 → 0 | 1.99M → 1.54M |
+  | hills, D = 9 | 256 → 128 | 192 → 0 | 0.95M → 0.65M |
+  | flat ground, D = 20 | 1,019 → 1,024 | 1,019 → 96 | 1.89M → 6.29M |
+
+  The heightfields got cheaper: the buried chunks are gone from the cut, and the solid worlds drew their floor and their sides at the world's edge, which a crust has far less of. **Flat ground draws 3.3× the cubes.** The old ground's top lay on a chunk boundary, so half its cut was buried full chunks drawing nothing, and 987 splits were refused. The slab's chunks all hold surface, the slab's top and bottom are 64 apart, inside one row of lod-0 chunks, and only 364 splits are refused, so the budget goes to detail. From above, the bottom faces point away from the eye, and the raster culls back faces (`CULL_FACE`), so they cost vertex work but no fragments. Occlusion can't skip them: they're in the same chunks as the top.
+- **Reading the height once matters.** The first `crustOf` asked the old `f` and then the height, so it ran the noise twice a cell, and the D = 11 terrain took 22 s to build instead of 10. Reading h once brings it back to about the solid shape's time.
+- **`fromField` can't build flat ground any more.** A slab whose bottom is off the coarse grid (c − 64 lies on the grid only up to level 6) has a row of straddling cells along the whole plane at every level above 6, and `fromField` has no memo, so it walks all 4^(D − 7) of them: most of a minute at D = 20, and D = 24 didn't finish. The old plane at c was on every level's grid, so no cell ever straddled it. `buildClay` now builds the slab itself, memoized on (level, y), since the slab is the same in every column: 0.1 ms at any depth. A lump is built by `fromField` with the ground left out (placed as on it) and joined by `union`; equal sets are equal ids, so the root is the one `fromField` would have made. The lump's nodes the ground covers stay in the store as garbage (13,026 in the store for the default ball on the ground, 12,276 reachable), which costs nothing. `clayCell` still says what the ground is, and the cell-claims test still holds it.
+
+**Tests.** `clay-core.test.js`'s dense stamp writes the slab out as 64 layers with its own arithmetic and now runs the ground worlds at D = 8 as well, where there's air under the slab (at D = 7 the slab reaches the floor); the flat counts are 2^(2D + 6). `dag-core.test.js` holds each crust (depth 5, 16 and 64, R = 64 and 128) to `fromDense`, so the bound has to account for every voxel, and every column to the 64 voxels under the uncut shape's topmost one, found without `crustOf`'s arithmetic. `stream.test.js` pins flat ground at D = 20 to 2⁴⁶ voxels.

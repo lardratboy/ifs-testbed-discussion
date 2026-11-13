@@ -300,7 +300,7 @@ import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KI
 import { attrRGB, attrOf8 } from './attr-core.js';
 import { readPad, pickPad, PAD } from './pad-core.js';
 import { createOcclusion, nearEye, nearRadius, hiddenByTiles, OCCLUSION } from './occlusion-core.js';
-import { SHAPES, fieldOf } from './experiments/shapes.mjs';
+import { SHAPES, fieldOf, crustOf } from './experiments/shapes.mjs';
 import { dagWorld, createActors, spawnNear, tickFliers, advanceFliers, regather, restHits, rescue, diffBox, trapped, mix as actorMix, FLIER, ONE as ACTOR_ONE, MAX_D as ACTOR_MAX_D } from './actor-core.js';
 import { actorBody, bodyRecords, makeBody, turnMap, turnedBox } from './body-core.js';
 import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
@@ -309,7 +309,7 @@ import { buildScatterInWorkers, buildKitInWorkers, ornamentsKept, isAbort } from
 import { latticeDesc, latticeFromParam, latticeParam, budgetOf, maxCube, stackOf, gapOf } from './lattice-core.js';
 import { kitDesc, kitFromParam, kitParam, sideOf, KIT_LIMITS } from './kit-core.js';
 import { caveDesc } from './cave-core.js';
-import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS } from './clay-core.js';
+import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS, GROUND_DEPTH } from './clay-core.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
@@ -1405,6 +1405,8 @@ function bindRowPicker(){
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
 const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id), isClay = id => id === 'clay';
 const isShape = id => id.startsWith('shape:');
+// How deep a heightfield shape's crust is, in voxels (the terrain, the hills).
+const CRUST = 64;
 /* Which worlds take worlds (gizmo-plan §7 steps 4 and 5, vdagplacement §1): every
    world with a named colour. The kit, the shapes and the testbed rows are real stores
    on this thread, and a file of any of them up to `tool.importMax` nodes is made real
@@ -1559,7 +1561,7 @@ function bindKit(){
 function showClay(){
   const d = state.clay;
   $('clayInfo').textContent = d.lump ? (W && W.clay && clayParam(W.clay) === clayParam(d) ? `${W.nodes.toLocaleString()} nodes, ${Math.round(W.buildMs)} ms` : '')
-    : d.ground ? 'half the world is solid, so there\'s no floor to reach' : 'empty: nothing to draw';
+    : d.ground ? `a slab ${GROUND_DEPTH} voxels deep, with air under it` : 'empty: nothing to draw';
 }
 function fillClay(){
   const d = state.clay, sel = $('clayLump');
@@ -1937,7 +1939,10 @@ async function buildWorld(signal, gen){
   } else {
     const shape = SHAPES.find(s => 'shape:' + s.name === state.world) || SHAPES[0];
     D = state.depth;
-    ({ root } = store.fromField(D, fieldOf(shape, D)));
+    // The terrain and the hills are a crust CRUST voxels deep, not solid to
+    // the floor (asked 2026-11-13; shapes.mjs's crustOf). The surface and its
+    // colour are the shape's own.
+    ({ root } = store.fromField(D, fieldOf(shape.height ? crustOf(shape, D, CRUST) : shape, D)));
     label = shape.name;
     colour = { kind: 'shape', name: shape.name, D };
     shaped = true;

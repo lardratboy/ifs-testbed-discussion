@@ -13,12 +13,14 @@ import { rgb8 } from '../attr-core.js';
 import { createWorld, selectChunks } from '../stream-core.js';
 import { expandChunk } from '../chunk-core.js';
 
-// y = D − 1 is the plane. Everything is worked out here from the sides alone.
+// y = c = R / 2 is the plane, and the ground is the 64 layers under it (since
+// 2026-11-13: it was everything under it). Everything is worked out here from
+// the sides alone.
 function stamp(D, lump, shape, ground){
   const R = 2 ** D, c = R / 2, occ = new Uint8Array(R * R * R);
   for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
     let v = 0;
-    if (ground && y < c) v = 2;
+    if (ground && y < c && y >= c - 64) v = 2;
     else if (lump && shape === 'block'){
       const bottom = ground ? c : c - lump / 2;
       if (x >= c - lump / 2 && x < c + lump / 2 && z >= c - lump / 2 && z < c + lump / 2 && y >= bottom && y < bottom + lump) v = 1;
@@ -38,9 +40,11 @@ for (const lump of [0, 64]) for (const shape of ['ball', 'block']) for (const gr
   CASES.push({ lump, shape, ground });
 }
 
-test('every clay world equals a dense stamp at D = 7, voxel by voxel', () => {
-  const D = 7;
-  for (const { lump, shape, ground } of CASES){
+test('every clay world equals a dense stamp at D = 7 and 8, voxel by voxel', () => {
+  // At D = 7 the slab reaches the floor; D = 8 has air under it, and its bottom
+  // off the grid above level 6, which buildClay's own slab builder must get right.
+  for (const D of [7, 8]) for (const { lump, shape, ground } of CASES){
+    if (D === 8 && !ground) continue;
     // clayDesc refuses D < 8, which isn't this test's business: the rule doesn't care.
     const d = { kind: 'clay', D, lump, shape, ground }, occ = stamp(D, lump, shape, ground), R = 2 ** D;
     const { store, root } = buildClay(d);
@@ -79,7 +83,7 @@ test('deep worlds cost what the plan says: one path a level', () => {
   for (const D of [12, 16, 20, 24, 28]){
     const { nodes, b } = nodesAt({ lump: 0, ground: true }, D);
     assert.equal(nodes, D, `flat at D = ${D}`);
-    assert.equal(createCounts(b.store).of(b.root), 2 ** (3 * D - 1));
+    assert.equal(createCounts(b.store).of(b.root), 2 ** (2 * D + 6), `flat at D = ${D}: a slab 64 deep`);
   }
   // Two more levels are the same lump with two more nodes on each of its eight paths down at most.
   for (const shape of ['ball', 'block']){
