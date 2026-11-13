@@ -167,28 +167,41 @@ function holdTool(r){
   assert.ok(f.real && f.sameRoot && f.sameNodes && f.realMs >= 0, `the file's store isn't its keys made real, id for id: ${JSON.stringify(f)}`);
   assert.ok(Array.isArray(f.aim) && f.dropped && f.flipped && f.grew && f.failed === 0, `a drop into the file didn't reach the frame: ${JSON.stringify(f)}`);
   assert.ok(f.undone, 'the drop undone isn\'t the file\'s root and voxels');
-  const no = { baked: /baked colour/, bare: /no colour/, big: /1,464 nodes: a file this large/, twice: /holds a node twice/ };
+  const no = { baked: /baked colour/, bare: /no colour/, twice: /holds a node twice/, bigTwice: /holds a node twice/ };
   for (const [k, why] of Object.entries(no)){
     assert.deepEqual({ kind: r[k].kind, entered: r[k].entered }, { kind: null, entered: false }, `${k} should take no worlds: ${JSON.stringify(r[k])}`);
     assert.match(r[k].why ?? '', why, `${k}: the page should know why it takes none`);
     assert.match(r[k].bar ?? '', why, `${k}: B should say why`);
     assert.ok(r[k].voxels > 0, `${k} should still be shown`);
   }
-  // The ones a look at the shelf entry can tell have no button; the one only the import can tell has it, and B says why.
-  assert.deepEqual([r.baked.button, r.bare.button, r.big.button, r.twice.button], [false, false, false, true]);
-  assert.ok(r.twice.sameVoxels, 'the file that holds a node twice should be the sphere it was');
+  // The ones a look at the shelf entry can tell have no button; the ones only the import can tell have it, and B says why.
+  assert.deepEqual([r.baked.button, r.bare.button, r.twice.button, r.bigTwice.button], [false, false, true, true]);
+  assert.ok(r.twice.sameVoxels && r.bigTwice.sameVoxels, 'the file that holds a node twice should be the sphere it was');
+  // Over the limit, the import waits for B (step 5): the first file's twice-held node is found then.
+  assert.deepEqual({ lazy: r.twice.lazy, bigLazy: r.bigTwice.lazy, lazyAfter: r.bigTwice.lazyAfter }, { lazy: false, bigLazy: true, lazyAfter: false }, `a node twice: ${JSON.stringify(r.bigTwice)}`);
+  // Views made real at B (step 5): a file over the limit, the scatter, the lattice and the caves.
+  const real = { kind: 'scene', why: null, button: true, picker: true, lazy: true, importing: true, enteredAtOnce: false, entered: true, real: true,
+                 sameWorld: true, sameRoot: true, streamerStore: true, kept: true, lazyAfter: false };
+  for (const [k, nodes] of [['big', 1464], ['scatter', 29773], ['lattice', 3184], ['caves', 83692]]){
+    const x = r[k];
+    assert.deepEqual(Object.fromEntries(Object.keys(real).map(f => [f, x[f]])), real, `${k} made real at B: ${JSON.stringify(x)}`);
+    assert.equal(x.nodes, nodes, `${k}: the real store's nodes`);
+    assert.ok(x.realMs >= 0, `${k}: realMs`);
+  }
+  for (const k of ['big', 'scatter', 'caves']){
+    const x = r[k];
+    assert.ok(Array.isArray(x.aim) && x.dropped && x.flipped && x.changed && x.failed === 0 && x.undone, `a drop into ${k} made real: ${JSON.stringify(x)}`);
+  }
   // Flat ground: both tools as clay (onelog-plan Q1), opening in blocks; worlds alone as a file of it, at D = 20.
   const g = r.ground;
   assert.deepEqual({ blocks: g.blocks, clayTools: g.clayTools, kind: g.kind, why: g.why, D: g.D, sameRoot: g.sameRoot, entered: g.entered },
     { blocks: 'blocks', clayTools: ['blocks', 'scene'], kind: 'scene', why: null, D: 20, sameRoot: true, entered: true }, `flat ground off the shelf: ${JSON.stringify(g)}`);
   assert.ok(Array.isArray(g.aim) && g.stands && g.dropped && g.flipped && g.changed && g.failed === 0 && g.undone, `a sphere dropped on flat ground at D = 20: ${JSON.stringify(g)}`);
-  // The scatter itself waits for step 5 and says so; the same world off the shelf is a named file under the limit.
-  assert.deepEqual({ kind: r.scatter.kind, entered: r.scatter.entered, button: r.scatter.button }, { kind: null, entered: false, button: false }, `the scatter: ${JSON.stringify(r.scatter)}`);
-  assert.match(r.scatter.why ?? '', /step 5/); assert.match(r.scatter.bar ?? '', /step 5/);
+  // The same scatter off the shelf is a named file under the limit, made real at install.
   const sf = r.scatterFile;
   assert.deepEqual({ kind: sf.kind, why: sf.why, entered: sf.entered, sameRoot: sf.sameRoot, sameNodes: sf.sameNodes, nodes: sf.nodes }, { kind: 'scene', why: null, entered: true, sameRoot: true, sameNodes: true, nodes: 29773 }, `the scatter off the shelf: ${JSON.stringify(sf)}`);
 }
-test('toolSelftest: rows and named files take worlds; baked, colourless, large and renumbered files say why not', { skip, timeout: 300000 }, async t => {
+test('toolSelftest: rows and named files take worlds, and the scatter, lattice, caves and large files once B makes them real; baked, colourless and renumbered files say why not', { skip, timeout: 300000 }, async t => {
   consoleErrors.length = 0;
   await open(HILLS.query, HILLS.ready);
   const r = await browser.session.evaluate('toolSelftest()', { timeout: 300000 });
@@ -201,7 +214,11 @@ const TOOL_MUTANTS = [
   ['a renumbered store given the tool', 'if (same){ store = real; sceneKeys = file.keys;', 'if (true){ store = real; sceneKeys = file.keys;'],
   ['a baked parent takes worlds', "if (e.colour.kind === 'baked') return", "if (e.colour.kind === 'never') return"],
   ['a colourless parent takes worlds', "if (!e.colour) return 'a world with no colour", "if (!e.colour) return null; if (!e) return 'a world with no colour"],
-  ['no limit on a file\'s size', 'if (nodes > tool.importMax) return', 'if (nodes > Infinity) return'],
+  ['a large file made real at install', 'if (!noEdit && file.keys.length / 9 > tool.importMax) lazy = true;', 'if (!noEdit && file.keys.length / 9 > Infinity) lazy = true;'],
+  ['the scatter stays a view', 'specimens on hills`;\n    lazy = true;', 'specimens on hills`;\n'],
+  ['the streamer keeps the view', '      streamer.setStore(real);\n', '\n'],
+  ['a renumbering import made real', 'if (importSame(real, keys, from, Math.min(n, from + tool.slice)) >= 0){', 'if (importSame(real, keys, from, Math.min(n, from + tool.slice)) >= Infinity){'],
+  ['B waits on the import and never opens', "makeReal().then(made => { if (made && W.edit) setEditMode(true); })", "makeReal()"],
   ['rows take nothing', 'fromRadix4 built it here, in a real store.\n    shaped = true;', 'fromRadix4 built it here, in a real store.\n'],
   ['B doesn\'t say why', "esc(W?.noEdit ?? 'edit mode works on", "esc(null ?? 'edit mode works on"],
 ];

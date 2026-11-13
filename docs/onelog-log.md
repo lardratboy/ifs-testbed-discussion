@@ -251,7 +251,42 @@ Then the inside (Q2). You chose A, "for now". From the pictures, the cheapest ch
 
 **Your answer (2026-11-12): A stays.** "I don't want to eat 6.8x as many words for something that doesn't bother me that much." So plan step 5 has nothing to build, and a baked file keeps words for its skin only.
 
+## 5. The jump mid-edit (stream-core, 2026-11-12)
+
+Step 3's open question: in one full browser run, a chunk was drawn from before an edit in the frame of that edit's flip, after the eye jumped 600 voxels with the edit open. My reading then was "the cover after the flip falls back to an ancestor the plan never drew". That was close, but it wasn't the cause.
+
+### Reproduced
+
+A flight in Node on flat ground at D = 14: a block broken or placed every 9 frames, and the eye jumped 50 to 950 voxels at random, mostly with an edit open. **6 of 10 seeded flights** drew a chunk out of date in a flip's frame. Each time it was a lod-0 or lod-1 chunk, not the top chunk. At D = 10 it was 2 of 10.
+
+### The cause
+
+What I got by instrumenting the flip in a failing flight (seed 5, frame 410):
+
+- The chunk drawn out of date (`0:135,128,135`) was **in the plan's draw**, and was **not current** for the edit.
+- It wasn't in the cut. It was a fallback child: its parent `1:67,64,67` was a leaf of the new cut, and not resident.
+- So the plan should have asked for the parent, unless the chunk was **held**. It was held: its job was asked for while the chunk was a leaf of the cut, before the jump, and its result was held for the flip.
+
+So the plan counted the held result as drawn. A merge's children are drawn while their leaf is missing, and `planEdit` treats a held key as resident. Nothing more was needed, so the edit flipped. But the flip installed only held results the cut **wants** (`demanded`: in the cut, or the pinned chunk), and a fallback child isn't in the cut. It was thrown away, and the cover drew the old entry in its place.
+
+The browser's lod-14 top chunk was most likely the same thing one level up. With the held chunks dropped, an incomplete tiling falls back to the nearest resident ancestor that's complete. At D = 20 near the ground after a long jump, that can be the pinned chunk.
+
+### The fix (`flip` in stream-core.js)
+
+The flip installs every held result the cut wants **or the plan draws** (`E.drawn`, the plan's `drawKeys`, kept by `planEdit`). A chunk the plan draws is needed in that frame as a fallback. Once every chunk the plan draws is resident, the cover after the flip is the plan's cover. Completeness only grows with residency, so nothing the plan tiled can come apart. The plan's other extras are chunks that were empty in the shown root, and any of those it draws are needed, so they're held too. One line of logic, and a comment on `flip`.
+
+The same Node flights after the fix: **0 of 20** fail at D = 14.
+
+### What holds it (`test/stream-core.test.js`)
+
+- **`a jump mid-edit: chunks held as leaves and merged by the jump are installed at the flip`** (by hand, ~1 s). Leaves only (`splitsResident: false`), so a merge's parent isn't resident. For every chunk the view from away draws as a merge's child: settle near, break a voxel in it, land the edit's jobs under its parent (held) and keep the others out, jump away so the parent is an absent leaf, land the rest, flip. Then nothing drawn may be out of date. It fails on the old flip (`0:1,1,2 drawn out of date after the flip`), and it checks that a case really drew the held chunks.
+- **`jumps mid-edit at random`** (~45 s): flat ground and the lump at D = 8, blocks, breaks, drops, undos and redos every 6 frames, with jumps of 30 to 200 voxels half the time (more than 20 with an edit open). Every frame is held to `frameChecker`, then at rest byte for byte to the ops replayed from scratch. **It doesn't catch the old flip**: at D = 8 the parent a jump merges under is nearly always resident already. I also tried leaves only, which didn't catch it either, so I took that out. It's there for jumps with edits open in general. The by-hand test is the regression test.
+- `mixedSelftest` (browser) jumps with the last edit open again: step 3 had made it settle first.
+
+### What went wrong
+
+- **A random flight that never settled** turned out to be the test. Its first form flew the jumps, then called `settle`, which is a new flight. A flight's simulated workers end with it, so jobs still out were lost, and the edit waited on them for ever. The other edit tests make one flight of clicks and rest for this reason, and so does this one now.
+
 ## Next
 
-- **The open stream-core question** from step 3: a pinned chunk drawn out of date in a flip during a big eye jump with an edit open. The next step is a `test/stream-core.test.js` flight that jumps mid-edit.
-- **Then gizmo-plan's step 5**: the scatter, the lattice and the caves take worlds.
+- **Gizmo-plan's step 5**: the scatter, the lattice and the caves take worlds ([gizmo-log.md](gizmo-log.md) §14).

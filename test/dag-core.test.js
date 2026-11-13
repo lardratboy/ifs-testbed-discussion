@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, createCounts, census, applyG, MUL, INV,
-         IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE, storeView, prune } from '../dag-core.js';
+         IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE, storeView, prune, importSame } from '../dag-core.js';
 import { SHAPES, denseShape, fieldOf } from '../experiments/shapes.mjs';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 
@@ -437,6 +437,35 @@ test('prune keeps what the roots reach, in order, and the same voxels', () => {
     if (roots.includes(other)) assert.ok(sameOcc(t.expand(map[other], 4), slabOcc(16)), 'the slab');
   }
   assert.ok(prune(keys, [root]).keys.length < keys.length, 'the graft left garbage to prune');
+});
+
+/* importSame (gizmo-plan §7 step 5): pruned keys imported a slice at a time, at
+   random slice sizes, give the store importKeys gives, id for id; keys that hold a
+   node twice say where; and a slice that doesn't start where the store stops is
+   refused, since it would intern children by ids the store doesn't hold yet. */
+test('importSame imports a snapshot in slices as itself, and finds a node held twice', () => {
+  const R = 64, s = createStore(), rand = (seed => () => (seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296)(23);
+  const roots = [s.fromDense(randomOcc(R, 0.25, 3), R).root, s.fromDense(slabOcc(R), R).root];
+  const { keys, map } = prune(s.snapshot().keys, roots), n = keys.length / 9;
+  for (const max of [1, 7, 100, n]){
+    const t = createStore();
+    for (let from = 0; from < n;){
+      const to = Math.min(n, from + 1 + Math.floor(rand() * max));
+      assert.equal(importSame(t, keys, from, to), -1, `slices of up to ${max}: nodes ${from} to ${to}`);
+      from = to;
+    }
+    assert.equal(t.size, n);
+    assert.deepEqual(t.snapshot().keys, keys, `slices of up to ${max}: the keys`);
+    for (const r of roots) assert.ok(sameOcc(t.expand(map[r], 6), s.expand(r, 6)));
+  }
+  // A node written again (a copy of node k at the end): the import finds it there.
+  const k = 17, twice = new Uint32Array(keys.length + 9);
+  twice.set(keys); twice.set(keys.subarray(9 * k, 9 * k + 9), keys.length);
+  const t = createStore();
+  assert.equal(importSame(t, twice, 0, n), -1);
+  assert.equal(importSame(t, twice, n, n + 1), n, 'the copy should be found');
+  assert.throws(() => importSame(createStore(), keys, 1, 2), /starts at 1/);
+  assert.throws(() => importSame(createStore(), keys, 0, n + 1), /aren't in/);
 });
 
 /* An edit's nodes reach a worker as a tail (stream-core §4b): the view must read as

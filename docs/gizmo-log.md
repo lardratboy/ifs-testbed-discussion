@@ -369,4 +369,51 @@ Your answer to §9.5 Q1: keys should choose the preview's lod; "when moving it c
 
 **Changed 2026-11-12**: the one log for blocks and drops comes first (plan step 6, your call), planned in [onelog-plan.md](onelog-plan.md). What was written here before that:
 
-Step 5 of the plan: the scatter, the lattice and the caves take worlds, by an import when `B` is first pressed, in slices with the toast (and a file over the limit with them). The thing to hold first is in the plan: tails from a tailer made late against tails from one made at install.
+Step 5 of the plan: the scatter, the lattice and the caves take worlds, by an import when `B` is first pressed, in slices with the toast (and a file over the limit with them). The thing to hold first is in the plan: tails from a tailer made late against tails from one made at install. *Done: §14.*
+
+## 14. Step 5: the scatter, the lattice and the caves take worlds (2026-11-12)
+
+They're built in workers as read-only views: the assembler's pruned keys, a `storeView`. A view can't intern, and a drop interns. So their keys are made real **when `B` is first pressed**, as the plan said: in slices, with the toast. Then the world tool opens. A file over `tool.importMax` (2^19 nodes) now goes the same way. It used to say it waited for this step.
+
+### How to try it
+
+1. `npm run serve`, then `http://localhost:8000/stream-viewer.html?world=scatter:1` (or the lattice, or the caves, from the world menu).
+2. Open a world to drop: `worlds/scene/knight-d8.vdag`, or any shelf world with a named or baked colour. The page shows the file, so pick the scatter again from the world menu.
+3. `B`. The toast says "making N nodes real for the world tool" and fills; then the world tool is in hand. Click, `Enter`, `Z`: everything in §1.
+
+At the default D = 12, the scatter is 1.6 million nodes. In Node the import is 140 to 180 ns a node (113,004 nodes at D = 10 in 15 ms; 432,230 at D = 11 in 75 ms), so about a quarter of a second, in 25 slices of 65,536 with a frame between. In headless Chrome on the toolSelftest's worlds it was 17 to 34 ms, frames included (29,773 to 83,692 nodes).
+
+### What's there
+
+- **`importSame(store, keys, from, to)`** (dag-core): nodes `from` to `to − 1` of a snapshot's keys interned into a store that holds exactly the first `from`, each checked to land on its own id. It returns −1, or the first node that didn't land on its own id, meaning the keys hold that node twice. It needs no map: while every id is its own, a key's children are already this store's ids. The kit's and the small files' imports at install are the same thing in one go (`importKeys`, then an id check).
+- **`setStore(store)`** (stream-core's streamer): the same world in a store with the same nodes under the same ids. No reset and no new revision, so no chunk is dropped or rebuilt: every id means what it meant. It refuses while an edit is open or waiting, and refuses a store of another size. The caller checks the ids.
+- **`makeReal()`** (the page): the slices, the counts a slice at a time (`createCounts` is incremental), poses for a file small enough to have had them, then `setStore`, `W.store`, `W.counts` and `W.edit` (one log, the world tool alone). A new world while it runs ends it, and `B` again does nothing more. If it finds a node twice, the world stays a view and `B` says why, as a small file says at install.
+
+### The tailer made late
+
+CLAUDE.md says a world's snapshot and its tailer are made together. What that protects is where tails start: `createTailer` starts at `store.maxId + 1`, which must be where the workers' snapshot ends. An import that keeps every id has the same `maxId`, so a tailer made at `B` starts at the same place as one made at install. I held that with a test before relying on it, as the plan said:
+
+- **`made real late`** (`test/stream-core.test.js`, ~6 s): one pruned world (flat ground with a lump standing in for the scatter), imported at install into one store and in random slices later into another. Each gets a one log and a tailer, and the same 80 random ops (blocks, breaks, drops, undos, redos). Tails are compared after random ops: `from`, the keys, the counts and the ops, byte for byte. Then a streamer settled on the view goes through `setStore`. It keeps its revision, every entry object and what it draws, and refuses a store of another size and a second `setStore` with an edit open. Then a flight of random ops with an eye that moves, using the late tailer. It rests byte for byte equal to the ops replayed from scratch. A `setStore` that keeps the view fails it.
+- **`importSame`** (`test/dag-core.test.js`): slices of up to 1, 7, 100 and all nodes give the keys back exactly and the same voxels; a node written twice is found where it is; a slice that doesn't start where the store stops is refused.
+
+### In the browser: `toolSelftest` (~2 s more, 15 s in all)
+
+- The scatter at D = 9, the lattice that `stream.test.js` pins (3,184 nodes) and the caves at D = 10 (83,692) are views with the button until `B`. Then they're real stores with every id kept: the streamer has the real store, the same root, and the same revision (nothing flushed). A sphere at ½ dropped into the scatter and into the caves reaches the frame with no failed job, and undone it's the root it was.
+- The torus file over a lowered limit (100 nodes) is a view until `B`, then real, and takes a drop the same way. The file that holds a node twice, over the same limit, is found at `B` and says so.
+- **11 mutants** now (`TOOL_MUTANTS`; 7 before, one dropped with the size reason): a large file made real at install, the scatter left a view, the streamer left on the view, an import that renumbers given the tool, and `B` that imports but never opens the tool. Each is caught.
+
+### What changed for you
+
+- `B` works on the scatter, the lattice, the caves and large files. The first `B` in a world takes the import (the toast), and every `B` after it is immediate.
+- The message `B` gives on a world with no tool now says the tool works on "every world with a named colour". The ones it still refuses: no colour, baked colour, a node held twice.
+
+### Not done
+
+- **The scatter's own ground is the scatter's colour**, as for every named world. A drop on the hills is coloured by the drop, and everything else by the scatter's field. I haven't looked at it in the scatter with a real knight; that's for you to try.
+- **The import isn't cancelled by `Esc`**, only by a new world. At a quarter of a second it doesn't seem worth a key.
+
+### What was run
+
+- `npm test`: 331 pass (8 minutes), the jump tests and `made real late` among them.
+- `npm run test:browser` on the Apple GPU: all 56 pass (21 minutes), `mixedSelftest` jumping with an edit open among them. The page changed once after that run (the counts a slice at a time), and `toolSelftest` and its 11 mutants were run again on it: both pass.
+- Not run: SwiftShader, any browser but headless Chrome, the D = 12 scatter in the page. **I haven't tried `B` in the scatter by hand.**
