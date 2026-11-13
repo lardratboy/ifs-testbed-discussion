@@ -500,6 +500,20 @@ export function createStreamer(options = {}){
      now it only changes which kind each chunk wants, and a chunk of the
      old kind is drawn until its replacement is admitted (§2b). */
   function setOptions(o){ Object.assign(cfg, o); }
+  /* The same world in another store that holds the same nodes under the same ids
+     (gizmo-plan §7 step 5): the scatter, the lattice and the caves are built as
+     read-only views, and the world tool makes them real when B is pressed, so an
+     edit can intern. Every id means what it meant, so nothing drawn, held or
+     stamped changes: no reset and no new revision. Not while an edit is open or
+     waiting, whose world is the old store's; the caller checks the ids (dag-core's
+     importSame), since this can only check the count. */
+  function setStore(store){
+    if (!S.world) throw new Error('setStore: no world');
+    if (S.edit || S.next) throw new Error('setStore: an edit is open');
+    if (store.maxId !== S.world.store.maxId) throw new Error(`setStore: the store ends at id ${store.maxId}, the world's at ${S.world.store.maxId}`);
+    S.world = { ...S.world, store };
+    if (S.sel){ S.sel = selectChunks(S.world, S.sel.eye, cfg); recover(); }
+  }
   // The kind chunk `key` wants: decided in recover(), for the cut's chunks.
   const kindOf = key => S.kinds.get(key) || 'records';
   /* What a chunk's entry should have been built from, at the shown root or the
@@ -560,8 +574,18 @@ export function createStreamer(options = {}){
       if ((S.failures.get(c.key) || 0) < 2) need.add(c);
     }
     E.need = [...need].sort((a, b) => a.dist - b.dist);
+    E.drawn = plan.drawKeys;
     S.queue = E.need;
   }
+  /* The flip installs every held result the cut wants, and every one the plan
+     draws. Those can differ when the eye moved during the edit: a chunk asked for
+     as a leaf, held, then merged under its parent by a jump, is drawn as the
+     parent's fallback child and wanted by nobody. The plan counted it, so it asked
+     for nothing more, and a flip that dropped it drew the entry from before the
+     edit (in the browser once, 600 voxels; in Node 6 flights of 10 jumping at
+     D = 14; docs/onelog-log.md §5). With every chunk the plan draws resident, the
+     cover after the flip is the plan's: completeness only grows with residency,
+     and the plan counted nothing else. */
   function flip(){
     const E = S.edit;
     for (const b of E.blocks) S.paint.touch(b, E.rev);
@@ -569,7 +593,7 @@ export function createStreamer(options = {}){
     S.pinned = pinOf(S.world); S.edit = null;
     let accepted = 0, bytes = 0;
     for (const item of E.held.values()){
-      if (!demanded(item.job.key)){ S.pending.delete(item.job.key); S.stats.discarded++; continue; }
+      if (!demanded(item.job.key) && !E.drawn.has(item.job.key)){ S.pending.delete(item.job.key); S.stats.discarded++; continue; }
       installItem(item); accepted++; bytes += item.bytes;
     }
     S.stats.flips++; S.stats.installs += accepted; S.stats.uploaded += bytes;
@@ -778,7 +802,7 @@ export function createStreamer(options = {}){
   }
 
   return {
-    S, setWorld, setRoot, setOptions, update, nextJob, complete, fail, service, evict,
+    S, setWorld, setStore, setRoot, setOptions, update, nextJob, complete, fail, service, evict,
     get frame(){ return S.frame; }, get sel(){ return S.sel; }, get revision(){ return S.revision; },
     entry: key => S.cache.get(key), kindOf, stale,
     // Is this resident entry built from what the shown root holds?

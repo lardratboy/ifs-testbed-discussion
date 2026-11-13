@@ -37,7 +37,7 @@ import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.
 import { buildScatter, scatterDesc, groundOf } from '../scatter-core.js';
 import { createSceneLog, createSceneTable, bakeScene, sceneField, prepared as preparedChild, importWorld, contentBox } from '../scene-core.js';
 import { createBaked } from '../baked-core.js';
-import { prune } from '../dag-core.js';
+import { prune, storeView, importSame } from '../dag-core.js';
 import { PROPER } from '../scatter-core.js';
 import { solidBaked } from './baked-worlds.js';
 import { createOneLog, createOneTable } from '../log-core.js';
@@ -1205,6 +1205,58 @@ test('an edit under a merge asks for the leaf, not its fallback children', () =>
   assert.ok(st.frame.drawKeys.has(fallback.parent.key), 'the leaf should have replaced its children');
   assert.ok(st.current(fallback.parent.key));
 });
+
+/* The eye jumps while an edit is open (docs/onelog-log.md §5). The edit's chunks
+   under one parent are held while another of its chunks is still out; then the eye
+   moves away, so that parent is a leaf again, not resident, and the held chunks are
+   drawn as its fallback children. The plan counts them and asks for nothing more.
+   The flip has to install them although the cut no longer wants them: a flip that
+   dropped them drew their entries from before the edit. Leaves only, as above, so
+   the parent isn't resident. Found in the browser as a lod-14 chunk drawn out of
+   date after a 600-voxel jump, and in Node in 6 of 10 random jump flights on flat
+   ground at D = 14 (only 1 in 5 at D = 10, hence this by hand). */
+test('a jump mid-edit: chunks held as leaves and merged by the jump are installed at the flip', () => {
+  const D = 9, s = 2 ** D, near = [s * 0.5, s * 0.5, s * 0.02], away = [s * 0.5, s * 0.5, -s * 0.2];
+  let tried = 0, caught = 0;
+  const probe = () => {
+    const w = ballWorld(D), st = w.sim.makeStreamer({ publish: w.publish, splitsResident: false });
+    for (let i = 0; i < 200; i++){ st.update(near); for (let j; (j = st.nextJob());) st.complete(j, w.sim.run(j)); st.service(); }
+    st.update(away);
+    const kids = st.frame.draw.filter(d => !st.sel.nodes.has(d.key));
+    st.update(near);
+    return { w, st, kids };
+  };
+  const { kids } = probe();
+  assert.ok(kids.length > 0, 'the view from away should be drawing a merge\'s children');
+  for (const K of kids){
+    const { w, st } = probe(), L = K.parent;
+    // A voxel of K, so the edit's chunks are K and its neighbours, some outside L.
+    let id = K.id, x = K.x, y = K.y, z = K.z;
+    for (let k = K.lod + 6; k > 0; k--){
+      const o = [0, 1, 2, 3, 4, 5, 6, 7].find(o => w.store.child(id, o) !== EMPTY);
+      id = w.store.child(id, o); x = 2 * x + (o & 1); y = 2 * y + (o >> 1 & 1); z = 2 * z + (o >> 2);
+    }
+    assert.ok(w.erase(st, { level: 0, X: x, Y: y, Z: z }));
+    st.update(near);
+    // Every job the edit asks for: those under L land and are held, the rest wait.
+    const under = new Set(childrenOf(st.S.edit.world, L).map(c => c.key)), out = [];
+    let heldUnder = 0;
+    for (let j; (j = st.nextJob());) if (under.has(j.key)){ st.complete(j, w.sim.run(j)); heldUnder++; } else out.push(j);
+    st.service();
+    if (!out.length || !heldUnder || !st.S.edit) continue;
+    tried++;
+    st.update(away);
+    assert.ok(st.sel.leafKeys.has(L.key) && !st.S.cache.has(L.key), `${K.key}: ${L.key} should be an absent leaf from away`);
+    for (const j of out) st.complete(j, w.sim.run(j));
+    const flips = st.S.stats.flips;
+    for (let i = 0; i < 60 && st.S.stats.flips === flips; i++){ for (let j; (j = st.nextJob());) st.complete(j, w.sim.run(j)); st.service(); }
+    assert.equal(st.S.stats.flips, flips + 1, `${K.key}: the edit never flipped`);
+    if (st.frame.draw.some(d => under.has(d.key))) caught++;
+    for (const d of st.frame.draw) assert.ok(st.current(d.key), `${K.key}: ${d.key} drawn out of date after the flip`);
+  }
+  assert.ok(tried > 0 && caught > 0, `${tried} cases had held chunks under a parent and others out; in ${caught} the flip drew the held chunks`);
+});
+
 const attrOfRgb = c => attrOf8(c & 255, c >> 8 & 255, c >> 16 & 255);
 // The word drawn for voxel t, from whichever kind holds it.
 function wordAt(st, t, D){
@@ -1964,6 +2016,135 @@ test('a still eye never sees two roots at once through a burst of blocks and dro
   assert.equal(st.S.world.root, w.log.root);
   const blocks = w.log.ops().filter((v, i) => i % 8 === 0 && v === 0).length;
   assert.ok(blocks > 10 && w.log.count - blocks > 10, `${blocks} blocks and ${w.log.count - blocks} drops took`);
+});
+
+/* The same at random: blocks broken and placed on flat ground and on a lump while
+   the eye jumps 30 to 200 voxels, often with an edit open, every frame held to the
+   invariants (a flip leaves nothing drawn out of date), then at rest byte for byte
+   against the ops replayed from scratch. At D = 8 the parent a jump merges under
+   is nearly always resident already, so these didn't catch the flip that dropped
+   held chunks (the test by hand above does); they hold jumps with edits open in
+   general, both worlds that take both tools. */
+test('jumps mid-edit at random: every flip is whole, and the view rests equal to the twin', () => {
+  for (const [label, over, seed] of [['flat ground', {}, 81], ['a lump on the ground', { lump: 64 }, 82]]){
+    const w = clayWorld(over), D = w.D, s = 2 ** D, twin = oneTwin(w), rand = seeded(seed);
+    let eye = [s * 0.5, s * 0.55, s * 0.5], jumps = 0, open = 0;
+    const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish, kindRule: checkerKinds });
+    settle(w, st, eye, `${label} start`);
+    // One flight, the jumps and then rest, as a flight's workers end with the flight.
+    const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path: () => eye, frames: 1900,
+      before: f => {
+        if (f >= 700) return;
+        if (f % 6 === 0) randomOneOp(rand, w, twin, st, eye);
+        if (f % 6 === 1 && rand() < 0.5){
+          const d = 30 + rand() * 170, a = rand() * 2 * Math.PI, clamp = v => Math.min(s - 1, Math.max(0, v));
+          if (st.editing) open++;
+          eye = [clamp(eye[0] + d * Math.cos(a)), s * 0.52 + rand() * s * 0.15, clamp(eye[2] + d * Math.sin(a))];
+          jumps++;
+        }
+      },
+      check: frameChecker(label, { noHolesAfterTop: true }) });
+    assert.ok(jumps > 40 && open > 20, `${label}: ${jumps} jumps, ${open} with an edit open`);
+    assert.ok(log[699].flips > 30, `${label}: ${log[699].flips} flips`);
+    assert.ok(converged(log.slice(700)) >= 0, `${label}: never settled`);
+    assert.equal(w.log.root, st.S.world.root);
+    assertSameAsTwin(st, twin.build(), eye, label);
+    assert.equal(st.S.stats.failed, 0);
+  }
+});
+
+/* Made real late (gizmo-plan §7 step 5). The scatter, the lattice and the caves
+   are built as views (a worker's pruned keys), and the world tool imports them
+   when B is pressed, long after the snapshot went to the workers. CLAUDE.md says a
+   snapshot and its tailer are made together; what that protects is that the tailer
+   starts where the snapshot ends, and an import that keeps every id starts there
+   later too. So: a log and tailer on a store imported at install, and another
+   pair on the same keys imported in slices later, take the same ops and give the
+   same tails byte for byte. And a streamer settled on the view keeps every entry
+   through setStore (no flush, no new revision), then edits with the late tailer
+   rest equal to the twin. Flat ground with a lump, pruned, stands in for the
+   scatter: what's under test is the late store, not the world. */
+function lateWorld(){
+  const D = 8, desc = clayDesc({ D, lump: 64, ground: true }), built = buildClay(desc);
+  const { keys, map } = prune(built.store.snapshot().keys, [built.root]), root = map[built.root], n = keys.length / 9;
+  const view = storeView({ keys }), viewCounts = createCounts(view), snap = worldSnapshot(view, root, D, { counts: viewCounts, colour: desc });
+  const sim = createSim({ world: createWorld(view, root, D), snap });
+  const w = { store: view, root, D, snap, sim, keys, n, log: null, tailer: null };
+  // Made real: slices of 1 to 300 nodes, then the counts, the log and its tailer.
+  w.makeReal = rand => {
+    const real = createStore();
+    for (let from = 0; from < n;){ const to = Math.min(n, from + 1 + Math.floor(rand() * 300)); assert.equal(importSame(real, keys, from, to), -1); from = to; }
+    const counts = createCounts(real), log = createOneLog(root);
+    return { store: real, counts, log, tailer: createTailer(real, { counts, oneLog: log }) };
+  };
+  const step = (st, change) => { if (change) st.setRoot(w.log.root, change); return change; };
+  Object.assign(w, { publish: () => sim.tail(w.tailer()),
+    place: (st, t, c) => step(st, w.log.place(w.store, D, t, c)), erase: (st, t) => step(st, w.log.erase(w.store, D, t)),
+    drop: (st, p) => step(st, w.log.drop(w.store, D, p)), undo: st => step(st, w.log.undo()), redo: st => step(st, w.log.redo()) });
+  return w;
+}
+test('made real late: a late tailer\'s tails are the install-time ones, and setStore keeps every entry', () => {
+  const rand = seeded(91), w = lateWorld();
+  { // The tails: install-time against late, the same ops into each.
+    const A = w.makeReal(rand), B = w.makeReal(rand), st = { setRoot(){} }, eye = [70, 150, 60];
+    const both = (fn) => [fn(A), fn(B)];
+    let ops = 0;
+    for (let i = 0; i < 80; i++){
+      const r = rand();
+      let took;
+      if (r < 0.1) took = both(x => x.log.undo());
+      else if (r < 0.17) took = both(x => x.log.redo());
+      else if (r < 0.65){
+        const level = [0, 0, 1, 2][Math.floor(rand() * 4)], dir = [rand() * 2 - 1, rand() * 2 - 1.4, rand() * 2 - 1];
+        const aim = aimAt(A.store, A.log.root, w.D, eye, dir, level), breaking = rand() < 0.45, t = aim && (breaking ? aim.breakAt : aim.placeAt);
+        if (!t) continue;
+        const colour = Math.floor(rand() * 0xffffff);
+        took = both(x => breaking ? x.log.erase(x.store, w.D, t) : x.log.place(x.store, w.D, t, colour));
+      } else {
+        const p = randomSceneDrop(rand, { store: A.store, log: A.log, D: w.D }, eye);
+        took = both(x => x.log.drop(x.store, w.D, p));
+      }
+      assert.equal(!!took[0], !!took[1], `op ${i}: one side took it`);
+      if (took[0]) ops++;
+      assert.equal(A.log.root, B.log.root, `op ${i}: the roots`);
+      if (rand() < 0.4){
+        const a = A.tailer(), b = B.tailer();
+        assert.equal(a.from, b.from, `op ${i}: where the tail starts`);
+        assert.deepEqual(Array.from(a.keys), Array.from(b.keys), `op ${i}: the keys`);
+        assert.deepEqual(Array.from(a.counts), Array.from(b.counts), `op ${i}: the counts`);
+        assert.deepEqual(a.ops, b.ops, `op ${i}: the ops`);
+      }
+    }
+    assert.ok(ops > 40 && A.store.size > w.n + 100, `${ops} ops, ${A.store.size - w.n} nodes`);
+  }
+  { // The streamer: settled on the view, made real, then edited.
+    const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish, kindRule: checkerKinds }), D = w.D, s = 2 ** D;
+    let eye = [s * 0.3, s * 0.62, s * 0.2];
+    settle(w, st, eye, 'on the view');
+    const revision = st.revision, entries = new Map(st.S.cache), drawn = [...st.frame.drawKeys].sort();
+    const real = w.makeReal(rand);
+    assert.throws(() => st.setStore(createStore()), /ends at id/);
+    st.setStore(real.store);
+    Object.assign(w, real);
+    assert.equal(st.revision, revision, 'setStore flushed the cache');
+    assert.equal(st.S.cache.size, entries.size);
+    for (const [k, e] of entries) assert.equal(st.S.cache.get(k), e, `${k} was replaced`);
+    assert.deepEqual([...st.frame.drawKeys].sort(), drawn, 'what\'s drawn moved');
+    assert.ok([...st.S.cache.keys()].every(k => st.current(k)), 'an entry went out of date');
+    const twin = oneTwin(w);
+    const t = aimAt(w.store, w.log.root, D, eye, [0.2, -1, 0.3], 0).breakAt;
+    assert.ok(w.erase(st, t));
+    twin.erase(t);
+    assert.throws(() => st.setStore(real.store), /an edit is open/);
+    const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path: () => eye, frames: 1400,
+      before: f => { if (f < 400 && f % 7 === 0) randomOneOp(rand, w, twin, st, eye); if (f === 200) eye = [s * 0.6, s * 0.58, s * 0.45]; },
+      check: frameChecker('made real', { noHolesAfterTop: true }) });
+    assert.ok(converged(log.slice(400)) >= 0, 'never settled');
+    assert.equal(st.S.world.root, w.log.root);
+    assert.equal(st.revision, revision);
+    assertSameAsTwin(st, twin.build(), eye, 'made real');
+    assert.equal(st.S.stats.failed, 0);
+  }
 });
 
 /* A carved drop, by hand, on flat ground: what the plan's colour rule says a

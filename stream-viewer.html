@@ -283,7 +283,7 @@ pad: L stick move, R stick look, RT/LT up/down
    Edit mode (docs/edit-mode-log.md): B on clay or flat ground. A click is
    one step of edit-core's log, and the streamer's setRoot opens the
    transaction that shows it; the section "edit mode" below is the wiring. */
-import { createStore, createClasses, createCounts, prune, storeView, isFull, OH48, EMPTY, FIRST_NODE, INV } from './dag-core.js';
+import { createStore, createClasses, createCounts, prune, storeView, importSame, isFull, OH48, EMPTY, FIRST_NODE, INV } from './dag-core.js';
 import { mortonXYZ, shownMask, quadsShown, expandChunk } from './chunk-core.js';
 import { childFrame, dropAt, snapRef, bakeScene, placeMemoSize } from './scene-core.js';
 import { createOneLog, createOneTable, replayLog } from './log-core.js';
@@ -1405,25 +1405,23 @@ function bindRowPicker(){
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
 const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id), isClay = id => id === 'clay';
 const isShape = id => id.startsWith('shape:');
-/* Which worlds take worlds (gizmo-plan §7 step 4, vdagplacement §1): every world with
-   a named colour whose store is real on this thread, or small enough to make real when
-   it's installed. The kit, the shapes, the testbed rows, and a file of any of those.
-   Not yet: a file with baked colour (scene-core's sceneField refuses a parent with
-   `mean`) or with none (a drop needs the parent's colour for everything it isn't), and
-   the scatter, the lattice and the caves, whose stores are views of a million nodes
-   and wait for step 5's import when B is pressed. A file past `tool.importMax` nodes waits
-   with them: importing a view is ~290 ns a node (vdagplacement §2.3), so 2^19 is
-   about 150 ms, inside a load that already stops to prepare the nodes. */
-const tool = { importMax: 2 ** 19 };
+/* Which worlds take worlds (gizmo-plan §7 steps 4 and 5, vdagplacement §1): every
+   world with a named colour. The kit, the shapes and the testbed rows are real stores
+   on this thread, and a file of any of them up to `tool.importMax` nodes is made real
+   when it's installed: importing a view is ~290 ns a node (vdagplacement §2.3), so
+   2^19 is about 150 ms, inside a load that already stops to prepare the nodes. The
+   scatter, the lattice and the caves (views of up to two million nodes) and larger
+   files are made real when B is first pressed, in slices with the toast (`makeReal`,
+   step 5). Not yet: a file with baked colour (scene-core's sceneField refuses a parent
+   with `mean`) or with none (a drop needs the parent's colour for everything it isn't). */
+const tool = { importMax: 2 ** 19, slice: 2 ** 16 };
 function fileWhyNot(e){
   if (!e) return 'not on the shelf';
   if (!e.colour) return 'a world with no colour can\'t take worlds yet: a drop needs its parent\'s colour for everything the child isn\'t';
   if (e.colour.kind === 'baked') return 'a world with baked colour can\'t take worlds yet: the scene\'s colour needs a parent with a named one';
-  const nodes = e.keys.length / 9;
-  if (nodes > tool.importMax) return `${nodes.toLocaleString()} nodes: a file this large takes worlds with the scatter and the caves (gizmo-plan §7 step 5)`;
   return null;
 }
-const takesWorlds = id => isKit(id) || isShape(id) || isRow(id) || (isFile(id) && !fileWhyNot(shelfEntry(id)));
+const takesWorlds = id => isKit(id) || isShape(id) || isRow(id) || isScatter(id) || isLattice(id) || isCaves(id) || (isFile(id) && !fileWhyNot(shelfEntry(id)));
 // The kit: 12, 14 and 16 as planned (decision 7), and 10, small enough for the self-test.
 const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: `L=${L} (${(4 ** L).toLocaleString()}³)` }))
   : isKit(id) ? [10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
@@ -1829,12 +1827,13 @@ let W = null;                    // the current world: { id, store, root, D, sid
    the newer one installs. The worker-built worlds also take `signal`, so
    a superseded build stops at once (scatter-build.js). */
 const CLASSES_MAX = 300000;
-const LATER = 'the scatter, the lattice and the caves take worlds with gizmo-plan §7 step 5: their stores are views until B imports them';
+const TWICE = 'this file holds a node twice, so its nodes can\'t be imported as they are numbered: it\'s shown, and takes no worlds';
 async function buildWorld(signal, gen){
   const t0 = performance.now();
   let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, clay = null, classes = null, file = null, shaped = false;
   // The keys a scene log starts from (a world that takes worlds), and why a world takes none.
-  let sceneKeys = null, noEdit = null;
+  // `lazy`: a view made real when B is first pressed (step 5).
+  let sceneKeys = null, noEdit = null, lazy = false;
   if (isFile(state.world)){
     // Already data: the file's worker read it, or it was added from a world
     // built here. Nothing to build but the counts and the snapshot below.
@@ -1856,12 +1855,13 @@ async function buildWorld(signal, gen){
        later tail would name the wrong nodes, so that file stays a view and takes
        nothing, and says why. */
     noEdit = fileWhyNot(file);
-    if (!noEdit){
+    if (!noEdit && file.keys.length / 9 > tool.importMax) lazy = true;
+    else if (!noEdit){
       const t = performance.now(), real = createStore(), ids = real.importKeys(file.keys);
       let same = real.size === store.size;
       for (let i = 0; same && i < ids.length; i++) same = ids[i] === i;
       if (same){ store = real; sceneKeys = file.keys; file.realMs = performance.now() - t; }
-      else noEdit = 'this file holds a node twice, so its nodes can\'t be imported as they are numbered: it\'s shown, and takes no worlds';
+      else noEdit = TWICE;
     }
   } else if (isScatter(state.world)){
     // No poses (docs/scatter-plan.md, decision 9): classes over 1.7M nodes
@@ -1872,7 +1872,7 @@ async function buildWorld(signal, gen){
     ({ store, root, D } = scatter);
     scatter.groundTop = groundOf(desc).top;
     label = `scatter: ${scatter.layout.cells.length.toLocaleString()} specimens on hills`;
-    noEdit = LATER;
+    lazy = true;
     colour = { kind: 'scatter', ...desc, table: scatter.table };
   } else if (isLattice(state.world)){
     // No poses either, as the scatter world (the lattice reaches 2M nodes).
@@ -1883,7 +1883,7 @@ async function buildWorld(signal, gen){
     ({ store, root, D } = lattice);
     lattice.desc = desc;
     label = `lattice: ${lattice.layout.cells.length.toLocaleString()} specimens, R=${desc.R}`;
-    noEdit = LATER;
+    lazy = true;
     colour = { ...desc, table: lattice.table };
   } else if (isCaves(state.world)){
     // In workers, 64 column parts (docs/caves-plan.md, decision 5). The
@@ -1895,7 +1895,7 @@ async function buildWorld(signal, gen){
     caves.desc = desc;
     const i = caves.info;
     label = `caves: ${i.chambers.toLocaleString()} chambers (${i.network.toLocaleString()} connected), ${i.pools} pools (${i.lava} lava)`;
-    noEdit = LATER;
+    lazy = true;
     colour = desc;
   } else if (isKit(state.world)){
     // In workers since kit-findings §5 (it was the main thread, ~40 ms by
@@ -1974,11 +1974,13 @@ async function buildWorld(signal, gen){
         // built it here in a real store, and its colour is named, which is all a drop
         // needs. Its keys as built are the snapshot's own copy. A row is the same, and a
         // file with a named colour after its import above (step 4): `noEdit` is why not.
+        // The scatter, the lattice, the caves and a large file wait for B (`lazy`,
+        // step 5): their keys and poses are kept for `makeReal`.
         edit: clay ? newEdit(store, root, counts, classes, snap.keys, ['blocks', 'scene'])
             : kit ? newEdit(store, root, counts, classes, kit.baseKeys, ['scene'])
             : shaped ? newEdit(store, root, counts, classes, snap.keys, ['scene'])
             : sceneKeys ? newEdit(store, root, counts, classes, sceneKeys, ['scene']) : null,
-        noEdit };
+        lazy: lazy ? { keys: snap.keys, poses: !!classes } : null, importing: null, noEdit };
   ray.frame = null;
   streamer.setWorld(createWorld(store, root, D));
   pool.setWorld(snap, ++worldEpoch);
@@ -2502,8 +2504,51 @@ function editWheel(dy){
   edit.wheel = 0;
 }
 function say(html, ms = 2500){ edit.note = html; edit.noteUntil = performance.now() + ms; showEdit(); }
+/* Made real when B is first pressed (gizmo-plan §7 step 5): the scatter, the lattice,
+   the caves and a file past `tool.importMax` are views (a worker's pruned keys, or a
+   file's), which can't intern. Their keys go into a real store `tool.slice` nodes at
+   a time with a frame between and the toast, each node checked to land on its own id
+   (dag-core's importSame); then the streamer swaps its store for the real one, keeping
+   every chunk (stream-core's setStore), and the world tool opens. A tailer made now
+   starts where the snapshot ended, as one made at install would: every id is the
+   same, and `test/stream-core.test.js` holds the two tailers' tails byte for byte.
+   140–180 ns a node in Node (the D = 10 and 11 scatters, gizmo-log §14), so the D = 12
+   scatter's 1.6 million nodes are about a quarter of a second, in 25 slices.
+   A new world while it runs ends it; B again while it runs does nothing more. Not
+   async itself, so setEditMode's `then` is the first on the promise it hands out. */
+function makeReal(){
+  const w = W;
+  if (w.importing) return w.importing;
+  return w.importing = (async () => {
+    const keys = w.lazy.keys, n = keys.length / 9, real = createStore(), counts = createCounts(real), t0 = performance.now();
+    try {
+      for (let from = 0; from < n; from += tool.slice){
+        setBuilding(`making ${n.toLocaleString()} nodes real for the world tool`, from / n, from === 0);
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+        if (W !== w) return false;
+        if (importSame(real, keys, from, Math.min(n, from + tool.slice)) >= 0){
+          w.lazy = null; w.noEdit = TWICE;
+          say(`<span class="warn">${esc(TWICE)}</span>`, 4000);
+          return false;
+        }
+        counts.update();      // incremental, so a slice at a time too (26 ms for 432,230 nodes in Node)
+      }
+      // No edit can be open: there was no log to make one. Poses only for a file
+      // small enough to have had them (CLASSES_MAX), whose snapshot holds them.
+      const classes = w.lazy.poses ? createClasses(real, OH48) : null;
+      streamer.setStore(real);
+      w.store = real; w.counts = counts; w.realMs = performance.now() - t0; w.lazy = null;
+      w.edit = newEdit(real, w.root, counts, classes, keys, ['scene']);
+      return true;
+    } finally {
+      w.importing = null;
+      if (W === w) setBuilding('');
+    }
+  })();
+}
 function setEditMode(on){
-  if (on && !W?.edit){ say(`<span class="warn">${esc(W?.noEdit ?? 'edit mode works on clay and flat ground (blocks and worlds), and on the kit, the shapes, the rows and files of them (worlds) so far')}</span>`, 4000); return false; }
+  if (on && !W?.edit && W?.lazy){ makeReal().then(made => { if (made && W.edit) setEditMode(true); }); return false; }
+  if (on && !W?.edit){ say(`<span class="warn">${esc(W?.noEdit ?? 'edit mode works on clay and flat ground (blocks and worlds), and on every world with a named colour (worlds) so far')}</span>`, 4000); return false; }
   edit.on = on;
   edit.repeat.clear(); edit.wheel = 0;
   edit.box = null; edit.press = null; edit.hot = null; edit.pointer = null;
@@ -6395,11 +6440,11 @@ window.mixedSelftest = async function mixedSelftest(opts = {}){
     report.steps = n;
     // The carved drop, by hand, from straight over a clear patch of ground away from the rest.
     { const E = W.edit, r = report.carve = {};
-      /* The eye jumps 600 voxels, so the last random edit flips first, from where it was
-         made. A jump with an edit open is something else: one full-suite run (not three
-         runs alone) drew the pinned top chunk out of date in the frame of a flip that
-         came during the jump (docs/onelog-log.md §3, an open question for stream-core). */
-      await settle('before the jump');
+      /* The eye jumps 600 voxels with the last random edit still open, as it did when
+         this run once drew the pinned top chunk out of date at that edit's flip
+         (docs/onelog-log.md §3). The flip dropped held chunks the jump had merged
+         under an absent parent; it installs what its plan draws now (§5, stream-core's
+         flip), so the frames after hold the invariants with no settle first. */
       cam.eye = [c + 600.5, c + 100.5, c + 600.5]; cam.yaw = 0; cam.pitch = -Math.PI / 2 + 1e-3; dirty = true;
       // One root a frame is a promise for a still, settled eye: the cut moved with it.
       await settle('carve spot', { oneRoot: false });
@@ -6488,11 +6533,15 @@ window.mixedSelftest = async function mixedSelftest(opts = {}){
        from there it takes a sphere with the world tool alone: a file of it is a
        named world like any other (onelog-plan Q1 gives both tools to clay itself,
        not to files of it), and the deepest parent there is;
-     - the scatter (D = 9) takes none and says it waits for step 5, and the same
-       world added to the shelf and opened from there takes worlds: a file of
-       29,773 nodes, under the limit. */
+     - the scatter (D = 9), the lattice stream.test.js pins and the D = 10 caves are
+       views until B (step 5): then they're made real, id for id, with no chunk
+       flushed, and the scatter and the caves take a drop that reaches the frame and
+       undo back to their roots; the scatter added to the shelf and opened from there
+       is a file of 29,773 nodes, made real at install;
+     - a file over the limit (lowered to 100 nodes) is made real at B the same way,
+       and one that holds a node twice is found there, and says so. */
 window.toolSelftest = async function toolSelftest(){
-  const t0 = performance.now(), saved = { auto, importMax: tool.importMax };
+  const t0 = performance.now(), saved = { auto, importMax: tool.importMax, lattice: state.lattice };
   auto = false;
   const report = { glError: 0 }, kids = sceneChildren(), ids = kids.map(k => k.id), savedClay = state.clay;
   const flip = async ms => { const end = performance.now() + ms; while (performance.now() < end){ frame({ draw: false }); if (W.edit && streamer.S.world.root === W.edit.log.root && !streamer.editing) return true; await sleep(4); } return false; };
@@ -6501,8 +6550,34 @@ window.toolSelftest = async function toolSelftest(){
     fillWorlds(); fillDepth();
     await loadWorld(true);
     const r = { kind: W.edit?.kind ?? null, why: W.noEdit ?? null, button: !$('editL').hidden, picker: !$('placeL').hidden, voxels: W.voxels, root: W.root, nodes: W.store.size,
-                entered: setEditMode(true) === true, bar: $('editBar').hidden ? null : $('editBar').textContent };
+                lazy: !!W.lazy, entered: setEditMode(true) === true, bar: $('editBar').hidden ? null : $('editBar').textContent };
+    // A view is made real by that B (step 5): wait for it, then ask again.
+    if (r.lazy){
+      const w = W, root = W.root, revision = streamer.revision;
+      r.importing = !!W.importing; r.enteredAtOnce = r.entered;
+      await W.importing;
+      Object.assign(r, { kind: W.edit?.kind ?? null, why: W.noEdit ?? null, entered: edit.on, bar: $('editBar').hidden ? null : $('editBar').textContent,
+                         real: typeof W.store.intern === 'function', sameWorld: W === w, sameRoot: W.root === root && streamer.S.world.root === root,
+                         streamerStore: streamer.S.world.store === W.store, kept: streamer.revision === revision,
+                         nodes: W.store.size, realMs: W.realMs ?? null, lazyAfter: !!W.lazy });
+    }
     return r;
+  };
+  // A sphere at ½ dropped where a ray straight down from above the middle lands (or a
+  // third of the way out, for a torus), its flip, and undone back to the root it
+  // started from.
+  const dropDown = async r => {
+    const root = W.root, c = W.side / 2;
+    setEntry(ids[0]); setTurn(0); setScale(-1); setGrid(1); setUnder(false);
+    let a = null;
+    for (const [dx, dz] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]){
+      cam.eye = [c + dx * W.side / 3 + 0.5, W.side - 0.5, c + dz * W.side / 3 + 0.5]; cam.yaw = 0; cam.pitch = -1.5; dirty = true; edit.pointer = null;
+      if ((a = updateAim())?.drop) break;
+    }
+    r.aim = a?.drop ? a.drop.at : a?.why ?? null;
+    r.dropped = editStep('drop'); r.flipped = r.dropped && await flip(120000);
+    r.changed = W.root !== root; r.failed = streamer.S.stats.failed;
+    r.undone = editStep('undo') && await flip(120000) && W.root === root;
   };
   try {
     report.row = await open('row:20', 4);
@@ -6522,6 +6597,8 @@ window.toolSelftest = async function toolSelftest(){
     report.bare = await open(ids[3]);
     tool.importMax = 100;
     report.big = await open(ids[2]);
+    await dropDown(report.big);
+    setEditMode(false);
     tool.importMax = saved.importMax;
     // The sphere's keys with its root written twice, the copy named as the root.
     { const e = kids[0], n = e.keys.length, keys = new Uint32Array(n + 9);
@@ -6529,7 +6606,12 @@ window.toolSelftest = async function toolSelftest(){
       const twice = shelve({ ...e, keys, root: n / 9 + FIRST_NODE, name: 'test: a node twice', nodes: n / 9 + 1 });
       ids.push(twice.id); fillWorlds();
       report.twice = await open(twice.id);
-      report.twice.sameVoxels = W.voxels === e.voxels; }
+      report.twice.sameVoxels = W.voxels === e.voxels;
+      // Over the limit, the same file is a view until B, and the import finds the node there.
+      tool.importMax = 100;
+      report.bigTwice = await open(twice.id);
+      report.bigTwice.sameVoxels = W.voxels === e.voxels;
+      tool.importMax = saved.importMax; }
     // Flat ground at D = 20, off the shelf.
     { state.world = 'clay'; state.clay = clayDesc({ lump: 0, ground: true }); fillWorlds(); fillDepth();
       await loadWorld(true);
@@ -6547,16 +6629,26 @@ window.toolSelftest = async function toolSelftest(){
       r.changed = W.root !== e.root; r.failed = streamer.S.stats.failed;
       r.undone = editStep('undo') && await flip(120000) && W.root === e.root;
       setEditMode(false); }
-    // The scatter waits for step 5; its file doesn't.
-    { report.scatter = await open('scatter:1', 9);
+    // The scatter, the lattice and the caves are made real at B; the scatter's file at install.
+    { const r = report.scatter = await open('scatter:1', 9);
+      await dropDown(r);
+      setEditMode(false);
+      state.lattice = latticeFromParam('11,6,5,4,3,1,random,0', 1);
+      report.lattice = await open('lattice:1');
+      setEditMode(false);
+      const c = report.caves = await open('caves:1', 10);
+      await dropDown(c);
+      setEditMode(false);
+      await open('scatter:1', 9);
+      setEditMode(false);
       const e = addToShelf();
       ids.push(e.id);
-      const r = report.scatterFile = await open(e.id);
-      r.sameRoot = W.root === e.root; r.sameNodes = W.store.size === e.keys.length / 9; r.realMs = W.file?.realMs ?? null;
+      const f = report.scatterFile = await open(e.id);
+      f.sameRoot = W.root === e.root; f.sameNodes = W.store.size === e.keys.length / 9; f.realMs = W.file?.realMs ?? null;
       setEditMode(false); }
   } finally {
     setEditMode(false);
-    tool.importMax = saved.importMax; state.clay = savedClay;
+    tool.importMax = saved.importMax; state.clay = savedClay; state.lattice = saved.lattice;
     for (const id of ids){ const i = shelf.findIndex(e => e.id === id); if (i >= 0) shelf.splice(i, 1); }
     state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
     await loadWorld(true);
