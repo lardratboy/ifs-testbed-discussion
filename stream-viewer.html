@@ -94,6 +94,42 @@
   #editSwatches i.on{ outline:2px solid #fff; }
   #editSwatches i[hidden]{ display:none; }
   #editNote .warn{ color:#d08a5a; }
+  /* The row picker (docs/world-picker.md): sol-v4's 194 testbed rows were 194 options
+     in the world menu, which buried everything else in it. They're one entry there
+     now, and this panel: a filter, then a section an axis, with the rows that come in
+     four fill variants laid out as a table (name, then a button a variant). */
+  #rowPicker{ position:fixed; inset:0; background:rgba(4,4,8,.6); display:flex; align-items:flex-start; justify-content:center; z-index:10; }
+  #rowPicker[hidden]{ display:none; }
+  #rowPanel{ margin-top:6vh; width:min(860px, calc(100vw - 32px)); max-height:86vh; display:flex; flex-direction:column;
+             background:#0c0c12; border:1px solid rgba(255,255,255,.12); border-radius:8px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+  #rowHead{ display:flex; align-items:center; gap:10px; padding:10px 12px; border-bottom:1px solid rgba(255,255,255,.08); flex-wrap:wrap; }
+  #rowHead h2{ margin:0; font:inherit; font-size:11px; color:#c8c8d8; font-weight:normal; letter-spacing:.08em; }
+  #rowFilter{ flex:1; min-width:140px; background:#14141c; color:#c8c8d8; border:1px solid rgba(255,255,255,.16); border-radius:4px;
+              font:inherit; padding:4px 8px; outline:none; }
+  #rowFilter:focus{ border-color:rgba(122,138,208,.8); }
+  #rowJump{ display:flex; gap:4px; flex-wrap:wrap; width:100%; }
+  #rowPanel button{ background:#14141c; color:#a8a8bc; border:1px solid rgba(255,255,255,.12); font:inherit; letter-spacing:inherit;
+                    border-radius:3px; padding:2px 7px; cursor:pointer; text-align:left; }
+  #rowPanel button:hover, #rowPanel button:focus-visible{ color:#e0e0ec; border-color:rgba(255,255,255,.35); outline:none; }
+  #rowPanel button.on{ color:#fff; border-color:#7a8ad0; background:#1c2036; }
+  #rowJump button{ color:#6e6e86; }
+  #rowJump button i{ font-style:normal; color:#4e4e5e; margin-left:4px; }
+  #rowClose{ margin-left:auto; }
+  #rowBody{ overflow:auto; padding:4px 12px 12px; }
+  #rowBody section{ margin-top:10px; }
+  #rowBody h3{ margin:6px 0; font:inherit; color:#8a8a9e; font-weight:normal; }
+  #rowBody h3 i{ font-style:normal; color:#4e4e5e; margin-left:6px; }
+  #rowBody table{ border-collapse:collapse; }
+  #rowBody th{ font-weight:normal; color:#4e4e5e; text-align:left; padding:0 4px 3px; }
+  #rowBody td{ padding:2px 3px; }
+  #rowBody td.name{ color:#b8b8cc; padding-right:10px; white-space:nowrap; }
+  #rowBody .grid{ display:flex; flex-wrap:wrap; gap:5px; }
+  #rowBody [hidden]{ display:none; }
+  #rowNone{ color:#6e6e86; padding:14px 0; }
+  #rowPanel button{ white-space:nowrap; }
+  /* A phone: the variants' short names, so a line of four fits without a sideways scroll. */
+  #rowBody .s{ display:none; }
+  @media (max-width:520px){ #rowBody .l{ display:none; } #rowBody .s{ display:inline; } #rowBody td.name{ padding-right:4px; } }
 </style>
 </head>
 <body>
@@ -187,6 +223,11 @@ pad: L stick move, R stick look, RT/LT up/down
 <div id="corner"><button id="wireToggle" title="draw the triangles as lines (T)">wireframe (T)</button><button id="hudToggle" title="show or hide the panels (H)">show HUD (H)</button></div>
 <div id="editBar" hidden><div id="editSwatches"></div><div id="editNote"></div></div>
 <div id="dropHint" hidden>drop world files to open them</div>
+<div id="rowPicker" hidden><div id="rowPanel" role="dialog" aria-modal="true" aria-labelledby="rowTitle">
+  <div id="rowHead"><h2 id="rowTitle">IFS testbed rows</h2><input id="rowFilter" type="search" placeholder="filter: a name, an axis, a variant (Enter takes the first)" autocomplete="off" spellcheck="false"><button id="rowClose" title="close (Esc)">×</button>
+    <div id="rowJump"></div></div>
+  <div id="rowBody"></div>
+</div></div>
 <div id="toast" hidden><span id="toastSpin"></span><span id="toastText"></span><span id="toastTime"></span><div id="toastBar"><div></div></div></div>
 
 <script type="module">
@@ -1215,9 +1256,18 @@ addEventListener('pageshow', e => { if (e.persisted) pool.resume(); });
    workers in 64 column parts (cave-core.js); the seed is the world id's
    (caves:<seed>), and the view opens inside the start chamber. */
 let ROWS = [], CORE = null;
+const rowLabel = r => `${r.label}${r.depth === '-' ? '' : ' ' + r.depth}`;
+/* The menu holds the testbed rows as one entry (docs/world-picker.md): the row on
+   screen, if it's one, and "all N rows…", which opens the picker. 194 options in
+   six groups made the menu a long scroll to reach the kit or clay. */
+const ROWS_ENTRY = '__rows';
 const catalogue = () => {
   const out = SHAPES.map(s => ({ id: 'shape:' + s.name, label: s.name, group: 'shapes (fromField)' }));
-  ROWS.forEach((r, i) => out.push({ id: 'row:' + i, label: `${r.label} ${r.depth === '-' ? '' : r.depth}`, group: 'rows: ' + AXIS_NAMES[r.axis] }));
+  if (ROWS.length){
+    const i = isRow(state.world) ? +state.world.slice(4) : -1;
+    if (ROWS[i]) out.push({ id: state.world, label: `${AXIS_NAMES[ROWS[i].axis]}: ${rowLabel(ROWS[i])}`, group: 'IFS testbed rows' });
+    out.push({ id: ROWS_ENTRY, label: `all ${ROWS.length} rows…`, group: 'IFS testbed rows' });
+  }
   out.push({ id: isScatter(state.world) ? state.world : 'scatter:1', label: 'specimens on hills', group: 'block-showroom specimens' });
   out.push({ id: 'lattice:' + state.lattice.seed, label: 'specimen lattice (any R, nx × ny × nz)', group: 'block-showroom specimens' });
   out.push({ id: 'kit:' + state.kit.seed, label: 'kit: nested 4³ assemblies of parts', group: 'kit world' });
@@ -1236,6 +1286,121 @@ function fillWorlds(){
   sel.value = state.world;
   fillShelf();
   fillPlace();
+}
+// A world asked for by the menu or the row picker. The menu is filled again, since a
+// row's option is only there while it's the world on screen.
+function pickWorld(id){
+  state.world = id; state.depth = null;
+  fillWorlds(); fillDepth();
+  loadWorld(true);
+}
+
+/* ---- the row picker (docs/world-picker.md) -------------------------------
+   A section an axis, in AXIS_NAMES's order. In an axis whose rows come in fill
+   variants (uniform, twist g48, alternate, cascade), rows of the same name share a
+   line, a button a variant, under the variants' names; an axis with none (the
+   convex polyhedra, the graph systems) is a grid of names. The filter matches the
+   axis, the name and the variant, each word anywhere (so "td casc" finds the Td
+   tetrahedra's cascades); Enter takes the first row shown. Built once, from ROWS:
+   only the highlight and what the filter hides change after. */
+let rowPickerBuilt = false;
+const VARIANT_SHORT = { uniform: 'uni', 'twist g48': 'twist', alternate: 'alt', cascade: 'casc' };
+function buildRowPicker(){
+  const body = $('rowBody'), jump = $('rowJump');
+  body.innerHTML = ''; jump.innerHTML = '';
+  AXIS_NAMES.forEach((axis, a) => {
+    const rows = ROWS.map((r, i) => ({ r, i })).filter(x => x.r.axis === a);
+    if (!rows.length) return;
+    const sec = document.createElement('section'); sec.dataset.axis = a;
+    const h = document.createElement('h3'); h.textContent = axis;
+    const n = document.createElement('i'); n.textContent = `${rows.length} rows`; h.append(n);
+    sec.append(h);
+    // A variant's name, long and short (the short one on a phone, by the stylesheet).
+    const named = (el, v) => { const l = document.createElement('span'), sh = document.createElement('span');
+      l.className = 'l'; l.textContent = v; sh.className = 's'; sh.textContent = VARIANT_SHORT[v] ?? v; el.append(l, sh); };
+    const button = ({ r, i }, text, variant = false) => {
+      const b = document.createElement('button');
+      if (variant) named(b, text); else b.textContent = text;
+      b.dataset.id = 'row:' + i; b.title = `${axis}: ${rowLabel(r)}`;
+      b.dataset.match = `${axis} ${r.label} ${r.depth === '-' ? '' : r.depth}`.toLowerCase();
+      return b;
+    };
+    const variants = [...new Set(rows.map(x => x.r.depth).filter(d => d !== '-'))];
+    if (!variants.length){
+      const grid = document.createElement('div'); grid.className = 'grid';
+      for (const x of rows) grid.append(button(x, x.r.label));
+      sec.append(grid);
+    } else {
+      const table = document.createElement('table'), head = table.insertRow();
+      head.append(document.createElement('th'));
+      for (const v of variants){ const th = document.createElement('th'); named(th, v); head.append(th); }
+      const lines = new Map();
+      for (const x of rows){
+        if (!lines.has(x.r.label)){ const tr = table.insertRow(), td = tr.insertCell(); td.className = 'name'; td.textContent = x.r.label;
+          for (const _ of variants) tr.insertCell(); lines.set(x.r.label, tr); }
+        const tr = lines.get(x.r.label), col = x.r.depth === '-' ? 0 : variants.indexOf(x.r.depth);
+        tr.cells[1 + col].append(x.r.depth === '-' ? button(x, x.r.label) : button(x, x.r.depth, true));
+      }
+      sec.append(table);
+    }
+    body.append(sec);
+    const j = document.createElement('button'); j.textContent = axis; j.dataset.axis = a;
+    const c = document.createElement('i'); c.textContent = rows.length; j.append(c);
+    jump.append(j);
+  });
+  const none = document.createElement('div'); none.id = 'rowNone'; none.textContent = 'no row matches'; none.hidden = true;
+  body.append(none);
+  rowPickerBuilt = true;
+}
+function filterRows(){
+  const words = $('rowFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  for (const sec of $('rowBody').querySelectorAll('section')){
+    let inSec = 0;
+    for (const b of sec.querySelectorAll('button[data-id]')){
+      const ok = words.every(w => b.dataset.match.includes(w));
+      b.hidden = !ok; if (ok) inSec++;
+    }
+    for (const tr of sec.querySelectorAll('tr')) if (tr.rowIndex > 0) tr.hidden = !tr.querySelector('button[data-id]:not([hidden])');
+    sec.hidden = !inSec;
+    $('rowJump').querySelector(`[data-axis="${sec.dataset.axis}"]`).hidden = !inSec;
+    shown += inSec;
+  }
+  $('rowNone').hidden = shown > 0;
+  return shown;
+}
+const rowPickerOpen = () => !$('rowPicker').hidden;
+function openRowPicker(){
+  if (!ROWS.length) return false;
+  if (!rowPickerBuilt) buildRowPicker();
+  keys.clear();
+  $('rowFilter').value = ''; filterRows();
+  for (const b of $('rowBody').querySelectorAll('button.on')) b.classList.remove('on');
+  const cur = $('rowBody').querySelector(`button[data-id="${state.world}"]`);
+  $('rowPicker').hidden = false;
+  if (cur){ cur.classList.add('on'); cur.scrollIntoView({ block: 'center' }); } else $('rowBody').scrollTop = 0;
+  $('rowFilter').focus();
+  return true;
+}
+function closeRowPicker(){ $('rowPicker').hidden = true; canvas.focus(); }
+function bindRowPicker(){
+  $('rowFilter').addEventListener('input', filterRows);
+  $('rowFilter').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const b = $('rowBody').querySelector('button[data-id]:not([hidden])');
+    if (b){ e.preventDefault(); closeRowPicker(); pickWorld(b.dataset.id); }
+  });
+  $('rowClose').addEventListener('click', closeRowPicker);
+  // A click on the dimmed page around the panel closes it, as Esc does.
+  $('rowPicker').addEventListener('mousedown', e => { if (e.target === $('rowPicker')) closeRowPicker(); });
+  $('rowBody').addEventListener('click', e => {
+    const b = e.target.closest('button[data-id]');
+    if (b){ closeRowPicker(); pickWorld(b.dataset.id); }
+  });
+  $('rowJump').addEventListener('click', e => {
+    const j = e.target.closest('button[data-axis]');
+    if (j) $('rowBody').querySelector(`section[data-axis="${j.dataset.axis}"]`)?.scrollIntoView({ block: 'start' });
+  });
 }
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
 const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id), isClay = id => id === 'clay';
@@ -1958,6 +2123,8 @@ function showWire(){
 /* ---- input --------------------------------------------------------------- */
 const keys = new Set();
 addEventListener('keydown', e => {
+  // The row picker takes the keys while it's open: Esc closes it, and nothing flies.
+  if (rowPickerOpen()){ if (e.key === 'Escape'){ e.preventDefault(); closeRowPicker(); } return; }
   if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
   if (editKey(e)) return;
   keys.add(e.code);
@@ -3207,7 +3374,13 @@ function bindControls(){
   $('cache').value = String(state.cache); $('seams').value = state.seams ? '1' : '0';
   $('ray').value = state.path;
   $('ray').addEventListener('change', () => setPath($('ray').value));
-  $('world').addEventListener('change', () => { state.world = $('world').value; state.depth = null; fillDepth(); loadWorld(true); });
+  $('world').addEventListener('change', () => {
+    const id = $('world').value;
+    // The rows' entry opens the picker; the menu goes back to the world on screen.
+    if (id === ROWS_ENTRY){ $('world').value = state.world; $('world').blur(); openRowPicker(); return; }
+    pickWorld(id);
+  });
+  bindRowPicker();
   bindLattice(); bindKit(); bindClay(); bindSeed(); bindFiles();
   $('editToggle').addEventListener('click', e => { e.currentTarget.blur(); setEditMode(!edit.on); });
   $('placeWorld').addEventListener('change', e => { setEntry(e.currentTarget.value); e.currentTarget.blur(); });
