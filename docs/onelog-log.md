@@ -154,6 +154,103 @@ On flat ground and a lump on the ground at D = 8 (the two worlds that take both 
 - **An open question for stream-core, found here.** In the full browser suite (it had passed three times on its own), mixedSelftest's frames broke one invariant once: `carve spot frame 1054: 14:0,0,0 drawn out of date after a flip`. The eye had just jumped 600 voxels while the last random edit was still open, and in the frame of that edit's flip the cover drew the pinned top chunk (lod 14) from before the edit. My reading: during an edit only that edit's `need` is dispatched, and a jump puts most of the new cut out of residence. So the cover after the flip can fall back to an ancestor that the edit's plan never drew, and so never rebuilt. The streamer rebuilds out-of-date drawn chunks first, so it lasts a few frames, and a lod-14 chunk that misses one small edit looks the same. I haven't reproduced it in Node, so it's a reading, not a finding. No person jumps 600 voxels in a frame, but a link, a world reload or the pad's fast speed can. The selftest now lets each edit flip before it jumps, as editSelftest always has (it only turns the eye). The next step for this is a `test/stream-core.test.js` flight that jumps mid-edit.
 - **Every pixel of mixedSelftest's frame changed** (19,200 of 19,200). That looked like something global moving with the edits, so I measured one block alone: 32 pixels. The run's drops, up to 64 voxels tall and 36 under the eye, fill the view; nothing global moves.
 
+## 4. Step 4: the carved knight
+
+### What's there
+
+Nothing in the engine moved. This step is for looking at the result:
+
+- **`test/browser/carve-shots.mjs`** (~45 s on the Apple GPU): flat ground at D = 20. The knight's two files go on the shelf through the page's own file input. The knight is dropped with the world tool (`editStep('drop')`), then carved with the block tool (`editStep('break')`, the click's own path), aimed by the camera. A shot is taken after each stage, from views placed relative to the dropped knight's box. Three kinds of carve:
+  - **a tunnel**: one aim, broken *n* times, so each break takes the next block back;
+  - **a slice from above**: a ray down every voxel column over the knight, each broken until the next block it would take reaches below the cut;
+  - **the front cut away**: the same from in front (+x, the way the knight faces), below the slice.
+
+  It prints what each stage cost. `node test/browser/carve-shots.mjs [outdir] [filter]`.
+- **`experiments/knight-inside.mjs`** (~1 s): plan §5's tables, from the throwaway script that first made them, kept, plus how bright the words and the inside's means are. It reproduces §5 exactly: 85% inside; cubes of side 2–64 at 8 / 15 / 23 / 29 / 20 / 5%; the same distances. D = 8 only, since it's dense.
+
+### The pictures
+
+The D = 8 knight at ×1 (236 voxels tall), whole, then tunnelled (a 16³ block six deep at the chest, an 8³ one through the hip):
+
+![whole](images/carve-d8-whole.png)
+![a tunnel in the chest, close](images/carve-d8-tunnel-near.png)
+
+Sliced at 58% of its height, from above and from the side:
+
+![sliced from above](images/carve-d8-sliced.png)
+![sliced, side](images/carve-d8-sliced-side.png)
+
+Then the front cut away below the slice, at its middle (4³ blocks):
+
+![halved, front](images/carve-d8-halved.png)
+![halved, close](images/carve-d8-halved-near.png)
+![halved, from the side](images/carve-d8-halved-angle.png)
+
+The D = 10 knight at ×1 (944 tall), sliced with 16³ blocks and cut with 8³:
+
+![D = 10 sliced](images/carve-d10-sliced.png)
+![D = 10 halved, close](images/carve-d10-halved-near.png)
+
+Also in `docs/images/`: `carve-d8-tunnel.png`, `carve-d10-whole.png`, `carve-d10-halved.png`.
+
+### What the inside looks like (answer A, the mean)
+
+It's what plan §5 predicted, and darker:
+
+- **Flat squares.** Each cut face is a patchwork of squares, one colour each: the mean of the skin in the cube the voxel climbs to. The squares change at the cube edges, never at anything in the knight. In the tunnel the walls are one muddy maroon, with no seams or texture.
+- **Smaller at D = 10, relative to the knight.** The climb stops at 64 voxels whatever the depth. That's a quarter of the D = 8 knight's height, so a cut through a leg is two or three squares. At D = 10 it's a sixteenth, and the cut reads as a coarse blur of the armour around it.
+- **Dark.** The cut faces are near black next to the armour. I took that for a bug at first and measured it (`knight-inside.mjs`):
+
+  | | voxels | luminance (0–255) |
+  | --- | ---: | ---: |
+  | skin, every word | 229,788 | 30.4 |
+  | skin with an open face | 133,620 | 32.2 |
+  | skin with none (buried) | 96,168 | 28.1 |
+  | inside, its cube's mean | 1,322,841 | 21.1 |
+
+  **The knight's own words are dark.** Their mean is R 51, G 25, B 20, and 12% have every channel under 8. That's the painted texture's outlines and crevices, sampled into the skin. The viewer writes a word's bytes as they are, with shading from 0.55 to 1.12, so the armour that looks tan on screen is about (66, 41, 25). The inside's mean is about 70% of the skin's luminance. My guess is that the cubes deep in the torso and legs hold more dark maroon and crevice than tan trim, but I haven't measured that.
+
+  The screen pixels agree: on `carve-d8-halved-near.png`, a tan plate is (66, 41, 25) and the cut face is (6, 0, 0) to (31, 13, 9).
+
+### Numbers
+
+`carve-shots.mjs` on an M-series laptop, headless Chrome on the GPU. "aim + log" is the whole carve on the main thread: every aim (a pick or two a ray) and every break's step of the log, with no frame between.
+
+| knight | stage | rays | breaks | ops in the log | aim + log, ms | new nodes | to rest, s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| D = 8 | tunnel | 2 aims | 13 | 14 | 7 | 213 | 0.3 |
+| D = 8 | sliced | 32,521 | 1,701 | 1,715 | 183 | 28,186 | 0.4 |
+| D = 8 | halved | 36,197 | 4,573 | 6,288 | 320 | 79,033 | 0.6 |
+| D = 10 | sliced | 498,531 | 11,219 | 11,220 | 2,873 | 169,286 | 3.1 |
+| D = 10 | halved | 532,439 | 30,231 | 41,451 | 4,979 | 477,965 | 5.5 |
+
+- **A break costs 0.07–0.26 ms**, its share of the rays included. A person makes a few a second; the slices are thousands in one go, and the log holds 41,451 ops with no trouble.
+- **The flips came in under 6 s** for 30,000 breaks at once. "To rest" is from the last break to the frame with nothing owed, with the eye looking away (the cut follows where the eye is, not where it looks), so it's the edited chunks' jobs.
+- **Each break adds 15 to 17 nodes**, its path of interns. Nothing is ever collected while the ops stay undoable.
+
+### What holds it
+
+No engine code changed, so no new test. A carved baked child's inside was already held. In `test/one-log.test.js`, mixed histories check every voxel an op coloured, inside voxels of the solid baked child included, against `oracleMean`'s climb of 6 levels (baked-worlds.js's pyramid, nothing of baked-core's). The knight's files are gitignored, as the assets are, so the shots stay a script and not a test.
+
+### What went wrong
+
+- **The first cuts were flakes.** One ray down the middle of each block's column leaves every thin plate off that line standing: a slice of loose armour scales. It's a ray a voxel now. Each break still takes a whole block, so a block's later rays mostly just pick.
+- **The knight faces +x**, not +z as I'd read from the kit's shots: its box is 134 across x and 230 across z, shoulders along z. The first tunnel went into its arm.
+- **The tunnel was there and I couldn't see it**: a single 8³ block in a 236-voxel knight is 24 pixels from that view. I printed the aims to be sure (each break one block further back, as it should be), then made it 16³ and added a close view.
+- **I nearly called the darkness a bug.** It's the asset's words. Measuring the words, not the pixels, settled it.
+
+### For you to try
+
+1. `npm run serve`, then `http://localhost:8000/stream-viewer.html?world=clay&clay=20,0,ball,1` (flat ground at D = 20).
+2. Open `worlds/scene/knight-d8.vdag` (or drop it on the page). The page shows the file, so pick flat ground again from the world menu; the knight stays on the shelf.
+3. `B`, then `Tab` to the world tool. Click on the ground and `Enter` (or shift-click).
+4. `Tab` back to blocks. Click to break; hold a button still for 200 ms and sweep to dig a trench through it. The wheel or `-` `=` sets the block size.
+5. `Z` takes back the latest op; once it reaches the drop, the knight is picked up into its box in the world tool.
+
+Then the inside (Q2). You chose A, "for now". From the pictures, the cheapest change that would look better is C, the nearest skin voxel's word baked into the file for every voxel of the shape. The armour would carry its colours in: a cut through a plate shows the plate. The cost is 6.8× the words for the D = 8 knight, and the ATTR section with them. B (one chosen inside colour) would at least be even, with no squares. D (looked up when drawn) costs every job that draws a carved voxel. All three are in plan §5.
+
 ## Next
 
-Step 4: drop the knight on flat ground at D = 20, carve into it, screenshot it. Then you try it (this step's feel too: hold to dig, `Z` into the world tool), and choose the inside (Q2).
+- **The inside (plan step 5)**, if you'd like it changed from A. Nothing to do if A stays.
+- **The open stream-core question** from step 3: a pinned chunk drawn out of date in a flip during a big eye jump with an edit open. The next step is a `test/stream-core.test.js` flight that jumps mid-edit.
+- **Then gizmo-plan's step 5**: the scatter, the lattice and the caves take worlds.
