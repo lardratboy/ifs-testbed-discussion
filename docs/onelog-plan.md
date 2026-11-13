@@ -1,6 +1,6 @@
 # One log for blocks and drops: a plan (2026-11-12)
 
-A plan. Its four questions (§7) were answered on 2026-11-12, and **steps 1 to 3 are built**: see [onelog-log.md](onelog-log.md). Where an answer changed the plan, the change is marked *(answered)*:
+A plan. Its four questions (§7) were answered on 2026-11-12, and **steps 1 to 4 are built**: see [onelog-log.md](onelog-log.md). Step 4's pictures of the carved knight are in its §4, and §5's tables are now `node experiments/knight-inside.mjs`. Where an answer changed the plan, the change is marked *(answered)*:
 
 - both tools only on clay and flat ground (Q1); the kit, the shapes, the rows and files keep the world tool alone;
 - a carved knight's inside is the baked field's mean for now (Q2, A);
@@ -131,6 +131,8 @@ Each ends tested, and I stop for you to try after 4.
 2. **A carved knight's inside** (§5): A, the mean as it is (build with it first and look); B, one chosen colour; C, the nearest skin colour baked into the file; or D, the nearest looked up when drawn? I'd start with A and expect to want C.
 
 [BPT: the mean is working let's go with it for now ]
+
+*After step 4's pictures (2026-11-12): A stays. "I don't want to eat 6.8x as many words for something that doesn't bother me that much." Step 5 has nothing to build.*
 
 3. **The block tool and the new camera.** The block tool still takes the pointer lock and looks first person: the crosshair aims, left breaks, right places, and holding a button keeps digging. The world tool has the free cursor and the orbit camera. With `Tab` between them in one world, the lock comes and goes as you switch. Should the block tool move to the free cursor too? Then a block is aimed by the pointer, a click acts on release (as the world tool's does), drags are the camera, and holding still keeps digging. Or keep the lock for blocks? I'd move it, so the two tools feel like one mode, but it changes the block tool you've used most.
 
