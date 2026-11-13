@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, createCounts, census, applyG, MUL, INV,
          IDENTITY, MIRROR8, OH48, EMPTY, FIRST_NODE, storeView, prune, importSame } from '../dag-core.js';
-import { SHAPES, denseShape, fieldOf } from '../experiments/shapes.mjs';
+import { SHAPES, denseShape, fieldOf, crustOf } from '../experiments/shapes.mjs';
 import { showroomAvailable, loadShowroom, STACKS, sampleRecipe } from '../experiments/showroom-corpus.mjs';
 
 /* ---- independent dense helpers ---------------------------------------- */
@@ -198,6 +198,26 @@ test('fromField equals fromDense for every shape (R = 32, 64, 128), and a full w
     for (const R of [32, 64, 128]){
       const D = Math.log2(R), dense = s.fromDense(denseShape(sh, R).occ, R).root;
       assert.equal(s.fromField(D, fieldOf(sh, D)).root, dense, `${sh.name} R=${R}`);
+    }
+  }
+  // The viewer's terrain and hills are crusts (shapes.mjs's crustOf): the same
+  // bound must hold for them, with the crust's floor inside the world.
+  for (const sh of SHAPES.filter(x => x.height)){
+    const s = createStore();
+    for (const R of [64, 128]) for (const depth of [5, 16, 64]){
+      const D = Math.log2(R), crust = crustOf(sh, D, depth), dense = denseShape(crust, R);
+      assert.equal(s.fromField(D, fieldOf(crust, D)).root, s.fromDense(dense.occ, R).root, `${sh.name} crust ${depth} R=${R}`);
+      // Every column is the `depth` voxels under the uncut shape's surface (its
+      // topmost voxel), found here without crustOf's arithmetic, or down to the
+      // floor where that's nearer. (Rounding in h could move one voxel; it
+      // moves none in these worlds.)
+      const full = denseShape(sh, R).occ;
+      for (let z = 0; z < R; z++) for (let x = 0; x < R; x++){
+        let top = -1;
+        for (let y = 0; y < R; y++) if (full[x + R * (y + R * z)]) top = y;
+        for (let y = 0; y < R; y++)
+          assert.equal(dense.occ[x + R * (y + R * z)], y <= top && y > top - depth ? 1 : 0, `${sh.name} crust ${depth} R=${R} at (${x}, ${y}, ${z})`);
+      }
     }
   }
   const s = createStore();

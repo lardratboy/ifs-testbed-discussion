@@ -437,9 +437,10 @@ function spawnSuite(M){
   }
   const held = C.pos.slice();
   if (M.regather(world, C, 5, out, 16, 64) || C.pos.some((v, k) => v !== held[k])) throw new Error('a regather from outside moved actors at the edge');
-  // Deep in the ground there's nowhere to go: the slot stays dead.
+  // Deep in the ground there's nowhere to go: the slot stays dead. (The ground
+  // is the slab 64 ≤ y < 128 since 2026-11-13, clay-log §7: y = 30 is air now.)
   const B = M.createActors(1);
-  if (M.spawnNear(world, B, 0, [4, 4, 4], 3, [30, 30, 30], 4) || B.alive[0]) throw new Error('spawned inside the ground');
+  if (M.spawnNear(world, B, 0, [4, 4, 4], 3, [30, 96, 30], 4) || B.alive[0]) throw new Error('spawned inside the ground');
 }
 
 /* Q8: a hundred fliers spawned around one corner, leashed to a point across
