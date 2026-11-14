@@ -33,8 +33,8 @@
    a GPU.
 
    A view marked `check` (the lattice, benched in Chrome 2026-11-03; the
-   kit and the caves, 2026-11-04, whose rays the occupancy line doesn't
-   predict) is
+   kit and the caves, 2026-11-04, and the dungeon, 2026-11-14, whose rays
+   the occupancy line doesn't predict) is
    rebuilt and reported but kept out of the fit: another browser on the
    same GPU costs twice as much a cube, and one view would pull the
    Safari fit toward it. §4 holds it to the rule instead: the rule's
@@ -49,6 +49,7 @@ import { buildScatter, scatterDesc } from '../scatter-core.js';
 import { buildLattice, latticeDesc } from '../lattice-core.js';
 import { buildKit, kitDesc } from '../kit-core.js';
 import { buildCaves, caveDesc } from '../cave-core.js';
+import { buildDungeon, dungeonDesc } from '../dungeon-core.js';
 
 const PRINT = process.argv.includes('--print');
 const started = performance.now();
@@ -113,6 +114,16 @@ const VIEWS = [
     make: () => { const b = buildCaves(caveDesc({ D: 12 }), { fast: true }); return { store: b.store, root: b.root, D: 12 }; },
     eye: [2361.67, 817.02, 1524.79], yaw: -2.9016, pitch: -0.0349, canvas: [2560, 1357], raster: 2.00, cubes: 553.7e3, ray: 7.50,
     rows: { density: 1.76, 'ray ≥ lod 3': 1.31, 'ray ≥ lod 1': 1.66 } },
+  // 2026-11-14, the dungeon at D = 10 with 4 floors (dungeon-log.md §9:
+  // ?world=dungeon:1&dungeon=10,4&bench), wall clock, no timer extension,
+  // from standing height on the ground floor looking up a little. Inside
+  // walls again, like the caves: density traces 208 chunks and the stencil
+  // marks none of their pixels, and a ray from in here meets a wall at once
+  // (ray only, the whole canvas, is 1.46 ms). A check, not fitted.
+  { name: 'dungeon D = 10, 4 floors, ground floor', check: true,
+    make: () => { const b = buildDungeon(dungeonDesc({ D: 10, floors: 4, seed: 1 })); return { store: b.store, root: b.root, D: 10 }; },
+    eye: [428, 5, 482], yaw: -3.04, pitch: 0.431, canvas: [2560, 1319], raster: 6.50, cubes: 2.13e6, ray: 1.46,
+    rows: { density: 1.45, 'ray ≥ lod 3': 6.44, 'ray ≥ lod 1': 6.47 } },
 ];
 
 // The viewer's frustum (viewProj's 0.9 rad vertical field of view at the

@@ -100,8 +100,49 @@ Pictures (`node test/browser/stream-shots.mjs docs/images dungeon`): [the openin
 ## 8. Questions
 
 1. **The mix.** Rock 60, straight corridors 24, room blobs and seeded rectangles one per 48 cells: does it feel like a dungeon, or too much corridor? The weights are three lines at the top of the collapse.
+
+[BPT: there is good variety, I think there is too much corridor ]
+
 2. **Workers.** D = 12 with 8 floors holds the main thread for ~3 s. The plan could run in a worker (the DAG build is 50 ms), keeping a real store on this side by importing the keys, as the kit does. Worth it, or is D = 10 the dungeon's size?
+
+[BPT: I don't think we need to optimize this yet, as it's more or less just a flexibility test ]
+
 3. **Lighting.** The cheapest real thing would be torch light baked into the colour (a falloff from each torch, in the field). SSAO (`Y`) already helps inside. Want either?
-4. **A bench.** Occlusion is on by default untested, on the strength of the caves' numbers. A Safari `?bench` from inside a lower floor would say.
+
+[BPT: no lights yet, I have been researching deferred rendering which we may add so hold off on lighting until we discuss ]
+
+4. **A bench.** ~~Occlusion is on by default untested.~~ Answered 2026-11-14 (§9): queries cut the default path's frame to a quarter.
 5. **More tiles.** Tall rooms (a floor and a half), bridges over halls, pits down a floor, water channels, secret doors (a door the walk counts but the eye doesn't see), a spiral stair. Each is a few tiles with sockets, and the walk test holds it.
+
+[BPT: yes more variety is good, I like your suggestions ]
+
 6. **An entrance.** The top floor is roofless today, so it is its own entrance. A dungeon under a hill, entered by one stair from the surface, would be more of a dungeon but less of a view from above.
+
+[BPT: I like the open roof on the top floor ]
+
+## 9. The bench (2026-11-14)
+
+Your `?bench` of seed 1, D = 10 with 4 floors, from standing height on the ground floor (eye 428, 5, 482, yaw −3.04, pitch 0.431), at 2560 × 1319, wall clock (no timer extension, as in Safari's earlier benches). The cut is 241 leaves, nearly all lod 0.
+
+| row | ms | cubes drawn | note |
+|---|---|---|---|
+| raster only | 6.50 | 2.13M | 68 draws |
+| raster, occlusion queries | **1.66** | 359K | 57 chunks skipped (1.77M cubes); 7.23 without, timed the same way |
+| raster, depth readback | 3.13 | 567K | 18 skipped |
+| density | 1.45 | 448K | 208 traced, ray pass on 0% of pixels |
+| density, occlusion queries | **1.18** | 201K | the best row; 8 more skipped |
+| density, depth readback | 2.62 | 321K | |
+| density, misses discarded (old pass) | 1.99 | | |
+| density, full-screen ray pass | 1.77 | | |
+| ray ≥ lod 3 | 6.44 | 2.13M | traces nothing: no lod-3 chunk in the cut |
+| ray ≥ lod 1 | 6.47 | 2.13M | 5 traced |
+| ray only | 1.46 | 0 | all 241 chunks traced, the whole canvas |
+
+The readings:
+
+1. **Occlusion queries are the right default here.** On the path the viewer uses (raster only), they take the frame from 6.50 ms to 1.66, a quarter. That's the biggest win of any world benched (the caves' was 40%, the kit's street 20%): floors and walls hide 57 of the 68 chunks raster would draw. Depth readback skips fewer chunks (18) and costs more (3.13). The default stays queries.
+2. **Density with queries is the fastest row**, 1.18 ms, 0.48 ms under the default. Density alone (1.45) is already close to that. Its 208 traced chunks are all hidden, so the stencil marks none of their pixels and they cost nothing to draw. Tracing works as culling here, as it did in the caves. The viewer stays raster only (your call of 2026-11-09). At 1.2–1.7 ms both are far inside a frame (the rAF interval was 14.3 ms), so nothing needs changing.
+3. **Rays inside a dungeon are cheap.** Ray only, over the whole canvas, is 1.46 ms: a ray from in here meets a wall within a few cells, as on the kit's street. The path model's occupancy line predicts rays five times dearer than that. The view went into `experiments/path-cost.mjs` as a check, not fitted, like the kit and the caves. By its own costs, its threshold would be 0.026 records a pixel at its occupancy (0.65) against the rule's 0.110.
+4. **The lod rules do nothing here.** The dungeon at D = 10 is 64 voxels tall, so from inside it nearly the whole cut is lod 0 and "ray ≥ lod 3" traces nothing.
+
+`docs/path-cost-results.md` is not regenerated with this view. Rerunning the script rebuilds the scatter world as it is now: a crust 8 deep since 2026-11-13, not the solid hills you benched on 2026-11-02. That moves the scatter view's occupancy from 0.62 to 0.05 and the fit with it (0.270 → 0.255 empty, 0.029 → 0.023 full). The fit should be redone deliberately, not as a side effect of adding a check.
