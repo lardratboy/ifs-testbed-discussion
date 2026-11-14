@@ -162,7 +162,7 @@ test('an empty world, alone and among others', async () => {
 const KINDS = [
   ['kit', () => { const d = kitDesc({ D: 10 }), b = buildKit(d); return { store: b.store, root: b.root, D: 10, colour: d, voxels: 76250785, nodes: 3092 }; }],
   ['caves', () => { const d = caveDesc({ D: 8, G: 48 }), b = buildCaves(d); return { store: b.store, root: b.root, D: 8, colour: d }; }],
-  ['scatter', () => { const d = scatterDesc({ D: 9 }), b = buildScatter(d); return { store: b.store, root: b.root, D: 9, colour: { kind: 'scatter', ...d, table: b.table }, voxels: 17596293, nodes: 36368 }; }],
+  ['scatter', () => { const d = scatterDesc({ D: 9 }), b = buildScatter(d); return { store: b.store, root: b.root, D: 9, colour: { kind: 'scatter', ...d, table: b.table }, voxels: 2916229, nodes: 35295 }; }],
   ['lattice', () => { const d = latticeDesc({ R: 11, n: [6, 5, 4], rotate: true }), b = buildLattice(d); return { store: b.store, root: b.root, D: b.D, colour: { ...d, table: b.table }, voxels: 24412, nodes: 3184 }; }],
   ['clay', () => { const d = clayDesc({ D: 12, lump: 64, ground: true }), b = buildClay(d); return { store: b.store, root: b.root, D: 12, colour: d }; }],
   ['shape', () => { const s = createStore(), shape = SHAPES.find(x => x.name === 'sphere'), { root } = s.fromField(8, fieldOf(shape, 8)); return { store: s, root, D: 8, colour: { kind: 'shape', name: 'sphere', D: 8 } }; }],

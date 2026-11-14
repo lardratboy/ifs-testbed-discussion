@@ -123,7 +123,9 @@ test('the world equals a dense stamp of its plan, ground on and off (D = 8)', { 
   for (const over of [{ D: 8, ground: false, libs: [5], ornaments: 2, seed: 3, colourLevel: 1 },
                       { D: 8, ground: true, libs: [6], ornaments: 1, seed: 7, colourLevel: 0 },
                       { D: 8, ground: true, libs: [7], ornaments: 5, share: 60, seed: 5, colourLevel: 1 },
-                      { D: 8, ground: true, colourLevel: 2 }]){
+                      { D: 8, ground: true, colourLevel: 2 },
+                      // D = 6, one level: the world is the grounded top over parts, or a frame of them.
+                      { D: 6 }, { D: 6, ground: false, ornaments: 3, seed: 4, colourLevel: 0 }, { D: 6, seed: 11, share: 50 }]){
     const desc = kitDesc(over), k = buildKit(desc), side = 2 ** desc.D, { occ, col } = stamp(desc);
     const got = k.store.expand(k.root, desc.D);
     let diff = 0, solid = 0;
@@ -160,7 +162,7 @@ test('deeper worlds agree with the inverse walk at sampled points (D = 10, 12)',
 });
 
 test('the plan: floors, upright top levels, turns everywhere else', () => {
-  for (const D of [8, 10, 12, 14, 16]){
+  for (const D of [6, 8, 10, 12, 14, 16]){
     const on = kitPlan(kitDesc({ D })), off = kitPlan(kitDesc({ D, ground: false })), L = on.L;
     assert.ok(FAMILIES.groundedTop.includes(on.levels[L].mask[0]), `D ${D}: top mask ${on.levels[L].mask[0]}`);
     assert.ok(on.levels[L].grounded[0]);
@@ -199,8 +201,8 @@ test('the plan: floors, upright top levels, turns everywhere else', () => {
 });
 
 test('a grounded world is solid for y < 4, edge to edge', { timeout: 60000 }, () => {
-  for (const over of [{ D: 8 }, { D: 12, seed: 9 }, { D: 16 }]){
-    const desc = kitDesc(over), k = buildKit(desc), side = 2 ** desc.D, step = side / 256;
+  for (const over of [{ D: 6 }, { D: 8 }, { D: 12, seed: 9 }, { D: 16 }]){
+    const desc = kitDesc(over), k = buildKit(desc), side = 2 ** desc.D, step = Math.max(1, side / 256);
     for (let x = 0; x < side; x += step) for (let z = 0; z < side; z += step) for (let y = 0; y < 4; y++){
       const xx = x + (z * 7 % step), zz = z + (x * 3 % step);
       assert.equal(k.store.query(k.root, desc.D, xx, y, zz), 1, `${JSON.stringify(over)}: hole in the ground at ${[xx, y, zz]}`);
@@ -245,9 +247,12 @@ test('kitDesc: checks, libraries fitted to D, and the permalink round trip', () 
   assert.equal(d.ground, true); assert.equal(d.colourLevel, KIT_DEFAULTS.colourLevel);
   assert.deepEqual(kitDesc({ D: 16, libs: [9, 7] }).libs, [9, 7, 4, 3, 2]);
   assert.deepEqual(kitDesc({ D: 10, libs: [9, 7, 5, 3] }).libs, [9, 7]);
-  for (const bad of [{ D: 13 }, { D: 6 }, { D: 18 }, { libs: [0] }, { libs: [8, 1025] }, { ornaments: 257 }, { share: 101 }, { share: -1 }, { share: 2.5 }, { colourLevel: 6 }, { D: 8, colourLevel: 3 }, { seed: 0 }])
+  // The colour level not given is the default's or the world's, whichever is lower.
+  assert.equal(kitDesc({ D: 6 }).colourLevel, 1); assert.equal(kitDesc({ D: 8 }).colourLevel, 2);
+  assert.deepEqual(kitDesc({ D: 6, libs: [8, 6] }).libs, []);
+  for (const bad of [{ D: 13 }, { D: 4 }, { D: 5 }, { D: 18 }, { D: 6, colourLevel: 2 }, { libs: [0] }, { libs: [8, 1025] }, { ornaments: 257 }, { share: 101 }, { share: -1 }, { share: 2.5 }, { colourLevel: 6 }, { D: 8, colourLevel: 3 }, { seed: 0 }])
     assert.throws(() => kitDesc(bad), /kit:/, JSON.stringify(bad));
-  for (const over of [{}, { D: 12, ground: false, ornaments: 0, colourLevel: 0 }, { D: 16, libs: [20, 10, 5, 2, 1], seed: 4, colourLevel: 6 },
+  for (const over of [{}, { D: 6 }, { D: 6, ornaments: 9, colourLevel: 0 }, { D: 12, ground: false, ornaments: 0, colourLevel: 0 }, { D: 16, libs: [20, 10, 5, 2, 1], seed: 4, colourLevel: 6 },
                       { ornaments: 200, share: 25 }, { ornaments: 256, share: 0 }]){
     const a = kitDesc(over), b = kitFromParam(kitParam(a), a.seed);
     assert.deepEqual(b, a, kitParam(a));
@@ -256,6 +261,8 @@ test('kitDesc: checks, libraries fitted to D, and the permalink round trip', () 
   // No share, no sixth field: older links (and the pinned kits) read as they did.
   assert.equal(kitParam(kitDesc({ share: 25 })), '14,8.6.4.3,4,1,2,25');
   assert.equal(kitFromParam('14,8.6.4.3,4,1,2').share, null);
+  // A link with no colour level takes the default's, capped at the world's.
+  assert.equal(kitFromParam('6,,4,1').colourLevel, 1); assert.equal(kitFromParam('14,8.6.4.3,4,1').colourLevel, 2);
 });
 
 /* ---- the ornament share and the library (kit-findings §5) ------------------- */
