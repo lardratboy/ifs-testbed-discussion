@@ -192,3 +192,117 @@ test('the picker test catches every mutant of the page', { skip, timeout: 900000
     } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
   }
 });
+
+/* The keys and links dialog (#helpModal, asked for 2026-11-13): the keys that sat at
+   the foot of the controls in one white-space:pre block, which ran out of the panel
+   and over the world. Opened by the corner's button or ?, closed by ×, Esc, ? and a
+   press on the dimmed page around it; a press inside it doesn't close it, and keys
+   don't fly while it's open. Every line stays inside the panel, at this width and at
+   a phone's: no box in it scrolls sideways, and the panel lies within the window, 16 px in. */
+async function helpInput(s, { wait = 60000 } = {}){
+  const until = (cond, label) => s.waitFor(cond, { timeout: wait, label });
+  const ev = x => s.evaluate(x);
+  const key = async (code, k, vk = 0) => {
+    await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: k, windowsVirtualKeyCode: vk });
+    await s.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: k, windowsVirtualKeyCode: vk });
+  };
+  const click = async ([x, y]) => {
+    await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+    await s.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+  };
+  const centre = sel => ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  const isOpen = () => ev(`!document.getElementById('helpModal').hidden`);
+  const opened = label => until(`!document.getElementById('helpModal').hidden`, label);
+  const closed = label => until(`document.getElementById('helpModal').hidden`, label);
+  // Nothing in the panel wider than its box, and the panel inside the window.
+  const inBounds = async label => {
+    const r = await ev(`(() => {
+      const p = document.getElementById('helpPanel'), b = p.getBoundingClientRect();
+      const wide = [p, ...p.querySelectorAll('*')].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.tagName + '#' + e.id);
+      return { wide, l: b.left, r: b.right, t: b.top, b: b.bottom, w: innerWidth, h: innerHeight };
+    })()`);
+    assert.deepEqual(r.wide, [], `${label}: boxes wider than the panel`);
+    // A 16 px gutter each side (the panel's calc(100vw - 32px)); a flex parent would
+    // shrink a fixed width to the window, edge to edge, so the gutter is what tells.
+    assert.ok(r.l >= 15.5 && r.r <= r.w - 15.5 && r.t >= 0 && r.b <= r.h, `${label}: the panel outside the window's gutter ${JSON.stringify(r)}`);
+  };
+
+  assert.equal(await ev(`document.querySelectorAll('#ctl .keys').length`), 0, 'the keys gone from the controls');
+  assert.ok(!await isOpen(), 'closed at the start');
+
+  // The corner's button opens it, with the panels hidden; the keys are in it.
+  await click(await centre('#helpToggle'));
+  await opened('the button to open the keys');
+  assert.ok(await ev(`document.getElementById('helpBody').textContent.includes('WASD: move') && document.getElementById('helpBody').textContent.includes('?occlusion=queries|depth')`), 'the keys and the link\'s options in it');
+  await inBounds('1000 wide');
+
+  // A held W: nothing flies, and it stays open.
+  { const eye = await ev('__edit.view().eye');
+    await s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    await new Promise(r => setTimeout(r, 400));
+    await s.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    assert.deepEqual(await ev('__edit.view().eye'), eye, 'W flew the camera under the keys');
+    assert.ok(await isOpen(), 'W closed the keys'); }
+
+  // A click inside doesn't close it; the × does.
+  await click(await centre('#helpBody h3'));
+  assert.ok(await isOpen(), 'a click inside the panel closed it');
+  await click(await centre('#helpClose'));
+  await closed('the × to close the keys');
+
+  // ? opens, Esc closes; ? opens, ? closes; ? opens, a click around closes.
+  await key('Slash', '?', 191); await opened('? to open the keys');
+  await key('Escape', 'Escape', 27); await closed('Esc to close the keys');
+  await key('Slash', '?', 191); await opened('? to open the keys again');
+  await key('Slash', '?', 191); await closed('? to close the keys');
+  await key('Slash', '?', 191); await opened('? to open the keys a third time');
+  await click([6, 674]); await closed('a click around the panel to close the keys');
+
+  // A phone's width: still inside.
+  await s.send('Emulation.setDeviceMetricsOverride', { width: 380, height: 680, deviceScaleFactor: 1, mobile: false });
+  try {
+    await key('Slash', '?', 191); await opened('? to open the keys at 380 wide');
+    await inBounds('380 wide');
+    await key('Escape', 'Escape', 27); await closed('Esc at 380 wide');
+  } finally {
+    await s.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 680, deviceScaleFactor: 1, mobile: false });
+  }
+}
+
+test('the keys open in a dialog that holds its text and closes every way', { skip, timeout: 300000 }, async () => {
+  consoleErrors.length = 0;
+  const s = browser.session;
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?${QUERY}` });
+  await s.waitFor(`!!window.__stream && window.__stream.world?.id === 'row:146'`, { timeout: 120000, label: 'the viewer to boot' });
+  await helpInput(s);
+  assert.deepEqual(consoleErrors, []);
+});
+
+const HELP_MUTANTS = [
+  ['the lines unwrapped', 'color:#a0a0b2; white-space:pre-wrap; overflow-wrap:anywhere;', 'color:#a0a0b2; white-space:pre;'],
+  ['the panel a fixed width', 'width:min(720px, calc(100vw - 32px)); max-height:86vh; display:flex; flex-direction:column; box-sizing:border-box;',
+   'width:720px; max-height:86vh; display:flex; flex-direction:column; box-sizing:border-box;'],
+  ['keys fly under the keys', "if (helpOpen()){ if (e.key === 'Escape' || e.key === '?'){ e.preventDefault(); closeHelp(); } return; }",
+   "if (helpOpen() && (e.key === 'Escape' || e.key === '?')){ e.preventDefault(); closeHelp(); return; }"],
+  ['? does nothing', "e.preventDefault(); openHelp(); return; }", 'return; }'],
+  ['the × does nothing', "  $('helpClose').addEventListener('click', closeHelp);\n", ''],
+  ['a click around does nothing', "if (e.target === $('helpModal')) closeHelp();", "if (e.target === $('helpPanel')) closeHelp();"],
+  ['a click inside closes', "if (e.target === $('helpModal')) closeHelp();", 'closeHelp();'],
+];
+test('the keys test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of HELP_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-help-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      await s.send('Page.navigate', { url: `${server.origin}/${file}?${QUERY}` });
+      await s.waitFor(`!!window.__stream && window.__stream.world?.id === 'row:146'`, { timeout: 120000, label: `mutant ${name} to boot` });
+      let caught = null;
+      try { await helpInput(s, { wait: 8000 }); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
+});
