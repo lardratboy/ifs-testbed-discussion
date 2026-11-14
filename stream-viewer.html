@@ -5772,7 +5772,7 @@ window.fileSelftest = async function fileSelftest(opts = {}){
     if (opts.only === 'baked'){ await bakedStep(); report.mode = pool.mode; report.glError = gl.getError(); return report; }
     const CASES = opts.cases || [
       { world: 'kit:1', kit: kitDesc({ D: 10 }), pin: [76250785, 3092] },
-      { world: 'scatter:1', depth: 9, pin: [17596293, 36368] },
+      { world: 'scatter:1', depth: 9, pin: [2916229, 35295] },
       { world: 'lattice:1', lattice: latticeDesc({ R: 11, n: [6, 5, 4], rotate: true }), pin: [24412, 3184] },
       { world: 'caves:1', depth: 10, pin: [386153834, 83692] },
       { world: 'clay', clay: clayDesc({ D: 20, lump: 64, ground: true }) },
@@ -5787,7 +5787,10 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       if (c.clay) state.clay = c.clay;
       fillWorlds(); fillDepth();
       await loadWorld(true);
-      c.voxels = W.voxels; c.nodes = W.nodes; c.source = W.source; c.eye = cam.eye.slice(); c.yaw = cam.yaw; c.pitch = cam.pitch;
+      // The nodes the root reaches, which is what a file holds: clay's store keeps
+      // the lump's nodes the ground covers as garbage (clay-log §7), so W.nodes
+      // (the store's size) was 1,270 for a file's 1,126.
+      c.voxels = W.voxels; c.nodes = prune(W.store.snapshot().keys, [W.root]).keys.length / 9; c.source = W.source; c.eye = cam.eye.slice(); c.yaw = cam.yaw; c.pitch = cam.pitch;
       c.frames = await frames();
       click('shelfAdd');
       c.entry = shelf[shelf.length - 1].id;
@@ -6934,7 +6937,7 @@ window.mixedSelftest = async function mixedSelftest(opts = {}){
        views until B (step 5): then they're made real, id for id, with no chunk
        flushed, and the scatter and the caves take a drop that reaches the frame and
        undo back to their roots; the scatter added to the shelf and opened from there
-       is a file of 36,368 nodes, made real at install;
+       is a file of 35,295 nodes, made real at install;
      - a file over the limit (lowered to 100 nodes) is made real at B the same way,
        and one that holds a node twice is found there, and says so. */
 window.toolSelftest = async function toolSelftest(){
