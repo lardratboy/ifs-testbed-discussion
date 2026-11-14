@@ -1422,10 +1422,15 @@ state.lattice = (() => {
   try { return params.has('lattice') ? latticeFromParam(params.get('lattice'), seed) : latticeDesc({ seed }); }
   catch (e){ console.warn('?lattice refused:', e.message); return latticeDesc({ seed }); }
 })();
+/* The kit the page opens with, when no ?kit= says otherwise: D = 8 in level-1
+   colour frames (asked for 2026-11-14). It was kitDesc's own default, D = 14 in
+   level-2 frames, which the experiments still build: only the page's opening
+   kit moved. Every link the page writes carries ?kit=, so saved views are kept. */
+const KIT_OPENING = { D: 8, colourLevel: 1 };
 state.kit = (() => {
   const seed = /^kit:\d+$/.test(state.world) ? +state.world.slice(4) || 1 : 1;
-  try { return params.has('kit') ? kitFromParam(params.get('kit'), seed) : kitDesc({ seed }); }
-  catch (e){ console.warn('?kit refused:', e.message); return kitDesc({ seed }); }
+  try { return params.has('kit') ? kitFromParam(params.get('kit'), seed) : kitDesc({ seed, ...KIT_OPENING }); }
+  catch (e){ console.warn('?kit refused:', e.message); return kitDesc({ seed, ...KIT_OPENING }); }
 })();
 state.clay = (() => {
   try { return params.has('clay') ? clayFromParam(params.get('clay')) : clayDesc(); }
