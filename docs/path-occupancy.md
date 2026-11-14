@@ -193,6 +193,34 @@ The reason is plainer than the kit's. The visible leaves' footprints add up to 6
 
 **It's a check, not in the fit.** At 1.3–2 ms the clear and blit are a large share of every row, and a view that tells the rule about occlusion, not about rays, would pull the line toward the wrong thing. The default stays at 0.27 → 0.025: it beats raster only here, and §3 of [path-cost-results.md](path-cost-results.md) has the rest.
 
+## 9. The scatter rebenched on its 8-voxel crust, and the dungeon (2026-11-14)
+
+The scatter's 2026-11-02 bench was of solid hills, which the viewer no longer builds: the hills became a crust 64 deep on 2026-11-13, then 8 deep (commit 5730d19, [clay-log.md](clay-log.md) §7). Your rebench of `?world=scatter:1&depth=12&bench` replaces it in the fit. The setup was the default view, 2560 × 1319, wall clock, with no timer extension, at the viewer's settings since 2026-11-10 (detail 4, the shadow rule; the first bench was at detail 2).
+
+| row | ms | cubes | traced | ray pass on |
+|---|---|---|---|---|
+| **raster only** | **9.20** | 2.77M | 0 | – |
+| raster, occlusion queries | 11.41 | 2.64M | 0 | – (37 chunks skipped, 129K cubes; 10.97 without, timed the same way) |
+| raster, depth readback | 12.44 | 2.74M | 0 | – |
+| density > 0.27…0.025 | 9.56 | 1.95M | 92 | 27% |
+| density, occlusion queries | 12.37 | 1.86M | 92 | 27% |
+| density, misses discarded | 11.83 | 1.95M | 92 | 27% |
+| density, full-screen ray pass | 11.94 | 1.95M | 92 | 100% |
+| ray ≥ lod 3 | 10.51 | 2.49M | 30 | 16% |
+| ray ≥ lod 1 | 11.76 | 1.10M | 305 | 44% |
+| ray only | 17.73 | 0 | 609 | 77% |
+
+**`path-cost.mjs` now rebuilds each view at the detail and rule it was benched at.** A view benched since 2026-11-10 says `detail: 4, rule: 'shadow'`; the earlier views keep detail 2 and adaptive. Rebuilt that way, the scatter is the cut you benched: 609 leaves (your 609), 326 visible (your 326 draws), 2.74M cubes (your 2.77M). At detail 2 it was 215 leaves, which wasn't your frame. The dungeon's view moved the same way, from 44 visible leaves to 68, the bench's 68 draws.
+
+The readings:
+
+1. **A cube costs what it did.** 9.20 ms over 2.77M cubes is 3.32 ns a cube; the solid hills' bench was 3.33. The thin crust and detail 4 made the frame three times the cubes, and so three times the time (2.98 → 9.20 ms), not dearer cubes.
+2. **Raster only is the best row on the scatter.** Density is 0.36 ms behind. The model's default rule says density should save about 1 ms here (8.06 against 9.1). It traces 92 chunks, a quarter of the frame's pixels; the bench says those rays cost more than the 820K cubes they replace. This is the first fitted view where the rule loses, and it agrees with your call of 2026-11-09 to keep the viewer on raster only.
+3. **Occlusion queries cost here, as expected.** They skip 37 small chunks (129K cubes) and cost 0.4 ms more than they save. On an open field almost nothing is hidden, so the scatter's default (off) stands. The dungeon's (queries, a quarter of the frame, [dungeon-log.md](dungeon-log.md) §9) stands too.
+4. **The refit barely moves.** With the rebench in, the occupancy line is c_px(o) = 0.976 − 0.915·o ns a footprint pixel, and the threshold runs from **0.284** records a pixel (empty) to **0.018** (full), against the viewer's 0.27 → 0.025. The two rules trace nearly the same chunks on every view (§3 of [path-cost-results.md](path-cost-results.md)). The viewer's `?density` default stays: it only applies under `?ray=density`, and the viewer draws raster only.
+
+The dungeon's view is a check, not fitted: its rays meet a wall at once (1.46 ms for ray only over the whole canvas), as on the kit's street and in the caves. Rebuilt at detail 4, the default rule traces 54 of its 68 visible leaves.
+
 ## Questions
 
 1. *(Done: [stencil-pass.md](stencil-pass.md). The 27 traced terrain chunks turn out to be almost all hidden under raster surface chunks: with the stencil's depth test they mark 1% of the pixels, and the march's work falls from 9.6 steps a pixel to 0.1.)* **Limit the ray pass to the traced chunks (question 2 of [ray-depth-findings.md](ray-depth-findings.md)) next?** Draw the traced chunks' boxes into the stencil, then run the full-screen pass with a stencil test. This rule is what makes it urgent: it is the first rule that traces chunks on the terrain, and without the stencil those 27 chunks cost about 2 ms more than they save. With it, the model's terrain frame is 1.30 ms against 1.83 raster only. **Measured 2026-11-02** (stencil-pass.md §8, taller canvas): 1.53 ms against 1.74 raster only.
