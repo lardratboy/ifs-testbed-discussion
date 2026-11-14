@@ -100,11 +100,25 @@ Pictures (`node test/browser/stream-shots.mjs docs/images dungeon`): [the openin
 ## 8. Questions
 
 1. **The mix.** Rock 60, straight corridors 24, room blobs and seeded rectangles one per 48 cells: does it feel like a dungeon, or too much corridor? The weights are three lines at the top of the collapse.
+
+[BPT: there is good variety, I think there is too much corridor ]
+
 2. **Workers.** D = 12 with 8 floors holds the main thread for ~3 s. The plan could run in a worker (the DAG build is 50 ms), keeping a real store on this side by importing the keys, as the kit does. Worth it, or is D = 10 the dungeon's size?
+
+[BPT: I don't think we need to optimize this yet, as it's more or less just a flexibility test ]
+
 3. **Lighting.** The cheapest real thing would be torch light baked into the colour (a falloff from each torch, in the field). SSAO (`Y`) already helps inside. Want either?
+
+[BPT: no lights yet, I have been researching deferred rendering which we may add so hold off on lighting until we discuss ]
+
 4. **A bench.** ~~Occlusion is on by default untested.~~ Answered 2026-11-14 (§9): queries cut the default path's frame to a quarter.
 5. **More tiles.** Tall rooms (a floor and a half), bridges over halls, pits down a floor, water channels, secret doors (a door the walk counts but the eye doesn't see), a spiral stair. Each is a few tiles with sockets, and the walk test holds it.
+
+[BPT: yes more variety is good, I like your suggestions ]
+
 6. **An entrance.** The top floor is roofless today, so it is its own entrance. A dungeon under a hill, entered by one stair from the surface, would be more of a dungeon but less of a view from above.
+
+[BPT: I like the open roof on the top floor ]
 
 ## 9. The bench (2026-11-14)
 
