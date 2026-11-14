@@ -174,6 +174,22 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.clay.empty.cut, 0, 'an empty world has chunks');
   assert.equal(r.clay.fromNothing.voxels, 137376, 'not a ball of side 64');
   assert.ok(r.clay.fromNothing.eyeKept, 'a lump asked for in place moved the eye');
+  // The dungeon (docs/dungeon-log.md): the page's plan and DAG against Node's
+  // (buildDungeon; nodes are the store's, all reachable), through the floors
+  // control and the seed. A change to the tiles, the weights, the seeds or the
+  // joining changes these, so regenerate them from buildDungeon.
+  t.diagnostic(`dungeon: ${JSON.stringify(r.dungeon)}`);
+  const dg = r.dungeon;
+  assert.deepEqual([dg.first.param, dg.first.nodes, dg.first.voxels, dg.first.rooms, dg.first.stairs], ['9,3', 1015, 8632838, 71, 6], 'not the D = 9, 3-floor dungeon Node builds');
+  assert.equal(dg.first.select, 'dungeon:1', 'the world dropdown lost the dungeon');
+  assert.ok(dg.first.ctlShown, 'the dungeon\'s controls are hidden');
+  assert.equal(dg.first.url, '9,3', 'the permalink lost the descriptor');
+  assert.deepEqual(dg.first.tools, ['blocks', 'scene'], 'the dungeon should take blocks and worlds');
+  assert.ok(dg.first.words > 0, 'the dungeon streamed without colour words');
+  assert.deepEqual([dg.floors.param, dg.floors.nodes, dg.floors.voxels], ['9,4', 1059, 11610040], 'four floors through the control isn\'t Node\'s');
+  assert.ok(dg.floors.eyeKept, 'a change of floors moved the eye');
+  assert.deepEqual([dg.seed2.seed, dg.seed2.world, dg.seed2.nodes, dg.seed2.voxels], [2, 'dungeon:2', 1062, 11713168], 'seed 2 isn\'t Node\'s');
+  assert.deepEqual(dg.edit, { kind: 'blocks', broke: true, changed: true, lost: 1, undone: true }, 'a block broken out of the dungeon and undone');
   // column parts by the workers, equal to Node's (buildCavesInParts,
   // caveDesc({ D: 10 }), pruned), opening inside the start chamber (the
   // nearest voxel is a wall, not the eye's own cell), with colour words.
