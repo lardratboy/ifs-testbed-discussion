@@ -146,3 +146,9 @@ Measured in the browser (headless, so read the times as upper bounds):
 | seed 2 (none new) | 24,400 | 1.9–3.6 s headless |
 | share 50% (none new) | 31,926 | 2.3 s headless |
 | libraries 256·16·4·3, share 50% (places nearly all 256) | 130,383 | 2.3 s headless |
+
+## 9. D = 8 in the menu (2026-11-14)
+
+The depth menu offers D = 8 now, the smallest kit: two levels, 16³ parts in 64³ assemblies, and the world one 256³ assembly of those (`D=8 (256³, 2 levels)`). Nothing in the core changed: `KIT_LIMITS.D` always started at 8, and `kit-core.test.js` already stamps D = 8 densely. At the default libraries (8, then the world) and seed 1 it is 963 nodes, 223 Oh classes and 1.73M voxels, built in 29 ms, and it converges in 37 chunks ([stream-kit-d8.png](images/stream-kit-d8.png), `kit-d8` in `test/browser/stream-shots.mjs`; `?kit=8,8,4,1,2`). The colour frame defaults to level 2, which at D = 8 is the world.
+
+D = 9 (512³) was asked for too and left out: a kit's side is 16·4^L, so 512³ isn't one. It would need a top level that isn't 4³ (a 2³ assembly of 256³ entries, say, a half level), which changes `kitPlan`, `buildKit` and `kitColour`. The user chose D = 8 alone for now.

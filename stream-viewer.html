@@ -1651,9 +1651,10 @@ function fileWhyNot(e){
   return null;
 }
 const takesWorlds = id => isKit(id) || isShape(id) || isRow(id) || isScatter(id) || isLattice(id) || isCaves(id) || (isFile(id) && !fileWhyNot(shelfEntry(id)));
-// The kit: 12, 14 and 16 as planned (decision 7), and 10, small enough for the self-test.
+// The kit: 12, 14 and 16 as planned (decision 7), 10, small enough for the self-test,
+// and 8 (asked for 2026-11-14), the smallest kit: two levels, the world one 256³ assembly.
 const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: `L=${L} (${(4 ** L).toLocaleString()}³)` }))
-  : isKit(id) ? [10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
+  : isKit(id) ? [8, 10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
   : isCaves(id) ? [10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }))
   // Clay stops at 20 here, though its descriptor goes on: the ray pass holds
   // the eye as float32 voxels (docs/clay-log.md §3). ?clay= asks for more.
