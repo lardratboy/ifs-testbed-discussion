@@ -1342,8 +1342,10 @@ const OCCLUSION_MODES = ['off', 'queries', 'depth'];
 const COLOUR_ATTR = 8, COLOUR_GAMUT = 3;
 let autoColour = params.has('color') ? null : COLOUR_ATTR;
 const state = {
+  // The world with no ?world=: the kit (2026-11-14; KIT_OPENING says which), the
+  // testbed's row 142 before it. Every test and script names its world.
   // (A link can't name a file: saveView writes what a shelf world was built from.)
-  world: /^file:/.test(params.get('world') || '') ? 'row:142' : params.get('world') || 'row:142',
+  world: /^file:/.test(params.get('world') || '') ? 'kit:1' : params.get('world') || 'kit:1',
   depth: params.has('depth') ? +params.get('depth') : null,
   // Split a chunk while the eye is closer than `detail` chunk sides. 4 on
   // this page since 2026-11-09 (the streamer's own default is 2): a coarse
