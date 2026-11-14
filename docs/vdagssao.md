@@ -24,9 +24,11 @@
   - Full resolution adds 2.4–3.6 ms in the caves, and 32 reads a pixel 3.9–5.5 ms.
   - Heavy frames hide some of it: the GPU overlaps the next frame's vertex work with it.
   - GPU timer queries over-charge SSAO on this GPU, so the bench uses the wall clock.
+  - **In Safari** (your bench, §5.4) the default adds **1.25 ms** in the caves (a 0.75 ms frame), the same as Chrome. The blur is 0.75 ms of it.
 - **Three bugs, all found by flat ground**, which has nothing to occlude: clamping before the blur, a blur that kept one row of its tile at grazing angles, and half-resolution noise with 4 of its 16 rotations. Flat ground went from 0.91 to 0.99 (§5.3). They're the kind a first SSAO ships with.
 - **The traps specific to us** (§6): the ray pass writes no depth, so traced chunks get no AO. A near plane at 0.05 voxels makes 24-bit depth coarser than a voxel by 900 voxels out, well inside SSAO's reach. And AO multiplies the whole lit colour, because shading happens before AO exists.
 - **Recommended:** keep SSAO as the opt-in it is now, try it in Safari (`Y`, and `?ssaobench`), and make **corner AO in the job** the next experiment. It's what the DAG is good at, it's view-independent, and it would give both paths the same answer (§8).
+- **Decided (2026-11-13, §5.4):** SSAO stays off by default while the lod jumps and acne are still being evaluated. It stays as built: no corner AO sketch, the multiplied look, R = 8.
 
 ---
 
@@ -193,7 +195,7 @@ What SSAO adds to a frame, ms (ranges over runs; "off" is the frame itself):
 
 ### 5.2 Against a frame budget
 
-At 60 Hz a frame has 16.7 ms. The caves draw in about 1 ms, so 1–2 ms of SSAO is a doubling that doesn't matter. Flat ground and hills (3–8 ms) have room. The D = 14 street was already over budget at 22–29 ms, and SSAO is 5% of it. Safari has been about half Chrome's cost on the same GPU in every earlier bench (path-cost results), so on your machine I'd expect under a millisecond. That's a guess until `?ssaobench` says.
+At 60 Hz a frame has 16.7 ms. The caves draw in about 1 ms, so 1–2 ms of SSAO is a doubling that doesn't matter. Flat ground and hills (3–8 ms) have room. The D = 14 street was already over budget at 22–29 ms, and SSAO is 5% of it. Safari has been about half Chrome's cost on the same GPU in every earlier bench (path-cost results), so on your machine I'd expect under a millisecond. That guess was wrong: §5.4 has your Safari numbers, and SSAO costs Safari what it costs Chrome.
 
 ### 5.3 Three bugs flat ground found
 
@@ -206,6 +208,33 @@ Flat ground at D = 20 has nothing to occlude, so its AO must be 1 everywhere. Th
 After all three: **0.982 with the eye 64 voxels up, 0.989 at 2 up** ([the AO alone, eye 2 up](images/ssao-gpu-flat2-ao.jpg)). The remaining 1–2% is GTAO's own: slices taken in the screen plane aren't evenly spread around a view ray that's off the screen's centre (−1.4% under the centre, +4.5% in the corners, before the clamp). XeGTAO shares it. The CPU sketch's flat ground is 0.997.
 
 These are the bugs a first SSAO usually ships with, and they show as "AO looks a bit dirty". A scene with a known answer, here flat ground, caught all three. If SSAO ever becomes a default, that case should be a probe in the page's tests (§6.6).
+
+### 5.4 Your Safari numbers (2026-11-13)
+
+Your `?ssaobench` from Safari on the M2 Max. The page doesn't say which world it was. The "off" frame of 0.75 ms matches the caves' (Chrome's was 0.84–1.2; hills' was 3.6 or more), so I read it as the caves.
+
+| setting | frame, ms | SSAO adds, ms | Chrome, caves (§5) |
+|---|---:|---:|---:|
+| off | 0.75 | n/a | 0.84–1.2 |
+| passes, no slices, half | 1.50 | 0.75 | 0.7–1.9 |
+| passes, no slices, full | 1.75 | 1.00 | n/a |
+| GTAO 1×4, half | 1.75 | 1.00 | 0.9–1.9 |
+| **GTAO 2×4, half** (default) | **2.00** | **1.25** | **1.1–1.9** |
+| GTAO 2×4, full | 3.00 | 2.25 | 2.4–3.6 |
+| GTAO 4×4, full | 4.00 | 3.25 | 3.9–5.5 |
+| GTAO 2×8, full | 3.75 | 3.00 | 3.8–5.3 |
+| GTAO 2×4, R = 32, full | 3.50 | 2.75 | 3.1–4.9 |
+
+**Every number is a multiple of 0.25 ms, and that is Safari's clock.** Safari rounds `performance.now()` to whole milliseconds on a page that isn't cross-origin isolated. The bench times batches of four frames, so a frame's share comes in quarters. Each row is good to about ±0.25 ms, which is enough to read.
+
+What it says:
+
+1. **SSAO costs Safari about what it costs Chrome.** The default adds 1.25 ms in the caves, at the low end of Chrome's busy-machine range. Safari's raster frame has been about half Chrome's in every earlier bench, but SSAO is two full-screen fragment passes with almost no draw calls, so there's no driver overhead for Safari to save. That explains why the advantage doesn't carry over.
+2. **The blur is most of it.** The passes with no AO work in them cost 0.75 ms of the default's 1.25. The AO itself, 2 slices of 4 steps at half resolution, is the other 0.5. §5.1's point 2 holds in Safari: a separable or half-resolution blur is where to cut first.
+3. **Full resolution roughly doubles it** (2.25 ms), and more slices or steps cost as Chrome's did. Half resolution stays the right default.
+4. **Against the frame**, the caves draw in 0.75 ms, so the default more than doubles their frame and still leaves 14 ms of a 60 Hz budget. On hills and the kit it would be a smaller share.
+
+**Your answers to §10:** keep it off by default while you evaluate the lod jumps and acne; you're fine with how it is now (no corner AO sketch, the multiplied look kept, R = 8 for now); you need more time with it before having a real opinion. So it stays as built: an opt-in prototype, nothing further planned.
 
 ## 6. Traps specific to this engine
 
@@ -297,7 +326,7 @@ dagconvolutions.md's truncated distance field gives AO by a few reads along the 
    - the ray pass writes its distance (§6.1);
    - AO fades where 24-bit depth runs out (§6.2);
    - a probe test with the three bugs as mutants (§6.6);
-   - your Safari numbers.
+   - your Safari numbers (done: §5.4, 1.25 ms in the caves).
 3. **Next experiment: corner AO in the job (§7.1).** Measure the job's cost and the bytes, change the stamp to 27 nodes, and draw it in both paths. It's exact, stable, view-independent, and costs no per-pixel time, which suits a renderer whose frame is mostly raster cost. **(Recommended as the next step if you want AO at all.)**
 4. Not now: ambient-only AO (a deferred shade), temporal filtering, cone tracing. Each is a bigger change than what it would buy today.
 
@@ -311,10 +340,24 @@ dagconvolutions.md's truncated distance field gives AO by a few reads along the 
 ## 10. Questions for you
 
 1. **Does the look earn its place?** Fly the caves and hills with `Y` on and off in Safari. Should it stay an opt-in, or become a default once §8.2 is done?
+
+[BPT: keep it off by default, the lod jump/acne I'm still evaluating ]
+
 2. **Your numbers:** `stream-viewer.html?world=caves:1&ssaobench` (and `world=shape:hills`) in Safari on an idle machine. The HUD shows the table.
+
+[BPT: see image paste ] (Transcribed in §5.4.)
+
 3. **Corner AO in the job:** worth the sketch? It costs 4 bytes a record and a stamp of 27 nodes, and it's the AO that matches the world best.
+
+[BPT: I'm fine with how it is now ]
+
 4. **Ambient only, or the whole colour?** The stronger look is what you see now. The right one needs shading split from AO.
+
+[BPT: I'm fine with how it is now ]
+
 5. **The radius.** R = 8 voxels suits the caves and steps. Would you want larger (R = 32 costs the caves about 1 ms more), or a radius that grows with the lod?
+
+[BPT: I think it is fine right now need to think ]
 
 ---
 
