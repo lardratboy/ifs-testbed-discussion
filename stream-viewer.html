@@ -323,7 +323,7 @@ import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KI
 import { attrRGB, attrOf8 } from './attr-core.js';
 import { readPad, pickPad, PAD } from './pad-core.js';
 import { createOcclusion, nearEye, nearRadius, hiddenByTiles, OCCLUSION } from './occlusion-core.js';
-import { SHAPES, fieldOf, crustOf } from './experiments/shapes.mjs';
+import { SHAPES, fieldOf, crustOf, CRUST } from './experiments/shapes.mjs';
 import { dagWorld, createActors, spawnNear, tickFliers, advanceFliers, regather, restHits, rescue, diffBox, trapped, mix as actorMix, FLIER, ONE as ACTOR_ONE, MAX_D as ACTOR_MAX_D } from './actor-core.js';
 import { actorBody, bodyRecords, makeBody, turnMap, turnedBox } from './body-core.js';
 import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
@@ -1634,8 +1634,6 @@ function bindRowPicker(){
 const isRow = id => id.startsWith('row:'), isScatter = id => id.startsWith('scatter:'), isLattice = id => id.startsWith('lattice:');
 const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id), isClay = id => id === 'clay';
 const isShape = id => id.startsWith('shape:');
-// How deep a heightfield shape's crust is, in voxels (the terrain, the hills).
-const CRUST = 64;
 /* Which worlds take worlds (gizmo-plan §7 steps 4 and 5, vdagplacement §1): every
    world with a named colour. The kit, the shapes and the testbed rows are real stores
    on this thread, and a file of any of them up to `tool.importMax` nodes is made real
@@ -5773,7 +5771,7 @@ window.fileSelftest = async function fileSelftest(opts = {}){
     if (opts.only === 'baked'){ await bakedStep(); report.mode = pool.mode; report.glError = gl.getError(); return report; }
     const CASES = opts.cases || [
       { world: 'kit:1', kit: kitDesc({ D: 10 }), pin: [76250785, 3092] },
-      { world: 'scatter:1', depth: 9, pin: [55656241, 29773] },
+      { world: 'scatter:1', depth: 9, pin: [17596293, 36368] },
       { world: 'lattice:1', lattice: latticeDesc({ R: 11, n: [6, 5, 4], rotate: true }), pin: [24412, 3184] },
       { world: 'caves:1', depth: 10, pin: [386153834, 83692] },
       { world: 'clay', clay: clayDesc({ D: 20, lump: 64, ground: true }) },
@@ -6935,7 +6933,7 @@ window.mixedSelftest = async function mixedSelftest(opts = {}){
        views until B (step 5): then they're made real, id for id, with no chunk
        flushed, and the scatter and the caves take a drop that reaches the frame and
        undo back to their roots; the scatter added to the shelf and opened from there
-       is a file of 29,773 nodes, made real at install;
+       is a file of 36,368 nodes, made real at install;
      - a file over the limit (lowered to 100 nodes) is made real at B the same way,
        and one that holds a node twice is found there, and says so. */
 window.toolSelftest = async function toolSelftest(){

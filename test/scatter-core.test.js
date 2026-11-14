@@ -19,8 +19,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, OH48, applyG } from '../dag-core.js';
 import { createSpecimenCore, sampleRecipe, binaryLevels } from '../specimen-core.js';
-import { SHAPES, denseShape } from '../experiments/shapes.mjs';
-import { buildScatter, scatterDesc, scatterLayout, fingerprint, rotateOcc, PROPER, TABLE_WORDS, pickUnique } from '../scatter-core.js';
+import { SHAPES, denseShape, crustOf, CRUST } from '../experiments/shapes.mjs';
+import { buildScatter, scatterDesc, groundOf, scatterLayout, fingerprint, rotateOcc, PROPER, TABLE_WORDS, pickUnique } from '../scatter-core.js';
 
 const core = createSpecimenCore(), R = 64, levels = binaryLevels(6);
 const specimen = n => { const r = sampleRecipe(core, n, levels); return core.buildBlock(r.P, r.levels).occ; };
@@ -57,7 +57,7 @@ test('rotateOcc turns as applyG does', () => {
 test('the world equals the dense ground with every specimen stamped in', { timeout: 300000 }, () => {
   for (const over of [{ D: 8, pitch: 128, seed: 3 }, { D: 8, pitch: 80, seed: 11 }]){
     const desc = scatterDesc(over), w = buildScatter(desc), side = 2 ** desc.D;
-    const want = denseShape(SHAPES.find(s => s.name === desc.ground), side).occ;
+    const want = denseShape(crustOf(SHAPES.find(s => s.name === desc.ground), desc.D, CRUST), side).occ;
     for (let c = 0; c < w.layout.cells.length; c++){
       const [n, rot, x0, y0, z0] = w.table.subarray(TABLE_WORDS * c, TABLE_WORDS * c + 5);
       for (const [x, y, z] of turnedVoxels(specimen(n), rot)) want[(x0 + x) + side * ((y0 + y) + side * (z0 + z))] = 1;
@@ -68,6 +68,17 @@ test('the world equals the dense ground with every specimen stamped in', { timeo
     assert.equal(diff, 0, `${JSON.stringify(over)}: ${diff} voxels differ`);
     assert.equal(w.root, w.store.fromDense(want, side).root, 'not the canonical id');
     assert.ok(w.layout.cells.length === (over.pitch === 80 ? 9 : 4));
+    // The ground is a crust (2026-11-13), counted here by its own arithmetic: a column
+    // no specimen's box covers holds the CRUST voxels under its top, and none below.
+    const top = groundOf(desc).top, boxes = [...Array(w.layout.cells.length).keys()].map(c => w.table.subarray(TABLE_WORDS * c + 2, TABLE_WORDS * c + 5));
+    let columns = 0;
+    for (let z = 0; z < side; z += 3) for (let x = 0; x < side; x += 3){
+      if (boxes.some(([x0, , z0]) => x >= x0 && x < x0 + R && z >= z0 && z < z0 + R)) continue;
+      const T = top(x, z);
+      for (let y = 0; y < side; y++) assert.equal(got[x + side * (y + side * z)], y <= T && y > T - CRUST ? 1 : 0, `column (${x}, ${z}) at y = ${y}, top ${T}`);
+      columns++;
+    }
+    assert.ok(columns > 1000, `only ${columns} bare columns`);
   }
 });
 
