@@ -147,8 +147,18 @@ Measured in the browser (headless, so read the times as upper bounds):
 | share 50% (none new) | 31,926 | 2.3 s headless |
 | libraries 256·16·4·3, share 50% (places nearly all 256) | 130,383 | 2.3 s headless |
 
-## 9. D = 8 in the menu (2026-11-14)
+## 9. D = 8 and D = 6 in the menu (2026-11-14)
 
 The depth menu offers D = 8 now, the smallest kit: two levels, 16³ parts in 64³ assemblies, and the world one 256³ assembly of those (`D=8 (256³, 2 levels)`). Nothing in the core changed: `KIT_LIMITS.D` always started at 8, and `kit-core.test.js` already stamps D = 8 densely. At the default libraries (8, then the world) and seed 1 it is 963 nodes, 223 Oh classes and 1.73M voxels, built in 29 ms, and it converges in 37 chunks ([stream-kit-d8.png](images/stream-kit-d8.png), `kit-d8` in `test/browser/stream-shots.mjs`; `?kit=8,8,4,1,2`). The colour frame defaults to level 2, which at D = 8 is the world.
 
-D = 9 (512³) was asked for too and left out: a kit's side is 16·4^L, so 512³ isn't one. It would need a top level that isn't 4³ (a 2³ assembly of 256³ entries, say, a half level), which changes `kitPlan`, `buildKit` and `kitColour`. The user chose D = 8 alone for now.
+D = 9 (512³) was asked for too and left out: a kit's side is 16·4^L, so 512³ isn't one. It would need a top level that isn't 4³ (a 2³ assembly of 256³ entries, say, a half level), which changes `kitPlan`, `buildKit` and `kitColour`. The user chose D = 8 alone for now, then asked for D = 6.
+
+**D = 6, one level** (asked for next). The world is a single 64³ assembly of parts: the top level is level 1, so its mask is the grounded top's (pillars, a court or a skyline; a frame without the ground), with floors of block, slab and step along the bottom and parts and ornaments upright in its other slots. It isn't a sample of a D = 8 kit's level 1, whose entries draw the detailed masks (frame, cross, arches, pillars, slabs) and turn every way. At seed 1 it is 357 nodes, 77 Oh classes and 56.2K voxels, built in about 30 ms, and it is one chunk ([stream-kit-d6.png](images/stream-kit-d6.png), `kit-d6`; `?kit=6,,4,1,1`).
+
+What it took:
+- `KIT_LIMITS.D` starts at 6. `kitPlan`, `buildKit` and `kitColour` needed nothing: every loop already ran from level 1 to L.
+- The colour level. The default is level 2, which a D = 6 kit doesn't have, so `kitDesc` refused its own default. Now a colour level not given is 2 or L, whichever is lower; one given past L is still refused (`{ D: 6, colourLevel: 2 }` throws). `kitFromParam` passes a missing colour level on as not given, so `?kit=6,,4,1` reads as level 1 and every older link (D ≥ 8) reads as it did.
+- `kit-core.test.js`: three D = 6 kits in the dense stamp (ground on, off with ornaments, a share), D = 6 in the plan's promises and the solid ground, the descriptor's default colour level, refusals of D = 4, 5 and a colour level past the world, and the permalink round trip at D = 6.
+- The HUD says "1 level" and "no libraries" at D = 6.
+
+`stream.test.js`'s selftest stops at the scatter before it reaches the kit, on this branch and on main: the scatter pin (17,596,293 voxels, 36,368 nodes) predates commit 5730d19, which made `CRUST` 8. Node's `buildScatter` and the page now agree on 2,916,229 voxels and 35,295 nodes. With the pin changed to that in a scratch copy, all six tests passed, the D = 10 kits included. `npm test` fails on the same pin once, in `test/vdag-core.test.js` ("scatter: the same world, table and colour come back"), and passes the other 330. Both pins are left for the user, since the crust change was theirs.

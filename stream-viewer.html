@@ -1652,9 +1652,9 @@ function fileWhyNot(e){
 }
 const takesWorlds = id => isKit(id) || isShape(id) || isRow(id) || isScatter(id) || isLattice(id) || isCaves(id) || (isFile(id) && !fileWhyNot(shelfEntry(id)));
 // The kit: 12, 14 and 16 as planned (decision 7), 10, small enough for the self-test,
-// and 8 (asked for 2026-11-14), the smallest kit: two levels, the world one 256³ assembly.
+// and 8 and 6 (asked for 2026-11-14): at 6 the world is one 64³ assembly of parts, one chunk.
 const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: `L=${L} (${(4 ** L).toLocaleString()}³)` }))
-  : isKit(id) ? [8, 10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} levels)` }))
+  : isKit(id) ? [6, 8, 10, 12, 14, 16].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³, ${(D - 4) / 2} level${D === 6 ? '' : 's'})` }))
   : isCaves(id) ? [10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }))
   // Clay stops at 20 here, though its descriptor goes on: the ray pass holds
   // the eye as float32 voxels (docs/clay-log.md §3). ?clay= asks for more.
@@ -2148,7 +2148,7 @@ async function buildWorld(signal, gen){
     { const t = performance.now(), keys = store.snapshot().keys, real = createStore(), ids = real.importKeys(keys);
       for (let i = 0; i < ids.length; i++) if (ids[i] !== i) throw new Error(`the kit's keys didn't import as themselves (node ${i} became ${ids[i]})`);
       kit.realMs = performance.now() - t; kit.baseKeys = keys; store = real; }
-    label = `kit: ${desc.L} levels of 4³ assemblies${desc.ground ? ' on the ground' : ', floating'}`;
+    label = `kit: ${desc.L} level${desc.L === 1 ? '' : 's'} of 4³ assemblies${desc.ground ? ' on the ground' : ', floating'}`;
     colour = desc;
   } else if (isClay(state.world)){
     // Here, not in workers: it keeps the real store edit mode will add to.
@@ -4365,7 +4365,7 @@ function hud(){
     (W.caves ? `<span class="sec">caves</span> ${W.caves.info.tunnels.toLocaleString()} tunnels (${W.caves.info.mouths} mouths), ${W.caves.info.worms.toLocaleString()} worms, ` +
       `${k(W.voxels)} voxels, ${W.caves.threads ? `${W.caves.threads} threads, slowest part ${(W.caves.ms.slowestPart / 1000).toFixed(1)} s` : '<span class="warn">main thread</span>'}\n` : '') +
     (W.file ? `<span class="sec">file</span> ${W.file.fileName ? esc(W.file.fileName) : 'added here'}, ${k(W.voxels)} voxels, ${colourNote(W.file.colourStatus)}\n` : '') +
-    (W.kit ? `<span class="sec">kit</span> libraries ${W.kit.desc.libs.join(', ')}, ${W.kit.desc.ornaments} ornaments, ${W.kit.desc.ground ? 'ground and gravity' : 'floating'}, ` +
+    (W.kit ? `<span class="sec">kit</span> ${W.kit.desc.libs.length ? `libraries ${W.kit.desc.libs.join(', ')}` : 'no libraries'}, ${W.kit.desc.ornaments} ornaments, ${W.kit.desc.ground ? 'ground and gravity' : 'floating'}, ` +
       `colour in level-${W.kit.desc.colourLevel} frames: ${k(W.voxels)} voxels, ${W.classes ? `${W.classes.toLocaleString()} Oh classes, ` : ''}${k(W.kit.dropped)} nodes pruned, a real store in ${W.kit.realMs.toFixed(1)} ms\n` : '') +
     `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
     `<span class="sec">cut</span> ${sel ? sel.leaves.length : 0} leaves + ${sel ? sel.nodes.size - sel.leaves.length : 0} split  (lod ${lods})${sel && sel.capped ? `  <span class="warn">capped ${sel.capped}</span>` : ''}\n` +

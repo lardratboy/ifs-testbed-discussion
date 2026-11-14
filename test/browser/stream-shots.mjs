@@ -55,6 +55,8 @@ export const SHOTS = {
   'kit-d16':           'world=kit:1&kit=16,8.6.4.3.2,4,1,2',
   // The smallest kit (2026-11-14): D = 8, two levels, the world one 256³ assembly.
   'kit-d8':            'world=kit:1&kit=8,8,4,1,2',
+  // D = 6, one level: the world one 64³ assembly of parts, a single chunk.
+  'kit-d6':            'world=kit:1&kit=6,,4,1,1',
   // Clay (docs/clay-log.md), at D = 20: the default lump, a block, on the ground, the ground alone.
   'clay-default':      'world=clay&clay=20,256,ball,0',
   'clay-block':        'world=clay&clay=20,256,block,0',
