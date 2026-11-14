@@ -146,3 +146,174 @@ The readings:
 4. **The lod rules do nothing here.** The dungeon at D = 10 is 64 voxels tall, so from inside it nearly the whole cut is lod 0 and "ray ≥ lod 3" traces nothing.
 
 `docs/path-cost-results.md` waited for a scatter rebench: rerunning the script would have rebuilt the scatter as it is now (a crust 8 deep since 2026-11-13), not the solid hills of its 2026-11-02 bench. You rebenched it the same day ([path-occupancy.md](path-occupancy.md) §9). The script now rebuilds each view at the detail and lod rule it was benched at, so this view's cut is the bench's (68 visible leaves, the bench's 68 draws). The results are regenerated, and the viewer's density thresholds stay.
+
+## 10. The second round (2026-11-14): less corridor, six new tiles
+
+Your answers to §8: too much corridor (Q1), more variety from the list in Q5 ("I like your suggestions"), no lights until we've talked about deferred rendering (Q3), no workers (Q2), and the open roof stays (Q6). Q1 and Q5 are built here, and Q2, Q3 and Q6 are left as they were.
+
+### 10.1 Less corridor
+
+Corridors were **54%** of the open cells at D = 10 (6,503 of 12,054). Two changes:
+
+- **The free weights.** Rock was 60 against straight runs 24, turns 7, junctions 4 and dead ends and crossings 2. Summed, the corridor tiles outweighed rock, so a free cell was more likely a corridor than rock. Now rock is 100 against 10, 3, 1 and 1. Seeded rooms come one per 40 cells, not 48.
+- **Dead ends pruned** (`pruneDeadEnds`, after the join). A corridor cell with one arm goes back to rock, and the face it opened onto closes: a room's door becomes wall, a corridor loses an arm. That can leave a new dead end behind it, so the pass runs until none is left. Two exceptions. A dead end at a stair's mouth stays, because the mouth must meet a narrow face. And one dead end in eight stays as a stub, chosen by a hash of its cell. Removing a leaf never disconnects anything, so the walk still holds.
+
+Now corridors are **37%** of the open cells at D = 10 (3,556), and the rock takes the rest. Most of what's left is the join's tunnels, which still connect every room. 622 dead-end cells were pruned. The rooms grew: 445 rooms in 5,899 cells, against 393 in 5,483.
+
+The second exception never fires on a real plan. The join always gives the cell at a stair's mouth a second arm: a stair's piece is joined through that cell, since a stair neither grows nor is crossed. Running 90 worlds found no dead end at a mouth. So the test holds that rule on a row built by hand, and the "prune a stair's mouth" mutant is caught there.
+
+### 10.2 The new tiles
+
+| tile | what it is | how the plan places it |
+|---|---|---|
+| **tall room** | A room a floor and a half tall: the room on floor f, and a **cap** on f + 1 (its air for y 0…7, rock above, walled where the room is). Caps are a new kind, 16 tiles (each side wide or closed, as the room below goes on or ends), with a new vertical socket, 6 | A seed, like a hall: 15% of seeded rooms with a floor above |
+| **bridge** | A deck 6 wide and 2 thick across a hall's upper floor, along its middle row of cells, so both ends meet the gallery. Iron rails at its edges, except over the gallery | 60% of halls whose middle row lies inside the hall (3 cells across or more) |
+| **pit** | A 6 × 6 hole in a room's floor, with a rim round it, dropping into the room below. One way: there's no climbing back | 25% of the room cells inside their room, with nothing in the middle, over a room with a floor of its own and nothing under the hole but a basin's water (no pillar, no brazier) |
+| **water channel** | A channel 2 wide down the middle of every arm, sunk one voxel (liquid at y 0, air at y 1), so it runs on from cell to cell. It's lava on the bottom floor of three or more, as the basins are | 30% of corridor networks (corridor cells joined by corridor faces), each network all or nothing |
+| **secret door** | A doorway in the wall between two rooms, left solid, in its own stone: the wall's bricks a shade darker (×0.93). The DAG and the frame don't change, since the shape is the wall's. The walk passes it, and so does the viewer's walker (§11). The torch that side would have had isn't lit, because a torch in front of a wall is the first place to look | 30% of the places where two rooms on a floor touch with both sides closed |
+| **spiral stair** | A pair of cells: a square shaft with a pillar in the middle and a solid ramp a full turn round it. It starts at the lower floor's doorway and ends at the upper floor's, on the same side, 16 higher. The doorways open on landings, one over the other | 35% of stairs. A new kind, `SPIRAL_LO` / `SPIRAL_HI`, with vertical sockets 7 + d |
+
+**The spiral's angle is rational.** A ramp's height at a column is its angle from the doorway, and `Math.atan2` isn't specified to the bit: Safari could build a different stair from Node's pins. So the angle is the "diamond angle" of the column's offset, (p, q) → [0, 4). It rises steadily with the true angle and is made of division alone, which IEEE fixes to the bit. The offsets are doubled so they're odd integers, never 0. Landings take α < 0.3 and α > 3.7, and the ramp climbs 17 heights over the rest.
+
+**The dressing needs 8 bits now**, so a code is `tile << 8 | variant` (`CODE_SHIFT`; it was `tile · 16 + variant`). Its bits depend on the cell's kind:
+- A room with a floor of its own: its middle (pillar, basin, brazier), torches, a pit, and a secret door on each side.
+- A hall's upper cell: a bridge along x or z.
+- A corridor: water.
+
+The tile list changed too (a tall room's variant replaced the unused "down and up both a hall" one, and caps and spirals were added: 372 tiles, still 12 words a cell). A world file of a first-round dungeon therefore reads with a stale colour print: its shape opens, but in gamut colours (vdag-core's rule for a print that doesn't match).
+
+| D | floors | cells | rooms | halls | tall | stairs | spirals | tunnels | pruned | corridor share | bridges | pits | secret doors | water | collapse ms | join ms | DAG ms | nodes | tiles | voxels |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 8 | 4 | 1,024 | 27 | 6 | 2 | 3 | 1 | 28 | 38 | 42% | 4 | 1 | 1 | 6 | 24 | 2 | 37 | 678 | 241 | 3,079,486 |
+| 9 | 4 | 4,096 | 109 | 15 | 15 | 9 | 5 | 86 | 161 | 38% | 6 | 8 | 28 | 42 | 51 | 6 | 32 | 1,263 | 422 | 11,615,466 |
+| **10** | **4** | 16,384 | 445 | 58 | 49 | 30 | 11 | 318 | 622 | **37%** | 40 | 12 | 115 | 192 | 93 | 15 | 25 | **3,161** | 654 | 46,175,220 |
+| 10 | 8 | 32,768 | 889 | 139 | 116 | 70 | 21 | 642 | 1,248 | 38% | 79 | 37 | 243 | 385 | 168 | 21 | 23 | 5,315 | 727 | 92,840,328 |
+| 11 | 4 | 65,536 | 1,757 | 231 | 195 | 123 | 39 | 1,207 | 2,632 | 40% | 123 | 83 | 480 | 748 | 311 | 25 | 29 | 9,803 | 872 | 186,298,662 |
+| 12 | 4 | 262,144 | 7,096 | 948 | 688 | 492 | 163 | 4,563 | 10,574 | 40% | 481 | 249 | 2,024 | 3,038 | 1,302 | 98 | 44 | 35,223 | 1,055 | 743,015,544 |
+| 12 | 8 | 524,288 | 14,313 | 2,100 | 1,620 | 1,148 | 430 | 9,308 | 20,799 | 40% | 1,081 | 574 | 3,928 | 6,151 | 2,794 | 198 | 66 | 66,559 | 1,097 | 1,488,818,468 |
+
+Seed 1, Node on the M2 Max. The "corridor share" is of the open cells, which excludes rock and caps. "Water" counts networks, not cells. The default world costs what it did, ~130 ms from nothing to a DAG, now in 3,161 nodes (2,873 before): the dressing makes more distinct tiles (654 against 372).
+
+### 10.3 The tests
+
+`test/dungeon-core.test.js` (~15 s) keeps everything it held and adds:
+
+- **Pruning only closes dead ends.** The test runs the join itself (the module's `connect` on arrays it makes), then compares that with the plan:
+  - a pruned cell was a corridor with one arm, and is rock now;
+  - a face changes only to close onto a pruned cell;
+  - the dead ends left are at a stair or kept by their hash.
+- **Every code a world uses**, its dressing included, against its sockets: a closed side has no air in its layer, and an open one has some.
+- **Each new tile against what it says**, read from the voxels and the table:
+  - under a cap, air from over the room's dressing up to the cap's y 7, and rock at 8;
+  - a pit's column is air all the way down to a floor, or a basin's water, in the room below;
+  - a bridge's deck has 4 of air over it all the way across;
+  - a channel is liquid under air at every arm's edge;
+  - a secret door is in both halves of the wall, and the whole 4 × 8 × 4 doorway is solid secret stone;
+  - `secretDoors` lists exactly the secret stone's voxels.
+- **The walk twice**, with secret doors open and with them shut: they're never the only way. Spirals are held by the walk alone, since a ramp too steep strands its middle.
+- **Every material has a colour**: every voxel of a D = 8 world through `colourOf`. The field had no colour for the bridge or the secret stone until this test was written.
+- 12 new mutants, 26 in all, each caught. The quick world the mutants run on is now D = 8, 4 floors, seed 1, the smallest that has every new tile and both kinds of stair. "Last tile" (the weighted pick always taking the last one) was caught only by the golden table before. Now it's also caught because the world it makes has no water.
+
+Golden tables: `ca12160b` and `e254438b` (they were `dec14be5` and `c1d0336d`). The browser pins (`stream.test.js`, `fileSelftest`) are regenerated from `buildDungeon`. D = 9 with 3 floors is 1,210 nodes and 8,656,926 voxels, with 82 rooms and 6 stairs. With 4 floors it's 1,263 nodes and 11,615,466 voxels. Seed 2 is 1,341 nodes and 11,547,792 voxels.
+
+**Pictures** (`node test/browser/stream-shots.mjs docs/images dungeon`, the default world; the old hall and stair views were rock now, so they're picked again):
+- [the top floor from high up](images/stream-dungeon-above.png): less corridor, more lawn;
+- [a bridge](images/stream-dungeon-bridge.png), seen from the gallery's end;
+- [a spiral stair](images/stream-dungeon-spiral.png), straight down its shaft from the roofless top floor;
+- [a tall room](images/stream-dungeon-tall.png);
+- [a pit](images/stream-dungeon-pit.png), seen from beside it;
+- [a corridor's water](images/stream-dungeon-water.png), lava here since it's on the bottom floor;
+- [a secret door](images/stream-dungeon-secret.png), the wall facing the eye. You can't see it: the ×0.93 is lost in each voxel's ±10% jitter and the bricks' own shading. That's "the eye doesn't see", perhaps too well (§12 Q2);
+- the [hall](images/stream-dungeon-hall.png), the [stair's foot](images/stream-dungeon-stair.png) and the [opening view](images/stream-dungeon-opening.png), as before.
+
+**The bench of §9 is the first round's dungeon.** `experiments/path-cost.mjs` rebuilds its views. The dungeon row is a check, so it's reported but not fitted, and it now rebuilds the second round's world, which isn't the one benched. The results weren't regenerated. A rebench from the same eye would put it right.
+
+## 11. Walking (2026-11-14)
+
+Asked for 2026-11-14: "add a FPS/Minecraft style movement controller (I want to keep the flying as the default) but for the dungeon flying is difficult to navigate the environment."
+
+**`C` (or the "walk (C)" button at the top right) walks, and `C` again flies.** Flying is still how every world opens; `?walk=1` opens walking. It works in any world up to D = 22 (actor-core's limit). It was made for the dungeon.
+
+| | flying | walking |
+|---|---|---|
+| WASD | fly the way you look | walk on the ground the way you face (the pitch doesn't matter) |
+| E / Q | up / down | nothing |
+| space | nothing | jump (hold it to jump again on landing) |
+| shift | ×8 | run, ×1.75 |
+| left drag | orbit the point in the middle of the view | look, where you stand |
+| right drag | pan | look |
+| wheel | dolly, through walls | nothing (alt-wheel is still the fly speed) |
+| a click | nothing | locks the pointer: the mouse looks, as in a game, with a crosshair. Esc frees it |
+| pad | L stick, R stick, triggers up and down, A ×8 | L stick walks, R stick looks, A jumps, L3 runs |
+
+Edit mode works while walking, which is close to Minecraft: break and place blocks as you go. Its tools keep their free cursor, as they have since 2026-11-12, so in edit mode a drag looks and a click doesn't lock the pointer.
+
+### 11.1 The walker (walk-core.js)
+
+Every decision is in a pure core, so Node can hold it to a dense world:
+
+- **The body** is a box 1.5 voxels across and 4.5 tall, with the eye 4 above the feet. The dungeon was made for its test's walker, 4 tall and a voxel wide: corridors and doorways are 4 wide and 8 tall, and a stair has 8 of headroom. This box fits wherever that one does, with room to turn. Speed is 12 voxels a second, about three-quarters of a cell, and gravity is 80 voxels a second².
+- **The sizes are dyadic (0.75, 4.5) on purpose.** A box stopped against a voxel face at L has its centre at L − 0.75, and (L − 0.75) + 0.75 is exactly L again. So a walker on a floor stands at an integer, and the next frame's test of the layer under it asks the right layer. With 0.8 it could come out as 1.9999999, and then every sideways move would test the floor and stop.
+- **A frame:**
+  - The wish (WASD, as a direction on the ground) eases the velocity toward it: fast on the ground, slowly in the air.
+  - A jump leaves only from the ground.
+  - The move goes in substeps of a quarter voxel, each axis on its own, y first. So a wall stops one axis and the other slides along it.
+  - An axis's move tests each layer of voxels its leading face enters, and stops flush against the first solid one.
+  - Gravity is integrated exactly over each substep. Euler's step lost half a substep's rise, and a jump of 3.25 came out at 3.10. The test caught it.
+- **Steps.** A sideways move that's stopped on the ground tries again a voxel higher and settles back onto what it finds. So the dungeon's stairs (a voxel up for each voxel across) and the spiral's ramp are walked up without jumping, and anything taller isn't. Walking off an edge, a walker that was on the ground looks a voxel down and stands there if it can, so it walks down a stair instead of hopping down it. Both move the feet a voxel at once, so the eye is eased to the feet's new height (`lift`), or it would jerk.
+- **Inside something** (an edit's block, or an eye put in rock), the walker comes up to the first place it fits, within 64 voxels.
+
+**The world it's asked of** is `openWorld(withHoles(dagWorld(...).solid, secretDoors(plan)), side)`:
+- It reads the log's root, as the actors and the aim do, so a block placed on you lifts you at once rather than at the flip.
+- Outside the world is air beside and above, and solid below y = 0. dagWorld's rule, that outside is solid, would bury a walker anywhere off the world: a home view outside the kit, say.
+- The secret doors are **holes**: boxes the walker passes even though the DAG is solid there. A box that meets a hole is cut into the slabs around it, and each slab is asked. They come from the plan's table, so a world file of a dungeon has them too.
+
+**The eye is the walker's.** Each frame the eye goes to the walker's eye. If anything else moved the eye in between (a link, a new world, a seed, the home view, a selftest), the walker is put where the eye is now and falls from there. So pressing `C` above the dungeon drops you into it.
+
+### 11.2 The tests
+
+`test/walk-core.test.js` (~0.5 s, mutants included):
+
+- withHoles and openWorld against a dense grid, over 3,000 random boxes.
+- **Never inside**, on 12 random worlds (floors, bumps, pillars, steps, overhangs) with random wishes, jumps, runs and frame times from 1/144 s to 0.2 s. After every frame the box holds no solid voxel, by the test's own box arithmetic.
+- **Scenes built by hand:**
+  - a fall lands flush at an integer;
+  - a wall stops the box flush, and a diagonal slides along it;
+  - a jump rises 3.25, and never higher however long space is held;
+  - a buried walker comes up;
+  - a stair of 1-voxel steps is walked up in under 3 frames off the ground, and walked down the same way;
+  - a step of two stops the walker, and a jump takes it;
+  - a ceiling stops a jump flush;
+  - off the world's edge, the walker lands on the plain at its foot.
+- **The dungeon on foot**, in the real D = 8 dungeon through actor-core's dagWorld:
+  - the walker, steered by waypoints, climbs every stair of two worlds (6, 4 of them spirals, a full turn at radius 5) from the lower mouth to the upper one, and back down;
+  - it crosses a bridge without dropping below the deck;
+  - it falls down a pit to the room below;
+  - it goes through a secret door with the holes, and stops flush against it without them.
+- The wish and the look against the page's camera: forward is `fwd()`, strafe its right, and a diagonal is no faster.
+- **12 mutants**, each caught. They cover: no step up, steps of two, no snap down, a loose clamp, a short layer test, air jumps, never settling, holes ignored, a hole cut short, no floor outside, outside solid, and strafe backwards.
+
+`streamSelftest`'s dungeon step drives it through the page's own key listener and `move()` (`stream.test.js`):
+- `C` walks, and the link says so;
+- the fall from the opening view lands flush, with the eye the walker's;
+- `W` goes the way the eye looks (6.9 forward and 3.7 aside from the opening view, where a wall slides it);
+- space rises 3.25 and comes back to the same floor;
+- an eye moved by something else takes the walker with it;
+- the walker is never inside the page's world;
+- the dungeon's 64 secret-door halves are holes;
+- `C` flies again, the eye stays put, and the link forgets.
+
+### 11.3 What walking doesn't do
+
+- **No flying from walking** (Minecraft's double-tap of space). `C` is the switch.
+- **No crouching, swimming or ladders.** Water and lava are floor, a voxel down in a channel.
+- **One size in every world.** A walker 4.5 voxels tall is a person in the dungeon and a speck on clay at D = 20.
+- **Actors don't use the secret doors**, and they don't collide with the walker. They keep their personal space from the eye, as before.
+
+## 12. Questions
+
+1. **Corridor.** 54% of the open cells became 37%. Most of what's left is the tunnels that join the rooms. Is that enough, or should it go further, for example by joining pieces through rooms rather than rock?
+2. **Secret doors** are the wall's bricks ×0.93, which the picture shows is invisible in practice. Should something give them away (a cracked brick, a stone a shade off, a torch never lit beside it), or is finding them by walking into walls the point?
+3. **The walker's size and speed:** 1.5 × 4.5 voxels, eye at 4, 12 voxels a second, a 3.25 jump. Do they feel right in the dungeon? Should walking scale with the world elsewhere (by the clearance, as flying does)?
+4. **Minecraft's block tool.** Walking with the pointer locked, should a click break and right-click place at the crosshair, as in Minecraft? Today edit mode keeps its free cursor, and the lock is for looking only.
+5. **The bench.** §9's numbers are the first round's dungeon. Rebench the same eye, `?world=dungeon:1&dungeon=10,4&eye=428,5,482&yaw=-3.04&pitch=0.431&bench`, or let it stand as a check?
