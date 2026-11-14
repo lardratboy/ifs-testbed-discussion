@@ -1,0 +1,290 @@
+/* The walker (walk-core.js) held to what it promises, by checks of its own:
+
+   - **The world as it's asked.** withHoles and openWorld against a dense
+     grid and a brute force over every voxel of random boxes.
+   - **Never inside.** On random worlds (a floor, blocks, pillars, steps, a
+     ceiling), random wishes, jumps and frame times: after every frame the
+     box holds no solid voxel, by a dense test with its own box arithmetic.
+   - **Scenes by hand.** A fall lands flush on the floor at an integer and
+     stands; a wall stops the box flush and a diagonal slides along it; a
+     stair of one voxel a step is walked up and down without leaving the
+     ground; a step of two isn't, but a jump takes it; a jump is as high as
+     it says and only from the ground; a ceiling stops a jump flush; a box
+     buried by an edit comes up; outside the world is air beside and above
+     and solid below.
+   - **The dungeon on foot.** The real D = 8 dungeon (dungeon-core, its DAG
+     through actor-core's dagWorld): the walker, steered by waypoints, climbs
+     every straight and spiral stair from its lower floor's mouth to its
+     upper floor's and back down, crosses a bridge without falling, falls
+     down a pit to the room below, and goes through a secret door with the
+     holes and not without them.
+
+   Then **mutants of walk-core.js's text** (the dungeon-core way): one
+   string replaced in a numbered copy, imported, run through the suite,
+   which must fail. A mutant's text must occur exactly once. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as REAL from '../walk-core.js';
+import * as DG from '../dungeon-core.js';
+import { dagWorld } from '../actor-core.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const rng = seed => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+/* A dense world S³, x fastest; outside is solid (dagWorld's rule), and
+   `hit` asks it voxel by voxel. */
+function denseWorld(S, fill){
+  const g = new Uint8Array(S * S * S);
+  for (let z = 0; z < S; z++) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) g[x + S * (y + S * z)] = fill(x, y, z) ? 1 : 0;
+  const at = (x, y, z) => x < 0 || y < 0 || z < 0 || x >= S || y >= S || z >= S ? 1 : g[x + S * (y + S * z)];
+  const solid = (lo, hi) => {
+    for (let z = lo[2]; z < hi[2]; z++) for (let y = lo[1]; y < hi[1]; y++) for (let x = lo[0]; x < hi[0]; x++) if (at(x, y, z)) return true;
+    return false;
+  };
+  return { S, g, at, solid };
+}
+// The walker's box against the dense grid, by this file's arithmetic: every voxel whose open cube meets the box's.
+function overlaps(W, o, p){
+  const lo = [p[0] - o.half, p[1], p[2] - o.half], hi = [p[0] + o.half, p[1] + o.height, p[2] + o.half];
+  for (let z = Math.floor(lo[2]); z < hi[2]; z++) for (let y = Math.floor(lo[1]); y < hi[1]; y++) for (let x = Math.floor(lo[0]); x < hi[0]; x++){
+    if (x + 1 <= lo[0] + 1e-9 || y + 1 <= lo[1] + 1e-9 || z + 1 <= lo[2] + 1e-9) continue;
+    if (x >= hi[0] - 1e-9 || y >= hi[1] - 1e-9 || z >= hi[2] - 1e-9) continue;
+    if (W(x, y, z)) return [x, y, z];
+  }
+  return null;
+}
+const frames = (M, w, world, n, input, dt = 1 / 60, each) => { for (let i = 0; i < n; i++){ M.stepWalk(w, world, typeof input === 'function' ? input(i) : input, dt); each?.(i); } };
+const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
+
+/* Steer to (x, z) along the ground: the wish is the way there, until within r. */
+function steer(M, w, world, x, z, { r = 0.25, max = 900, check } = {}){
+  for (let i = 0; i < max; i++){
+    const dx = x - w.p[0], dz = z - w.p[2], l = Math.hypot(dx, dz);
+    if (l < r) return true;
+    const k = Math.min(1, l / 1.5);   // slow down at the end, so a waypoint isn't overrun
+    M.stepWalk(w, world, { move: [dx / l * k, dz / l * k] }, 1 / 60);
+    check?.(w);
+  }
+  return false;
+}
+
+async function suite(M, { quick = false } = {}){
+  const o = M.WALK, r = rng(7);
+  // withHoles and openWorld against a brute force.
+  { const W = denseWorld(16, () => r() < 0.35), holes = [];
+    for (let i = 0; i < 6; i++){ const a = [0, 1, 2].map(() => Math.floor(r() * 14)), b = a.map(v => v + 1 + Math.floor(r() * 5)); holes.push([...a, ...b]); }
+    const inHole = (x, y, z) => holes.some(h => x >= h[0] && x < h[3] && y >= h[1] && y < h[4] && z >= h[2] && z < h[5]);
+    const holed = M.withHoles(W.solid, holes), open = M.openWorld(holed, 16);
+    for (let i = 0; i < 3000; i++){
+      const lo = [0, 1, 2].map(() => Math.floor(r() * 22) - 3), hi = lo.map(v => v + 1 + Math.floor(r() * 7));
+      let want = false, wantOpen = lo[1] < 0;
+      for (let z = lo[2]; z < hi[2]; z++) for (let y = lo[1]; y < hi[1]; y++) for (let x = lo[0]; x < hi[0]; x++){
+        const out = x < 0 || y < 0 || z < 0 || x >= 16 || y >= 16 || z >= 16;
+        if ((out || W.at(x, y, z)) && (out || !inHole(x, y, z))) want = true;
+        if (!out && W.at(x, y, z) && !inHole(x, y, z)) wantOpen = true;
+      }
+      if (holed(lo, hi) !== want) throw new Error(`withHoles disagrees on [${lo}]–[${hi}]`);
+      if (open(lo, hi) !== wantOpen) throw new Error(`openWorld disagrees on [${lo}]–[${hi}]`);
+    } }
+  // A fall: lands on the floor (solid y < 4) flush at an integer, stands, and stops.
+  const room = denseWorld(32, (x, y, z) => y < 4 || x === 0 || z === 0 || x === 31 || z === 31);
+  { const w = M.createWalker([10.3, 20, 10.6]);
+    frames(M, w, room.solid, 120, {});
+    if (w.p[1] !== 4 || !w.ground || w.v[1] !== 0) throw new Error(`a fall ended at y ${w.p[1]}, ground ${w.ground}`);
+    // A wall: walking −x stops flush at x = 1 + half, exactly.
+    frames(M, w, room.solid, 120, { move: [-1, 0] });
+    if (w.p[0] !== 1 + o.half) throw new Error(`a wall stopped the walker at x ${w.p[0]}, not ${1 + o.half}`);
+    // A diagonal into it slides along it.
+    const z0 = w.p[2];
+    frames(M, w, room.solid, 30, { move: [-Math.SQRT1_2, Math.SQRT1_2] });
+    if (!(w.p[2] > z0 + 2) || w.p[0] !== 1 + o.half) throw new Error('a diagonal into the wall didn\'t slide along it');
+    // A jump: as high as it says (within a substep's arithmetic), and only from the ground.
+    let top = 0;
+    frames(M, w, room.solid, 90, { jump: true }, 1 / 60, () => { top = Math.max(top, w.p[1]); });
+    if (!(top > 4 + o.jump - 0.15 && top < 4 + o.jump + 0.05)) throw new Error(`a held jump rose to ${top - 4}, not ${o.jump}`);
+    // Held, it jumps again only on landing: never higher, however long it's held.
+    let top2 = 0;
+    frames(M, w, room.solid, 300, { jump: true }, 1 / 60, () => { top2 = Math.max(top2, w.p[1]); });
+    if (top2 > top + 0.05) throw new Error(`jumping in the air: rose to ${top2 - 4}`);
+    // Buried (an edit's block): it comes up to the first place it fits.
+    const buried = denseWorld(32, (x, y, z) => y < 4 || (y < 7 && x >= 8 && x < 13 && z >= 8 && z < 13));
+    const b = M.createWalker([10.5, 4 + o.eye, 10.5]);
+    M.stepWalk(b, buried.solid, {}, 1 / 60);
+    if (b.p[1] < 7 || overlaps(buried.at, o, b.p)) throw new Error(`a buried walker is at y ${b.p[1]}`);
+  }
+  // Steps: a stair of one voxel a step up +x, then a step of two.
+  { const stairs = denseWorld(48, (x, y, z) => y < 4 || (x >= 10 && x < 20 && y < 4 + (x - 9)) || (x >= 20 && x < 30 && y < 14) || (x >= 30 && y < 16) || x === 47);
+    const w = M.createWalker([5.5, 4 + o.eye, 8.5]);
+    frames(M, w, stairs.solid, 10, {});
+    let left = 0;
+    frames(M, w, stairs.solid, 240, { move: [1, 0] }, 1 / 60, () => { if (!w.ground) left++; if (overlaps(stairs.at, o, w.p)) throw new Error(`inside the stair at ${w.p}`); });
+    if (w.p[1] !== 14) throw new Error(`walked up the stair to y ${w.p[1]}, not 14`);
+    if (left > 2) throw new Error(`left the ground ${left} frames walking up a stair`);
+    if (!(w.p[0] < 30 - o.half + 1e-9 && w.p[0] > 29)) throw new Error(`a step of two didn't stop the walker (x ${w.p[0]})`);
+    // A jump takes the step of two.
+    frames(M, w, stairs.solid, 60, i => ({ move: [1, 0], jump: i < 3 }));
+    if (w.p[1] !== 16) throw new Error(`a jump didn't take the step of two (y ${w.p[1]})`);
+    // And back down: on the ground every frame (snapped, not hopping).
+    left = 0;
+    frames(M, w, stairs.solid, 20, { move: [-1, 0] });
+    frames(M, w, stairs.solid, 240, { move: [-1, 0] }, 1 / 60, () => { if (!w.ground && w.p[1] < 13.5) left++; });
+    if (w.p[1] !== 4 || left > 2) throw new Error(`walked down to y ${w.p[1]}, off the ground ${left} frames`);
+  }
+  // A ceiling stops a jump flush.
+  { const low = denseWorld(24, (x, y, z) => y < 4 || y >= 10);
+    const w = M.createWalker([8.5, 4 + o.eye, 8.5]);
+    let top = 0;
+    frames(M, w, low.solid, 60, i => ({ jump: i === 5 }), 1 / 60, () => { top = Math.max(top, w.p[1] + o.height); if (overlaps(low.at, o, w.p)) throw new Error('inside the ceiling'); });
+    if (top !== 10) throw new Error(`a jump under a ceiling at 10 put the head at ${top}`); }
+  // Outside the world: air beside and above, solid below.
+  { const tiny = denseWorld(16, (x, y, z) => y < 2), open = M.openWorld(tiny.solid, 16);
+    const w = M.createWalker([8.5, 2 + o.eye, 8.5]);
+    frames(M, w, open, 240, { move: [1, 0] });
+    if (!(w.p[0] > 18) || w.p[1] !== 0) throw new Error(`off the world's edge: at ${w.p}, not on the plain at its foot`); }
+  // Random worlds: never inside, whatever is asked.
+  for (let t = 0; t < (quick ? 3 : 12); t++){
+    const R = rng(100 + t), W = denseWorld(40, (x, y, z) => y < 3 || x === 0 || z === 0 || x === 39 || z === 39 || y === 39 ||
+      (y < 3 + ((x * 7 + z * 13) % 5 === 0 ? 1 : 0)) || (((x >> 2) * 31 + (z >> 2) * 17 + t) % 11 === 0 && y < 3 + ((x + z + t) % 6)) || (y === 14 && (x * z + t) % 9 === 0));
+    const w = M.createWalker([20.5, 3 + o.eye, 20.5]);
+    for (let i = 0; i < (quick ? 600 : 2000); i++){
+      if (i % 40 === 0) w.wish = [R() * 2 - 1, R() * 2 - 1];
+      M.stepWalk(w, W.solid, { move: w.wish, jump: R() < 0.05, sprint: R() < 0.3 }, [1 / 60, 1 / 30, 1 / 144, 0.2][Math.floor(R() * 4)]);
+      const hit = overlaps(W.at, o, w.p);
+      if (hit) throw new Error(`random world ${t}, frame ${i}: the walker at ${w.p} holds voxel ${hit}`);
+      if (!w.p.every(Number.isFinite)) throw new Error('the walker left the numbers');
+    }
+  }
+  // The dungeon on foot: every stair in two worlds (8, 4, 11 has three spirals), and in the first a bridge, a pit, a secret door.
+  let climbed = 0, spirals = 0;
+  for (const seed of quick ? [1] : [1, 11]){
+  const desc = DG.dungeonDesc({ D: 8, floors: 4, seed }), plan = DG.dungeonPlan(desc), b = DG.buildDungeon(desc, { plan });
+  const dag = dagWorld(b.store, b.root, 8).solid, holes = DG.secretDoors(plan);
+  const world = M.openWorld(M.withHoles(dag, holes), 256), shut = M.openWorld(dag, 256);
+  const { N, codes } = plan, kindAt = c => DG.TILES[codes[c] >> DG.CODE_SHIFT];
+  const never = wk => { if (M.inside(world, o, wk.p)) throw new Error(`inside the dungeon at ${wk.p}`); };
+  const put = (x, y, z) => { const wk = M.createWalker([x, y + o.eye, z]); frames(M, wk, world, 30, {}); return wk; };
+  const route = (wk, pts, what) => { for (const [x, z] of pts) if (!steer(M, wk, world, x, z, { check: never })) throw new Error(`${what}: stuck at ${wk.p.map(v => v.toFixed(2))} on the way to ${x}, ${z}`); };
+  for (const s of plan.seeds.stairs){
+    const e = [DG.DX[s.d], DG.DZ[s.d]], c0 = [s.x * 16 + 8, s.z * 16 + 8], y0 = 16 * s.f + 2;
+    // From 3 into the lower mouth's cell, to 3 into the upper mouth's, and back.
+    const lowMouth = [c0[0] + e[0] * 11, c0[1] + e[1] * 11];
+    const pts = [];
+    if (!s.spiral){
+      pts.push([c0[0] + e[0] * 6, c0[1] + e[1] * 6], [c0[0] - e[0] * 6, c0[1] - e[1] * 6], [c0[0] - e[0] * 11, c0[1] - e[1] * 11]);
+    } else {
+      // Round the shaft at radius 5, a full turn the way the angle climbs (from e toward its left, f).
+      const f = [-e[1], e[0]];
+      pts.push([c0[0] + e[0] * 6, c0[1] + e[1] * 6]);
+      for (let k = 0; k <= 32; k++){ const t = 2 * Math.PI * k / 32; pts.push([c0[0] + 5 * (Math.cos(t) * e[0] + Math.sin(t) * f[0]), c0[1] + 5 * (Math.cos(t) * e[1] + Math.sin(t) * f[1])]); }
+      pts.push([c0[0] + e[0] * 6, c0[1] + e[1] * 6], lowMouth);
+      spirals++;
+    }
+    // On a floor, or a voxel down in a channel's water (a corridor with water at the mouth).
+    const onFloor = (y, g) => y === g || y === g - 1;
+    const wk = put(lowMouth[0], y0, lowMouth[1]);
+    if (!onFloor(wk.p[1], y0)) throw new Error(`stair at ${s.x}, ${s.z}: the lower mouth isn't at y ${y0} (${wk.p[1]})`);
+    route(wk, pts, `${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z} floor ${s.f}, up`);
+    frames(M, wk, world, 30, {});
+    if (!onFloor(wk.p[1], y0 + 16)) throw new Error(`${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z}: climbed to y ${wk.p[1]}, not ${y0 + 16}`);
+    route(wk, pts.slice(0, -1).reverse().concat([s.spiral ? lowMouth : lowMouth]), `${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z}, down`);
+    frames(M, wk, world, 30, {});
+    if (!onFloor(wk.p[1], y0)) throw new Error(`${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z}: came down to y ${wk.p[1]}, not ${y0}`);
+    climbed++;
+  }
+  if (seed !== 1) continue;
+  // A bridge: along its row from one end's gallery to the other's, never below the gallery.
+  { const C = codes.length;
+    const c = [...codes.keys()].find(i => kindAt(i).kind === DG.ROOM && kindAt(i).down && (codes[i] & 3) && kindAt(i).s[(codes[i] & 3) === DG.V_BRIDGE_X ? 0 : 2] !== 2);
+    if (c === undefined || C < 1) throw new Error('no bridge to cross');
+    const alongX = (codes[c] & 3) === DG.V_BRIDGE_X, f = c / (N * N) | 0, cx = (c % N) * 16, cz = ((c / N | 0) % N) * 16, y = 16 * f + 2;
+    let n = 0; for (let i = c; kindAt(i).kind === DG.ROOM && (codes[i] & 3); i += alongX ? 1 : N) n++;
+    const start = alongX ? [cx + 3.5, cz + 8] : [cx + 8, cz + 3.5], end = alongX ? [cx + 16 * n - 3.5, cz + 8] : [cx + 8, cz + 16 * n - 3.5];
+    const wk = put(start[0], y, start[1]);
+    route(wk, [end], 'the bridge');
+    if (!steer(M, wk, world, end[0], end[1], { check: k => { if (k.p[1] < y - 1e-9) throw new Error(`fell off the bridge at ${k.p}`); } })) throw new Error('the bridge');
+  }
+  // A pit: from the side of its cell to the middle, and down to the room below.
+  { const c = [...codes.keys()].find(i => kindAt(i).kind === DG.ROOM && !kindAt(i).down && (codes[i] & DG.V_PIT));
+    if (c === undefined) throw new Error('no pit to fall down');
+    const f = c / (N * N) | 0, cx = (c % N) * 16, cz = ((c / N | 0) % N) * 16;
+    const wk = put(cx + 8, 16 * f + 2, cz + 1.5);
+    steer(M, wk, world, cx + 8, cz + 8, { check: never });
+    frames(M, wk, world, 90, {});
+    if (!(wk.p[1] < 16 * f && wk.p[1] >= 16 * (f - 1) + 2 && wk.ground)) throw new Error(`the pit at cell ${c}: the walker is at y ${wk.p[1]}`); }
+  // A secret door: through it with the holes, flush against it without.
+  { let c = -1, d = -1;
+    for (let i = 0; i < codes.length && c < 0; i++){ const v = codes[i] & 255; if (kindAt(i).kind === DG.ROOM && !kindAt(i).down && v >> 4) { c = i; d = [0, 1, 2, 3].find(k => v >> 4 & 1 << k); } }
+    if (c < 0) throw new Error('no secret door');
+    const f = c / (N * N) | 0, cx = (c % N) * 16 + 8, cz = ((c / N | 0) % N) * 16 + 8, far = [cx + 16 * DG.DX[d], cz + 16 * DG.DZ[d]];
+    const wk = put(cx - 2 * DG.DX[d], 16 * f + 2, cz - 2 * DG.DZ[d]);
+    route(wk, [far], 'the secret door');
+    const ws = M.createWalker([cx - 2 * DG.DX[d], 16 * f + 2 + o.eye, cz - 2 * DG.DZ[d]]);
+    frames(M, ws, shut, 30, {});
+    if (steer(M, ws, shut, far[0], far[1], { max: 240 })) throw new Error('a secret door let a walker through with no holes');
+    const a = d < 2 ? 0 : 2, face = d & 1 ? (a ? cz : cx) + 6 : (a ? cz : cx) - 6;
+    if (!near(ws.p[a], face + (d & 1 ? -o.half : o.half))) throw new Error(`the shut secret door stopped the walker at ${ws.p[a]}, not flush at ${face}`); }
+  }
+  if (!climbed || !spirals) throw new Error('no stairs and spirals climbed');
+  return { climbed, spirals };
+}
+
+test('the walker keeps its promises (the world, never inside, steps, jumps, the dungeon on foot)', async t => {
+  const r = await suite(REAL);
+  t.diagnostic(`stairs climbed up and down: ${r.climbed}, ${r.spirals} of them spirals`);
+});
+
+test('the wish and the look follow the page\'s camera', () => {
+  // The page's fwd() and its right, cross(fwd, up), written out here.
+  for (const yaw of [0, 0.7, -2.1, 3]){
+    const f = [Math.sin(yaw), Math.cos(yaw)], rt = [-Math.cos(yaw), Math.sin(yaw)];
+    const w = REAL.wishOf(yaw, 1, 0), s = REAL.wishOf(yaw, 0, 1), d = REAL.wishOf(yaw, 1, 1);
+    assert.ok(near(w[0], f[0]) && near(w[1], f[1]) && near(s[0], rt[0]) && near(s[1], rt[1]));
+    assert.ok(near(Math.hypot(...d), 1), 'a diagonal is no faster');
+  }
+  // Right turns right (the forward goes toward the right), up looks up, pitch is held short of straight up.
+  const c = { yaw: 0.5, pitch: 0 }, r = REAL.lookBy(c, 10, 0, 1000), u = REAL.lookBy(c, 0, -10, 1000);
+  const f0 = [Math.sin(c.yaw), Math.cos(c.yaw)], f1 = [Math.sin(r.yaw), Math.cos(r.yaw)], right = [-Math.cos(c.yaw), Math.sin(c.yaw)];
+  assert.ok((f1[0] - f0[0]) * right[0] + (f1[1] - f0[1]) * right[1] > 0);
+  assert.ok(u.pitch > 0 && REAL.lookBy(c, 0, -1e6, 1000).pitch === 1.55);
+});
+
+/* Each mutant: [name, the text, what replaces it]. */
+const MUTANTS = [
+  ['no step up', 'if ((wasGround || w.ground) && stepUp(', 'if (false && stepUp('],
+  ['steps of two', 'moveAxis(w, world, 1, w.o.step);', 'moveAxis(w, world, 1, 2 * w.o.step);'],
+  ['no snap down', 'if (wasGround && !w.ground && v[1] <= 0){', 'if (false){'],
+  ['loose clamp', 'if (world(lo, hi)){ p[a] = L - ext[1]; return true; }', 'if (world(lo, hi)){ p[a] = L - ext[1] + 0.01; return true; }'],
+  ['short test', 'for (let L = Math.floor(edge + EPS) - 1; L + 1 > to + EPS; L--){', 'for (let L = Math.floor(edge + EPS) - 1; L + 1 > to + 1; L--){'],
+  ['air jump', 'if (input.jump && w.ground){', 'if (input.jump){'],
+  ['never settles', 'if (inside(world, o, p)) settle(w, world);', ''],
+  ['holes ignored', 'if (!holes || !holes.length) return solid;', 'return solid;'],
+  ['hole cut short', 'if (H[a] > h[a + 3]){', 'if (H[a] > h[a + 3] + 1){'],
+  ['no floor outside', 'if (lo[1] < 0) return true;', ''],
+  ['outside solid', 'if (L[0] >= H[0] || L[1] >= H[1] || L[2] >= H[2]) return false;', 'if (L[0] >= H[0] || L[1] >= H[1] || L[2] >= H[2]) return true;'],
+  ['strafe backwards', 'let x = forward * s - strafe * c, z = forward * c + strafe * s;', 'let x = forward * s + strafe * c, z = forward * c - strafe * s;'],
+];
+test('every mutant of the walker is caught', async t => {
+  const src = readFileSync(join(HERE, '..', 'walk-core.js'), 'utf8');
+  const dir = mkdtempSync(join(tmpdir(), 'walk-mutants-'));
+  try {
+    for (const [k, [name, from, to]] of MUTANTS.entries()){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in walk-core.js`);
+      const file = join(dir, `walk-mutant-${k}.mjs`);
+      writeFileSync(file, src.replace(from, to));
+      const M = await import(pathToFileURL(file).href);
+      let caught = null;
+      try {
+        await suite(M, { quick: true });
+        // The wish's own promise, for the mutant that only turns it.
+        const s = M.wishOf(0.7, 0, 1);
+        if (!(near(s[0], -Math.cos(0.7)) && near(s[1], Math.sin(0.7)))) throw new Error('strafe isn\'t the page\'s right');
+      } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

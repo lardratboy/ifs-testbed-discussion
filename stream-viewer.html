@@ -18,6 +18,9 @@
               padding:2px 8px; border-radius:4px; border:1px solid rgba(255,255,255,.1); cursor:pointer; }
   #corner button:hover{ color:#b8b8cc; border-color:rgba(255,255,255,.3); }
   #corner button.on{ color:#c8c8d8; border-color:rgba(122,138,208,.8); }
+  /* Walking with the pointer locked (docs/dungeon-log.md §11): where the middle of the view is. */
+  #crosshair{ position:fixed; left:50%; top:50%; width:14px; height:14px; margin:-7px 0 0 -7px; pointer-events:none;
+              background:linear-gradient(#ddd,#ddd) center/2px 100% no-repeat, linear-gradient(#ddd,#ddd) center/100% 2px no-repeat; opacity:.7; mix-blend-mode:difference; }
   /* The triangle count, while the wireframe is on (docs/wireframe.md). */
   #tris{ position:fixed; left:10px; bottom:8px; background:rgba(0,0,0,.55); padding:2px 8px; border-radius:4px; color:#8a8a9e;
          border:1px solid rgba(255,255,255,.07); pointer-events:none; white-space:pre; font-variant-numeric:tabular-nums; }
@@ -208,7 +211,8 @@
 <div id="hud" hidden></div>
 <div id="fps" hidden>– fps</div>
 <div id="tris" hidden title="triangles are counted before the GPU culls the back-facing ones"></div>
-<div id="corner"><button id="aoToggle" title="ambient occlusion in screen space, a prototype (Y)">AO (Y)</button><button id="wireToggle" title="draw the triangles as lines (T)">wireframe (T)</button><button id="helpToggle" title="the keys and the link's options (?)">keys (?)</button><button id="hudToggle" title="show or hide the panels (H)">show HUD (H)</button></div>
+<div id="crosshair" hidden></div>
+<div id="corner"><button id="walkToggle" title="walk on the ground, or fly (C)">walk (C)</button><button id="aoToggle" title="ambient occlusion in screen space, a prototype (Y)">AO (Y)</button><button id="wireToggle" title="draw the triangles as lines (T)">wireframe (T)</button><button id="helpToggle" title="the keys and the link's options (?)">keys (?)</button><button id="hudToggle" title="show or hide the panels (H)">show HUD (H)</button></div>
 <div id="editBar" hidden><div id="editSwatches"></div><div id="editNote"></div></div>
 <div id="dropHint" hidden>drop world files to open them</div>
 <div id="helpModal" hidden><div id="helpPanel" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
@@ -218,6 +222,8 @@
 middle drag or wheel: dolly (through walls)   two fingers: pinch, pan
 WASD: move   E/Q: up/down   arrows: look   shift: ×8
 alt-wheel: speed   F: freeze cut
+C: walk (or fly again)   walking: WASD, space jumps, shift runs
+  a drag looks; a click locks the pointer to look (Esc frees it)
 H: show or hide the panels   T: wireframe   Y: SSAO   ?: this list
 [ / ]: seed − / +   R: a random seed
 drop .vdag files anywhere to open them</pre></section>
@@ -236,14 +242,15 @@ drop .vdag files anywhere to open them</pre></section>
     a drag anywhere else: the camera, as above
   Z / shift-Z: undo / redo   alt-wheel: speed</pre></section>
     <section><h3>a gamepad</h3><pre>pad: L stick move, R stick look, RT/LT up/down
-     A or L3 ×8, RB/LB speed ×2/÷2, Y freeze cut</pre></section>
+     A or L3 ×8, RB/LB speed ×2/÷2, Y freeze cut
+     walking: A jumps, L3 runs</pre></section>
     <section><h3>the link</h3><pre>?world=&amp;depth=&amp;detail=&amp;max=&amp;workers=&amp;eye=x,y,z
 ?world=lattice:1&amp;lattice=R,nx,ny,nz,gap,turns,axes,align
 ?world=kit:1&amp;kit=D,libs,ornaments,ground,colour
 ?world=caves:&lt;seed&gt;&amp;depth=10..12   (scatter:, lattice:, kit: the same)
 ?world=clay&amp;clay=D,lump,shape,ground   (lump 0: flat ground, or empty without ground)
 ?world=dungeon:&lt;seed&gt;&amp;dungeon=D,floors
-?hud=1 opens with the panels   ?wire=1 with the wireframe
+?hud=1 opens with the panels   ?wire=1 with the wireframe   ?walk=1 walking
 ?quiet draws once converged   ?selftest runs streamSelftest()
 ?ray=off|density|0..6 (raster only by default)   ?rule=shadow|any|adaptive (shadow by default)
 ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
@@ -326,7 +333,7 @@ import { GLSL_RAY, GLSL_RAY_ATTR, TREE_TEXELS, TREE_W, BRICK_ROW } from './ray-g
 import { createBrickPool, installPage, releasePage, buildCoverTree, KIND_RAY, KIND_RASTER, PAGE_WORDS, BRICK_WORDS,
          TREE_WORDS, classifyPagesCPU, traceCPU, hitAttrCPU, createHeap, ATTR_NONE, HEAP_W } from './ray-core.js';
 import { attrRGB, attrOf8 } from './attr-core.js';
-import { readPad, pickPad, PAD } from './pad-core.js';
+import { readPad, pickPad, PAD, BUTTON } from './pad-core.js';
 import { createOcclusion, nearEye, nearRadius, hiddenByTiles, OCCLUSION } from './occlusion-core.js';
 import { SHAPES, fieldOf, crustOf, CRUST } from './experiments/shapes.mjs';
 import { dagWorld, createActors, spawnNear, tickFliers, advanceFliers, regather, restHits, rescue, diffBox, trapped, mix as actorMix, FLIER, ONE as ACTOR_ONE, MAX_D as ACTOR_MAX_D } from './actor-core.js';
@@ -338,7 +345,8 @@ import { latticeDesc, latticeFromParam, latticeParam, budgetOf, maxCube, stackOf
 import { kitDesc, kitFromParam, kitParam, sideOf, KIT_LIMITS } from './kit-core.js';
 import { caveDesc } from './cave-core.js';
 import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS, GROUND_DEPTH } from './clay-core.js';
-import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
+import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, planFromTable, secretDoors, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
+import { createWalker, stepWalk, walkerEye, wishOf, lookBy, openWorld, withHoles, inside as walkerInside, settle as settleWalker, WALK } from './walk-core.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
@@ -1841,7 +1849,8 @@ function bindClay(){
 function showDungeon(){
   const d = state.dungeon, b = W && W.dungeon && dungeonParam(W.dungeon.desc) === dungeonParam(d) && W.dungeon.desc.seed === d.seed ? W.dungeon : null;
   const i = b?.info;
-  $('dungeonInfo').textContent = i ? `${i.rooms.toLocaleString()} rooms (${i.halls} halls two floors tall), ${i.stairs} stairs, ${i.tunnels.toLocaleString()} tunnels carved to join ${i.pieces.toLocaleString()} pieces, ${i.loops} loops\n` +
+  $('dungeonInfo').textContent = i ? `${i.rooms.toLocaleString()} rooms (${i.halls} halls two floors tall, ${i.tall} a floor and a half), ${i.stairs} stairs (${i.spirals} spiral), ${i.tunnels.toLocaleString()} tunnels carved to join ${i.pieces.toLocaleString()} pieces, ${i.loops} loops, ${i.pruned.toLocaleString()} dead ends pruned\n` +
+    `${i.bridges} bridges, ${i.pits} pits, ${i.secrets} secret doors, ${i.channels} corridors with water\n` +
     `${i.cells.toLocaleString()} cells: ${i.roomCells.toLocaleString()} room, ${i.corrCells.toLocaleString()} corridor; planned in ${i.planMs} ms, ${W.nodes.toLocaleString()} nodes (${b.tiles} tiles)` : '';
 }
 function fillDungeon(){
@@ -2402,7 +2411,7 @@ function showPanels(){
   // (The block tool held the pointer's lock until onelog-plan step 3, and the controls
   // and buttons hid under it. Both tools have a free cursor now.)
   $('ctl').hidden = !hudOn;
-  $('hudToggle').hidden = $('wireToggle').hidden = $('aoToggle').hidden = $('helpToggle').hidden = false;
+  $('hudToggle').hidden = $('wireToggle').hidden = $('aoToggle').hidden = $('helpToggle').hidden = $('walkToggle').hidden = false;
   $('hudToggle').textContent = hudOn ? 'hide HUD (H)' : 'show HUD (H)';
 }
 function setHud(on){
@@ -2446,6 +2455,10 @@ addEventListener('keydown', e => {
   if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey){ e.preventDefault(); openHelp(); return; }
   if (editKey(e)) return;
   keys.add(e.code);
+  // Walking (docs/dungeon-log.md §11): C between the walk and the fly, space jumps (and
+  // mustn't press whatever button has the focus).
+  if (e.code === 'KeyC' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) setWalk(!walk.on);
+  if (e.code === 'Space' && walk.on) e.preventDefault();
   if (e.code === 'KeyF') toggleFreeze();
   if (e.code === 'KeyH' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) setHud(!hudOn);
   if (e.code === 'KeyT' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) setWire(!state.wire);
@@ -2499,12 +2512,15 @@ function camTo(c){
 }
 // One gesture's move: orbit and pan at once, a dolly into what's waiting for move() to ease.
 function cameraBy(mode, dx, dy){
+  // Walking, a drag of either button looks where you stand, and nothing dollies (a dolly
+  // would move the eye the walker stands at).
+  if (walk.on){ if (mode !== 'dolly') lookTo(dx, dy); return; }
   const R = orbitRadius();
   if (mode === 'orbit') camTo(camera.orbit(cam, R, dx, dy, innerHeight));
   else if (mode === 'pan') camTo(camera.pan(cam, R, dx, dy, innerHeight));
   else if (mode === 'dolly') orbitCam.pending = camera.addPending(orbitCam.pending, -dy * camera.CAMERA.drag);
 }
-const dollyBy = s => { orbitRadius(); orbitCam.pending = camera.addPending(orbitCam.pending, s); };
+const dollyBy = s => { if (walk.on) return; orbitRadius(); orbitCam.pending = camera.addPending(orbitCam.pending, s); };
 // The fly keys' speed, voxels a second: the world's local scale (§9.3) at alt-wheel's multiple.
 const flySpeed = () => Math.min(W.side / 3, Math.max(2, view.clear)) * cam.speedMul;
 const pushThreshold = () => 0.5 * orbitCam.scale * cam.speedMul;
@@ -2517,12 +2533,82 @@ function cameraEase(dt){
   camTo(camera.dolly(cam, orbitCam.radius, step, { threshold: pushThreshold(), maxRadius: 8 * W.side }));
   if (!orbitCam.pending) saveView();
 }
+/* ---- walking (docs/dungeon-log.md §11) --------------------------------------------
+   Minecraft's way: C turns it on and off, flying stays the default. Every decision
+   is walk-core.js's (held in Node, test/walk-core.test.js); this hands it the keys
+   and the world and puts the eye where the walker's is.
+
+   **The world** is the log's root (as the actors' and the aim's: a block placed on
+   you lifts you at once, not at the flip), as actor-core's dagWorld asks it, with
+   outside the world air beside and above and solid below, and the dungeon's secret
+   doors as holes (dungeon-core's secretDoors, from the table, so a file of one has
+   them too). It's made again when the root or the world changes.
+
+   **The eye is the walker's.** Each frame the eye is put at walkerEye; if anything
+   else moved it in between (a link, a new world, a seed, the home view, a selftest),
+   the walker is put where the eye now is, and falls from there. The mouse looks
+   (lookBy) instead of orbiting: a drag of either button, or with the pointer locked
+   by a click (Esc frees it), the mouse alone. The wheel doesn't dolly. Edit mode
+   still works: the tools aim from the eye as they do flying. */
+const walk = { on: params.get('walk') === '1', w: null, eye: null, world: null, of: null, store: null, root: null, holes: 0, moving: false, note: '' };
+function walkWorld(){
+  const root = W.edit ? W.edit.log.root : W.root;
+  if (walk.of !== W || walk.store !== W.store || walk.root !== root){
+    let holes = [];
+    if (W.colour?.kind === 'dungeon' && W.colour.table){ try { holes = secretDoors(planFromTable(W.colour, W.colour.table)); } catch (e){ console.warn('no secret doors:', e.message); } }
+    walk.world = openWorld(withHoles(dagWorld(W.store, root, W.D).solid, holes), W.side);
+    walk.of = W; walk.store = W.store; walk.root = root; walk.holes = holes.length;
+  }
+  return walk.world;
+}
+function setWalk(on){
+  if (on && W && W.D > ACTOR_MAX_D){ walk.note = `no walking past D = ${ACTOR_MAX_D}`; on = false; }
+  else walk.note = '';
+  walk.on = on; walk.w = null; walk.eye = null; walk.moving = false;
+  keys.delete('Space');
+  if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
+  if (on) orbitCam.pending = 0;
+  $('walkToggle').classList.toggle('on', on);
+  $('walkToggle').textContent = on ? 'fly (C)' : 'walk (C)';
+  linkFlag('walk', on);
+  if (on) say(edit.on ? 'walking: WASD, space jumps, shift runs, a drag looks (C flies)' : 'walking: WASD, space jumps, shift runs; click to look with the mouse (C flies)');
+  else if (walk.note) say(walk.note); else say('flying (C walks)');
+}
+const lookTo = (dx, dy) => { const l = lookBy(cam, dx, dy, innerHeight); cam.yaw = l.yaw; cam.pitch = l.pitch; };
+// One frame of walking, dt in ms. `p` is the pad's reading (or null).
+function walkStep(dt, p){
+  const world = walkWorld(), e = cam.eye;
+  if (!walk.w || !walk.eye || walk.eye.some((v, a) => v !== e[a])){ walk.w = createWalker(e); settleWalker(walk.w, world); }
+  let fw = 0, st = 0;
+  if (keys.has('KeyW')) fw += 1; if (keys.has('KeyS')) fw -= 1;
+  if (keys.has('KeyD')) st += 1; if (keys.has('KeyA')) st -= 1;
+  if (p){ fw += p.move[1]; st += p.move[0]; }
+  const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || !!(p && p.held[BUTTON.L3]);
+  const jump = keys.has('Space') || !!(p && p.held[BUTTON.A]);
+  stepWalk(walk.w, world, { move: wishOf(cam.yaw, fw, st), sprint, jump }, dt / 1000);
+  const eye = walkerEye(walk.w);
+  for (let a = 0; a < 3; a++) e[a] = eye[a];
+  walk.eye = e.slice();
+  // The link keeps the eye when the walker comes to rest, as a drag's release does.
+  const moving = Math.hypot(...walk.w.v) > 0.01 || !walk.w.ground;
+  if (walk.moving && !moving) saveView();
+  walk.moving = moving;
+}
+// For test/browser/walk.test.js: what walking is doing, and an eye moved from outside (as a link or a selftest moves it).
+window.__walk = {
+  state: () => ({ on: walk.on, ground: walk.w ? walk.w.ground : null, p: walk.w ? walk.w.p.slice() : null, lift: walk.w ? walk.w.lift : 0,
+                  eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch, holes: walk.holes, url: new URLSearchParams(location.search).get('walk'), height: innerHeight }),
+  eyeTo: e => { cam.eye = e.slice(); },
+};
 const touchPair = () => {
   const t = [...orbitCam.pointers.values()].filter(p => p.touch);
   return t.length === 2 ? { x: (t[0].x + t[1].x) / 2, y: (t[0].y + t[1].y) / 2, distance: Math.hypot(t[0].x - t[1].x, t[0].y - t[1].y) } : null;
 };
 canvas.addEventListener('pointerdown', e => {
   if (edit.on) return;
+  // Walking: a press locks the pointer, and the mouse looks without a button held, as in
+  // a game (Esc frees it). Edit mode's tools keep a free cursor, as they always have.
+  if (walk.on && e.pointerType === 'mouse' && e.button === 0 && document.pointerLockElement !== canvas) canvas.requestPointerLock?.();
   const mode = e.pointerType === 'touch' ? 'orbit' : camera.modeOf(e.button, e.shiftKey);
   if (!mode) return;
   if (e.button === 1) e.preventDefault();     // no autoscroll
@@ -2539,6 +2625,10 @@ canvas.addEventListener('pointermove', e => {
   if (before && after){ const g = camera.pinchOf(before, after); dollyBy(g.log); cameraBy('pan', g.dx, g.dy); }
   else if (orbitCam.pointers.size === 1) cameraBy(p.mode, dx, dy);
 });
+document.addEventListener('mousemove', e => {
+  if (walk.on && document.pointerLockElement === canvas && !edit.on) lookTo(e.movementX, e.movementY);
+});
+document.addEventListener('pointerlockchange', () => { $('crosshair').hidden = document.pointerLockElement !== canvas; if (!$('crosshair').hidden) orbitCam.pointers.clear(); });
 const pointerEnd = e => {
   if (!orbitCam.pointers.delete(e.pointerId)) return;
   if (canvas.hasPointerCapture?.(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
@@ -3777,6 +3867,8 @@ function bindControls(){
   $('wireToggle').addEventListener('click', e => { e.currentTarget.blur(); setWire(!state.wire); });
   $('aoToggle').addEventListener('click', e => { e.currentTarget.blur(); setSSAO(!state.ssao); });
   $('aoToggle').classList.toggle('on', !!state.ssao);
+  $('walkToggle').addEventListener('click', e => { e.currentTarget.blur(); setWalk(!walk.on); });
+  $('walkToggle').classList.toggle('on', walk.on); $('walkToggle').textContent = walk.on ? 'fly (C)' : 'walk (C)';
   $('detail').value = state.detail; $('detailV').textContent = state.detail;
   $('max').value = String(state.max); $('rule').value = state.rule; $('color').value = String(state.color);
   $('cache').value = String(state.cache); $('seams').value = state.seams ? '1' : '0';
@@ -4165,6 +4257,10 @@ function move(dt){
     cam.yaw -= p.look[0] * dt * PAD.YAW;
     cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + p.look[1] * dt * PAD.PITCH));
   }
+  if (keys.has('ArrowLeft')) cam.yaw += dt * 0.0015; if (keys.has('ArrowRight')) cam.yaw -= dt * 0.0015;
+  if (keys.has('ArrowUp')) cam.pitch = Math.min(1.55, cam.pitch + dt * 0.0012);
+  if (keys.has('ArrowDown')) cam.pitch = Math.max(-1.55, cam.pitch - dt * 0.0012);
+  if (walk.on){ walkStep(dt, p); return; }
   const boost = keys.has('ShiftLeft') || keys.has('ShiftRight') || (p && p.boost);
   cameraEase(dt);
   const base = flySpeed() * (boost ? 8 : 1);
@@ -4175,9 +4271,6 @@ function move(dt){
   if (keys.has('KeyW')) add(f, 1); if (keys.has('KeyS')) add(f, -1);
   if (keys.has('KeyD')) add(r, 1); if (keys.has('KeyA')) add(r, -1);
   if (keys.has('KeyE')) add([0, 1, 0], 1); if (keys.has('KeyQ')) add([0, 1, 0], -1);
-  if (keys.has('ArrowLeft')) cam.yaw += dt * 0.0015; if (keys.has('ArrowRight')) cam.yaw -= dt * 0.0015;
-  if (keys.has('ArrowUp')) cam.pitch = Math.min(1.55, cam.pitch + dt * 0.0012);
-  if (keys.has('ArrowDown')) cam.pitch = Math.max(-1.55, cam.pitch - dt * 0.0012);
   for (let a = 0; a < 3; a++) cam.eye[a] += m[a] * step;
 }
 
@@ -4443,7 +4536,7 @@ function hud(){
     (W.file ? `<span class="sec">file</span> ${W.file.fileName ? esc(W.file.fileName) : 'added here'}, ${k(W.voxels)} voxels, ${colourNote(W.file.colourStatus)}\n` : '') +
     (W.kit ? `<span class="sec">kit</span> ${W.kit.desc.libs.length ? `libraries ${W.kit.desc.libs.join(', ')}` : 'no libraries'}, ${W.kit.desc.ornaments} ornaments, ${W.kit.desc.ground ? 'ground and gravity' : 'floating'}, ` +
       `colour in level-${W.kit.desc.colourLevel} frames: ${k(W.voxels)} voxels, ${W.classes ? `${W.classes.toLocaleString()} Oh classes, ` : ''}${k(W.kit.dropped)} nodes pruned, a real store in ${W.kit.realMs.toFixed(1)} ms\n` : '') +
-    `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}\n` +
+    `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}  near ${view.near.toFixed(2)}  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}${walk.on && walk.w ? `  <span class="sec">walk</span> ${walk.w.ground ? 'on the ground' : 'in the air'}${walk.holes ? `, ${walk.holes} secret door halves` : ''}` : ''}\n` +
     `<span class="sec">cut</span> ${sel ? sel.leaves.length : 0} leaves + ${sel ? sel.nodes.size - sel.leaves.length : 0} split  (lod ${lods})${sel && sel.capped ? `  <span class="warn">capped ${sel.capped}</span>` : ''}\n` +
     `<span class="sec">resident</span> ${S.cache.size} chunks, ${mb(S.cacheBytes)}  missing ${missing}${state.cache ? '' : '  <span class="warn">tiny cache</span>'}\n` +
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
@@ -4762,6 +4855,38 @@ window.streamSelftest = async function streamSelftest(opts = {}){
       await run('the break undone', { until: isConverged });
       report.dungeon.edit = { kind, broke, changed: after.root !== root0, lost: n0 - after.voxels, undone: W.root === root0 && W.voxels === n0 };
       setEditMode(false); }
+    // Walking (docs/dungeon-log.md §11), by real key events through the page's own
+    // listener and move(): C walks, a fall from the opening view lands flush on the
+    // dungeon, W goes the way the eye looks, space jumps and comes back to the same
+    // floor, the walker follows an eye moved by anything else, C flies again and the
+    // eye stays put. Never inside, by walk-core's own test on the page's world.
+    { const v = defaultView(), key = (type, code) => dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
+      cam.eye = v.eye.slice(); cam.yaw = v.yaw; cam.pitch = v.pitch; keys.clear();
+      try {
+        key('keydown', 'KeyC'); key('keyup', 'KeyC');
+        const on = walk.on, y0 = cam.eye[1];
+        let insideAt = null, frames = 0;
+        const tick = () => { move(1000 / 60); frames++; if (walkerInside(walkWorld(), WALK, walk.w.p)) insideAt = walk.w.p.slice(); };
+        for (let i = 0; i < 900 && !(i > 5 && walk.w.ground && !walk.w.lift); i++) tick();
+        const landed = { ground: walk.w.ground, integer: Number.isInteger(walk.w.p[1]), fell: y0 - cam.eye[1] > 0,
+                         eyeIsWalker: walkerEye(walk.w).every((x, a) => x === cam.eye[a]) };
+        const p0 = walk.w.p.slice(), f = [Math.sin(cam.yaw), Math.cos(cam.yaw)];
+        key('keydown', 'KeyW'); for (let i = 0; i < 60; i++) tick(); key('keyup', 'KeyW');
+        const dx = walk.w.p[0] - p0[0], dz = walk.w.p[2] - p0[2], went = dx * f[0] + dz * f[1], aside = Math.abs(dx * f[1] - dz * f[0]);
+        for (let i = 0; i < 60; i++) tick();
+        const yj = walk.w.p[1]; let top = yj;
+        key('keydown', 'Space'); for (let i = 0; i < 4; i++) tick(); key('keyup', 'Space');
+        for (let i = 0; i < 120; i++){ tick(); top = Math.max(top, walk.w.p[1]); }
+        const jump = { rose: +(top - yj).toFixed(3), back: walk.w.p[1] === yj && walk.w.ground };
+        const e2 = [cam.eye[0] + 3, cam.eye[1] + 20, cam.eye[2]]; cam.eye = e2.slice(); tick();
+        const followed = walk.w.p[0] === e2[0] && walk.w.p[1] < e2[1] - WALK.eye;
+        const url = new URLSearchParams(location.search).get('walk'), holes = walk.holes;
+        key('keydown', 'KeyC'); key('keyup', 'KeyC');
+        const eyeBefore = cam.eye.slice();
+        move(1000 / 60);
+        report.dungeon.walk = { on, landed, went: +went.toFixed(2), aside: +aside.toFixed(2), jump, followed, url, holes, insideAt, frames,
+                                off: !walk.on, flyKept: cam.eye.every((x, a) => x === eyeBefore[a]), urlOff: new URLSearchParams(location.search).get('walk') };
+      } finally { if (walk.on) setWalk(false); keys.clear(); } }
     state.dungeon = savedDungeon; }
   report.glError = gl.getError();
   report.mode = pool.mode; report.completed = pool.completed; report.discarded = streamer.S.stats.discarded;
@@ -5886,7 +6011,7 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       { world: 'caves:1', depth: 10, pin: [386153834, 83692] },
       { world: 'clay', clay: clayDesc({ D: 20, lump: 64, ground: true }) },
       // The dungeon's colour is its descriptor and the plan's table (TBLE), like the scatter's.
-      { world: 'dungeon:1', dungeon: dungeonDesc({ D: 9, floors: 3, seed: 1 }), pin: [8632838, 1015] },
+      { world: 'dungeon:1', dungeon: dungeonDesc({ D: 9, floors: 3, seed: 1 }), pin: [8656926, 1210] },   // the second round's tiles (dungeon-log §10); 8632838 and 1015 before
       { world: 'shape:sphere', depth: 8 },
       { world: 'row:146', depth: 6 },
     ];
