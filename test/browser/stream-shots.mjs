@@ -73,6 +73,14 @@ export const SHOTS = {
   'caves-lava':        'world=caves:1&depth=12&eye=2137,544,1373&yaw=0.80&pitch=-0.45',
   'caves-water':       'world=caves:1&depth=12&eye=1788,1095,2761&yaw=0.98&pitch=-0.54',
   'caves-mouth':       'world=caves:1&depth=12&eye=2356,856,1837&yaw=-3.13&pitch=-0.1',
+  // The dungeon (docs/dungeon-log.md), D = 10, 4 floors, seed 1: the opening
+  // view (over the top floor's middle room), the whole top floor from high up.
+  'dungeon-opening':   'world=dungeon:1&dungeon=10,4',
+  'dungeon-above':     'world=dungeon:1&dungeon=10,4&eye=-180,700,-180&yaw=0.785&pitch=-0.6',
+  // Inside the ground floor: a hall two floors tall (5 × 5 cells at 16, 17) from
+  // its corner, its gallery along the walls; a stair's foot (cell 32, 3) looking up it.
+  'dungeon-hall':      'world=dungeon:1&dungeon=10,4&eye=262,10,278&yaw=0.785&pitch=0.15',
+  'dungeon-stair':     'world=dungeon:1&dungeon=10,4&eye=520,7,76&yaw=3.1416&pitch=0.25',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
