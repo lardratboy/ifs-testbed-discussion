@@ -180,16 +180,27 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   // joining changes these, so regenerate them from buildDungeon.
   t.diagnostic(`dungeon: ${JSON.stringify(r.dungeon)}`);
   const dg = r.dungeon;
-  assert.deepEqual([dg.first.param, dg.first.nodes, dg.first.voxels, dg.first.rooms, dg.first.stairs], ['9,3', 1015, 8632838, 71, 6], 'not the D = 9, 3-floor dungeon Node builds');
+  assert.deepEqual([dg.first.param, dg.first.nodes, dg.first.voxels, dg.first.rooms, dg.first.stairs], ['9,3', 1210, 8656926, 82, 6], 'not the D = 9, 3-floor dungeon Node builds');
   assert.equal(dg.first.select, 'dungeon:1', 'the world dropdown lost the dungeon');
   assert.ok(dg.first.ctlShown, 'the dungeon\'s controls are hidden');
   assert.equal(dg.first.url, '9,3', 'the permalink lost the descriptor');
   assert.deepEqual(dg.first.tools, ['blocks', 'scene'], 'the dungeon should take blocks and worlds');
   assert.ok(dg.first.words > 0, 'the dungeon streamed without colour words');
-  assert.deepEqual([dg.floors.param, dg.floors.nodes, dg.floors.voxels], ['9,4', 1059, 11610040], 'four floors through the control isn\'t Node\'s');
+  assert.deepEqual([dg.floors.param, dg.floors.nodes, dg.floors.voxels], ['9,4', 1263, 11615466], 'four floors through the control isn\'t Node\'s');
   assert.ok(dg.floors.eyeKept, 'a change of floors moved the eye');
-  assert.deepEqual([dg.seed2.seed, dg.seed2.world, dg.seed2.nodes, dg.seed2.voxels], [2, 'dungeon:2', 1062, 11713168], 'seed 2 isn\'t Node\'s');
+  assert.deepEqual([dg.seed2.seed, dg.seed2.world, dg.seed2.nodes, dg.seed2.voxels], [2, 'dungeon:2', 1341, 11547792], 'seed 2 isn\'t Node\'s');
   assert.deepEqual(dg.edit, { kind: 'blocks', broke: true, changed: true, lost: 1, undone: true }, 'a block broken out of the dungeon and undone');
+  // Walking (docs/dungeon-log.md §11): by real key events, held to walk-core's promises on the page's world.
+  const wk = dg.walk;
+  assert.ok(wk.on && wk.url === '1', 'C didn\'t start walking, or the link didn\'t say so');
+  assert.deepEqual(wk.landed, { ground: true, integer: true, fell: true, eyeIsWalker: true }, 'the fall from the opening view didn\'t land flush, with the eye the walker\'s');
+  // (A wall in the way slides the walker along it, so some of the second goes aside: 6.86 and 3.74 from the opening view.)
+  assert.ok(wk.went > 4 && wk.went > wk.aside, `W went ${wk.went} the way the eye looks and ${wk.aside} aside`);
+  assert.ok(wk.jump.rose > 3 && wk.jump.rose <= 3.25 && wk.jump.back, `space rose ${wk.jump.rose} and came back: ${wk.jump.back}`);
+  assert.ok(wk.followed, 'the walker didn\'t follow an eye moved by something else');
+  assert.ok(wk.holes > 0, 'the dungeon\'s secret doors aren\'t holes for the walker');
+  assert.equal(wk.insideAt, null, `the walker was inside the dungeon at ${wk.insideAt}`);
+  assert.ok(wk.off && wk.flyKept && wk.urlOff === null, 'C didn\'t go back to flying where the walker stood');
   // column parts by the workers, equal to Node's (buildCavesInParts,
   // caveDesc({ D: 10 }), pruned), opening inside the start chamber (the
   // nearest voxel is a wall, not the eye's own cell), with colour words.

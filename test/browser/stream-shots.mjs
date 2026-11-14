@@ -77,10 +77,21 @@ export const SHOTS = {
   // view (over the top floor's middle room), the whole top floor from high up.
   'dungeon-opening':   'world=dungeon:1&dungeon=10,4',
   'dungeon-above':     'world=dungeon:1&dungeon=10,4&eye=-180,700,-180&yaw=0.785&pitch=-0.6',
-  // Inside the ground floor: a hall two floors tall (5 × 5 cells at 16, 17) from
-  // its corner, its gallery along the walls; a stair's foot (cell 32, 3) looking up it.
-  'dungeon-hall':      'world=dungeon:1&dungeon=10,4&eye=262,10,278&yaw=0.785&pitch=0.15',
-  'dungeon-stair':     'world=dungeon:1&dungeon=10,4&eye=520,7,76&yaw=3.1416&pitch=0.25',
+  // Inside the ground floor: a hall two floors tall (4 × 4 cells at 53, 50) from
+  // its corner, its gallery along the walls and its bridge; a stair's foot (cell
+  // 34, 16) looking up it. Since the second round (dungeon-log §10; the views of
+  // the first round's were 262,10,278 and 520,7,76, which are rock now): the
+  // bridge from the gallery's end, a spiral stair from over the roofless top
+  // floor, straight down its shaft, a tall room, a pit from beside it, a corridor's
+  // water, and a secret door (the wall facing the eye, a shade darker).
+  'dungeon-hall':      'world=dungeon:1&dungeon=10,4&eye=852,10,804&yaw=0.785&pitch=0.15',
+  'dungeon-stair':     'world=dungeon:1&dungeon=10,4&eye=540,6,264&yaw=1.5708&pitch=0.25',
+  'dungeon-bridge':    'world=dungeon:1&dungeon=10,4&eye=851,24,845&yaw=1.816&pitch=-0.25&hud=0',
+  'dungeon-spiral':    'world=dungeon:1&dungeon=10,4&eye=181,84,243&yaw=0.785&pitch=-1.25&hud=0',
+  'dungeon-tall':      'world=dungeon:1&dungeon=10,4&eye=452,6,212&yaw=0.896&pitch=0.3&hud=0',
+  'dungeon-pit':       'world=dungeon:1&dungeon=10,4&eye=175,28,255&yaw=0.785&pitch=-0.55&hud=0',
+  'dungeon-water':     'world=dungeon:1&dungeon=10,4&eye=434,6,425&yaw=1.571&pitch=-0.2&hud=0',
+  'dungeon-secret':    'world=dungeon:1&dungeon=10,4&eye=512,6,212&yaw=1.3&pitch=0.05&hud=0',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
@@ -92,7 +103,8 @@ for (const [name, q] of Object.entries(SHOTS)){
   if (only && !only.test(name)) continue;
   // ?quiet: the page doesn't draw until converged, so admission isn't
   // held to SwiftShader's frame rate.
-  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${q}&quiet&hud=1` });
+  // The HUD shows unless the shot says hud=0 (the second round's dungeon tiles: the panels hid them).
+  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${q}&quiet${/(^|&)hud=0/.test(q) ? '' : '&hud=1'}` });
   await s.waitFor('window.__stream && window.__stream.cut && window.__stream.missing === 0 && window.__stream.pending === 0 && window.__stream.holes === 0',
                   { timeout: 600000, label: `${name} to converge` });
   await new Promise(r => setTimeout(r, 1500));       // a few more frames, and the HUD
