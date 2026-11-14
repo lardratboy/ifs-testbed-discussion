@@ -43,3 +43,15 @@ Mutants, each caught: the lock leaving the controls up; the button keeping the f
 The fps check runs a page held to 200 ms a frame and needs a reading under 6, which `frameMs` can't reach.
 
 `stream-shots.mjs` and `edit-shots.mjs` pass `hud=1`, so new shots stay comparable with the ones already in `docs/images`.
+
+## The keys in a dialog (2026-11-13)
+
+The keys and the link's options sat at the foot of the controls panel, one `white-space:pre` block. Its longest lines (the `?ray=…` options) are about 900 px, so they ran out of the 330 px panel and over the world.
+
+They're a dialog now, `#helpModal`, built like the row picker (docs/world-picker.md): a dimmed backdrop, a panel `min(720px, 100vw − 32px)` wide and at most 86vh tall that scrolls, and four sections (the camera and the view, edit mode, a gamepad, the link). The text is `pre-wrap` with `overflow-wrap:anywhere`, so the indents stay and a link with no spaces still breaks inside the panel. The longest line was split at a space, so the wrap doesn't cut an option in two at this width.
+
+- Open it with `keys (?)` in the top-right corner (it shows with the panels hidden) or with `?`.
+- Close it with ×, Esc, `?`, or a press on the dimmed page around the panel. A press inside the panel leaves it open.
+- While it's open, the page's keys are its own, as under the row picker, so nothing flies.
+
+`picker.test.js` holds it with real keys and mouse: no box in the panel wider than its client box, the panel 16 px inside the window at 1000 and at 380 wide, W doesn't fly, and each way to close works. Then 7 mutants (`HELP_MUTANTS`, `mutant-help-<k>.html`), each caught: lines unwrapped, a fixed width, keys flying under it, `?` doing nothing, × doing nothing, a press around it doing nothing, and a press inside closing it. The fixed width needed the gutter check: a flex parent shrinks a 720 px panel to the window's width, so only the missing 16 px gives it away.
