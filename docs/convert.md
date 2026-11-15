@@ -57,6 +57,16 @@ After the refactor, `mesh-vdag.mjs` gives the same bytes as before for helmet_no
 
 ## Questions
 
+Answered 2026-11-14: the page stays as built. The checks and the other dials stay in the CLI (`mesh-vdag.mjs`), and it's one file a depth, since people will come with a size in mind.
+
 1. Should the page run the script's checks too, as a "check" box? A D = 8 dense check takes a few seconds.
+
+[BPT: I think we can leave that to the CLI tool for now ]
+
 2. One file holding every depth (the viewer opens several worlds from one file onto its shelf), or one a depth as now?
+
+[BPT: one depth at a time is fine for now I suspect people will have a size in mind when they use it ]
+
 3. Should the page offer the script's other dials (`--hollow`, `--mode=centres`)? Both are left out: hollow loses at coarse lods (lodacne.md), and centres has no bake.
+
+[BPT: I think the tool is fine without those they can always use the CLI tool if they need it]
