@@ -239,12 +239,13 @@ Asked for 2026-11-14: "add a FPS/Minecraft style movement controller (I want to 
 | WASD | fly the way you look | walk on the ground the way you face (the pitch doesn't matter) |
 | E / Q | up / down | nothing |
 | space | nothing | jump (hold it to jump again on landing) |
-| shift | ×8 | run, ×1.75 |
+| shift | ×8 | run, ×1.75 (and climb ×1.75) |
+| alt (option), held | nothing (alt-wheel is the fly speed) | climb: push into a wall to go up it, stay still beside one to hang (§11.4) |
 | left drag | orbit the point in the middle of the view | look, where you stand |
 | right drag | pan | look |
 | wheel | dolly, through walls | nothing (alt-wheel is still the fly speed) |
 | a click | nothing | locks the pointer: the mouse looks, as in a game, with a crosshair. Esc frees it |
-| pad | L stick, R stick, triggers up and down, A ×8 | L stick walks, R stick looks, A jumps, L3 runs |
+| pad | L stick, R stick, triggers up and down, A ×8 | L stick walks, R stick looks, A jumps, L3 runs, RT held climbs |
 
 Edit mode works while walking, which is close to Minecraft: break and place blocks as you go. Its tools keep their free cursor, as they have since 2026-11-12, so in edit mode a drag looks and a click doesn't lock the pointer.
 
@@ -291,7 +292,8 @@ Every decision is in a pure core, so Node can hold it to a dense world:
   - it falls down a pit to the room below;
   - it goes through a secret door with the holes, and stops flush against it without them.
 - The wish and the look against the page's camera: forward is `fwd()`, strafe its right, and a diagonal is no faster.
-- **12 mutants**, each caught. They cover: no step up, steps of two, no snap down, a loose clamp, a short layer test, air jumps, never settling, holes ignored, a hole cut short, no floor outside, outside solid, and strafe backwards.
+- **Climbing by hand** (§11.4).
+- **12 mutants**, each caught. They cover: no step up, steps of two, no snap down, a loose clamp, a short layer test, air jumps, never settling, holes ignored, a hole cut short, no floor outside, outside solid, and strafe backwards. Climbing added 11 more (§11.4).
 
 `streamSelftest`'s dungeon step drives it through the page's own key listener and `move()` (`stream.test.js`):
 - `C` walks, and the link says so;
@@ -306,9 +308,49 @@ Every decision is in a pure core, so Node can hold it to a dense world:
 ### 11.3 What walking doesn't do
 
 - **No flying from walking** (Minecraft's double-tap of space). `C` is the switch.
-- **No crouching, swimming or ladders.** Water and lava are floor, a voxel down in a channel.
+- **No crouching or swimming.** Water and lava are floor, a voxel down in a channel. Climbing (§11.4) works on any wall, so there are no ladders as such.
 - **One size in every world.** A walker 4.5 voxels tall is a person in the dungeon and a speck on clay at D = 20.
 - **Actors don't use the secret doors**, and they don't collide with the walker. They keep their personal space from the eye, as before.
+
+### 11.4 Climbing (2026-11-14)
+
+Asked for 2026-11-14: "let's add a key modifier to our walking that allows us to climb walls. when using the walk camera in kit worlds the inability to climb walls means you can't just navigate anywhere."
+
+**Hold Alt (Option on a Mac), or the pad's RT, and push into a wall: the walker goes up it.** At the top the wall ends, the push carries the box over the lip, and it lands on top. Beside a wall in the air, held but not pushing into it, the walker hangs where it is. Let go and it falls. Shift climbs ×1.75, as it runs.
+
+| | Alt held |
+|---|---|
+| pushing into a wall beside you (W, or any wish with a component into it) | up at 8 voxels a second, no gravity; sliding along the wall as on the ground |
+| beside a wall in the air, not pushing | hang, still |
+| on the ground, not pushing | nothing: you stand |
+| a jump beside a wall | rises its full 3.25, then hangs at the top |
+| an overhang above | the climb stops flush under it, as a ceiling stops a jump. Let go, or slide along the wall to get round it |
+| no wall | nothing: you walk |
+
+**Why Alt.** It's a modifier, so W, A, S and D still steer while you hold it, and nothing else in the walk uses it (alt-wheel is the fly speed, and the wheel does nothing while walking). Shift already runs. Ctrl was the other choice, but ctrl-W closes the tab on Windows and Linux before a page can stop it. Alt's press and release are `preventDefault`ed while walking, so Firefox on Windows doesn't open its menu bar on the release. E, the fly keys' "up", would be a one-line change if a held letter feels better than a modifier.
+
+**How it works (walk-core.js's `climbOf`, each substep, before the vertical move).** A wall is *beside* the box when the box's face lies exactly on a voxel face and the layer of voxels beyond that face, across the box's height and width, is solid. The dyadic sizes are what make "exactly" work: a box stopped against a wall at L has its face at (L − 0.75) + 0.75 = L, with no rounding. So a walker is moved only by a wall it really touches, and a wall 0.4 away holds nothing. Then:
+- `'up'`: climb is held and a wish component of more than 0.1 (so a pad's drift and a nearly parallel slide don't count) points into a wall beside the box. The vertical velocity is `climb`, and gravity is off.
+- `'hang'`: climb is held, the walker isn't on the ground and isn't rising, and there's a wall beside it on any of its four sides. The vertical velocity is 0. "Not rising" is what lets a jump beside a wall reach its top first; the walker then hangs a hair below the apex, in the substep where its rise ends.
+- Otherwise it falls as before.
+
+Every move is still `moveAxis`'s, flush and never inside. The random worlds now hold climb down 40% of the time and are never inside. On a wall the horizontal velocity eases at the ground's rate, not the air's, so a walker slides along a wall it climbs as it walks, and over the lip it lands well onto the top. At 60 Hz the feet end 1.13 voxels past the face; at the air's rate it was 0.32, on the edge.
+
+**The tests.** `test/walk-core.test.js` has a tower 20 tall with an overhang off one face:
+- climb held on open ground walks as before;
+- up the face at exactly 8 voxels a second, frame by frame, over the lip, and first standing more than a voxel past the face;
+- shift climbs at 14;
+- hanging on the other face (the wall on the walker's −x side), still for 60 frames, then falling to the floor when let go;
+- a jump beside the wall rises 3.25 and hangs still within 0.05 of its top;
+- standing by the wall with climb held stays on the ground, not climbing;
+- a fall 0.4 from the wall reaches the floor;
+- the overhang stops the head flush at 16.
+
+**11 more mutants**, each caught: no climbing, climbing without a wall, climbing the far wall, no hang, hanging on the ground, hanging while rising, hanging on one side only, a wall a hair away, climbing at walking speed, no climbing run, soft on the wall.
+
+`test/browser/walk.test.js` holds Alt (a real key, with W pressed under it as a modifier) and W in the D = 9 dungeon until the walker meets a wall and is more than a voxel up it, climbing. Then it lets Alt go and checks the walker comes down to stand. Two more page mutants are caught: Alt not read, and climb not handed to `stepWalk`.
+
+**What it doesn't do.** It doesn't climb down: let go to drop, since there's no fall damage. It doesn't get round an overhang: stopped under one, you hang until you let go or slide sideways. It doesn't climb a world's outer edge from outside, because outside is air.
 
 ## 12. Questions
 
