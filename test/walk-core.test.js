@@ -14,15 +14,16 @@
      and solid below.
    - **Climbing by hand.** With climb held, a wall pushed into is climbed at
      `climb` voxels a second (shift's multiple too), the walker goes over
-     the lip and lands more than a voxel onto the top; held beside a wall in
-     the air without pushing it hangs, on either side, and a jump beside one
-     rises its full height first; let go, it falls; a wall a hair away (not
-     flush) holds nothing; on open ground, or standing by a wall, climb held
-     changes nothing; an overhang stops the climb flush under it.
+     the lip and lands more than a voxel onto the top; a climb that stops
+     pushing hangs, on either side, and strafes along the wall; let go, it
+     falls; a hang never starts by itself (a jump beside a wall, a run along
+     one off a ledge); a wall a hair away (not flush) holds nothing; on open
+     ground, standing by a wall, or running up a stair, climb held changes
+     nothing; an overhang stops the climb flush under it.
    - **The dungeon on foot.** The real D = 8 dungeon (dungeon-core, its DAG
      through actor-core's dagWorld): the walker, steered by waypoints, climbs
      every straight and spiral stair from its lower floor's mouth to its
-     upper floor's and back down, crosses a bridge without falling, falls
+     upper floor's and back down, and up again at a run (which climbs walls), crosses a bridge without falling, falls
      down a pit to the room below, and goes through a secret door with the
      holes and not without them.
 
@@ -68,12 +69,12 @@ const frames = (M, w, world, n, input, dt = 1 / 60, each) => { for (let i = 0; i
 const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
 
 /* Steer to (x, z) along the ground: the wish is the way there, until within r. */
-function steer(M, w, world, x, z, { r = 0.25, max = 900, check } = {}){
+function steer(M, w, world, x, z, { r = 0.25, max = 900, check, run = false } = {}){
   for (let i = 0; i < max; i++){
     const dx = x - w.p[0], dz = z - w.p[2], l = Math.hypot(dx, dz);
     if (l < r) return true;
     const k = Math.min(1, l / 1.5);   // slow down at the end, so a waypoint isn't overrun
-    M.stepWalk(w, world, { move: [dx / l * k, dz / l * k] }, 1 / 60);
+    M.stepWalk(w, world, { move: [dx / l * k, dz / l * k], sprint: run, climb: run }, 1 / 60);
     check?.(w);
   }
   return false;
@@ -180,15 +181,31 @@ async function suite(M, { quick = false } = {}){
       frames(M, wk, tw.solid, 30, { climb: true });
       const y = wk.p[1];
       frames(M, wk, tw.solid, 60, { climb: true }, 1 / 60, () => { if (wk.p[1] !== y || !wk.climbing) throw new Error(`hanging: slid from ${y} to ${wk.p[1]}`); });
+      // Strafing along the wall while it hangs: across, at the same height, still on it.
+      const z0 = wk.p[2];
+      frames(M, wk, tw.solid, 30, { move: [0, 1], climb: true }, 1 / 60, () => { if (wk.p[1] !== y || wk.p[0] !== 30 + o.half) throw new Error(`strafing on the wall: at ${wk.p}`); });
+      if (!(wk.p[2] > z0 + 2)) throw new Error(`strafing on the wall went ${wk.p[2] - z0}`);
       frames(M, wk, tw.solid, 90, {});
       if (wk.p[1] !== 4 || !wk.ground) throw new Error(`let go: at y ${wk.p[1]}, not on the floor`); }
-    // A jump beside the wall rises its full height, then hangs at the top.
+    // A jump beside the wall with climb held rises its full height and comes back down: no hang without a climb.
     { const wk = stand(19.25, 10.5);
-      // It hangs in the substep its rise ends, so a hair (within a substep's fall) under the top.
-      let top = 0; const ys = [];
-      frames(M, wk, tw.solid, 60, i => ({ jump: i === 0, climb: true }), 1 / 60, () => { top = Math.max(top, wk.p[1]); ys.push(wk.p[1]); });
+      let top = 0;
+      frames(M, wk, tw.solid, 60, i => ({ jump: i === 0, climb: true }), 1 / 60, () => { top = Math.max(top, wk.p[1]); });
       if (!(top > 4 + o.jump - 0.15)) throw new Error(`a jump by the wall with climb held rose ${top - 4}`);
-      if (wk.ground || !(top - wk.p[1] < 0.05) || ys.slice(-30).some(y => y !== wk.p[1])) throw new Error(`after the jump: at ${wk.p[1]}, not hanging still at its top ${top}`); }
+      if (wk.p[1] !== 4 || !wk.ground) throw new Error(`a jump by the wall with climb held hung at ${wk.p[1]}`); }
+    // A run along the tower's −z face (z = 0 is the world's edge, solid) off its +x end: a fall, not a hang.
+    { const wk = M.createWalker([22.5, 24 + o.eye, 0.75]);
+      frames(M, wk, tw.solid, 10, {});
+      // Until it's off the end (x 30.75), then falling with climb still held (the far edge, x = 48, is a wall too).
+      frames(M, wk, tw.solid, 120, i => wk.p[0] < 31 ? { move: [1, 0], climb: true, sprint: true } : { climb: true, sprint: true });
+      if (wk.p[1] !== 4 || !(wk.p[0] > 30.75 && wk.p[0] < 40)) throw new Error(`a run along a wall off a ledge: at ${wk.p}, hung`); }
+    // A run up a stair of one voxel a step: on the ground all the way, the steps never climbed.
+    { const st = denseWorld(48, (x, y, z) => y < 4 || (x >= 10 && x < 20 && y < 4 + (x - 9)) || (x >= 20 && y < 14));
+      const wk = M.createWalker([5.5, 4 + o.eye, 8.5]);
+      frames(M, wk, st.solid, 10, {});
+      let off = 0;
+      frames(M, wk, st.solid, 120, { move: [1, 0], climb: true, sprint: true }, 1 / 60, () => { if (!wk.ground) off++; if (overlaps(st.at, o, wk.p)) throw new Error('inside the stair'); });
+      if (wk.p[1] !== 14 || off > 2) throw new Error(`a run up a stair: at y ${wk.p[1]}, off the ground ${off} frames`); }
     // Standing by the wall with climb held and no push: on the ground, not climbing.
     { const wk = stand(19.25, 10.5);
       frames(M, wk, tw.solid, 30, { climb: true }, 1 / 60, () => { if (wk.p[1] !== 4 || !wk.ground || wk.climbing) throw new Error('standing by the wall with climb held left the ground'); }); }
@@ -224,7 +241,7 @@ async function suite(M, { quick = false } = {}){
   const { N, codes } = plan, kindAt = c => DG.TILES[codes[c] >> DG.CODE_SHIFT];
   const never = wk => { if (M.inside(world, o, wk.p)) throw new Error(`inside the dungeon at ${wk.p}`); };
   const put = (x, y, z) => { const wk = M.createWalker([x, y + o.eye, z]); frames(M, wk, world, 30, {}); return wk; };
-  const route = (wk, pts, what) => { for (const [x, z] of pts) if (!steer(M, wk, world, x, z, { check: never })) throw new Error(`${what}: stuck at ${wk.p.map(v => v.toFixed(2))} on the way to ${x}, ${z}`); };
+  const route = (wk, pts, what, run = false) => { for (const [x, z] of pts) if (!steer(M, wk, world, x, z, { check: never, run })) throw new Error(`${what}: stuck at ${wk.p.map(v => v.toFixed(2))} on the way to ${x}, ${z}`); };
   for (const s of plan.seeds.stairs){
     const e = [DG.DX[s.d], DG.DZ[s.d]], c0 = [s.x * 16 + 8, s.z * 16 + 8], y0 = 16 * s.f + 2;
     // From 3 into the lower mouth's cell, to 3 into the upper mouth's, and back.
@@ -250,6 +267,10 @@ async function suite(M, { quick = false } = {}){
     route(wk, pts.slice(0, -1).reverse().concat([s.spiral ? lowMouth : lowMouth]), `${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z}, down`);
     frames(M, wk, world, 30, {});
     if (!onFloor(wk.p[1], y0)) throw new Error(`${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z}: came down to y ${wk.p[1]}, not ${y0}`);
+    // And up again at a run, which climbs (the page's shift): the stair's walls rubbed on the way never climbed.
+    route(wk, pts, `${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z}, up at a run`, true);
+    frames(M, wk, world, 30, {});
+    if (!onFloor(wk.p[1], y0 + 16)) throw new Error(`${s.spiral ? 'spiral' : 'stair'} at ${s.x}, ${s.z}: ran up to y ${wk.p[1]}, not ${y0 + 16}`);
     climbed++;
   }
   if (seed !== 1) continue;
@@ -322,12 +343,11 @@ const MUTANTS = [
   ['hole cut short', 'if (H[a] > h[a + 3]){', 'if (H[a] > h[a + 3] + 1){'],
   ['no floor outside', 'if (lo[1] < 0) return true;', ''],
   ['outside solid', 'if (L[0] >= H[0] || L[1] >= H[1] || L[2] >= H[2]) return false;', 'if (L[0] >= H[0] || L[1] >= H[1] || L[2] >= H[2]) return true;'],
-  ['no climbing', 'const climb = input.climb ? climbOf(w, world, mv, wasGround || v[1] > 0) : null;', 'const climb = null;'],
+  ['no climbing', 'const climb = input.climb ? climbOf(w, world, mv, w.climbing) : null;', 'const climb = null;'],
   ['climb without a wall', "if (Math.abs(m) > PUSH && besideWall(w, world, a, Math.sign(m))) return 'up';", "if (Math.abs(m) > PUSH) return 'up';"],
   ['climb the far wall', "if (Math.abs(m) > PUSH && besideWall(w, world, a, Math.sign(m))) return 'up';", "if (Math.abs(m) > PUSH && besideWall(w, world, a, -Math.sign(m))) return 'up';"],
   ['no hang', "else if (climb === 'hang'){ v1 = 0; dy = 0; }", ''],
-  ['hangs on the ground', 'climbOf(w, world, mv, wasGround || v[1] > 0)', 'climbOf(w, world, mv, v[1] > 0)'],
-  ['hangs while rising', 'climbOf(w, world, mv, wasGround || v[1] > 0)', 'climbOf(w, world, mv, wasGround)'],
+  ['hangs without a climb', '  if (!holding) return null;\n', '\n'],
   ['hangs one side', 'for (const a of [0, 2]) for (const s of [-1, 1]) if', 'for (const a of [0, 2]) for (const s of [1]) if'],
   ['a wall a hair away', 'if (Math.abs(edge - L) > EPS) return false;', ''],
   ['climbs at walking speed', "v1 = o.climb * (input.sprint ? o.sprint : 1);", "v1 = o.speed * (input.sprint ? o.sprint : 1);"],
