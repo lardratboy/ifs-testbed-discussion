@@ -1,10 +1,12 @@
-# Instant voxels: a regular 3D scene, shown as crisp voxels (a discussion starter, 2026-11-14)
+# Instant voxels: a regular 3D scene, shown as crisp voxels (a discussion starter, 2026-11-14; parked the same day)
 
 *You asked, as pie in the sky: could a regular 3D scene stack (animations, collision detection and the rest) run as it always does, with what we've built voxelizing any scene into a crisp voxel look, at something like our D = 10 resolution?*
 
 *This doc is my thoughts, and a first sketch so the thoughts have numbers. The sketch ([../experiments/instant-sketch.mjs](../experiments/instant-sketch.mjs)) skins a real animated glTF, voxelizes every frame of its walk, and holds its records to `expandChunk`'s. Everything about the GPU is reasoning and says so. Numbers from older notes are cited where they're used.*
 
 *Recommendations are marked; §12 is the questions only you can answer.*
+
+*Parked (2026-11-14), your call after reading §12: the questions made you ask what you'd use it for, and nothing came up. Nothing was built beyond the sketch. The questions wait, unanswered, for a use to bring it back.*
 
 ## The short version
 
@@ -18,6 +20,7 @@
 - **Collision is the easy half.** What you see is what you hit, because box against DAG is what `walk-core.js` and `actor-core.js` already do. An animation never changes what a character collides as, which is how every engine treats a capsule.
 - **Voxelizing the whole scene every frame is possible and I wouldn't.** It throws away the cut, the lods and the cache, which are what make D = 10 to 20 drawable at all. It's a different renderer, on WebGPU compute.
 - **Recommended:** five steps (§11), each small, none needing anything outside core WebGL2. The first is a clip in a world file. The third is the live road, `instant-core.js`.
+- **Parked (2026-11-14).** No intended use yet, so no reason to build. If one comes, start from §12's first question, the look; most of the rest follows from it.
 
 ---
 
@@ -249,6 +252,8 @@ Each step is small, stays in core WebGL2, and leaves every existing frame as it 
 Not planned: voxelizing on the GPU, a physics engine, voxelizing the static scene at run time.
 
 ## 12. Questions for you
+
+*Unanswered: parked before they were (2026-11-14). A use for the idea is the question before these.*
 
 1. **Which look?** One lattice with whole-voxel moves (A), free rigid cubes at any angle (B), puppets (C), or a mix? My preference is A for characters and the axis-aligned part of B for things. This decides more than any other answer.
 2. **Stop-motion?** Poses at 12 to 15 Hz under a smooth camera, as a style. Or should a pose change every frame?
