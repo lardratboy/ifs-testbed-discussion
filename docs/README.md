@@ -403,3 +403,7 @@ Answered the same day: both tools only on clay and flat ground, the inside stays
 # The world menu
 
 2026-11-12, asked for before gizmo-plan step 5: [world-picker.md](world-picker.md). The menu listed sol-v4's 194 testbed rows one by one. It holds one entry for them now, plus the row on screen, and the entry opens a picker: a filter, a chip and a section an axis, the rows with fill variants as a table. `test/browser/picker.test.js` holds it to the rows worked out in the test, with 8 mutants.
+
+# Instant voxels
+
+2026-11-14, pie in the sky, a discussion starter with eight questions: [instantvoxels.md](instantvoxels.md). Could a regular 3D scene (skinned characters, clips, collision) run as it always does and be shown as crisp voxels? Yes, if "instant" is asked only of what moves. The static scene is a world file already. What moves is small (a person in a D = 10 scene is 18 to 74 voxels tall), and a crisp look caps what's worth voxelizing at about 256 voxels of height. Measured by `node experiments/instant-sketch.mjs` on a skinned goblin's walk: 3.9 ms a frame at 61 voxels tall, one thread, straight from triangles to chunk-core's records, which are `expandChunk`'s on every chunk; the road through the DAG costs 5 to 7 times that. A clip baked ahead is a flipbook (0.7 MB at that size). The open choice is the look: one lattice with whole-voxel moves and stop-motion poses, or rigid cubes at any angle. Nothing in the viewer changed.
