@@ -7,6 +7,9 @@
        the eye at the walker's (feet + 4 − lift);
      - a held W walks the way the eye faces on the ground; a held space jumps
        and comes back down;
+     - Alt (a real key, as a modifier) held with W: the walker meets a wall
+       and climbs it (walk-core's climbing, more than a voxel up); Alt let go,
+       it comes back down and stands;
      - a left drag looks where you stand, by lookBy written out here (yaw
        − dx · 2.4 / height), and a right drag the same; the wheel doesn't dolly,
        then or once you fly again;
@@ -54,9 +57,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function walkInput(s, { wait = 30000 } = {}){
   const ev = x => s.evaluate(x), st = () => ev('__walk.state()');
   const until = (cond, label) => s.waitFor(cond, { timeout: wait, label });
-  const VK = { KeyC: 67, KeyW: 87, Space: 32 }, KEY = { KeyC: 'c', KeyW: 'w', Space: ' ' };
-  const down = code => s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: KEY[code], windowsVirtualKeyCode: VK[code] });
-  const up = code => s.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: KEY[code], windowsVirtualKeyCode: VK[code] });
+  const VK = { KeyC: 67, KeyW: 87, Space: 32, AltLeft: 18 }, KEY = { KeyC: 'c', KeyW: 'w', Space: ' ', AltLeft: 'Alt' };
+  const down = (code, modifiers = 0) => s.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code, key: KEY[code], windowsVirtualKeyCode: VK[code], modifiers });
+  const up = (code, modifiers = 0) => s.send('Input.dispatchKeyEvent', { type: 'keyUp', code, key: KEY[code], windowsVirtualKeyCode: VK[code], modifiers });
   const press = async code => { await down(code); await up(code); };
   const mouse = (type, x, y, button = 'none', buttons = 0) => s.send('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: type === 'mouseMoved' ? 0 : 1 });
   const still = () => until(`(() => { const w = __walk.state(); return w.ground && !w.lift && Number.isInteger(w.p[1]); })()`, 'the walker to stand');
@@ -117,6 +120,17 @@ async function walkInput(s, { wait = 30000 } = {}){
     await still();
     const b = await st();
     assert.ok(Math.abs(b.p[1] - a.p[1]) <= 1, `a jump came down at ${b.p[1]}, from ${a.p[1]}`); }
+  // Alt held (as a modifier: W pressed under it), W held: on to a wall, and up it. A
+  // diagonal push climbs too, so any wall W meets will do. Alt let go: down to stand.
+  { const a = await st();
+    await down('AltLeft', 1); await down('KeyW', 1);
+    try {
+      await until(`(() => { const w = __walk.state(); return w.climbing && w.p[1] > ${a.p[1] + 1}; })()`, 'Alt and W to climb a wall');
+    } finally { await up('AltLeft'); }
+    await sleep(300); await up('KeyW');
+    await still();
+    const b = await st();
+    assert.ok(!b.climbing, 'still climbing with Alt let go'); }
   // An eye moved by something else: the walker goes there.
   { const a = await st(), to = [a.eye[0] + 2, a.eye[1] + 12, a.eye[2]];
     await ev(`__walk.eyeTo(${JSON.stringify(to)})`);
@@ -152,6 +166,8 @@ const WALK_MUTANTS = [
   ['no jump', "const jump = keys.has('Space') ||", "const jump = keys.has('KeyJ') ||"],
   ['the eye not followed', 'if (!walk.w || !walk.eye || walk.eye.some((v, a) => v !== e[a])){', 'if (!walk.w){'],
   ['no secret doors', 'holes = secretDoors(planFromTable(W.colour, W.colour.table));', 'holes = [];'],
+  ['no climb key', "const climb = keys.has('AltLeft') || keys.has('AltRight') ||", "const climb = keys.has('KeyJ') || keys.has('KeyK') ||"],
+  ['climb not handed in', '{ move: wishOf(cam.yaw, fw, st), sprint, jump, climb }', '{ move: wishOf(cam.yaw, fw, st), sprint, jump }'],
   ['no lock', "&& document.pointerLockElement !== canvas) canvas.requestPointerLock?.();", '&& false) canvas.requestPointerLock?.();'],
 ];
 test('the walk test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
