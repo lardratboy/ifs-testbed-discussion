@@ -9,9 +9,10 @@ ImGui. There are no classes beyond what ImGui and std need.
 **The short answer** (Apple M2 Max, 2026-11-15; the full table is
 [below](#the-numbers)):
 
-- **The chunk job is 3–4.5× faster in C++**, on one thread and on four, on
-  every world tried. Records and colour words are **byte for byte the same**
-  as the browser's job code on every cut measured.
+- **The chunk job is 2.6–7× faster in C++**, on one thread and on four:
+  3–4.5× on most worlds, 4.4–7× where a named colour field is most of the job
+  (the kit, the dungeon). Records and colour words are **byte for byte the
+  same** as the browser's job code on every cut measured (26 cuts, 13 worlds).
 - **The cut is 3–18× faster**, but it was already well under a millisecond in
   JS (0.05–0.6 ms).
 - **Loading is 2–35× faster per phase.** Counts are 13–35× faster (one typed
@@ -128,38 +129,43 @@ draws records in (attribute, gamut, lod, chunk, plain).
 ## The numbers
 
 Apple M2 Max (8 performance + 4 efficiency cores), Node 22.20, Apple clang 21
-at `-O3`, 4 threads, detail 4, the shadow rule, min of 3 reps, from `node cpp/poc/bench/compare.mjs`. The machine
-wasn't idle (load average about 3.7 throughout; a first run gave the same
-ratios to within 0.5×), so read the ratios rather
-than the milliseconds. "Same bytes" means the checksums agree.
+at `-O3`, 4 threads, detail 4, the shadow rule, min of 3 reps, from
+`node cpp/poc/bench/compare.mjs` with colour on. The machine wasn't idle
+(load average 4 to 6.5 during the run; earlier runs without colour gave the
+same ratios to within 0.5×), so read the ratios rather than the
+milliseconds. "Colour" is the field each world's words come from: baked,
+a named one (scatter, kit, dungeon), or gamut, which computes no words.
+"Same bytes" means the checksums agree. The last four worlds are
+`make-worlds.mjs`'s (the scatter-d10 there is today's, on the 8-voxel crust).
 
-This table was measured before the named colour fields were ported, so its
-kit and scatter rows are **without colour words**. With them, the same
-checksums agree in both languages on all six named-colour worlds tried (the
-kit at D = 10 and 12, the scatter old and new, the dungeon at D = 10 and 12),
-and one-thread job times there came out 3.2–6.9× faster in C++ (single runs,
-not this table's protocol).
-
-| world | eye | jobs | records + words | cut ms JS / C++ | 1 thread cold ms JS / C++ | warm ms JS / C++ | 4 threads ms JS / C++ | load ms JS / C++ | same bytes |
-|---|---|---:|---:|---:|---:|---:|---:|---:|:---:|
-| kit-d10 | view | 105 | 2.45M + 0.00M | 0.079 / 0.009 (9.1×) | 198.4 / 48.0 (**4.1×**) | 184.0 / 43.4 (4.2×) | 63.8 / 15.2 (**4.2×**) | 14.9 / 0.8 (19.6×) | yes |
-| kit-d10 | centre | 1316 | 29.60M + 0.00M | 0.605 / 0.170 (3.6×) | 2462.2 / 596.8 (**4.1×**) | 2444.5 / 589.4 (4.1×) | 632.3 / 157.6 (**4.0×**) |  | yes |
-| terrain-d10 | view | 115 | 0.58M + 0.00M | 0.083 / 0.009 (9.4×) | 347.8 / 92.7 (**3.7×**) | 209.3 / 50.3 (4.2×) | 116.5 / 30.7 (**3.8×**) | 31.0 / 4.5 (6.8×) | yes |
-| terrain-d10 | centre | 1205 | 2.05M + 0.00M | 0.574 / 0.150 (3.8×) | 1726.4 / 424.2 (**4.1×**) | 1417.6 / 328.1 (4.3×) | 499.4 / 125.5 (**4.0×**) |  | yes |
-| caves-d10 | view | 91 | 0.59M + 0.00M | 0.111 / 0.007 (16.6×) | 470.6 / 133.2 (**3.5×**) | 235.3 / 58.5 (4.0×) | 155.4 / 42.2 (**3.7×**) | 73.3 / 10.8 (6.8×) | yes |
-| caves-d10 | centre | 1214 | 3.39M + 0.00M | 0.456 / 0.151 (3.0×) | 3148.1 / 786.7 (**4.0×**) | 2581.1 / 604.9 (4.3×) | 883.2 / 224.0 (**3.9×**) |  | yes |
-| scatter-d10 | view | 79 | 0.62M + 0.00M | 0.096 / 0.006 (17.2×) | 286.3 / 82.6 (**3.5×**) | 154.7 / 38.3 (4.0×) | 81.7 / 23.6 (**3.5×**) | 65.5 / 11.9 (5.5×) | yes |
-| scatter-d10 | centre | 1177 | 3.39M + 0.00M | 0.500 / 0.147 (3.4×) | 1653.7 / 425.9 (**3.9×**) | 1326.9 / 304.7 (4.4×) | 456.0 / 116.9 (**3.9×**) |  | yes |
-| gyroid-d10 | view | 193 | 1.69M + 0.00M | 0.115 / 0.014 (8.1×) | 626.9 / 185.3 (**3.4×**) | 405.2 / 112.9 (3.6×) | 305.8 / 87.5 (**3.5×**) | 30.4 / 4.4 (6.9×) | yes |
-| gyroid-d10 | centre | 1195 | 5.85M + 0.00M | 0.605 / 0.160 (3.8×) | 2540.6 / 648.9 (**3.9×**) | 2328.7 / 577.2 (4.0×) | 856.9 / 221.6 (**3.9×**) |  | yes |
-| lattice-r-32-16--d10 | view | 94 | 2.21M + 0.00M | 0.110 / 0.006 (18.6×) | 882.8 / 342.0 (**2.6×**) | 223.4 / 67.9 (3.3×) | 305.5 / 111.1 (**2.7×**) | 411.2 / 111.2 (3.7×) | yes |
-| lattice-r-32-16--d10 | centre | 1033 | 18.43M + 0.00M | 0.342 / 0.114 (3.0×) | 3234.2 / 998.2 (**3.2×**) | 2127.6 / 529.7 (4.0×) | 967.4 / 306.9 (**3.2×**) |  | yes |
-| knight-d10 | view | 43 | 0.19M + 0.19M | 0.049 / 0.003 (18.1×) | 272.4 / 77.1 (**3.5×**) | 127.8 / 31.7 (4.0×) | 117.4 / 26.5 (**4.4×**) | 274.1 / 53.7 (5.1×) | yes |
-| knight-d10 | centre | 1023 | 3.06M + 3.06M | 0.372 / 0.104 (3.6×) | 3447.6 / 824.9 (**4.2×**) | 2844.7 / 620.9 (4.6×) | 985.3 / 242.6 (**4.1×**) |  | yes |
-| the-dwarf-d10 | view | 50 | 0.27M + 0.27M | 0.059 / 0.003 (18.5×) | 368.4 / 106.7 (**3.5×**) | 180.8 / 44.5 (4.1×) | 153.5 / 35.2 (**4.4×**) | 344.4 / 82.4 (4.2×) | yes |
-| the-dwarf-d10 | centre | 1243 | 3.81M + 3.81M | 0.464 / 0.152 (3.1×) | 4460.0 / 1066.2 (**4.2×**) | 3688.5 / 804.5 (4.6×) | 1271.9 / 303.0 (**4.2×**) |  | yes |
-| sands-location-d12 | view | 119 | 0.41M + 0.41M | 0.076 / 0.008 (9.8×) | 295.2 / 88.4 (**3.3×**) | 176.9 / 48.3 (3.7×) | 131.4 / 29.0 (**4.5×**) | 477.4 / 140.4 (3.4×) | yes |
-| sands-location-d12 | centre | 276 | 0.99M + 0.99M | 0.068 / 0.018 (3.9×) | 634.8 / 185.3 (**3.4×**) | 401.4 / 95.1 (4.2×) | 222.4 / 59.1 (**3.8×**) |  | yes |
+| world | colour | eye | jobs | records + words | cut ms JS / C++ | 1 thread cold ms JS / C++ | warm ms JS / C++ | 4 threads ms JS / C++ | load ms JS / C++ | same bytes |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|:---:|
+| kit-d10 | kit | view | 105 | 2.45M + 2.45M | 0.085 / 0.011 (7.7×) | 1486.9 / 341.0 (**4.4×**) | 1418.2 / 330.5 (4.3×) | 385.7 / 92.4 (**4.2×**) | 15.0 / 1.0 (14.8×) | yes |
+| kit-d10 |  | centre | 1316 | 29.60M + 29.60M | 0.568 / 0.155 (3.7×) | 8365.1 / 1850.3 (**4.5×**) | 8326.8 / 1838.8 (4.5×) | 2085.8 / 497.0 (**4.2×**) |  | yes |
+| terrain-d10 | gamut | view | 115 | 0.58M + 0.00M | 0.076 / 0.008 (9.2×) | 357.6 / 94.6 (**3.8×**) | 215.0 / 51.3 (4.2×) | 113.2 / 31.3 (**3.6×**) | 33.4 / 4.8 (6.9×) | yes |
+| terrain-d10 |  | centre | 1205 | 2.05M + 0.00M | 0.564 / 0.159 (3.5×) | 1764.6 / 427.2 (**4.1×**) | 1447.3 / 329.9 (4.4×) | 502.6 / 126.4 (**4.0×**) |  | yes |
+| caves-d10 | gamut | view | 91 | 0.59M + 0.00M | 0.098 / 0.006 (15.5×) | 475.9 / 134.7 (**3.5×**) | 238.4 / 59.1 (4.0×) | 158.4 / 42.1 (**3.8×**) | 72.9 / 10.4 (7.0×) | yes |
+| caves-d10 |  | centre | 1214 | 3.39M + 0.00M | 0.480 / 0.138 (3.5×) | 3165.5 / 788.1 (**4.0×**) | 2587.9 / 603.4 (4.3×) | 880.0 / 222.5 (**4.0×**) |  | yes |
+| scatter-d10 | scatter | view | 79 | 0.62M + 0.62M | 0.100 / 0.006 (17.3×) | 700.1 / 190.2 (**3.7×**) | 563.4 / 145.2 (3.9×) | 191.0 / 51.3 (**3.7×**) | 67.6 / 11.7 (5.8×) | yes |
+| scatter-d10 |  | centre | 1177 | 3.39M + 3.39M | 0.473 / 0.141 (3.4×) | 2868.7 / 764.9 (**3.8×**) | 2535.9 / 639.0 (4.0×) | 760.5 / 203.4 (**3.7×**) |  | yes |
+| gyroid-d10 | gamut | view | 193 | 1.69M + 0.00M | 0.116 / 0.015 (7.8×) | 633.8 / 186.8 (**3.4×**) | 409.1 / 113.1 (3.6×) | 305.4 / 90.9 (**3.4×**) | 31.1 / 4.0 (7.8×) | yes |
+| gyroid-d10 |  | centre | 1195 | 5.85M + 0.00M | 0.642 / 0.162 (4.0×) | 2552.3 / 655.1 (**3.9×**) | 2328.7 / 582.5 (4.0×) | 817.1 / 222.4 (**3.7×**) |  | yes |
+| lattice-r-32-16--d10 | gamut | view | 94 | 2.21M + 0.00M | 0.087 / 0.007 (12.4×) | 888.7 / 343.4 (**2.6×**) | 226.8 / 69.5 (3.3×) | 322.2 / 115.7 (**2.8×**) | 412.4 / 119.4 (3.5×) | yes |
+| lattice-r-32-16--d10 |  | centre | 1033 | 18.43M + 0.00M | 0.352 / 0.112 (3.2×) | 3272.7 / 1010.0 (**3.2×**) | 2146.6 / 542.8 (4.0×) | 999.1 / 306.5 (**3.3×**) |  | yes |
+| knight-d10 | baked | view | 43 | 0.19M + 0.19M | 0.055 / 0.003 (21.0×) | 273.7 / 79.7 (**3.4×**) | 131.0 / 32.6 (4.0×) | 129.9 / 30.6 (**4.2×**) | 273.1 / 52.8 (5.2×) | yes |
+| knight-d10 |  | centre | 1023 | 3.06M + 3.06M | 0.378 / 0.104 (3.6×) | 3472.7 / 852.3 (**4.1×**) | 2908.0 / 648.3 (4.5×) | 1015.1 / 244.2 (**4.2×**) |  | yes |
+| the-dwarf-d10 | baked | view | 50 | 0.27M + 0.27M | 0.064 / 0.003 (21.4×) | 405.5 / 108.0 (**3.8×**) | 182.3 / 46.3 (3.9×) | 160.8 / 35.8 (**4.5×**) | 358.5 / 85.5 (4.2×) | yes |
+| the-dwarf-d10 |  | centre | 1243 | 3.81M + 3.81M | 0.488 / 0.150 (3.3×) | 4515.6 / 1098.6 (**4.1×**) | 3718.9 / 838.2 (4.4×) | 1367.4 / 317.3 (**4.3×**) |  | yes |
+| sands-location-d12 | baked | view | 119 | 0.41M + 0.41M | 0.091 / 0.008 (11.8×) | 297.9 / 85.3 (**3.5×**) | 192.0 / 45.5 (4.2×) | 133.2 / 30.0 (**4.4×**) | 494.7 / 139.4 (3.5×) | yes |
+| sands-location-d12 |  | centre | 276 | 0.99M + 0.99M | 0.078 / 0.018 (4.3×) | 634.1 / 177.2 (**3.6×**) | 403.2 / 91.6 (4.4×) | 224.0 / 60.8 (**3.7×**) |  | yes |
+| kit-d12 | kit | view | 78 | 1.82M + 1.82M | 0.091 / 0.005 (16.6×) | 1632.2 / 239.1 (**6.8×**) | 1586.4 / 233.2 (6.8×) | 461.6 / 65.9 (**7.0×**) | 17.6 / 1.1 (16.3×) | yes |
+| kit-d12 |  | centre | 1241 | 28.26M + 28.26M | 0.743 / 0.166 (4.5×) | 16925.7 / 3743.5 (**4.5×**) | 17205.2 / 3763.4 (4.6×) | 4419.7 / 980.7 (**4.5×**) |  | yes |
+| scatter-d10 | scatter | view | 373 | 3.10M + 3.10M | 0.151 / 0.029 (5.1×) | 1618.6 / 507.9 (**3.2×**) | 1270.3 / 379.1 (3.4×) | 451.9 / 144.6 (**3.1×**) | 80.7 / 17.6 (4.6×) | yes |
+| scatter-d10 |  | centre | 578 | 4.50M + 4.50M | 0.154 / 0.049 (3.1×) | 1980.6 / 614.6 (**3.2×**) | 1629.2 / 485.0 (3.4×) | 541.8 / 167.4 (**3.2×**) |  | yes |
+| dungeon-d10 | dungeon | view | 321 | 8.80M + 8.80M | 0.113 / 0.021 (5.2×) | 5116.9 / 896.8 (**5.7×**) | 4862.8 / 847.2 (5.7×) | 1344.8 / 237.2 (**5.7×**) | 24.8 / 2.0 (12.5×) | yes |
+| dungeon-d10 |  | centre | 213 | 5.63M + 5.63M | 0.046 / 0.013 (3.6×) | 4067.9 / 693.1 (**5.9×**) | 3916.9 / 643.7 (6.1×) | 1075.0 / 185.4 (**5.8×**) |  | yes |
+| dungeon-d12 | dungeon | view | 1141 | 37.08M + 37.08M | 0.526 / 0.144 (3.7×) | 38248.3 / 6979.6 (**5.5×**) | 34242.1 / 5643.3 (6.1×) | 9968.8 / 1950.1 (**5.1×**) | 69.0 / 15.6 (4.4×) | yes |
+| dungeon-d12 |  | centre | 213 | 6.47M + 6.47M | 0.100 / 0.014 (7.3×) | 10352.6 / 2099.7 (**4.9×**) | 7997.4 / 1216.3 (6.6×) | 2904.2 / 597.4 (**4.9×**) |  | yes |
 
 Load, phase by phase (C++ / JS, ms; JS's gunzip is `DecompressionStream`):
 
@@ -191,9 +197,13 @@ further 34 ms (knight) and 74 ms (sands) in C++; JS does it inside `readVdag`.
 3. **Warm and cold differ by about the same in both.** Mid-flight, a worker's
    mask cache and colour memo are warm. The ratio is about the same warm as
    cold, so neither language gains more from the caches.
-4. **Colour doesn't change the ratio.** On the baked worlds (knight, dwarf,
-   sands), where every record also gets a word from the baked field's means,
-   C++ is still 3.2–4.2× faster.
+4. **Colour widens the gap where it's arithmetic.** The baked worlds' words
+   are rank walks and sums (memory, mostly), and C++ is 3.3–4.5× there, as
+   without colour. The kit's and the dungeon's fields are hashes, floors and
+   table lookups at every sample, and there C++ is 4.4–7×: on the kit's
+   centre view colour makes a JS job 3.4× slower (8.4 s against 2.5 s on one
+   thread) and a C++ one 3.1×. The scatter's (the hills' noise under 3.2–3.8×)
+   is in between.
 5. **Load is hash-consing and gzip.** The decode is 2–3× faster (interning is
    mostly cache misses into the table, in either language), and counts
    13–35×. JS's whole `readVdag` is 3–6× the C++ total, partly because it
