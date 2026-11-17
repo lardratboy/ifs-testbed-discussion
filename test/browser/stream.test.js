@@ -201,6 +201,21 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.ok(wk.holes > 0, 'the dungeon\'s secret doors aren\'t holes for the walker');
   assert.equal(wk.insideAt, null, `the walker was inside the dungeon at ${wk.insideAt}`);
   assert.ok(wk.off && wk.flyKept && wk.urlOff === null, 'C didn\'t go back to flying where the walker stood');
+  // The city (docs/city-log.md): the page's plan and DAG against Node's (buildCity; every
+  // node reachable), its panel, its link, both tools, colour words; then seed 2 through the
+  // seed control, keeping the eye. A change to the plan, the tiles or the colour's materials
+  // changes these, so regenerate them from buildCity (city-core.test.js pins seed 1's too).
+  t.diagnostic(`city: ${JSON.stringify(r.city)}`);
+  const ct = r.city;
+  assert.deepEqual([ct.first.D, ct.first.nodes, ct.first.voxels, ct.first.buildings, ct.first.rooms], [9, 3525, 5423681, 14, 4811], 'not the D = 9 city Node builds');
+  assert.equal(ct.first.select, 'city:1', 'the world dropdown lost the city');
+  assert.ok(ct.first.ctlShown && ct.first.said, 'the city\'s panel is hidden or says nothing');
+  assert.deepEqual([ct.first.world, ct.first.depth], ['city:1', '9'], 'the permalink lost the city');
+  assert.deepEqual(ct.first.tools, ['blocks', 'scene'], 'the city should take blocks and worlds');
+  assert.equal(ct.first.occlusion, 'queries', 'the city should open with occlusion queries');
+  assert.ok(ct.first.words > 0, 'the city streamed without colour words');
+  assert.deepEqual([ct.seed2.seed, ct.seed2.world, ct.seed2.nodes, ct.seed2.voxels, ct.seed2.buildings], [2, 'city:2', 3401, 5472702, 13], 'seed 2 isn\'t Node\'s');
+  assert.ok(ct.seed2.eyeKept, 'a new seed moved the eye');
   // column parts by the workers, equal to Node's (buildCavesInParts,
   // caveDesc({ D: 10 }), pruned), opening inside the start chamber (the
   // nearest voxel is a wall, not the eye's own cell), with colour words.

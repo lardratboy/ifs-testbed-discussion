@@ -38,6 +38,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as REAL from '../walk-core.js';
 import * as DG from '../dungeon-core.js';
+import * as CT from '../city-core.js';
 import { dagWorld } from '../actor-core.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -307,12 +308,37 @@ async function suite(M, { quick = false } = {}){
     if (!near(ws.p[a], face + (d & 1 ? -o.half : o.half))) throw new Error(`the shut secret door stopped the walker at ${ws.p[a]}, not flush at ${face}`); }
   }
   if (!climbed || !spirals) throw new Error('no stairs and spirals climbed');
-  return { climbed, spirals };
+  /* The city on foot (docs/city-log.md): from the corridor outside the tallest tower's
+     core, in at its door, up its switchback (one lane a storey: −x climbing +z on even
+     storeys, +x climbing −z on odd ones, landings at both ends), out at the landing's
+     door onto that storey's corridor, and back down; never inside. city-core's own test
+     walks every building with a stand-in walker; this is the real one on the real DAG. */
+  let storeys = 0;
+  { const desc = CT.cityDesc({ D: 9, seed: 1 }), plan = CT.cityPlan(desc), b = CT.buildCity(desc, { plan });
+    const world = M.openWorld(dagWorld(b.store, b.root, 9).solid, 512);
+    const never = wk => { if (M.inside(world, o, wk.p)) throw new Error(`inside the city at ${wk.p}`); };
+    const T = plan.buildings.reduce((a, c) => c.F > a.F ? c : a), X = 8 * T.cx, Z = 8 * T.cz, n = quick ? 2 : 4;
+    const A = X + 3.5, Bl = X + 11.5, lo = Z + 2, hi = Z + 13, door = [X + 3.5, Z + 3.5], out = [X - 4, Z + 3.5];
+    const pts = [door, [A, lo]];
+    for (let s = 0; s < n; s++) pts.push(...(s % 2 === 0 ? [[A, hi], [Bl, hi]] : [[Bl, lo], [A, lo]]));
+    pts.push(door, out);
+    const wk = M.createWalker([out[0], 9 + o.eye, out[1]]);
+    frames(M, wk, world, 30, {});
+    if (wk.p[1] !== 9) throw new Error(`the tower's corridor isn't at y 9 (${wk.p[1]})`);
+    for (const [x, z] of pts.slice(1)) if (!steer(M, wk, world, x, z, { check: never })) throw new Error(`the tower's stair: stuck at ${wk.p.map(v => v.toFixed(2))} on the way to ${x}, ${z}`);
+    frames(M, wk, world, 30, {});
+    if (wk.p[1] !== 9 + 8 * n) throw new Error(`climbed the tower's stair to y ${wk.p[1]}, not ${9 + 8 * n}`);
+    if (CT.kindOfCode(CT.codeAt(plan, T.cx - 1, 1 + n, T.cz)) !== CT.K_ROOM) throw new Error('out of the core onto something not a storey');
+    for (const [x, z] of [...pts.slice(0, -1).reverse(), out]) if (!steer(M, wk, world, x, z, { check: never })) throw new Error(`the tower's stair down: stuck at ${wk.p.map(v => v.toFixed(2))} on the way to ${x}, ${z}`);
+    frames(M, wk, world, 30, {});
+    if (wk.p[1] !== 9) throw new Error(`came down the tower's stair to y ${wk.p[1]}, not 9`);
+    storeys = n; }
+  return { climbed, spirals, storeys };
 }
 
 test('the walker keeps its promises (the world, never inside, steps, jumps, the dungeon on foot)', async t => {
   const r = await suite(REAL);
-  t.diagnostic(`stairs climbed up and down: ${r.climbed}, ${r.spirals} of them spirals`);
+  t.diagnostic(`stairs climbed up and down: ${r.climbed}, ${r.spirals} of them spirals; a city tower's ${r.storeys} storeys`);
 });
 
 test('the wish and the look follow the page\'s camera', () => {

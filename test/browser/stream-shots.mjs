@@ -92,6 +92,24 @@ export const SHOTS = {
   'dungeon-pit':       'world=dungeon:1&dungeon=10,4&eye=175,28,255&yaw=0.785&pitch=-0.55&hud=0',
   'dungeon-water':     'world=dungeon:1&dungeon=10,4&eye=434,6,425&yaw=1.571&pitch=-0.2&hud=0',
   'dungeon-secret':    'world=dungeon:1&dungeon=10,4&eye=512,6,212&yaw=1.3&pitch=0.05&hud=0',
+  // The city (docs/city-log.md), seed 1: the opening view at D = 11 and 12.
+  'city-opening':      'world=city:1&depth=11&hud=0',
+  'city-d12':          'world=city:1&depth=12&hud=0',
+  // At D = 11 (city-core's plan for seed 1): a downtown crossing at walking height;
+  // the glass slab's lobby (building 0, tiles 100…122 × 100…110) and its 20th
+  // storey; a flat's largest room (3 × 2 tiles) on the 3rd storey of building 76, from its corner; the setback tower's terrace
+  // at storey 44 (building 2), looking back across downtown; the glass slab's
+  // stair core from its ground landing; the central park; the suburb's gables;
+  // the industrial yards.
+  'city-street':       'world=city:1&depth=11&eye=1024,14,1024&yaw=-2.36&pitch=0.42&hud=0',
+  'city-lobby':        'world=city:1&depth=11&eye=828,13,845&yaw=1.5708&pitch=-0.05&hud=0',
+  'city-office':       'world=city:1&depth=11&eye=828,173,845&yaw=1.5708&pitch=-0.05&hud=0',
+  'city-flat':         'world=city:1&depth=11&eye=1338,37,1306&yaw=0.98&pitch=-0.2&hud=0',
+  'city-terrace':      'world=city:1&depth=11&eye=916,366,960&yaw=-1.9&pitch=-0.12&hud=0',
+  'city-stair':        'world=city:1&depth=11&eye=884,13,834&yaw=0&pitch=0.35&hud=0',
+  'city-park':         'world=city:1&depth=11&eye=640,15,420&yaw=0.7&pitch=0.12&hud=0',
+  'city-suburb':       'world=city:1&depth=11&eye=230,70,-30&yaw=0.6&pitch=-0.35&hud=0',
+  'city-industrial':   'world=city:1&depth=11&eye=430,190,1420&yaw=0.75&pitch=-0.42&hud=0',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
