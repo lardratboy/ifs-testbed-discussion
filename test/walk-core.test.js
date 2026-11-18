@@ -333,12 +333,74 @@ async function suite(M, { quick = false } = {}){
     frames(M, wk, world, 30, {});
     if (wk.p[1] !== 9) throw new Error(`came down the tower's stair to y ${wk.p[1]}, not 9`);
     storeys = n; }
-  return { climbed, spirals, storeys };
+  /* The city's second round on foot (docs/city-log.md §10), D = 10 seed 1, the real walker on the
+     real DAG, never inside: in at the station's front door, up the grand stair to the concourse,
+     between the buffers onto the track, out through the end wall and along the viaduct over the
+     river; into the stadium by a tunnel, across the pitch and up the stands to the walkway at the
+     top; in at the cathedral's portal and up the nave's middle aisle to the apse; down a river's
+     steps to the water and back; from a pier aboard a ship. Each thing's places are worked out
+     here from its frame (X from its front, Z across) and its front side. */
+  const second = [];
+  if (!quick){
+    const desc = CT.cityDesc({ D: 10, seed: 1 }), plan = CT.cityPlan(desc), b = CT.buildCity(desc, { plan });
+    const world = M.openWorld(dagWorld(b.store, b.root, 10).solid, 1024);
+    const never = wk => { if (M.inside(world, o, wk.p)) throw new Error(`inside the city at ${wk.p}`); };
+    // A thing's frame to the world: (X, Z) in it → world (x, z), at a voxel's middle.
+    const toWorld = (T, d, flip, X, Z) => {
+      const [na, nc] = CT.MARK_SIZE[T.mk], Zf = flip ? 8 * nc - 1 - Z : Z;
+      const [wx, wz] = d === 0 ? [X, Zf] : d === 1 ? [8 * na - 1 - X, Zf] : d === 2 ? [Zf, X] : [Zf, 8 * na - 1 - X];
+      return [8 * T.x0 + wx + 0.5, 8 * T.z0 + wz + 0.5];
+    };
+    const go = (wk, T, d, flip, route, what, y) => {
+      for (const [X, Z] of route){
+        const [x, z] = toWorld(T, d, flip, X, Z);
+        if (!steer(M, wk, world, x, z, { check: never, max: 6000, run: false })) throw new Error(`${what}: stuck at ${wk.p.map(v => v.toFixed(2))} on the way to (${X}, ${Z})`);
+      }
+      frames(M, wk, world, 30, {});
+      if (y !== undefined && wk.p[1] !== y) throw new Error(`${what}: at y ${wk.p[1]}, not ${y}`);
+    };
+    const start = (T, d, flip, X, Z) => { const [x, z] = toWorld(T, d, flip, X, Z), wk = M.createWalker([x, 9 + o.eye, z]); frames(M, wk, world, 30, {}); return wk; };
+    const mark = mk => plan.buildings.find(B => B.mk === mk);
+    { const S = mark(CT.STATION), wk = start(S, S.front, 0, -4, 40);
+      go(wk, S, S.front, 0, [[8, 40], [52, 40]], 'up the station\'s stair', 26);
+      go(wk, S, S.front, 0, [[56, 40], [70, 40], [204, 40], [240, 40]], 'onto the track and out to the viaduct', 25);
+      // Along the viaduct, over the river, to the world's edge.
+      const along = plan.features.railway.axis, ex = along === 0 ? 24 : wk.p[0], ez = along === 0 ? wk.p[2] : 24;
+      if (!steer(M, wk, world, ex, ez, { check: never, max: 9000 })) throw new Error(`along the viaduct: stuck at ${wk.p.map(v => v.toFixed(2))}`);
+      frames(M, wk, world, 30, {});
+      if (wk.p[1] !== 25) throw new Error(`along the viaduct at y ${wk.p[1]}, not 25`);
+      second.push('the station and the viaduct'); }
+    { const S = mark(CT.STADIUM), wk = start(S, S.front, 0, 3, 104);
+      go(wk, S, S.front, 0, [[80, 104]], 'through the tunnel onto the pitch', 9);
+      go(wk, S, S.front, 0, [[80, 33]], 'up the stands', 29);
+      second.push('the stadium'); }
+    { const S = mark(CT.CATHEDRAL), wk = start(S, S.front, 0, 4, 103);
+      go(wk, S, S.front, 0, [[30, 103], [170, 103]], 'up the nave', 9);
+      second.push('the cathedral'); }
+    { // A river's steps: the bank's tile beside a flight, through its railing's opening, to the water and back.
+      const NT = plan.NT, c = plan.g0.findIndex(v => CT.kindOfCode(v) === CT.K_GROUND && CT.groundType(v) === CT.G_STAIR);
+      const tx = c % NT, tz = c / NT | 0, side = plan.g0[c] >> 3 & 7, bx = 8 * (tx + CT.DX[side]) + 4, bz = 8 * (tz + CT.DZ[side]) + 4;
+      const wx = 8 * (tx - CT.DX[side]) + 4, wz = 8 * (tz - CT.DZ[side]) + 4, wk = M.createWalker([bx, 9 + o.eye, bz]);
+      frames(M, wk, world, 30, {});
+      if (!steer(M, wk, world, wx, wz, { check: never })) throw new Error(`down the river's steps: stuck at ${wk.p.map(v => v.toFixed(2))}`);
+      frames(M, wk, world, 30, {});
+      if (wk.p[1] !== 4) throw new Error(`down the river's steps to y ${wk.p[1]}, not 4`);
+      if (!steer(M, wk, world, bx, bz, { check: never })) throw new Error(`up the river's steps: stuck at ${wk.p.map(v => v.toFixed(2))}`);
+      frames(M, wk, world, 30, {});
+      if (wk.p[1] !== 9) throw new Error(`up the river's steps to y ${wk.p[1]}, not 9`);
+      second.push('a river\'s steps'); }
+    { // Aboard: from the pier (Z < 0 in the ship's frame) through the gangway (X 24…56) to the deck's middle.
+      const O = plan.objects.find(T => T.mk === CT.SHIP), wk = start(O, O.d, O.v & 8, 40, -4);
+      go(wk, O, O.d, O.v & 8, [[40, 12]], 'aboard the ship', 9);
+      second.push('a ship'); }
+  }
+  return { climbed, spirals, storeys, second };
 }
 
 test('the walker keeps its promises (the world, never inside, steps, jumps, the dungeon on foot)', async t => {
   const r = await suite(REAL);
-  t.diagnostic(`stairs climbed up and down: ${r.climbed}, ${r.spirals} of them spirals; a city tower's ${r.storeys} storeys`);
+  t.diagnostic(`stairs climbed up and down: ${r.climbed}, ${r.spirals} of them spirals; a city tower's ${r.storeys} storeys; the second round: ${r.second.join(', ')}`);
+  assert.equal(r.second.length, 5);
 });
 
 test('the wish and the look follow the page\'s camera', () => {
