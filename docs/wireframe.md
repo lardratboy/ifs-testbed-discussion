@@ -23,8 +23,8 @@ raster 49.2K exposed of 285.8K sent
 traced 8 chunks: 96 in boxes, 1 full-screen
 ```
 
-- **Sent** is 12 a cube, because that's what the draw call issues. A cube is 36 indices whatever it shows: the vertex shader collapses a hidden face to a point after it has been sent. So sent is the raster's vertex cost.
-- **Exposed** is 2 a shown face. It's exact, and it's the number to read for what can reach the screen. That block sends about 6 triangles for each one it exposes.
+- **Sent** is 6 a cube, because that's what the draw call issues. A cube is 18 indices whatever it shows, the three faces that can face the eye (12 a cube, 36 indices, before 2026-11-18: [city-frame-cost.md](city-frame-cost.md) §3): the vertex shader collapses a hidden face to a point after it has been sent. So sent is the raster's vertex cost.
+- **Exposed** is 2 a shown face. It's exact, and it's the number to read for what can reach the screen. That block sent about 6 triangles for each one it exposed (the count above is from then), and sends about 3 since three faces a cube.
 - **The headline** is exposed, plus 12 a stencil box, plus the ray pass's one triangle.
 
 Two things it doesn't count, on purpose:

@@ -14,7 +14,9 @@
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { findChrome, serveStatic, launchChrome } from './harness.js';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -284,6 +286,71 @@ test('the wireframe: every line where the records say, the count, the frame unch
   assert.ok(c.opens > 0, 'no chunk has an open side, so this checks nothing');
   assert.equal(c.triangles, 2 * c.faces, 'the count isn\'t what the records show under open sides');
   assert.deepEqual(consoleErrors, []);
+});
+
+/* Three faces a cube (docs/city-frame-cost.md): the raster draws each record's three
+   faces that can face the eye, chosen in rasterVS, not all six. facesSelftest draws
+   each view with the six-face reference program and with the page's, raster only,
+   in colour and as distance, and the bytes must be the same: at the world's eye and
+   at two eyes a few voxels off its surface, six headings each. The sphere at detail 1
+   has open sides, so faces shown only by a seam are in it. Then FACES_MUTANTS, copies
+   of the page (mutant-faces-<k>.html, gitignored, removed after), each of which must
+   fail: the face facesSelftest holds, the wireframe's lines wireSelftest holds. */
+const FACES_WORLDS = ['world=kit:1', 'world=city:1&depth=9', 'world=shape:sphere&depth=9&detail=1',
+                      'world=clay&clay=12,64,block,0&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155'];
+const facesHold = r => {
+  assert.ok(r.converged, `${r.world}: a view didn't converge`);
+  assert.ok(r.eyes >= 3, `${r.world}: the walk to the surface found no eye near it (${r.eyes} eyes)`);
+  assert.ok(r.drawn >= r.views.length / 3, `${r.world}: only ${r.drawn} of ${r.views.length} views drew anything`);
+  assert.equal(r.diff, 0, `${r.world}: three faces a cube drew ${r.diff} bytes unlike six`);
+};
+const WIRE_QUERY = 'world=clay&clay=12,64,block,0&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155&wire=1';
+const wireHolds = r => {
+  assert.ok(r.raster.lit > 1000, `the wireframe drew almost nothing (${r.raster.lit})`);
+  assert.equal(r.raster.stray, 0, 'lines where no front-facing shown face has an edge');
+  assert.equal(r.raster.missing, 0, 'an edge with no line');
+};
+test('three faces a cube: the frame six faces draw, byte for byte', { skip, timeout: 300000 }, async t => {
+  consoleErrors.length = 0;
+  const s = browser.session;
+  for (const q of FACES_WORLDS){
+    await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?${q}&workers=2` });
+    await s.waitFor(`!!window.__stream?.world && !!window.facesSelftest`, { timeout: 120000, label: q });
+    const r = await s.evaluate('facesSelftest()');
+    t.diagnostic(JSON.stringify({ world: r.world, eyes: r.eyes, views: r.views.length, drawn: r.drawn, diff: r.diff, cubes: Math.max(...r.views.map(v => v.cubes)) }));
+    facesHold(r);
+  }
+  assert.deepEqual(consoleErrors, []);
+});
+const FACES_MUTANTS = [
+  ['the far side', 'uint face = ALL_SIX ? k : 2u * k + (c[k] < 0.0 ? 0u : 1u)', 'uint face = ALL_SIX ? k : 2u * k + (c[k] < 0.0 ? 1u : 0u)', 'faces'],
+  ['one axis decides', 'uint face = ALL_SIX ? k : 2u * k + (c[k] < 0.0', 'uint face = ALL_SIX ? k : 2u * k + (c[0] < 0.0', 'faces'],
+  ['two faces', 'const RASTER_DRAW = { prog, U, tris: 18 };', 'const RASTER_DRAW = { prog, U, tris: 12 };', 'faces'],
+  ['the wire\'s two faces', 'gl.drawElementsInstanced(gl.LINES, CUBE_LINES / 2,', 'gl.drawElementsInstanced(gl.LINES, CUBE_LINES / 3,', 'wire'],
+];
+// Not a mutant: the wire's six (all 60 lines). Vertex ids past 11 index past the three-face
+// shader's arrays, which GLSL leaves undefined; ANGLE clamps, and the lines landed on lines
+// already drawn, so wireSelftest saw the same picture.
+test('the faces test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to, check]] of FACES_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-faces-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      let caught = null;
+      try {
+        for (const q of check === 'wire' ? [WIRE_QUERY] : FACES_WORLDS.slice(0, 2)){
+          await s.send('Page.navigate', { url: `${server.origin}/${file}?${q}&workers=2` });
+          await s.waitFor(`!!window.__stream?.world && !!window.facesSelftest`, { timeout: 120000, label: `mutant ${name} to boot` });
+          if (check === 'wire') wireHolds(await s.evaluate('wireSelftest()'));
+          else facesHold(await s.evaluate('facesSelftest()'));
+        }
+      } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
 });
 
 /* Actors (docs/actors-log.md steps 2 and 3): fliers ticked on the page by
