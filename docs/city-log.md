@@ -312,7 +312,21 @@ The browser suites are unchanged (`streamSelftest` and `fileSelftest` pin D = 9,
 ## 11. Questions (second round)
 
 1. **More than one of each.** Should bigger cities (D ≥ 12) get more landmarks: a second stadium, parish churches, more stations along a longer line, or a line that runs the whole city with the terminus in the middle?
+
+[BPT: I think we will pause on adding more I have what I need now ]
+
 2. **Trains and boats.** The deck and the water are empty. Should actors run trains along the viaduct and boats on the river and in the harbour (actors-log step 4)?
+
+[BPT: I think we will pause on adding more I have what I need now ]
+
 3. **The river's shape.** It is a canal: ten tiles wide, embanked, bending by up to three tiles between streets. Should it be wider, meander more, or have an island?
+
+[BPT: I think we will pause on adding more I have what I need now ]
+
 4. **The station's forecourt.** It is a wide empty plaza. Fill it with offices, a bus station or a market?
+
+[BPT: I think we will pause on adding more I have what I need now ]
+
 5. **D = 10.** It is now mostly landmarks (one downtown block, no industry). Should D = 10 keep everything, or leave out the stadium and the cathedral so it reads as a city?
+
+[BPT: I think we will pause on adding more I have what I need now ]
