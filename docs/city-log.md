@@ -2,7 +2,7 @@
 
 Asked for 2026-11-17: "let's build one more world type. I would like to build a city with different types of sky scrapers and buildings filled with rooms can be entered, maybe some parks and districts." No plan round first, as with the dungeon: this log says what was decided along the way, and §9 asks what to change.
 
-Code: [../city-core.js](../city-core.js) (every decision), `'city'` in [../colours.js](../colours.js), world `city:<seed>` in [../stream-viewer.html](../stream-viewer.html) (`?world=city:1&depth=11`, D = 9 to 13). Tests: [../test/city-core.test.js](../test/city-core.test.js), a city tower climbed by the real walker in [../test/walk-core.test.js](../test/walk-core.test.js), a step in `streamSelftest` (pinned in `test/browser/stream.test.js`) and a case in `fileSelftest` (`test/browser/file.test.js`). Pictures: `images/stream-city-*.png` (`node test/browser/stream-shots.mjs docs/images city-`).
+Code: [../city-core.js](../city-core.js) (every decision), `'city'` in [../colours.js](../colours.js), world `city:<seed>` in [../stream-viewer.html](../stream-viewer.html) (`?world=city:1&depth=11`, D = 9 to 13). Tests: [../test/city-core.test.js](../test/city-core.test.js), a city tower climbed by the real walker in [../test/walk-core.test.js](../test/walk-core.test.js), a step in `streamSelftest` (pinned in `test/browser/stream.test.js`) and a case in `fileSelftest` (`test/browser/file.test.js`). Pictures: `images/stream-city-*.png` (`node test/browser/stream-shots.mjs docs/images city-`), and the second round's (§10: a river, a harbour, a railway and its station, a stadium, a cathedral) `images/stream-city2-*.png`.
 
 ![the opening view, D = 11](images/stream-city-opening.png)
 
@@ -150,13 +150,169 @@ Browser: `streamSelftest`'s step 10 builds D = 9 and holds it to Node's numbers,
 - No traffic or people. The roads and sidewalks are empty; actors could be cars and walkers (actors-log step 4).
 - No elevators: the core is all stairs. A 90-storey climb on foot is 90 flights. Shift runs, and you can always fly.
 - No interior doors to open: doorways are holes.
-- No bridges, rivers, rail or tunnels, and no landmarks (a stadium, a church, a station).
+- ~~No bridges, rivers, rail or tunnels, and no landmarks (a stadium, a church, a station).~~ All but tunnels came in the second round (§10).
 
 ## 9. Questions
 
 1. **Glass.** Glass towers are glazed solid. They read as glass from outside, but inside you see blue walls, not the city. Everything else has open windows. Should glass towers be open too? Should open windows be glazed?
+
+[BPT: I'm fine with the glass towers being unable to see out from the opaque windows ]
+
 2. **Size and default.** D = 11 (64 blocks, about 800 m across, 410 buildings) builds in ~0.12 s. D = 12 (256 blocks, 1,709 buildings) is ~0.3 s. Is 11 the right default?
+
+[BPT: D=11 is good ]
+
 3. **More kinds.** Which would you want next: landmarks (a stadium, a cathedral, a station), a river with bridges, an elevated railway, a harbour, a skyline of supertalls past 90 storeys (D ≥ 12 has the room)?
+
+[BPT: yes on everything except the supertalls ]
+
 4. **Ceilings.** A slab is one voxel, so a room's ceiling is the floor above seen from below: a patchwork of the finishes upstairs (the office shot). A two-voxel slab with a plaster underside would cost a voxel of headroom (storeys of 8 leave 7); a 9-voxel storey would break the tiles' alignment. Leave it?
+
+[BPT: leave it ]
+
 5. **Interiors.** Rooms are up to 3 × 3 tiles in offices and 3 × 2 in flats, and a third of their tiles are furnished. Bigger rooms, kitchens and bathrooms, or more furniture kinds?
+
+[BPT: I think they are fine for now ]
+
 6. **Getting up.** Should towers have an elevator, a shaft you rise in by holding a key, or is the stair plus flying enough?
+
+[BPT: flying and stairs for now ]
+
+## 10. The second round: more variety (2026-11-17)
+
+§9's answers: glass stays opaque (Q1), D = 11 stays the default (Q2), ceilings and interiors stay as they are (Q4, Q5), and stairs and flying are enough (Q6). Q3 was "yes on everything except the supertalls": landmarks (a stadium, a cathedral, a station), a river with bridges, an elevated railway and a harbour. All of them are built, and all of them can be walked into.
+
+![D = 11 from over the harbour](images/stream-city2-overview.png)
+
+**D = 10 and up only.** A city of 2 × 2 blocks has no room for any of it, so D = 9 is the first round's city, to the voxel. Its pins (3,525 nodes, 5,423,681 voxels; seed 2's too) still hold in Node, in `streamSelftest` and in `fileSelftest`, and its golden print hasn't moved. D = 10 (4 × 4 blocks) has everything once: the river, a harbour of two blocks, the railway and its station, the stadium and the cathedral. That makes D = 10 mostly landmarks. It has one downtown block and no industry left, and §7's walks of every building now find their warehouse at D = 11.
+
+### 10.1 Where things go
+
+Everything is placed before the districts, in `districtsOf`, by integers and hashes as before:
+
+- **The coast** is the side of the world nearest the industry's direction, so the harbour sits by the warehouses. When that direction is a diagonal, a hash picks between the two sides. The axis across the coast is called *ca*; the other axis is *la*.
+- **The river** runs along *ca*, through one row of blocks next to the city's middle (a hash picks which of the two). Every block in the row is a river block. The one at the coast is the harbour's **mouth**.
+- **The harbour** is the mouth and its neighbour along the coast, or both neighbours from 8 × 8 blocks.
+- **The railway** runs along *la*, parallel to the coast, on the street between *ca*-blocks k − 1 and k (the middle, moved inland off the harbour's column). It runs from its station to the world's edge on the far side of the river, so it always crosses the river.
+- **The station** takes the two blocks either side of that street, two blocks from the river. The street between them becomes the station's.
+- **The central park** goes to the nearest place to where it went before that is free and doesn't hold the line's street inside it.
+- **The cathedral** takes the free block just outside downtown (the old town), and **the stadium** one 60% of the way out (the residential ring).
+
+The seeds put the coast on every side. Seeds 1 and 5 have it at +z, 2, 3 and 4 at −x, 6 and 8 at +x, and 7 at −z. The line runs along x or z and toward either end. `test/city-core.test.js` walks seeds 2, 6 and 7 as it walks seed 1.
+
+### 10.2 The river and its bridges
+
+| | |
+|---|---|
+| ![the river](images/stream-city2-river.png) | ![the viaduct over the river](images/stream-city2-viaduct.png) |
+| the river from a bridge: promenades, railings, steps, gardens | the railway over a street, the river under it |
+
+The river is a channel sunk into the ground layer. Its bed is at y 0…1 and its water at y 2…3, so you stand on it at 4, five below the street's slab. It is ten tiles wide, inside the river block's 26 tiles of lots, so the streets along it (the blocks' own rings) are embankments. Its middle moves by up to three tiles from street to street (a hash a street), smoothstepped between them (3n² − 2n³ in integers). So it bends, and at every street it runs square to it, and every bridge is straight.
+
+- **Bridges.** Every street that crosses the river is a bridge. The road is on a deck two voxels thick (y 6…7, its markings kept), and the sidewalks are footways on the same deck, railed on the water side. There are two voxels of air between the deck and the water, so nothing walks under a bridge.
+- **Banks.** A tile beside the water is a promenade (a gravel path, benches). The rest of the bank is garden with trees, a fifth of them big.
+- **Railings.** Every surface tile in a river or harbour block gets a railing two voxels high (the walker's step is one) on each side over open water (`railings`). The railing opens four voxels wide where steps go down.
+- **Steps.** Water is stood on, so the walk has to reach it. Bridges cut the river into a stretch a block, and each stretch has a flight of steps down from each bank, halfway along. They go a voxel a voxel, four wide, from the bank's slab to the water (`G_STAIR`).
+
+### 10.3 The harbour
+
+| | |
+|---|---|
+| ![the harbour](images/stream-city2-harbour.png) | ![a ship](images/stream-city2-ship.png) |
+| tower cranes, container rows, a ship at its pier | a ship's bow, containers on deck |
+
+In a harbour block, a is the tile toward the sea and b the tile along the coast.
+
+- **The quay.** Past a = 12 is the quay: a strip of stone paving across the whole block (the cross streets end at it, a curb step up), railed on the water side. Past it is water out to the world's edge.
+- **Piers and breakwaters.** Piers two tiles wide go out every eight tiles. Where the harbour stops at its flank (no harbour block beyond it), the cross street out to sea is a breakwater instead of water.
+- **The yard.** Inland of the quay are rows of container stacks, one or two high, each 6 × 4 voxels in its tile, with aisles every fourth tile. Two **tower cranes** stand by the quay, their jibs out over the water.
+- **Ships.** One or two ships are moored to the first and the last pier. A ship is 96 × 24 voxels, its hull from the water to a deck flush with the pier, so you walk aboard through a gangway in the gunwale. It has a wheelhouse at the stern with a funnel, containers on deck and a mast at the bow.
+- **The mouth** is a river block up to the quay and the harbour's water after it.
+
+### 10.4 The railway and the station
+
+| | |
+|---|---|
+| ![the station](images/stream-city2-station.png) | ![the train hall](images/stream-city2-hall.png) |
+| the terminus: a glass barrel vault, the headhouse, the clock tower | the train hall from a platform, toward the concourse |
+
+**The viaduct** is two tiles across the line's street, one track a tile. Its deck's ballast is the slab of layer 3 (y = 24), with rails a voxel over it and a parapet two high at the outer edge. It stands on a girder at y 22…23 and on pillars two by four voxels on the road every fourth tile (on a bridge's deck over the river). At the world's edge it ends in a buffer. Street trees under it lose their crowns. You walk on it: between the rails, between the tracks, or on a rail.
+
+**The station** is a terminus 26 tiles along the line and 10 across, its front away from the line:
+
+- **The headhouse** has a lobby behind three doors, ticket halls each side, and a grand stair 32 wide climbing a voxel every two to the concourse (y = 25, the viaduct's height). A clock tower stands over the front.
+- **The train hall** has the two tracks between two platforms, the platforms a step over the ballast with yellow edges. The tracks end at buffers, with a gap between them, so you can walk off the concourse onto the track. The windows are seven over the platforms. A glass barrel vault on iron ribs springs from the walls, closed at both ends by glass.
+- **The end wall** is open where the line comes in, and the ballast runs through it onto the viaduct's.
+
+So the way up to the railway is the station. The rest of its two blocks is forecourt, with gardens at the far sides.
+
+### 10.5 The stadium and the cathedral
+
+| | |
+|---|---|
+| ![the stadium](images/stream-city2-stadium.png) | ![the stands from the pitch](images/stream-city2-stands.png) |
+| the stadium on its block, floodlights in the corners | from the pitch: the stands, a tunnel, the canopy |
+| ![the cathedral](images/stream-city2-cathedral.png) | ![the nave](images/stream-city2-nave.png) |
+| the cathedral from a neighbouring roof: the transept's rose window and door, the west towers | the nave: pews, the arcade, stained glass, the apse |
+
+**The stadium** fills its block. Its pitch is 88 × 48 voxels at street level, with a running track round it. Round that are 20 rows of seats, each two deep and a voxel higher than the last, so walking up the bowl is walking up stairs, then a walkway and an outer wall. The rows follow the distance from the pitch's rectangle in half voxels, by an exact integer square root (`isqrt`), so the corners are round, and a step to a neighbouring voxel moves the distance by two half voxels at most. No row is ever two above its neighbour. Four tunnels, eight wide and six tall, go through the stands on the axes. A canopy covers the upper rows on posts at the wall, there are goals at the ends, and floodlight masts stand in the plaza's corners. The seats are red and blue by quarter, the pitch mown in stripes with its lines.
+
+**The cathedral** fills its block too, its front on a side by hash:
+
+- **The front:** two west towers with slate spires (to y = 172) and a narthex between them behind a pointed portal under a rose window.
+- **The body:** the nave, 28 wide and 56 tall inside, between arcades of piers with pointed arches. An aisle each side under a lean-to roof, buttresses outside, stained glass in the aisle walls and the clerestory.
+- **The transept** crosses it, with a door and a rose window in each end, under a crossing tower.
+- **The apse** is a half circle with the altar.
+
+The pews are a voxel high, two deep with two between, round a middle aisle. The floor is black and white marble, and it runs through every door: a wall's foot two thick that isn't stood on would cut the walk (§10.7).
+
+### 10.6 How they're made: a voxel function in its own frame
+
+A landmark, a ship or a crane is one function `(X, Y, Z) → material` in its own frame: X from its front, Z across, Y up from the street level's slab (a ship's hull reaches down into the ground layer). A new tile kind, `K_MARK`, holds which thing, the tile's place in it, the layer, the thing's front side and a flip. `markMats` undoes the frame for each tile's 512 voxels. So every tile is still a function of its code alone, and a landmark costs a leaf a tile like everything else. A ship's columns are taken over from the ground layer up, and a crane's from the layer over the street (its foot is a surface feature).
+
+The railway is a tile kind of its own, `K_RAIL`: axis, side, a pillar, layer and the line's end. It isn't a mark, because it is periodic: a mark's tile would need its place along a line up to 1,024 tiles long.
+
+**Cost.** Most of a landmark's tiles are the air over its lot and roofs: 84% of the cathedral's, 75% of the stadium's. `markCeil` is an upper bound on each column's highest voxel (held by the test against every voxel). With it, the build skips those tiles, and an empty tile is EMPTY without `fromDense`. That took D = 11's build from 0.37 s to 0.25 s. The first round's D = 11 was 0.11 s.
+
+| D | buildings | plan ms | build ms | tiles | nodes | voxels | railway (voxels) | ships / cranes |
+|---|---|---|---|---|---|---|---|---|
+| 9 | 14 | 5 | 51 | 2,446 | 3,525 | 5,423,681 | none | none |
+| 10 | 34 + 3 | 8 | 248 | 27,043 | 7,415 | 14,255,462 | 792 | 1 / 2 |
+| **11** | 323 + 3 | 23 | 251 | 31,707 | **23,857** | 69,569,686 | 1,304 | 3 / 4 |
+| 12 | 1,597 + 3 | 52 | 365 | 35,472 | 81,548 | 299,563,801 | 2,328 | 1 / 4 |
+| 13 | 6,851 + 3 | 118 | 964 | 38,339 | 292,878 | 1,243,232,014 | 4,376 | 3 / 4 |
+
+Seed 1, Node on the M2 Max; "+ 3" are the landmarks. D = 11 is a few nodes smaller than before (23,906): the river, the landmarks and the harbour took blocks of towers and flats, and cost less than they did. The colour is still the descriptor alone. The new materials (quay, railing, ballast, rail, platform, seat, pitch, ashlar, slate, stained glass, marble, hull, deck, container, crane, clock) are read in the thing's frame, for the pitch's lines, the seats' quarters, the platforms' edges, the hull's waterline, the funnel and the containers' colours.
+
+### 10.7 What the tests hold
+
+`test/city-core.test.js` (~2 min now, mostly its 42 mutants):
+
+- **Walked, as everything else is.** The stand-in walker (2 × 2 × 5, a step of one) walks every landmark at D = 10 and D = 11 from the street. Every place to stand on it must be reached, and its walk must have stood on its own floors: the stadium's seats, pitch, track and walkway; the cathedral's marble; the station's marble, platforms, ballast and rails.
+- **The ground walk** is 32 voxels tall now, tall enough for the viaduct's deck, and every railway tile must have somewhere on its deck reached. The only way up is the station, so this holds the stair, the concourse, the buffers' gap, the end wall's opening and the deck end to end. Every river stretch's water is stood on and reached by its steps.
+- **No edge onto the water without a railing.** Wherever a surface at street level meets sunk water, the edge's voxels are solid two high, except over a flight of steps. The viaduct's outer edges are solid two over the deck.
+- **The river, the bridges, the railway** by voxels: the river is sunk water at least 8 tiles wide on every row of its blocks from the inland edge to the harbour. A bridge carries the road over the river's whole width, and there is one a street. The deck is ballast on every tile from the world's edge into the station, and the station's track is the viaduct's.
+- **The DAG is the voxels at D = 10:** every voxel of each landmark's, ship's and crane's box, the railway's columns and a million random ones, 18.5 million in all, read from the DAG by Morton octants alone.
+- **The bound:** `markCeil` against every voxel of the three landmarks. A deliberately low bound was caught.
+- **Every coast:** seeds 2, 6 and 7 walked as seed 1 is.
+- **Goldens:** the plan prints for D = 10 and 11 moved (D = 9's didn't), and a print of the ground layer, the railway and the things, column by column.
+- **17 new mutants**, each caught, run from D = 10. They cover the river's steps (gone, or too steep), the bridges (gone), a river too narrow, railings gone or shut over the steps, the station shut to the line, a gap in the viaduct, the viaduct a storey up, its parapet, the grand stair stopping short, the stadium's rows two high or its tunnels gone, the cathedral's doors too low, a ship with no gangway, a container stack or a crane's foot filling its tile.
+
+`test/walk-core.test.js` puts the **real walker** on the real D = 10 DAG, never inside. It goes in at the station's front door, up the grand stair, between the buffers onto the track, out through the end wall and along the viaduct over the river to the world's edge (at y = 25 all the way). It goes into the stadium by a tunnel, across the pitch and up the stands to the walkway, in at the cathedral's portal and up the nave to the apse, down a river's steps to the water and back up, and from a pier aboard a ship.
+
+The browser suites are unchanged (`streamSelftest` and `fileSelftest` pin D = 9, which didn't move) and pass. Pictures: `node test/browser/stream-shots.mjs docs/images city2-`.
+
+### 10.8 Not done
+
+- **No tunnels** (a road or a railway under the city). The stadium's tunnels are the only ones.
+- **No trains, boats or cars.** The railway and the water are empty. Actors could run along the deck (actors-log step 4).
+- **One of each landmark** at every size. D = 13 has 1,024 blocks and still one stadium.
+- **The station's forecourt** is a wide empty plaza, with gardens at its far sides only.
+
+## 11. Questions (second round)
+
+1. **More than one of each.** Should bigger cities (D ≥ 12) get more landmarks: a second stadium, parish churches, more stations along a longer line, or a line that runs the whole city with the terminus in the middle?
+2. **Trains and boats.** The deck and the water are empty. Should actors run trains along the viaduct and boats on the river and in the harbour (actors-log step 4)?
+3. **The river's shape.** It is a canal: ten tiles wide, embanked, bending by up to three tiles between streets. Should it be wider, meander more, or have an island?
+4. **The station's forecourt.** It is a wide empty plaza. Fill it with offices, a bus station or a market?
+5. **D = 10.** It is now mostly landmarks (one downtown block, no industry). Should D = 10 keep everything, or leave out the stadium and the cathedral so it reads as a city?

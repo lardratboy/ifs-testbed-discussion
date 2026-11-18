@@ -110,6 +110,20 @@ export const SHOTS = {
   'city-park':         'world=city:1&depth=11&eye=640,15,420&yaw=0.7&pitch=0.12&hud=0',
   'city-suburb':       'world=city:1&depth=11&eye=230,70,-30&yaw=0.6&pitch=-0.35&hud=0',
   'city-industrial':   'world=city:1&depth=11&eye=430,190,1420&yaw=0.75&pitch=-0.42&hud=0',
+  // The second round (docs/city-log.md §10), D = 11 seed 1: the coast is +z, the river runs along z
+  // through x 768…1024, the railway along x over the street at z = 1024 to the station (x 1304…1512),
+  // the stadium at x 280…488, z 24…232, the cathedral at x 1048…1256, z 1304…1512 (its front at −z).
+  'city2-overview':    'world=city:1&depth=11&eye=1948,700,2348&yaw=-2.45&pitch=-0.41&hud=0',
+  'city2-river':       'world=city:1&depth=11&eye=890,70,560&yaw=0.05&pitch=-0.22&hud=0',
+  'city2-harbour':     'world=city:1&depth=11&eye=560,110,1780&yaw=0.69&pitch=-0.31&hud=0',
+  'city2-viaduct':     'world=city:1&depth=11&eye=1030,50,1036&yaw=-1.5708&pitch=-0.15&hud=0',
+  'city2-hall':        'world=city:1&depth=11&eye=1322,32,1004&yaw=1.35&pitch=0.12&hud=0',
+  'city2-station':     'world=city:1&depth=11&eye=1560,140,1160&yaw=-2.34&pitch=-0.47&hud=0',
+  'city2-stadium':     'world=city:1&depth=11&eye=384,170,380&yaw=3.1416&pitch=-0.55&hud=0',
+  'city2-stands':      'world=city:1&depth=11&eye=384,14,128&yaw=1.5708&pitch=0.2&hud=0',
+  'city2-cathedral':   'world=city:1&depth=11&eye=1300,90,1180&yaw=-0.5&pitch=0.0&hud=0',
+  'city2-nave':        'world=city:1&depth=11&eye=1152,14,1340&yaw=0&pitch=0.25&hud=0',
+  'city2-ship':        'world=city:1&depth=11&eye=640,40,1960&yaw=0.9&pitch=-0.3&hud=0',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();
