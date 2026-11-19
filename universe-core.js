@@ -25,8 +25,14 @@
    THE PLANE (§4): planeOf lays worlds out on a grid with every ground at
    one height, and fills the rest with flat ground: instances of a few flat
    worlds of side 2^k, never under a world that brings its own ground.
+
+   THE DEMO (step 3, universe-plan question 1): demoUniverse(seed) is the
+   page's `universe:<seed>`, the kit, the city and the scatter, some of them
+   twice at other turns about y; tintOf and tintAt are the far view's tint a
+   world (Q8). dirToLocal is toLocal's linear part, for rays (the orbit
+   camera's pick).
    ===================================================================== */
-import { checkPlacement, contentBox } from './scene-core.js';
+import { checkPlacement, contentBox, Y_TURNS } from './scene-core.js';
 
 const PERM = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
@@ -45,6 +51,16 @@ export function toLocal(f, u, out = [0, 0, 0]){
   for (let i = 0; i < 3; i++){
     const w = (u[i] - f.at[i]) / f.k;
     out[f.P[i]] = f.fl[i] ? f.R - w : w;
+  }
+  return out;
+}
+/* A universe direction (a ray's) to the world's frame: toLocal's linear part,
+   so toLocal(f, o + t·d) = toLocal(f, o) + t·dirToLocal(f, d) and a ray's t
+   is the same number in either frame (edit-core's pick takes d unnormalised). */
+export function dirToLocal(f, d, out = [0, 0, 0]){
+  for (let i = 0; i < 3; i++){
+    const w = d[i] / f.k;
+    out[f.P[i]] = f.fl[i] ? -w : w;
   }
   return out;
 }
@@ -202,3 +218,58 @@ export function planeOf(worlds, tiles, { cols, cell = null, gap = 0, unit = FLAT
   for (const [x, z, k] of squares) instances.push({ world: flatKey(k), at: [x, Y - flatGround(k), z], turn: 0, scale: 0 });
   return { instances, flats: [...new Set(squares.map(q => q[2]))].sort((a, b) => a - b), Y, size };
 }
+
+/* ---- the demo (step 3) ---------------------------------------------------------
+   universe-plan question 1: "kit, city and scatter worlds at first". Nine tiles
+   on a 3 × 3 plane, cells of 512 (the city's and the scatter's side): the D = 8
+   kit at seeds s, s + 1, s + 2, the D = 9 city at s and s + 1, the D = 9
+   scatter at s, and three repeats: the first kit at ×2, and the first kit and
+   the first city again at another turn about y (never the first copy's), the
+   turns a hash of the seed. Then `files`, the
+   shelf's worlds added to the universe (keys the page names), each a tile
+   upright on the plane after them. The worlds are named by the page's own ids
+   (`kit:2`), so the HUD's "you are in" reads as the world menu does. Every
+   world here has a ground, so planeOf needs only D and ground to lay it out:
+   universe-core.test.js does that without building one. */
+export const DEMO = { kitD: 8, cityD: 9, scatterD: 9, cols: 3 };
+const hash = (a, b) => {
+  let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d); h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  return (h ^ (h >>> 16)) >>> 0;
+};
+export function demoUniverse(seed = 1, files = []){
+  if (!Number.isInteger(seed) || seed < 1) throw new RangeError(`demoUniverse: seed ${seed}`);
+  const s = seed, kit = n => 'kit:' + n, city = n => 'city:' + n, scatter = 'scatter:' + s;
+  const worlds = [
+    ...[s, s + 1, s + 2].map(n => ({ key: kit(n), kind: 'kit', seed: n, D: DEMO.kitD })),
+    ...[s, s + 1].map(n => ({ key: city(n), kind: 'city', seed: n, D: DEMO.cityD })),
+    { key: scatter, kind: 'scatter', seed: s, D: DEMO.scatterD },
+  ];
+  // A repeat's turn: one of the three quarter turns about y, so never the first copy's.
+  const turn = i => Y_TURNS[1 + hash(s, i) % 3];
+  const tiles = [
+    { world: kit(s) },     { world: city(s) },                  { world: kit(s + 1) },
+    { world: scatter },    { world: kit(s), scale: 1 },         { world: city(s + 1) },
+    { world: kit(s + 2) }, { world: city(s), turn: turn(0) },   { world: kit(s), turn: turn(1) },
+  ].map(t => ({ world: t.world, turn: t.turn ?? 0, scale: t.scale ?? 0 }));
+  for (const key of files){ worlds.push({ key, kind: 'file' }); tiles.push({ world: key, turn: 0, scale: 0 }); }
+  return { worlds, tiles, cols: DEMO.cols };
+}
+
+/* ---- the tint (Q8) ----------------------------------------------------------------
+   "A tint a world in the far view", so a view from far off shows where one
+   world ends and the next begins. A hue a kind (the kit warm, the city blue,
+   the scatter green, flat ground grey, a file violet), moved a little by the
+   world's key so two kits differ, mixed in from lod TINT_FROM up: none at lod
+   0 and 1, where a world is seen close and its own colours are what matter,
+   then 0.15 a lod to 0.45. */
+export const TINT_FROM = 2, TINT_MAX = 0.45;
+const TINT_KIND = { kit: [0.95, 0.55, 0.25], city: [0.3, 0.55, 0.95], scatter: [0.35, 0.85, 0.4], flat: [0.6, 0.6, 0.6], file: [0.75, 0.45, 0.9] };
+export function tintOf(key){
+  const kind = key.slice(0, key.indexOf(':')), base = TINT_KIND[kind] ?? TINT_KIND.file;
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = hash(h, key.charCodeAt(i));
+  const j = ((h & 255) / 255 - 0.5) * 0.2;
+  return base.map(v => Math.min(1, Math.max(0, v + j)));
+}
+export const tintAt = lod => lod < TINT_FROM ? 0 : Math.min(TINT_MAX, 0.15 * (lod - TINT_FROM + 1));

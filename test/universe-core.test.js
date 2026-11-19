@@ -85,6 +85,13 @@ function framesSuite(M){
       const v = [rand() * 16, rand() * 16, rand() * 16].map(x => Math.round(x * 8) / 8), o = [rand() * 16, rand() * 16, rand() * 16].map(x => Math.round(x * 8) / 8);
       const d = [v[0] - o[0], v[1] - o[1], v[2] - o[2]], a = M.toUniverse(f, v), b = M.toUniverse(f, o);
       for (let i = 0; i < 3; i++) assert.equal(z0(m[i] * d[0] + m[3 + i] * d[1] + m[6 + i] * d[2]), z0(a[i] - b[i]), `${label}: the matrix, row ${i}`);
+      // dirToLocal is toLocal's linear part (a ray's direction): the difference of two
+      // points' images, and the matrix takes it back to the universe's direction.
+      const ud = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], ld = M.dirToLocal(f, ud), la = M.toLocal(f, a), lb = M.toLocal(f, b);
+      for (let i = 0; i < 3; i++){
+        assert.equal(z0(ld[i]), z0(la[i] - lb[i]), `${label}: dirToLocal, axis ${i}`);
+        assert.equal(z0(m[i] * ld[0] + m[3 + i] * ld[1] + m[6 + i] * ld[2]), z0(ud[i]), `${label}: the matrix of dirToLocal, row ${i}`);
+      }
     }
     // The content's box against childFrame's (rounded out, as it rounds, when scaled down).
     const u = M.createUniverse({ w: LOP }, [{ world: 'w', at, turn: e, scale: s }]), c = childFrame({ world: LOP, at, turn: e, scale: s });
@@ -257,6 +264,64 @@ function planeSuite(M){
 }
 test('the plane: every square once, flat ground under groundless worlds and never under grounded ones, the quadtree\'s largest tiles, every ground at Y', () => planeSuite(U));
 
+/* ---- the demo and the tint (step 3) ----------------------------------------------------
+   demoUniverse against what universe-plan question 1 asks of it (the kit, the city and
+   the scatter, some repeated at another turn about y), laid out by planeOf with each
+   core's own datum, so the page's universe:<seed> always lays out; the tint against its
+   promises (none close up, rising with the lod, a hue a kind). */
+const datumOf = w => w.kind === 'kit' ? kitGround(kitDesc({ D: w.D, seed: w.seed })) : w.kind === 'city' ? cityGround(cityDesc({ D: w.D, seed: w.seed }))
+  : scatterGround(scatterDesc({ D: w.D, seed: w.seed }));
+function demoSuite(M){
+  assert.throws(() => M.demoUniverse(0), /seed/);
+  for (let seed = 1; seed <= 12; seed++){
+    const d = M.demoUniverse(seed), label = `seed ${seed}`;
+    assert.equal(d.tiles.length, 9, `${label}: nine tiles`);
+    assert.equal(d.tiles.length % d.cols, 0, `${label}: whole rows`);
+    const keys = d.worlds.map(w => w.key);
+    assert.equal(new Set(keys).size, keys.length, `${label}: a world once`);
+    assert.deepEqual(keys.slice().sort(), [`city:${seed}`, `city:${seed + 1}`, `kit:${seed}`, `kit:${seed + 1}`, `kit:${seed + 2}`, `scatter:${seed}`].sort(), `${label}: the kits, the cities and the scatter`);
+    for (const w of d.worlds){
+      assert.equal(w.key, `${w.kind}:${w.seed}`, `${label}: ${w.key} named as the page names it`);
+      assert.equal(w.D, w.kind === 'kit' ? 8 : 9, `${label}: ${w.key}'s depth`);
+    }
+    // Every world drawn; three repeats, each at a quarter turn about y or ×2, never at the first copy's turn and scale.
+    const seen = new Map();
+    let repeats = 0;
+    for (const t of d.tiles){
+      assert.ok(keys.includes(t.world), `${label}: a tile names ${t.world}`);
+      assert.ok(Y_TURNS.includes(t.turn) && M.keepsUp(t.turn), `${label}: ${t.world} turned ${t.turn}, not about y`);
+      const first = seen.get(t.world);
+      if (first){ repeats++; assert.ok(t.turn !== first.turn || t.scale !== first.scale, `${label}: a repeat of ${t.world} as its first copy`); }
+      else { seen.set(t.world, t); assert.equal(t.turn, 0, `${label}: ${t.world}'s first copy turned`); assert.equal(t.scale, 0, `${label}: ${t.world}'s first copy scaled`); }
+    }
+    assert.equal(seen.size, keys.length, `${label}: every world drawn`);
+    assert.equal(repeats, 3, `${label}: three repeats`);
+    assert.ok(d.tiles.some(t => t.scale === 1), `${label}: one at ×2`);
+    assert.ok(d.tiles.filter(t => t.turn).length >= 2, `${label}: two turned`);
+    // It lays out, every ground at Y, the scatter's setting it.
+    const worlds = new Map(d.worlds.map(w => [w.key, { D: w.D, ground: datumOf(w) }]));
+    const plane = M.planeOf(worlds, d.tiles, { cols: d.cols });
+    assert.equal(plane.Y, datumOf(d.worlds.find(w => w.kind === 'scatter')), `${label}: the plane at the scatter's datum`);
+    assert.deepEqual(plane.size, [1536, 1536], `${label}: cells of 512`);
+  }
+  // The shelf's worlds after the nine, upright and unscaled.
+  const d = M.demoUniverse(3, ['file:2', 'file:5']);
+  assert.deepEqual(d.tiles.slice(9), [{ world: 'file:2', turn: 0, scale: 0 }, { world: 'file:5', turn: 0, scale: 0 }], 'files as tiles');
+  assert.deepEqual(d.worlds.slice(-2).map(w => [w.key, w.kind]), [['file:2', 'file'], ['file:5', 'file']], 'files as worlds');
+  assert.deepEqual(M.demoUniverse(3, ['file:2']).tiles.slice(0, 9), M.demoUniverse(3).tiles, 'a file moves no demo tile');
+  // The tint: none close up, a step a lod, at most TINT_MAX.
+  for (let l = 0; l < M.TINT_FROM; l++) assert.equal(M.tintAt(l), 0, `no tint at lod ${l}`);
+  let last = 0;
+  for (let l = M.TINT_FROM; l < 24; l++){ const a = M.tintAt(l); assert.ok(a > 0 && a >= last && a <= M.TINT_MAX, `the tint at lod ${l}: ${a}`); last = a; }
+  assert.equal(last, M.TINT_MAX, 'far off, the most tint');
+  const hue = k => M.tintOf(k);
+  for (const k of ['kit:1', 'city:1', 'scatter:1', 'flat:8', 'file:3']) assert.ok(hue(k).every(v => v >= 0 && v <= 1) && hue(k).length === 3, `${k}'s tint`);
+  assert.ok(hue('kit:1')[0] > hue('kit:1')[2] && hue('city:1')[2] > hue('city:1')[0] && hue('scatter:1')[1] > Math.max(hue('scatter:1')[0], hue('scatter:1')[2]), 'a hue a kind');
+  assert.notDeepEqual(hue('kit:1'), hue('kit:2'), 'two kits apart');
+  assert.deepEqual(hue('kit:1'), hue('kit:1'), 'the same kit the same');
+}
+test('the demo universe: the kit, the city and the scatter, three repeats, laid out with each core\'s datum; the tint', () => demoSuite(U));
+
 test('flat ground: its slab under the centre plane, as clayVoxel and the DAG say', () => {
   for (const k of [8, 9, 11]){
     const desc = clayDesc({ D: k, lump: 0, ground: true }), w = flatWorld(k), dw = dagWorld(w.store, w.root, w.D), c = U.flatGround(k), side = 2 ** k;
@@ -338,6 +403,15 @@ const MUTANTS = [
   ['plane: Y under the worlds', 'for (const p of placed) Y = Math.max(Y, p.lift);', ''],
   ['flatGround: the cube\'s quarter', 'export const flatGround = k => 2 ** (k - 1);', 'export const flatGround = k => 2 ** (k - 2);'],
   ['plane: cells off by the gap', 'const pitch = cell + gap,', 'const pitch = cell + 2 * gap,'],
+  ['dirToLocal: the flip on the wrong axis', 'out[f.P[i]] = f.fl[i] ? -w : w;', 'out[i] = f.fl[i] ? -w : w;'],
+  ['dirToLocal: the scale left out', 'const w = d[i] / f.k;', 'const w = d[i];'],
+  ['demo: a repeat unturned', 'const turn = i => Y_TURNS[1 + hash(s, i) % 3];', 'const turn = i => Y_TURNS[hash(s, i) % 4];'],
+  ['demo: no world at ×2', '{ world: kit(s), scale: 1 },', '{ world: kit(s) },        '],
+  ['demo: the scatter left out', '{ world: scatter },', '{ world: kit(s + 1) },'],
+  ['demo: files untiled', 'tiles.push({ world: key, turn: 0, scale: 0 });', ''],
+  ['tint: at lod 2 none', 'lod < TINT_FROM ? 0', 'lod <= TINT_FROM ? 0'],
+  ['tint: unbounded', 'Math.min(TINT_MAX, 0.15 * (lod - TINT_FROM + 1))', '0.15 * (lod - TINT_FROM + 1)'],
+  ['tint: one hue', 'const kind = key.slice(0, key.indexOf(\':\')), base = TINT_KIND[kind] ?? TINT_KIND.file;', 'const kind = key.slice(0, key.indexOf(\':\')), base = TINT_KIND.file;'],
 ];
 test('every mutant of universe-core.js is caught', async t => {
   const src = readFileSync(new URL('../universe-core.js', import.meta.url), 'utf8');
@@ -350,7 +424,7 @@ test('every mutant of universe-core.js is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [framesSuite, universeSuite, planeSuite]){
+      for (const suite of [framesSuite, universeSuite, planeSuite, demoSuite]){
         try { suite(M); } catch (e){ caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);
