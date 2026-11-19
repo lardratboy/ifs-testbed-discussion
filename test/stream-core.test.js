@@ -26,7 +26,9 @@ import { createStore, createCounts, createClasses, OH48, EMPTY, FIRST_NODE } fro
 import { expandChunk } from '../chunk-core.js';
 import { createWorld, selectChunks, coverOf, childrenOf, keyOf, createStreamer, worldSnapshot,
          createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH, chooseKinds, chunkFootprint,
-         stampOf, createPaint, createTailer } from '../stream-core.js';
+         stampOf, createPaint, createTailer, selectForest, coverForest, forestKey } from '../stream-core.js';
+import { createUniverse } from '../universe-core.js';
+import { applyG, INV } from '../dag-core.js';
 import { aimAt, boxOf, createEditLog, createBlockTable, editedField, BREAK, place } from '../edit-core.js';
 import { buildClay, clayDesc } from '../clay-core.js';
 import { attrOf8 } from '../attr-core.js';
@@ -213,6 +215,24 @@ function checkCover(sel, resident, fr, label){
   let drawnLeaves = 0;
   for (const l of sel.leaves) if (drawn.has(l.key)) drawnLeaves++;
   assert.equal(drawnLeaves + fr.up + fr.down + fr.holes.length, sel.leaves.length, `${label}: leaves unaccounted`);
+}
+/* A forest's cover: each tree by checkCover, with the cache's keys of its world
+   as its residency, and the forest's lists as the trees' put together. */
+function checkForestCover(fsel, resident, fr, label){
+  assert.equal(fr.trees.length, fsel.trees.length, `${label}: a cover a tree`);
+  let draws = 0, holes = 0;
+  for (const [i, t] of fsel.trees.entries()){
+    const local = new Set();
+    for (const k of resident) if (k.startsWith(t.key + '/')) local.add(k.slice(t.key.length + 1));
+    checkCover(t.sel, local, fr.trees[i], `${label} tree ${i}`);
+    draws += fr.trees[i].draw.length; holes += fr.trees[i].holes.length;
+  }
+  assert.equal(fr.draw.length, draws, `${label}: the forest draws what its trees draw`);
+  assert.equal(fr.holes.length, holes, `${label}: and holes what they hole`);
+  for (const d of fr.draw){
+    assert.ok(resident.has(d.key), `${label}: ${d.key} drawn but not resident`);
+    assert.equal(d.key, d.world + '/' + d.chunk.key, `${label}: a draw's key is its world chunk's`);
+  }
 }
 function openBrute(world, fr){
   const nodeOf = (lod, x, y, z) => {
@@ -416,8 +436,11 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
     frames++;
     // A streamer flown again (the path test) starts with switches counted.
     switches0 ??= st.S.stats.switches + st.S.stats.refreshed - row.replaced.length;
-    const S = st.S, fr = st.frame, sel = st.sel, at = `${label} frame ${frames}`;
-    checkCover(sel, new Set(S.cache.keys()), fr, at);
+    const S = st.S, fr = st.frame, sel = st.sel, at = `${label} frame ${frames}`, fz = S.world && S.world.universe;
+    // A universe (stream-core §1b): each instance's tree is a cut of its own,
+    // its residency the cache's keys of its world.
+    if (fz) checkForestCover(sel, new Set(S.cache.keys()), fr, at);
+    else checkCover(sel, new Set(S.cache.keys()), fr, at);
     if (row.installs > 1) assert.ok(row.upload <= uploadBytes, `${at}: uploaded ${row.upload} > ${uploadBytes}`);
     // An edit's held results don't count: see stream-core §3.
     assert.ok(row.pending - row.held <= S.cfg.resultLimit, `${at}: ${row.pending - row.held} jobs out, limit ${S.cfg.resultLimit}`);
@@ -425,7 +448,7 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
     assert.ok(row.inFlight <= Math.max(1, Math.floor(S.cfg.resultBytes / S.cfg.estimate)), `${at}: ${row.inFlight} in flight`);
     for (const k of row.evicted){
       assert.ok(!sel.leafKeys.has(k), `${at}: evicted wanted ${k}`);
-      assert.notEqual(k, S.pinned, `${at}: evicted the pinned top chunk`);
+      assert.ok(!S.pins.has(k), `${at}: evicted the pinned top chunk ${k}`);
     }
     if (S.cacheBytes > cacheBytes){
       const keep = st.protectedKeys();
@@ -452,7 +475,8 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
       const g = gens.get(e.key) ?? 0;
       assert.ok(e.gen >= g, `${at}: ${e.key} went from generation ${g} back to ${e.gen}`);
       gens.set(e.key, e.gen);
-      assert.equal(e.stamp[0], walkTo(S.world.store, e.root, S.world.D, e.lod, e.x, e.y, e.z), `${at}: ${e.key}'s stamp isn't its root's node`);
+      const W = fz ? S.world.worlds.get(e.world) : S.world;
+      assert.equal(e.stamp[0], walkTo(W.store, e.root, W.D, e.lod, e.x, e.y, e.z), `${at}: ${e.key}'s stamp isn't its root's node`);
     }
     flips ??= S.stats.flips - (row.flipped ? 1 : 0);    // a checker can join a flown streamer
     if (S.stats.flips !== flips){
@@ -467,7 +491,7 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
         if (st.kindOf(k) !== kind) assert.fail(`${at}: ${k} wants ${st.kindOf(k)}, the rule says ${kind}`);
       for (const e of S.cache.values()) assert.ok(e.kind === 'page' || e.kind === 'records', `${at}: ${e.key} is a ${e.kind}`);
     }
-    topSeen ||= S.cache.has(S.pinned);
+    topSeen ||= S.pins.size > 0 && [...S.pins].every(k => S.cache.has(k));
     if (noHolesAfterTop && topSeen) assert.equal(fr.holes.length, 0, `${at}: a hole after the top chunk arrived`);
   };
 }
@@ -2259,3 +2283,218 @@ const ONE_ROAD_MUTANTS = [
   ['tailer: the one log always from epoch 0', 'ops = oneLog.delta(oEpoch, oSeen, oWorlds);', 'ops = oneLog.delta(0, oSeen, oWorlds);'],
 ];
 test('every mutant of the one log\'s road (tailer and runner) is caught', t => roadMutants(t, oneRoadSuite, ONE_ROAD_MUTANTS, 'one-road'));
+
+/* ---- a universe: the forest's cut, cover and streamer (stream-core §1b) -----------
+   docs/universe-plan.md step 1. Worlds drawn as instances, each in its own frame,
+   cut in one heap. The frames are held in arithmetic of this file's own (applyG
+   about the cube's centre, scaled and moved, and back through INV), never
+   universe-core's toLocal:
+     - one instance at the identity is selectChunks, key for key, under caps too;
+     - any instances, cap not binding: each tree is selectChunks at the eye this
+       file maps into its frame;
+     - a world chunk two trees want carries the nearer one's distance, measured
+       here in the universe from its turned box;
+     - under a cap, the splits go to the chunk that looks largest across the whole
+       forest, by a slow frontier in universe voxels;
+     - the cover per tree over random residency, open sides included;
+     - flights through a universe, every frame held by frameChecker per tree, at
+       rest every tree's leaves drawn from one entry a world chunk;
+     - setRoot and setStore refused;
+   then mutants of the forest's text in stream-core.js. */
+const halfOf = D => 2 ** (D - 1);
+const uOfLocal = (inst, D, v) => { const h = halfOf(D), k = 2 ** inst.scale, r = applyG([v[0] - h, v[1] - h, v[2] - h], inst.turn);
+                                   return [0, 1, 2].map(i => inst.at[i] + k * (r[i] + h)); };
+const localOfU = (inst, D, u) => { const h = halfOf(D), k = 2 ** inst.scale, r = applyG([0, 1, 2].map(i => (u[i] - inst.at[i]) / k - h), INV[inst.turn]);
+                                   return r.map(x => x + h + 0); };
+// A local box's universe box, from its eight corners.
+function uBox(inst, D, lo, size){
+  const a = [Infinity, Infinity, Infinity], b = [-Infinity, -Infinity, -Infinity];
+  for (let c = 0; c < 8; c++){
+    const p = uOfLocal(inst, D, [lo[0] + (c & 1) * size, lo[1] + (c >> 1 & 1) * size, lo[2] + (c >> 2) * size]);
+    for (let i = 0; i < 3; i++){ a[i] = Math.min(a[i], p[i]); b[i] = Math.max(b[i], p[i]); }
+  }
+  return { lo: a, hi: b };
+}
+const uDist = (eye, box) => Math.hypot(...[0, 1, 2].map(i => Math.max(box.lo[i] - eye[i], 0, eye[i] - box.hi[i])));
+function forestWorlds(){
+  const sphere = shapeWorld('sphere', 8), blob = shapeWorld('blob', 7), terrain = shapeWorld('terrain', 9);
+  return new Map([['sphere', sphere], ['blob', blob], ['terrain', terrain]]);
+}
+// Five instances of three worlds, turned, mirrored, scaled, a copy twice, none overlapping.
+const FOREST = [
+  { world: 'sphere', at: [0, 0, 0] }, { world: 'sphere', at: [256, 0, 0], turn: 13 }, { world: 'sphere', at: [600, -40, 33], turn: 30, scale: 1 },
+  { world: 'blob', at: [-600, 20, 10], turn: 44, scale: 2 }, { world: 'terrain', at: [0, -600, 300], turn: 41, scale: -1 },
+];
+const FOREST_EYES = [[130.37, 61.21, 90.53], [431.9, 120.17, 300.61], [-90.71, 350.3, -150.9], [1700.13, 900.77, 1300.29]];
+
+function forestCutSuite(M){
+  const worlds = forestWorlds(), u = createUniverse(worlds, FOREST);
+  // One instance at the identity: selectChunks, key for key.
+  for (const [k, w] of worlds){
+    const one = createUniverse(worlds, [{ world: k, at: [0, 0, 0] }]), world = createWorld(w.store, w.root, w.D);
+    for (const eye of EYES(w.D)) for (const cap of [Infinity, 40, 150]){
+      const a = M.selectChunks(world, eye, { detail: 2, maxChunks: cap }), f = M.selectForest(one, eye, { detail: 2, maxChunks: cap }), b = f.trees[0].sel;
+      const label = `${k} eye ${eye.map(Math.round)} cap ${cap}`;
+      assert.deepEqual(b.leaves.map(l => l.key), a.leaves.map(l => l.key), `${label}: leaves`);
+      assert.deepEqual([...b.nodes.keys()].sort(), [...a.nodes.keys()].sort(), `${label}: nodes`);
+      assert.equal(f.capped, a.capped, `${label}: capped`);
+      assert.deepEqual(f.leaves.map(l => l.key), a.leaves.map(l => forestKey(k, l.key)), `${label}: the world chunks`);
+    }
+  }
+  for (const eye of FOREST_EYES){
+    const f = M.selectForest(u, eye, { detail: 2, maxChunks: Infinity }), label = `eye ${eye.map(Math.round)}`;
+    assert.equal(f.capped, 0);
+    // Each tree is selectChunks at the eye mapped by this file's arithmetic.
+    const best = new Map();
+    for (const [i, t] of f.trees.entries()){
+      const inst = FOREST[i], w = worlds.get(inst.world), local = localOfU({ turn: 0, scale: 0, ...inst }, w.D, eye);
+      const a = M.selectChunks(createWorld(w.store, w.root, w.D), local, { detail: 2, maxChunks: Infinity });
+      assert.deepEqual(t.sel.leaves.map(l => l.key), a.leaves.map(l => l.key), `${label} tree ${i}: leaves`);
+      for (const c of a.nodes.values()){
+        const d = uDist(eye, uBox({ turn: 0, scale: 0, ...inst }, w.D, c.lo, c.size)), key = forestKey(inst.world, c.key), size = c.size * 2 ** (inst.scale ?? 0);
+        const had = best.get(key);
+        if (!had || d / size < had.d / had.size) best.set(key, { d, size });
+      }
+    }
+    // The world chunks: the union, each with the nearer copy's distance in universe voxels.
+    assert.deepEqual([...f.nodes.keys()].sort(), [...best.keys()].sort(), `${label}: the world chunks`);
+    for (const [key, { d, size }] of best){
+      const c = f.nodes.get(key);
+      assert.ok(Math.abs(c.dist - d) < 1e-6 * (1 + d), `${label}: ${key} at ${c.dist}, the universe says ${d}`);
+      assert.equal(c.size, size, `${label}: ${key}'s size`);
+    }
+    const shared = [...best.keys()].filter(k => k.startsWith('sphere/')).length, sum = f.trees.filter(t => t.key === 'sphere').reduce((a, t) => a + t.sel.nodes.size, 0);
+    assert.ok(shared < sum, `${label}: three copies of the sphere share chunks (${shared} of ${sum})`);
+  }
+  // Under a cap: the slow way, one frontier over every tree, ranked in the universe.
+  for (const eye of FOREST_EYES.slice(0, 3)){
+   const free = M.selectForest(u, eye, { detail: 2, maxChunks: Infinity }).trees.reduce((a, t) => a + t.sel.leaves.length, 0);
+   for (const cap of [8, Math.floor(free / 3), free - 1]){
+    const rank = c => c.d / c.usize;
+    let frontier = FOREST.map((inst, i) => {
+      const w = worlds.get(inst.world), world = createWorld(w.store, w.root, w.D), c = { lod: world.top, x: 0, y: 0, z: 0, id: w.root, lo: [0, 0, 0], size: 64 * 2 ** world.top };
+      return { ...c, i, world, inst: { turn: 0, scale: 0, ...inst } };
+    });
+    const measure = c => { c.d = uDist(eye, uBox(c.inst, c.world.D, c.lo, c.size)); c.usize = c.size * 2 ** c.inst.scale; return c; };
+    frontier.forEach(measure);
+    const leaves = FOREST.map(() => []);
+    while (frontier.length){
+      let b = 0;
+      for (let j = 1; j < frontier.length; j++) if (rank(frontier[j]) < rank(frontier[b])) b = j;
+      const c = frontier.splice(b, 1)[0];
+      const kids = c.lod > 0 && c.d < 2 * c.usize ? childrenOf(c.world, c).map(k => measure({ ...k, i: c.i, world: c.world, inst: c.inst })) : null;
+      if (kids && leaves.flat().length + frontier.length + 1 + kids.length - 1 <= cap) frontier.push(...kids);
+      else leaves[c.i].push(keyOf(c.lod, c.x, c.y, c.z));
+    }
+    const f = M.selectForest(u, eye, { detail: 2, maxChunks: cap });
+    assert.ok(f.capped > 0, `cap ${cap} should bind`);
+    assert.ok(f.trees.reduce((a, t) => a + t.sel.leaves.length, 0) <= cap, `cap ${cap}: kept`);
+    for (const [i, t] of f.trees.entries())
+      assert.deepEqual(t.sel.leaves.map(l => l.key).sort(), leaves[i].sort(), `eye ${eye.map(Math.round)} cap ${cap} tree ${i}`);
+   }
+  }
+}
+test('the forest cut: selectChunks at the identity and in every frame, world chunks at the nearer copy\'s distance, one cap across the forest', () => forestCutSuite({ selectChunks, selectForest }));
+
+function forestCoverSuite(M){
+  const worlds = forestWorlds(), u = createUniverse(worlds, FOREST), rand = seeded(41);
+  for (const eye of FOREST_EYES) for (let n = 0; n < 6; n++){
+    const f = M.selectForest(u, eye, { detail: 2 }), all = [...f.nodes.keys()];
+    const resident = new Set(all.filter(() => rand() < [0.3, 0.7, 0.95, 1][n % 4]));
+    if (n === 5) for (const t of f.trees) if (t.sel.root) resident.add(forestKey(t.key, t.sel.root.key));
+    const fr = M.coverForest(f, k => resident.has(k)), label = `eye ${eye.map(Math.round)} residency ${n}`;
+    checkForestCover(f, resident, fr, label);
+    for (const [i, t] of f.trees.entries()){
+      // The tree's cover is coverOf's, its open sides the brute force's.
+      const local = new Set([...resident].filter(k => k.startsWith(t.key + '/')).map(k => k.slice(t.key.length + 1)));
+      const want = coverOf(t.sel, k => local.has(k));
+      assert.deepEqual(fr.trees[i].draw.map(d => d.key), want.draw.map(d => d.key), `${label} tree ${i}: draws`);
+      assert.deepEqual(fr.trees[i].draw.map(d => d.open), openBrute(t.world, want), `${label} tree ${i}: open sides`);
+    }
+    for (const h of fr.holes) assert.ok(f.leafKeys.has(h.key), `${label}: hole ${h.key} isn't a world chunk the cut wants as a leaf`);
+    assert.deepEqual([...fr.drawKeys].sort(), [...new Set(fr.draw.map(d => d.key))].sort(), `${label}: drawKeys`);
+  }
+}
+test('the forest cover: each tree\'s is coverOf over its world\'s residency, open sides by brute force, holes the cut\'s leaves', () => forestCoverSuite({ selectForest, coverForest }));
+
+/* A universe streamer flown to rest without the simulator, for the mutants: a
+   fixed number of frames, every job done at once. */
+function restUniverse(M, worlds, instances, eye, frames = 300){
+  const u = createUniverse(worlds, instances), runners = new Map();
+  for (const [k, w] of worlds) runners.set(k, createJobRunner(worldSnapshot(w.store, w.root, w.D, { counts: createCounts(w.store) })));
+  const st = M.createStreamer({ now: () => 0, keepRecords: false });
+  st.setUniverse(u);
+  for (let i = 0; i < frames; i++){
+    st.update(eye);
+    for (let j; (j = st.nextJob());) st.complete(j, runners.get(j.world)(j));
+    st.service();
+  }
+  return { st, u };
+}
+function forestStreamSuite(M){
+  const worlds = forestWorlds(), eye = FOREST_EYES[1];
+  const { st, u } = restUniverse(M, worlds, FOREST, eye), S = st.S, fr = st.frame, sel = st.sel;
+  assert.equal(fr.holes.length, 0, 'at rest: no holes');
+  checkForestCover(sel, new Set(S.cache.keys()), fr, 'at rest');
+  // Every tree draws exactly its leaves, from one entry a world chunk.
+  for (const [i, t] of sel.trees.entries())
+    assert.deepEqual(fr.trees[i].draw.map(d => d.key).sort(), t.sel.leaves.map(l => l.key).sort(), `at rest: tree ${i} draws its leaves`);
+  assert.deepEqual([...S.cache.keys()].sort(), [...sel.nodes.keys()].sort(), 'at rest: the cache is the forest\'s world chunks, once each');
+  assert.ok(fr.draw.length > new Set(fr.draw.map(d => d.key)).size, 'some world chunk is drawn by two copies');
+  // One pinned chunk a world, its top; each entry built from its own world.
+  assert.deepEqual([...S.pins].sort(), [...worlds.keys()].map(k => forestKey(k, keyOf(createWorld(worlds.get(k).store, worlds.get(k).root, worlds.get(k).D).top, 0, 0, 0))).sort(), 'pins');
+  for (const e of S.cache.values()){
+    const w = worlds.get(e.world);
+    assert.equal(e.key, forestKey(e.world, keyOf(e.lod, e.x, e.y, e.z)), `${e.key}: its world`);
+    assert.equal(e.stamp[0], walkTo(w.store, w.root, w.D, e.lod, e.x, e.y, e.z), `${e.key}'s stamp isn't its world's node`);
+    assert.equal(e.root, w.root, `${e.key}: its world's root`);
+  }
+  assert.throws(() => st.setRoot(worlds.get('sphere').root), /doesn't edit/);
+  assert.throws(() => st.setStore(worlds.get('sphere').store), /no store/);
+  assert.throws(() => st.setUniverse({ worlds }), /not a universe/);
+  assert.ok(u.instances.length === FOREST.length);
+}
+test('a universe at rest: every tree draws its leaves from one entry a world chunk, a pin a world, each entry its own world\'s; no edits', () => forestStreamSuite({ createStreamer }));
+
+test('a flight through a universe keeps every invariant, tree by tree, never shows a hole once the tops are in, and converges', () => {
+  // Larger than FOREST, whose 75 world chunks are all in before a flight starts.
+  const worlds = new Map([['sphere', shapeWorld('sphere', 9)], ['blob', shapeWorld('blob', 8)], ['terrain', shapeWorld('terrain', 9)]]);
+  const u = createUniverse(worlds, [
+    { world: 'sphere', at: [0, 0, 0] }, { world: 'sphere', at: [512, 0, 0], turn: 13 }, { world: 'blob', at: [1024, 0, 0], turn: 44, scale: 1 },
+    { world: 'terrain', at: [0, 0, 512], turn: 41 }, { world: 'terrain', at: [512, 0, 512], scale: -1 },
+  ]);
+  const snaps = new Map([...worlds].map(([k, w]) => [k, worldSnapshot(w.store, w.root, w.D, { counts: createCounts(w.store) })]));
+  const sim = createSim({ universe: u, snaps });
+  const from = [200.37, 300.21, 250.53], to = [1400.13, 260.77, 300.29], wait = 9000, speed = 512;
+  const stopAt = wait + Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) / speed * 1000;
+  const { log, st } = sim.fly({ cost: TEST_COST, path: waitThen(wait, from, to, speed), frames: Math.ceil(stopAt / 16.7) + 600, jobScale: 3,
+                                options: { uploadBytes: 1 << 20 },
+                                check: frameChecker('universe', { uploadBytes: 1 << 20, noHolesAfterTop: true, coloured: false }) });
+  const first = converged(log), after = log.findIndex(r => r.t > stopAt);
+  assert.ok(first >= 0 && log[first].t < wait, 'didn\'t converge before the flight');
+  assert.ok(converged(log.slice(after)) >= 0, 'no recovery after stopping');
+  assert.ok(log.slice(first).some(r => r.up > 0), 'the flight never needed a fallback');
+  // At rest at the end, each tree draws exactly its leaves.
+  for (const [i, t] of st.sel.trees.entries())
+    assert.deepEqual(st.frame.trees[i].draw.map(d => d.key).sort(), t.sel.leaves.map(l => l.key).sort(), `tree ${i} at rest`);
+  // A tiny cache too: only what's protected stays, and still no holes after the tops.
+  const tiny = createSim({ universe: u, snaps, memo: sim.memo });
+  tiny.fly({ cost: TEST_COST, path: waitThen(2000, from, to, speed), frames: 400, options: { cacheBytes: 1, cacheMax: 1 },
+             check: frameChecker('universe, tiny cache', { cacheBytes: 1, noHolesAfterTop: true, coloured: false }) });
+});
+
+const FOREST_MUTANTS = [
+  ['forest: the eye not mapped', 'local = toLocal(inst.frame, eye);', 'local = [eye[0], eye[1], eye[2]];'],
+  ['forest: the cap a tree', 'let count = heap.length;', 'let count = 1;'],
+  ['forest: world chunks ranked in local voxels', 'dist: c.dist * k, size: c.size * k, chunk: c };', 'dist: c.dist, size: c.size * k, chunk: c };'],
+  ['forest: the first tree\'s distance kept', 'if (!had || rank(w) < rank(had)) fsel.nodes.set(w.key, w);', 'if (!had) fsel.nodes.set(w.key, w);'],
+  ['forest: copies keyed apart', 'return { key: forestKey(t.key, c.key), world: t.key, tree: t.index,', 'return { key: forestKey(t.key + t.index, c.key), world: t.key, tree: t.index,'],
+  ['cover: residency by the local key', 'coverOf(t.sel, (key, c) => has(forestKey(t.key, key), c));', 'coverOf(t.sel, (key, c) => has(key, c));'],
+  ['cover: holes dropped', 'out.holes.push(fsel.nodes.get(key) ??', '[].push(fsel.nodes.get(key) ??'],
+  ['streamer: one world pinned', 'if (w.root !== EMPTY) S.pins.add(forestKey(inst.world, keyOf(w.top, 0, 0, 0)));', 'if (w.root !== EMPTY && !S.pins.size) S.pins.add(forestKey(inst.world, keyOf(w.top, 0, 0, 0)));'],
+  ['streamer: every job the first world\'s', 'const w = worlds ? worlds.get(c.world) : world;', 'const w = worlds ? worlds.get(S.world.universe.instances[0].world) : world;'],
+  ['streamer: an edit allowed', "if (forest()) throw new Error('setRoot: a universe", "if (false) throw new Error('setRoot: a universe"],
+];
+const forestSuite = M => { forestCutSuite(M); forestCoverSuite(M); forestStreamSuite(M); };
+test('every mutant of the forest (cut, cover, streamer) is caught', t => roadMutants(t, forestSuite, FOREST_MUTANTS, 'forest'));
+
