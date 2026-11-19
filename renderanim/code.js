@@ -20,7 +20,7 @@ export const SNIPS = {
   workerWorld:   { file: 'chunk-worker.js', at: 'self.onmessage = ({ data }) => {', n: 6, title: 'chunk-worker.js' },
   store:         { file: 'dag-core.js', at: 'const child = (id, o) => nodes.keys', from: -1, n: 2, title: 'createStore' },
   nodeAt:        { file: 'chunk-core.js', at: 'export function nodeAt(store, root, D, level, X, Y, Z){', n: 13, title: 'nodeAt, chunkNode' },
-  select:        { file: 'stream-core.js', at: '  while (heap.length){', n: 17, title: 'selectChunks' },
+  select:        { file: 'stream-core.js', at: '  let count = 1;', from: 1, n: 17, title: 'selectChunks' },
   tile:          { file: 'stream-core.js', at: '  const tile = c => {', n: 10, title: 'coverOf' },
   nextJob:       { file: 'stream-core.js', at: '    for (const c of S.queue){', n: 14, title: 'streamer.nextJob' },
   dispatch:      { file: 'stream-pool.js', at: '      slot.job = job;', from: -3, n: 13, title: 'StreamPool.dispatch' },

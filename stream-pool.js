@@ -20,7 +20,17 @@
    that restarts has only the snapshot: it gets that and all of them, in
    order, before its first job. So do the workers that weren't ready yet and
    the main-thread runner, which is built late. Under 1 KB a click, so about
-   18 MB for an hour of nonstop clicking (docs/edit-mode-log.md §2). */
+   18 MB for an hour of nonstop clicking (docs/edit-mode-log.md §2).
+
+   A universe (stream-core §1b, docs/universe-plan.md step 2) is many worlds
+   under one epoch: setUniverse(snaps, revision) posts each world's snapshot
+   once, tagged with its key (`id`), and a job names the world it reads
+   (`job.world`, the streamer's; `id` in the message), so a worker keeps a
+   runner a world. A restarted worker gets every snapshot again, as a plain
+   world's gets its tails. A universe doesn't edit, so it has no tails. A plain
+   world is the id null, so setWorld's messages are what they were. Each
+   worker holds every world: fine for a fixed universe, and what layers
+   (universekit Q7) will improve. */
 import { createJobRunner } from './stream-core.js';
 import { colourOf } from './colours.js';
 
@@ -29,9 +39,10 @@ export class StreamPool {
     this.streamer = streamer;
     this.workerCount = workerCount;
     this.slots = [];
-    this.world = null;               // { snap, revision }
+    this.world = null;               // { snap, revision }, or a universe's { snaps, revision }
     this.tails = [];                 // every edit's tail for this world, in order
     this.runner = null;              // the main-thread runner, built lazily
+    this.runners = new Map();        // a universe's main-thread runners, by world
     this.mode = workerCount ? 'starting workers' : 'compatibility';
     this.suspended = false;
     this.completed = 0;
@@ -42,19 +53,30 @@ export class StreamPool {
   setWorld(snap, revision){
     this.world = { snap, revision };
     this.tails = [];
-    this.runner = null;
+    this.runner = null; this.runners.clear();
     for (const s of this.slots) if (s.ready && !s.dead) this._sendWorld(s);
   }
   _sendWorld(slot){
     if (!this.world) return;
-    slot.worker.postMessage({ type: 'world', snap: this.world.snap, revision: this.world.revision });
+    const { snaps, revision } = this.world;
+    if (snaps) for (const [id, snap] of snaps) slot.worker.postMessage({ type: 'world', id, snap, revision });
+    else slot.worker.postMessage({ type: 'world', snap: this.world.snap, revision: this.world.revision });
     slot.revision = this.world.revision;
     for (const tail of this.tails) slot.worker.postMessage({ type: 'tail', tail, revision: this.world.revision });
+  }
+  /* `snaps`: a Map (or [key, snap] pairs) of worldSnapshot by the universe's
+     world keys, the keys its streamer's jobs name. */
+  setUniverse(snaps, revision){
+    this.world = { snaps: new Map(snaps), revision };
+    this.tails = [];
+    this.runner = null; this.runners.clear();
+    for (const s of this.slots) if (s.ready && !s.dead) this._sendWorld(s);
   }
   /* What the streamer's publish hands the page: an edit's new nodes and colour
      ops. Called before any job can name the new root. A slot that isn't ready
      has nothing to keep up with, as it gets every tail when it is. */
   tail(tail){
+    if (this.world?.snaps) throw new Error('StreamPool: a universe has no tails (it doesn\'t edit)');
     this.tails.push(tail);
     this.runner?.tail(tail);
     for (const s of this.slots) if (s.ready && !s.dead && s.revision === this.world.revision)
@@ -104,7 +126,7 @@ export class StreamPool {
     if (!job || msg.jobId !== job.jobId) return;
     clearTimeout(slot.timer); slot.timer = null; slot.job = null;
     if (msg.error){ this.streamer.fail(job, msg.error); this._restartWorker(slot); return; }
-    this.completed++;
+    this.completed++; slot.completed = (slot.completed || 0) + 1;
     this.streamer.complete(job, msg.result);
   }
   suspend(){
@@ -126,11 +148,7 @@ export class StreamPool {
     if (this.mode === 'compatibility'){
       const job = this.streamer.nextJob();
       if (!job) return;
-      if (!this.runner){
-        this.runner = createJobRunner(this.world.snap, colourOf);
-        for (const tail of this.tails) this.runner.tail(tail);
-      }
-      try { this.completed++; this.streamer.complete(job, this.runner(job)); }
+      try { this.completed++; this.streamer.complete(job, this._runnerOf(job)(job)); }
       catch (e){ this.streamer.fail(job, e.message); }
       return;
     }
@@ -145,9 +163,28 @@ export class StreamPool {
         // `world` is the pool's world epoch, not the streamer's revision: the
         // streamer bumps its revision on any flush (a new rayLod, say), and
         // the worker's world is still good then (docs/ray-log.md §4).
-        slot.worker.postMessage({ type: 'expand', jobId: job.jobId, world: this.world.revision, lod: job.lod,
+        // `id` is the job's world in a universe (null for a plain world).
+        slot.worker.postMessage({ type: 'expand', jobId: job.jobId, world: this.world.revision, id: job.world ?? null, lod: job.lod,
                                   cx: job.cx, cy: job.cy, cz: job.cz, lodRule: job.lodRule, kind: job.kind, root: job.root });
       } catch (e){ slot.fail(e.message); }
     }
+  }
+  // The main-thread runner for a job: the world's, or its world's in a universe.
+  _runnerOf(job){
+    const { snaps } = this.world;
+    if (!snaps){
+      if (!this.runner){
+        this.runner = createJobRunner(this.world.snap, colourOf);
+        for (const tail of this.tails) this.runner.tail(tail);
+      }
+      return this.runner;
+    }
+    let r = this.runners.get(job.world);
+    if (!r){
+      const snap = snaps.get(job.world);
+      if (!snap) throw new Error(`StreamPool: no world '${job.world}' in this universe`);
+      this.runners.set(job.world, r = createJobRunner(snap, colourOf));
+    }
+    return r;
   }
 }

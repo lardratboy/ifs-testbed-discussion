@@ -4,5 +4,6 @@ node_modules/
 worlds/
 test-3d-models/
 mutant-*.html
+mutant-*.js
 .vscode/
 .ply-mutants-*/
