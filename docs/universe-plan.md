@@ -2,7 +2,7 @@
 
 Your answers to [universekit.md](universekit.md)'s eleven questions, and to what came after (2026-11-19): tiled worlds, on a plane, any `.vdag` a tile, instanced and unique alike, layers for the stores, a tint a world in the far view, entities later. **The short-term goal is to show that we can move from world to world in a universe of worlds.** Start with "simple world instancing with different transforms". Exact turns first, and line the grounds up.
 
-This is the plan for that. Nothing in it is built yet. It ends with four questions.
+This is the plan for that. Nothing in it is built yet. Its four questions are answered (2026-11-19, §9). One new question came out of them.
 
 ## The short version
 
@@ -74,18 +74,22 @@ Each kind of world says where its ground is: a **datum**, the y a walker stands 
 | flat ground (clay) | the slab's top, at the centre plane |
 | dungeon | its top floor's floor (the top floor is roofless) |
 | caves | sea level |
-| scatter, hills | the crust's height at the edge (it varies; `groundOf` gives it) |
+| scatter | the hills' height at the edge, **which varies along it** (question 5) |
 | a file, a shape, a lattice, a testbed row | **none**: it stands on the plane, its content box's bottom at the datum |
 
 **The layout** (`planeOf` in universe-core) puts every datum at one universe height Y. It lays worlds out on a grid of cells of side 2^g, each world at an aligned spot in its cell. It turns worlds only about y by default (`Y_TURNS`), so a ground stays a ground. The other turns are there for worlds with no ground.
 
+**Gaps of zero.** Worlds can touch: a gap of 0 is the default. universekit §5.3's gap of one chunk was needed only when everything was one DAG, whose aprons and seams would cross from world to world. Instances run their own jobs, so nothing crosses. Touching worlds don't flicker. The two faces at a shared border face opposite ways, so only one of them faces the eye at a time, and it's behind the other world's voxels.
+
 **Filling the plane.** Between and around worlds, the plane is flat ground: instances of flat worlds of side 2^k, a quadtree of them filling each cell around its world. Six or so flat worlds stand in for the whole plane. That's instancing earning its keep at once.
+
+**Where the flat ground is stored.** In one small real store on the main thread holding a flat world for each tile size in use. Each is clay's flat ground (`clayDesc({ D: k, lump: 0, ground: true })`), one node a level: the D = 20 one is 20 nodes. They're built in about a millisecond and sent to the workers as one more world snapshot. They don't depend on the layout, so the same few worlds serve any layout, the endless lattice included, and the layout says only where their instances go. The other way was one universe-sized flat world with holes carved under the worlds: one instance, but rebuilt every time a world comes or goes in step 5. Clay's slab is 64 deep under its cube's centre, so **the smallest tile is 128** (D = 7), and worlds sit on a 128 grid. The D = 8 kit, the cities and the scatter are all multiples.
 - **Not under a world that brings its own ground.** The kit's 4 voxels of ground lie exactly where the filler's top would be. Two coincident top faces in different colours would flicker, so the filler leaves a hole for it.
 - **Under a world with no ground, it stays.** A knight's bottom faces and the filler's top faces lie in one plane but face opposite ways, so only one of them is ever drawn.
 
 **What "seamless" means here.** No cracks, at any lod. A world's edge counts as empty to its own jobs ("a neighbour outside the world is empty", stream-core), so every world draws its own edge faces. Where two worlds touch, those faces are drawn and hidden: overdraw, never a hole, because cubes share no vertices. A lod jump at a world's border looks like one between two chunks inside a world. What can still show is the content: a city's road beside a kit's courtyard is a step, not a cliff, once the datums agree.
 
-**Overlap** (you said "tiled, or overlapped"): two worlds on the same space are drawn as a union, and collide as one (`compositeWorld` already does). Where both have a face in exactly the same place, the two faces flicker. Not in the first universe. Question 2 is how overlaps should decide.
+**Overlap** (you said "tiled, or overlapped"): to be supported, not at first (question 2). `planeOf` refuses an overlapping layout until the rule is decided. Drawn as a union, two worlds on the same space collide as one (`compositeWorld` already does), but where both have a face in exactly the same plane, facing the same way, the two faces flicker. Nothing else in the plan assumes no overlap, so the rule can be added without changing the rest.
 
 ## 5. The draw
 
@@ -118,9 +122,9 @@ As for every step so far, the oracles come first:
 
 1. **`universe-core.js` and the forest cut** (Node only): instances, `toLocal`, `boxOf`, `selectForest`, `planeOf`, each core's datum; the streamer's `setUniverse`. The tests above, and the flights.
 2. **Many worlds in the pool and the workers**, held by `stream.test.js`'s real workers: a universe of two worlds, one worker killed part way.
-3. **The page draws a fixed universe**: `?world=universe:<seed>`. A demo universe: kits at a few seeds and depths, a city, the dungeon, the caves at D = 10, and the knight's file from the shelf four times at four turns, all on the plane with the filler. The shelf gets "add to the universe". The tint, the HUD's world name, `universeSelftest`. **This is the demo you asked for: fly from the kit to the city to the dungeon without a load.**
+3. **The page draws a fixed universe**: `?world=universe:<seed>`. **The demo universe is the kit, the city and the scatter** (question 1): kits at a few seeds and depths, cities, the scatter at D = 9 or 10 (built in workers, as now), with some repeated at different turns about y, all on the plane with the filler and gaps of zero. The shelf gets "add to the universe". The tint, the HUD's world name, `universeSelftest`. **This is the demo you asked for: fly from a kit to a city to the scatter without a load.**
 4. **Walking across worlds**: `compositeWorld` over the universe as the walker's world, the dungeon's secret doors as holes turned into the universe, the walker following the eye across a border. (actor-core works to D = 22, so a universe stays under that until positions become relative, universekit §6.)
-5. **The lattice by hash**: `universe:<seed>` without a fixed list. A cell's world (kind, seed, depth, turn, or a shelf file) is a function of (i, j), with districts from a slow field, as you said ("a lattice of worlds could support what seems like endless"). Worlds are built as the eye comes near and dropped when it leaves (a new cache: regions, under a byte budget), with a horizon past which instances aren't drawn. The eye's origin rolls with it, so no coordinate grows.
+5. **The lattice by hash**: `universe:<seed>` without a fixed list. A cell's world (kind, seed, depth, turn, or one of the shelf's files: question 4) is a function of (i, j), with districts from a slow field, as you said ("a lattice of worlds could support what seems like endless"). Worlds are built as the eye comes near and dropped when it leaves (a new cache: regions, under a byte budget), with a horizon past which instances aren't drawn. The eye's origin rolls with it, so no coordinate grows. Shelf files are named by their place on the shelf, so a link makes the same universe only with the same shelf open; `saveView` says so, as it does for a file today.
 
 After these, in the order you pick: **layers** (Q7: worlds of several seeds sharing parts, starting with the kit's ornament library, which is one library for every seed already), entities moving between worlds (Q9), a universe in a file (the parked `SCNE` section; you asked to discuss it again in convert.md), and overlaps.
 
@@ -130,9 +134,16 @@ After these, in the order you pick: **layers** (Q7: worlds of several seeds shar
 - Every world kind's build: a universe builds each world the way `loadWorld` does now, one after another, with the toast.
 - The ray path, the colour fields, the files.
 
-## Questions
+## 9. Questions, answered (2026-11-19)
 
-1. **The demo universe** (step 3): kits, a city, the dungeon, the caves and the knight four times. Is that the set, and should some worlds be scaled up or down (a D = 8 kit at ×4 beside a D = 10 city)?
-2. **Overlaps**, when they come: a union drawn as both (flicker where faces meet), the later world winning inside its box (needs a cut in the draw), or baked into one world on the spot?
-3. **What lies between worlds:** flat ground everywhere (as planned), or gaps of void you'd fly over?
-4. **The endless lattice's worlds** (step 5): only the kinds a seed makes (kits, cities, dungeons, caves), or the shelf's files placed by the hash too?
+1. **The demo universe:** kit, city and scatter worlds at first. *(Step 3. The dungeon, the caves and files come in later, at step 5 if not before.)*
+2. **Overlaps:** support them, but start with no overlap; the rule is decided later. *(§4: the layout refuses one until then.)*
+3. **What lies between worlds:** you asked where the flat ground would be stored, and whether gaps of 0 work. *(§4: a few flat worlds in one tiny store, instanced; and yes, zero is the default.)*
+4. **The endless lattice's worlds:** let it pick from the shelf too. *(Step 5.)*
+
+### A new question
+
+5. **The scatter's ground.** Its hills change height along the world's edge, so whatever height lines up with the plane, it meets its neighbours in steps of different sizes. The hills are an 8-voxel crust, so where a step is high you'd see under it. Three ways:
+   - **a flat ground for the scatter** (`ground: 'flat'` in its descriptor: the specimens resting on a slab, the hills kept as the default so its pinned counts don't move), which is what I'd do;
+   - the hills, lined up at their lowest edge height, steps and all;
+   - the hills, flattened toward the edge over the last cell or two, which changes the scatter world itself.
