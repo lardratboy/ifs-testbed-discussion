@@ -89,7 +89,9 @@ Drop or pick `.ply` files on the same page, with the same depths and colour sett
   - `red`/`green`/`blue` (or `r`/`g`/`b`, `diffuse_red`/…): bytes as they are, `ushort` scaled to bytes, `float` as 0–1.
   - A Gaussian splat file has no colour properties, so its base colour is read from `f_dc_0..2` (0.5 + C0·f, the spherical harmonics' DC term). It becomes the cloud of the splats' centres.
 - **Faces:** `face` with `vertex_indices` (or `vertex_index`), each polygon cut into a fan. A file with no faces is a point cloud.
-- **Not read:** textures (a mesh's `texcoord` and `TextureFile` are noted), normals, alpha, a face's own colour.
+- **Alpha** (since the answers, below): `alpha` in its type's range, or a splat's `opacity`, a logit.
+- **Textures** (since the answers): `comment TextureFile <name>`, a face's `texcoord` list or a vertex's u/v, and a face's `texnumber`.
+- **Not read:** normals, a face's own colour, a splat's size and its higher harmonics.
 
 ### Large files
 
@@ -149,6 +151,8 @@ The four large files on this machine, through `experiments/ply-vdag.mjs` in Node
 
 ### Questions
 
+Answered 2026-11-18: yes to every option, each a setting on the page and the CLI whose default writes the file it wrote before. Q3 is a discussion. What was built is in **The answers, built**, below.
+
 1. **A point is one voxel.** A dense scan at D = 10 holds a point a voxel (test3: 5.05M points, 5.05M voxels), and a sparser one will be dust you can see through. Should the page offer to grow each point, say to its 3³ neighbours, or to close holes smaller than k voxels? Either costs one more pass over the keys.
 
 [BPT: sort of a quantization? yes the size/shape of a point -> voxel transfer is a choice the user of convert should have ]
@@ -170,3 +174,148 @@ The four large files on this machine, through `experiments/ply-vdag.mjs` in Node
 5. **Textured PLY meshes** (`texcoord` and a `TextureFile` comment): should the page read the texture when it's dropped with the `.ply`, as it does for a `.glb`'s image beside it? None of the files here has one.
 
 [BPT: Yes textured PLY should be treated like how glb's are treated ]
+
+### The answers, built (2026-11-18)
+
+Each answer is a setting, on a second row of the page's settings ("PLY") and as a flag of `experiments/ply-vdag.mjs`. Every default writes the file written before it, byte for byte.
+
+| question | the setting | page | CLI | default |
+| --- | --- | --- | --- | --- |
+| 1. a point is one voxel | what a point fills | "a point fills" | `--point=cube:1`, `ball:2` | its voxel |
+| 2a. big meshes bake slowly | a mesh's colour | "a mesh's colour" | `--colour=vertices` | nearest triangle |
+| 2b. the same | (none: it's just faster) | | | the grid start |
+| 4. splat floaters | drop points fainter than | a number, 0–1 | `--opacity=0.2` | 0, keep all |
+| 5. textured PLY | the images dropped or picked with it | | read from beside the file | |
+
+#### 1. What a point fills
+
+> [BPT: sort of a quantization? yes the size/shape of a point → voxel transfer is a choice the user of convert should have ]
+
+Yes, two steps. Snapping a point to the voxel it falls in is the quantization, and it was already there. What's new is the second step: what a point *fills* round that voxel, the footprint a sample gets in the grid. (Splatting is the usual name.) The choices:
+
+- **its voxel**, as before;
+- **a cube** of side 3, 5 or 7 (radius r = 1–3, Chebyshev);
+- **a ball** of radius 1½, 2½ or 3½: the offsets with |d|² ≤ r(r + 1), which is |d| ≤ r + ½ on the integer grid. That's 19, 81 and 179 voxels. A ball of radius 1 would be a cross of 7, too thin to close anything.
+
+The world is the union of every point's kernel. The radius is in **voxels of each depth**, so a 3³ cube is four times wider in the asset's units at D = 8 than at D = 10. That keeps a depth's look (dust closed at any depth). It isn't a size in the scan's own units (question 1 below).
+
+**Colour.** A voxel takes the mean of the points in the smallest cube round it (side 2s + 1, s = 0, 1, …, r) that holds any. A voxel with points of its own is s = 0, so it keeps its own mean, as before. A grown voxel takes the nearest ring's points. That keeps edges where a scan has them, where a mean over the whole kernel would smear them.
+
+**The skin.** A grown cloud has an inside, as a solid mesh has, and the viewer never shows it. So the file's words are for the **skin** alone: the voxels with a face on an empty voxel or on the world's edge. On the baseball at D = 10 that's 23M words for 31M voxels (a 3³ cube) and 41M for 136M (a 7³ cube). An ungrown cloud stays its own skin, as before.
+
+**A block at a time.** A level-6 block (64³ voxels) is one run of Morton keys. So for each block, the sources within r + 1 of it are binary searches away. They're laid in a dense grid 64 + 2(r + 1) a side, and the kernels are stamped into the block and the one voxel round it, so the voxel across a face is known at the block's edge. The block's voxels come out sorted, and each block is its own subtree (`fromMorton` on its keys). `above` assembles the blocks into the world. Hash-consing makes a full region `solid(k)`'s id however it was built, so the ids are the ones `fromMorton` would make of all the keys at once. Memory is the words and one grid, never a kernel's worth of keys a point. The 2^26 cap is now on the skin's words, not the shape: test3 grown at D = 10 has a skin of over 67M voxels, and is refused with that reason.
+
+*The trap:* the grid first held sources within r. A voxel just past the block's edge is filled by a source r + 1 away, so the skin went wrong where two blocks meet, which only D = 7 (two blocks a side) showed. The pad is r + 1, and a mutant holds it.
+
+**Splats (Q4)** go through the same path: grow them or not, after the opacity cut.
+
+#### 2. Big meshes bake slowly
+
+> [BPT: these both sound like great options to have ]
+
+**2b. The bake starts from a grid.** `bakeSkin` walked the skin from the root, testing every triangle at the root, then at each child, until the cells were small enough to narrow the list. Now (`start: 'grid'`) the walk only descends above level g = max(3, D − 6) (cells of side/64, at least 8: baker's grid). Each skin cell at level g takes its list straight from a triangle grid of that side: every triangle within best + 2h√3 of the cell's centre. It finds them by rings of bins outward until no farther ring can hold one (a bin r rings out is at least (r − ½)·side from the centre). That's the list the walk would have handed it, since the walk's list at a cell is every triangle within the cell's own bound.
+
+The bound itself was looser than the words need. A list must serve every point of its cell, but a word is read at a voxel's **centre**, and the centres in a cell lie within (h − ½)√3 of its own. So the bound is best + 2(h − ½)√3, exact for every centre. At level 1 that's 1.7 voxels of slack instead of 3.5. The two together:
+
+| asset | D | words | from the root | from the grid | tests, root → grid |
+| --- | --- | --- | --- | --- | --- |
+| test5 (1.8M triangles) | 8 | 175,356 | 33.2 s | 14.0 s | 910M → 344M |
+| | 10 | 2,823,076 | 44.9 s | 20.2 s | 1,211M → 480M |
+| large_troll.glb | 10 | 3,815,682 | 5.1 s | 3.3 s | 113M → 58M |
+| wood_house.glb | 10 | 4,410,483 | 5.5 s | 4.0 s | 112M → 64M |
+| YORUKAI.glb | 10 | 1,194,865 | 1.2 s | 0.85 s | 24M → 13M |
+| stylized_barbarian.glb | 8 | 113,161 | 1.6 s | 0.8 s | 39M → 17M |
+
+**Every word is the same**, on all of them (diff 0, compared one by one). It's the same rule. `test/convert-core.test.js` holds both starts to a brute-force nearest triangle on three assets. Then 4 mutants of the grid must each be caught: a bound a voxel too tight, the cell's bound with no slack, the rings stopping at the first that holds a triangle, a triangle binned by its first corner.
+
+Two things it can't hold:
+
+- **A bound a little too tight.** 0.75 instead of 0.5 passes on every asset here: the bound is a worst case, and real triangles never come near it. A mutant has to be a whole voxel too tight to show.
+- **The list's sort.** The sort keeps ties to the lowest index, the rule baker and the walk keep. But place() nudges every asset off the grid, so an exact tie between triangles in different bins needs a coincidence no asset here has.
+
+Where the rest goes: each level now costs about the same per word (≈ 300 tests on test5), which is what a cell-centre bound leaves. A dense scan needs **2a** to go faster.
+
+**2a. A mesh coloured from its vertices** ("from its vertices (fast, for scans)"). A skin voxel's word is the mean of the vertex colours in the smallest cube round it that holds a vertex, out to 3 voxels: the cloud's rule, over the vertices. A voxel with no vertex that near asks baker (the nearest triangle), and the world counts them (`fellBack`). On test5 none fell back at D = 8 or 10. The words take **0.2 s at D = 8 and 0.8 s at D = 10**, where the triangle bake takes 14 and 20 s. The shape and the skin are the triangle bake's (the same voxels, the same skin): only the words differ. It isn't the .glb's method, so a PLY mesh coloured this way is no longer the .glb's file. That's why the triangle bake stays the default.
+
+A game asset's triangles span many voxels, so most of its skin would fall back, and this would be slower than the bake. A textured mesh is coloured from its texture whatever the setting says (noted). Only a PLY gets the menu; a .glb is always triangles.
+
+#### What they cost on the files here
+
+Through `experiments/ply-vdag.mjs` (the page's core) in Node, M2 Max, idle, D = 8 and 10 unless it says.
+
+| file | setting | D = 8 | D = 10 | all |
+| --- | --- | --- | --- | --- |
+| test5.ply (mesh, 1.8M triangles) | nearest triangle (the grid start) | words 14.7 s | words 22.3 s | 75 s (was 122 s) |
+| | from its vertices | words 0.20 s, none fell back | words 0.76 s, none fell back | 39 s |
+| BASEBALL (2.56M points) | a 3³ cube | 4.1M voxels, 1.6M words, 2.7 MB, 1.0 s | 31M voxels, 23M words, 22 MB, 8.4 s | 17 s |
+| | a ball, radius 2½ | 5.8M voxels, 1.3M words, 2.6 MB, 1.6 s | 64M voxels, 28M words, 30 MB, 19 s | 30 s |
+| | a 7³ cube | 8.3M voxels, 1.4M words, 1.6 MB, 3.8 s | 136M voxels, 41M words, 27 MB, 48 s | 60 s |
+| test3.ply (5.05M points), D = 8 | a 3³ cube | 8.7M voxels, 1.9M words, 2.4 MB, 2.1 s | refused: skin over 2^26 | 3.7 s |
+| | a ball, radius 2½ | 10.6M voxels, 1.2M words, 1.7 MB, 3.7 s | refused | 5.1 s |
+| reconstructed.ply (1.01M points, no colour) | a 3³ cube | 2.2M voxels, 0.5 s | 19M voxels, 3.2 MB, 3.8 s | 5.8 s |
+| | a ball, radius 1½ | 2.0M voxels, 0.5 s | 15M voxels, 3.4 MB, 3.5 s | 5.5 s |
+
+Ungrown, the clouds cost what they did (the table under **What it costs**). A grown cloud costs about its skin: the D = 10 baseball as a 7³ cube is 48 s for 41M words. Node held 0.9–1.3 GB at the end of each, as a worker would. At D = 8 a big kernel makes a *smaller* file than a small one: a solid lump has fewer distinct nodes and less skin than a fuzz.
+
+
+#### 3. Deeper clouds, and worlds as tiles or layers
+
+> [BPT: I was thinking we could use multiple world as tiles/layers, each sibling world then would need to have at least a position offset, or Oh transforms? our engine handles overlaped worlds (or does that mess up color fields?)]
+
+Not built: this is the discussion.
+
+**The engine does handle overlapped worlds, colour included.** That's scene-core's placement: a child world at a whole-voxel offset, any of the 48 Oh turns, and a power-of-two scale. `bakeScene` unions each child into the parent's DAG, so overlaps are just a union, and an aligned child (its offset a multiple of its side) shares every node. Colour is `sceneField`. A cell takes the **latest placement solid in it**: a baked child's exact mean over its own cell, at the child's own level. So overlaps don't break colour fields: where two worlds overlap, the later one's colour wins, voxel by voxel, and nothing blends. At a coarse lod, a cell that straddles two tiles shows one of them, the later, not a mix. That's a choice, and a seam of one coarse cell at most.
+
+What it costs and what's missing:
+
+- **Cost.** The scene field keeps only the placements meeting a sample's 64-voxel block; 16 placements cost 1.15–1.5× the colour of the kit alone (scene-log §2.2). Tiles side by side meet one or two a block.
+- **A parent can't itself be a baked world.** The scene field refuses a base with its own `mean`, so tiles go into an empty or a named parent (clay, flat ground).
+- **No file holds placements.** A .vdag holds several worlds, onto the viewer's shelf, but where they go is something you do by hand with the world tool. A section of placements (SCNE, parked in the scene plan) is what would make "a scan in tiles" one file that opens placed.
+
+**For one deeper cloud, though, I'd not use tiles.** An aligned tile is one run of Morton keys. So a D = 12 cloud bucketed by its keys' top 6 bits is 64 independent D = 10 sorts with 30-bit keys. Their subtrees assemble as `above` does a grown cloud's blocks, and their words concatenate in rank order, unchanged. That's the 36-bit problem gone, the memory one bucket at a time, and buckets could build in parallel workers. The result is **one world, one file**: the DAG is node for node what tiles placed at aligned offsets would bake to (hash-consing), and the viewer opens it with no scene field at all.
+
+The caveat is the one in question 1: at D = 12 a scan's points are four times sparser per voxel than at D = 10. So a deep cloud wants growth, and a grown D = 12 skin can be large (test3's D = 10 skin is already over 2^26).
+
+**Layers** (several scans of one place, a mesh and a cloud of it) are where placements would earn their keep. But a scan's registration is a rigid transform with arbitrary angles, and placements are whole voxels and Oh turns only. So scans would be merged at conversion, the points transformed as they're read (one matrix a file), into one world in one frame. That's cheaper and exact, and needs no scene. (Question 3 below asks which you meant.)
+
+#### 4. Splat floaters
+
+> [BPT: yes there probably should be a user option for thresholding ]
+
+"drop points fainter than" (0–1, `--opacity`). A splat's `opacity` is a logit: its alpha is the sigmoid, as a splat renderer draws it. Any other cloud's `alpha` is read in its type's range (a byte /255, a ushort /65535, a float as it is). A point fainter than the threshold is dropped **before the fit**, so floaters neither show nor stretch the box the rest is fitted to (they're often far off). The page notes how many went, and says so when a file has no alpha to cut by. 0 keeps everything, and is the default, so a file is what it was. None of the PLYs here is a splat file; the fixture's splats have floaters off to one side, and the test cuts at 0.05 and 0.5.
+
+#### 5. Textured PLY
+
+> [BPT: Yes textured PLY should be treated like how glb's are treated ]
+
+Drop or pick the images with the .ply, as with a .glb's images beside it. The CLI reads them from beside the file.
+
+- **What's read.** `comment TextureFile <name>`, one a texture, in order. A face's `texcoord` list (u, v a corner: MeshLab's), before or after its `vertex_indices`, or a vertex's u/v (s/t, texture_u/texture_v). A face's `texnumber` picks its texture; with none, texture 0. A face is now made when its row ends, since its corners may come after its vertices.
+- **The material.** Each texture is a material with that image and a factor of 1, exactly what a .glb with one base-colour texture a material gives. So the triangle bake samples it as it samples a .glb's: the footprint filter, JPEG through the platform.
+- **v is flipped.** A PLY's v runs up from the image's bottom row (MeshLab's, OBJ's), glTF's down from its top, so v becomes 1 − v.
+- **Vertex colours are left out when a texture is found.** glTF multiplies COLOR_0 into the texture, but a scan that carries both carries its colour twice (MeshLab draws one or the other), and the product darkens it. This is the one place it isn't the .glb's rule, and it's noted. Question 5 asks whether to multiply instead.
+- **A texture not given** is noted, and its faces are as if untextured. With none found, the file is the untextured mesh's, byte for byte (vertex colours and all).
+- A texnumber past the last texture gets no material, and a face whose texcoord list isn't two a corner gets none (noted).
+
+The test holds it as the mesh was held. The fixture's box with two textures, its faces in three ways (corners in a list after the vertices, before them, on the vertices), converts to **the same file as a .glb** of the same triangles with v flipped, byte for byte, at six bits, eight and none.
+
+#### Tests
+
+- `test/ply-core.test.js` (~50 s, was 9): a second suite of oracles with arithmetic of their own.
+  - Growth: a dense stamp of each kernel, every shape and radius at D = 5–7 (D = 7 is two blocks a side). The voxels and the skin by root id, the words by the smallest cube summed afresh, and a lattice that grows to the world's edge.
+  - Opacity: the sigmoid written out, the fit the kept points', and a ushort alpha.
+  - Textures: the corners read back however they're held, and `plyMesh` against `glbMesh` of the same triangles.
+  - `vertexWords`: a dense search with reach 1, 2 and the default 3, falling back to baker sometimes (the test makes sure it does).
+  - `convertPly` with the settings, and the CLI's flags against the core.
+  - Then **41 mutants** (22 before): the ball's radius, the pad, the neighbour blocks, a skin face unasked, the world's edge, a blur for the nearest ring, the faint kept or fitted, the logit, the alpha's range, v, texnumber, a missing texture drawn, corners a fan apart, a face before its texture, vertex colours with a texture, the reach.
+- `test/convert-core.test.js` (~22 s): both starts against the brute force, then the grid start's 4 mutants.
+- `test/browser/convert.test.js`: the PLY row by its controls. Splats as balls with an opacity, the textured box dropped with its two PNGs, the sphere from its vertices, each Node's bytes, and the row's settings across a reload. Then **24 page mutants** (16 before): every point a cube; the point, opacity, mesh colour or a .ply's images not sent; each saved setting not read. The worker's half (it passes the settings on) isn't mutated; the bytes would show it.
+
+### Questions (2026-11-18)
+
+1. **A point's size: in voxels, or in the scan's units?** Now it's voxels of each depth, so a depth always looks closed. The other way is a size in the file's units, or picked from the cloud's own spacing (the median distance to a point's nearest neighbour: one more sort). Then the same physical splat would be a 7³ cube at D = 10 and one voxel at D = 8.
+2. **Deeper clouds by buckets**, as in §3: D = 11 and 12 for clouds, one world a file, the buckets in parallel workers. Worth building now, with growth (a D = 12 grown skin is large)?
+3. **Tiles or layers: which did you mean?** Several scans merged into one frame at conversion (a matrix a file) is cheap and exact. A placements section in the file (SCNE) is the scene plan's parked step, and the way to "worlds that open placed".
+4. **Opacity's default.** 0 keeps the old files. Splat trainers leave many floaters, and 0.1 or so is a common cut; should splat files default to it?
+5. **A textured PLY with vertex colours**: leave them out (as now), or multiply them in as glTF would?
+6. **Mesh colour on its own?** The triangle bake stays the default. Should a mesh of more than, say, 500K triangles with vertex colours pick "from its vertices" itself, saying so?

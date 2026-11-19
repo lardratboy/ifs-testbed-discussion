@@ -12,8 +12,12 @@
    the page's file. An image beside the .glb, dropped with it, is used. A
    binary PLY cloud picked and an ASCII PLY mesh dropped (test/ply-fixture.js)
    must be Node's convertPly bytes, which test/ply-core.test.js holds to its
-   oracles. And on its own, a 130 MB ASCII cloud: done, with progress shown
-   while it's read, the page's thread never stalled, Node's bytes.
+   oracles. The PLY row (convert.md §PLY, answered 2026-11-18): splats with
+   a point size and an opacity, a textured box dropped with its two PNGs, a
+   sphere coloured from its vertices, each Node's bytes for those settings,
+   and the row's settings across a reload. And on its own, a 130 MB ASCII
+   cloud: done, with progress shown while it's read, the page's thread never
+   stalled, Node's bytes.
 
    Then mutants of the page's wiring (CONVERT_MUTANTS), each a copy written
    beside it as convert/mutant-convert-<k>.html (gitignored), which the same
@@ -28,7 +32,7 @@ import { join } from 'node:path';
 import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
 import { convertGlb, convertPly } from '../../convert/convert-core.js';
 import { fixtureGlb, png, rgbaTexture } from '../glb-fixture.js';
-import { cloud, mesh, bigCloud } from '../ply-fixture.js';
+import { cloud, mesh, bigCloud, splat, texturedMesh, boxTextures, sphereMesh } from '../ply-fixture.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -65,6 +69,9 @@ async function setDepths(s, want){
 }
 async function setColour(s, v){
   await s.evaluate(`(() => { const c = document.getElementById('colour'); c.value = '${v}'; c.dispatchEvent(new Event('change')); return true; })()`);
+}
+async function setControl(s, id, v){
+  await s.evaluate(`(() => { const c = document.getElementById('${id}'); c.value = '${v}'; c.dispatchEvent(new Event('change')); return true; })()`);
 }
 async function drop(s, files){
   await s.evaluate(`(() => {
@@ -200,13 +207,42 @@ async function drive(s, page){
   assert.equal(j.state, 'done', `the dropped mesh: ${j.state} ${j.error ?? ''}`);
   assert.equal(await lastAbout(s), 'a mesh (PLY, ASCII): 13 triangles, 2 components, 1 solid · vertex colours');
   await expectSame(s, 4, await convertPly(chunked(mesh('ascii')), { name: 'box', depths: [6], bits: 8 }), 'the dropped mesh');
-  await setDepths(s, [6]); await setColour(s, '0');
 
-  // 9. The settings outlive a reload.
+  // 9. The PLY row. Splats, each a ball of radius 2½, the faint dropped: D = 6, six bits.
+  await setColour(s, '6'); await setControl(s, 'point', 'ball:2'); await setControl(s, 'opacity', '0.3');
+  await drop(s, [['splats.ply', b64(splat('le'))]]);
+  j = await settled(s, 6, 'the splats');
+  assert.equal(j.state, 'done', `the splats: ${j.state} ${j.error ?? ''}`);
+  assert.deepEqual([j.point, j.opacity], [{ shape: 'ball', r: 2 }, 0.3]);
+  assert.match(j.notes, /points under opacity 0.3 dropped/);
+  assert.match(await lastAbout(s), /^a point cloud \(PLY, binary\): 300 points, Gaussian splats .*, \d+ kept · a point a ball of radius 2½$/);
+  assert.match(j.status, /baked, 6 bits · a point a ball of radius 2½ · opacity ≥ 0.3$/);
+  await expectSame(s, 5, await convertPly(chunked(splat('le')), { name: 'splats', depths: [6], point: { shape: 'ball', r: 2 }, opacity: 0.3 }), 'the splats');
+
+  // 10. A textured box dropped with its two PNGs (and a mesh colour from vertices asked for, which a texture overrides).
+  await setControl(s, 'point', 'cube:1'); await setControl(s, 'opacity', '0'); await setControl(s, 'meshColour', 'vertices');
+  const [t0, t1] = boxTextures(), texFiles = new Map([['box texture.png', new Uint8Array(t0)], ['trim.png', new Uint8Array(t1)]]);
+  await drop(s, [['tex box.ply', b64(texturedMesh('ascii'))], ['box texture.png', b64(t0)], ['trim.png', b64(t1)]]);
+  j = await settled(s, 7, 'the textured box');
+  assert.equal(j.state, 'done', `the textured box: ${j.state} ${j.error ?? ''}`);
+  assert.equal(await lastAbout(s), 'a mesh (PLY, ASCII): 13 triangles, 2 components, 1 solid · 2 textures');
+  assert.match(j.notes, /vertex colours left out/);
+  await expectSame(s, 6, await convertPly(chunked(texturedMesh('ascii')), { name: 'tex box', depths: [6], files: texFiles }), 'the textured box');
+
+  // 11. A sphere coloured from its vertices.
+  await drop(s, [['ball.ply', b64(sphereMesh('le', 40))]]);
+  j = await settled(s, 8, 'the vertex-coloured sphere');
+  assert.equal(j.state, 'done', `the sphere: ${j.state} ${j.error ?? ''}`);
+  assert.match(await lastAbout(s), /vertex colours, coloured from its vertices$/);
+  await expectSame(s, 7, await convertPly(chunked(sphereMesh('le', 40)), { name: 'ball', depths: [6], meshColour: 'vertices' }), 'the sphere from its vertices');
+  await setDepths(s, [6]); await setColour(s, '0'); await setControl(s, 'opacity', '0.45');
+
+  // 12. The settings outlive a reload.
   await s.send('Page.reload', {});
   await s.waitFor('!!window.__convert', { timeout: 30000, label: 'the reload' });
-  const kept = await s.evaluate(`({ depths: [6, 7, 8, 9, 10].filter(D => document.getElementById('d' + D).checked), colour: document.getElementById('colour').value })`);
-  assert.deepEqual(kept, { depths: [6], colour: '0' });
+  const kept = await s.evaluate(`({ depths: [6, 7, 8, 9, 10].filter(D => document.getElementById('d' + D).checked), colour: document.getElementById('colour').value,
+    point: document.getElementById('point').value, opacity: document.getElementById('opacity').value, meshColour: document.getElementById('meshColour').value })`);
+  assert.deepEqual(kept, { depths: [6], colour: '0', point: 'cube:1', opacity: '0.45', meshColour: 'vertices' });
   assert.deepEqual(consoleErrors, []);
 }
 
@@ -225,7 +261,8 @@ test('convert page: a 130 MB ASCII cloud, read in the worker with progress, the 
   consoleErrors = [];
   await s.send('Page.navigate', { url: `${server.origin}/${PAGE}` });
   await s.waitFor('!!window.__convert', { timeout: 30000, label: 'the convert page to boot' });
-  await setDepths(s, [8]); await setColour(s, '6');
+  // The PLY row as it opens: the run before leaves its settings saved.
+  await setDepths(s, [8]); await setColour(s, '6'); await setControl(s, 'point', 'cube:0'); await setControl(s, 'opacity', '0'); await setControl(s, 'meshColour', 'triangles');
   await s.evaluate(`(() => {
     const g = window.__watch = { last: performance.now(), max: 0, seen: new Set() };
     setInterval(() => {
@@ -250,9 +287,9 @@ test('convert page: a 130 MB ASCII cloud, read in the worker with progress, the 
 });
 
 const CONVERT_MUTANTS = [
-  ['the depth boxes ignored', 'const depths = DEPTHS.filter(D => document.getElementById(`d${D}`).checked), c = +colourSel.value;', 'const depths = [6, 7], c = +colourSel.value;'],
-  ['eight bits ignored', 'return { depths, bake: c !== 0, bits: c || 6 };', 'return { depths, bake: c !== 0, bits: 6 };'],
-  ['the colour menu ignored', 'return { depths, bake: c !== 0, bits: c || 6 };', 'return { depths, bake: true, bits: c || 6 };'],
+  ['the depth boxes ignored', 'const depths = DEPTHS.filter(D => document.getElementById(`d${D}`).checked), c = +colourSel.value,', 'const depths = [6, 7], c = +colourSel.value,'],
+  ['eight bits ignored', 'return { depths, bake: c !== 0, bits: c || 6,', 'return { depths, bake: c !== 0, bits: 6,'],
+  ['the colour menu ignored', 'return { depths, bake: c !== 0, bits: c || 6,', 'return { depths, bake: true, bits: c || 6,'],
   ['a drop takes one file', 'const all = [...list], models', 'const all = [...list].slice(0, 1), models'],
   ['files beside it not sent', 'w.postMessage({ glb, files, ...opts }', 'w.postMessage({ glb, files: [], ...opts }'],
   ['the file\'s whole name', 'name: job.name, depths: job.s.depths', 'name: job.file.name, depths: job.s.depths'],
@@ -266,6 +303,15 @@ const CONVERT_MUTANTS = [
   ['a cloud described as a mesh', "if (a.kind === 'points'){", 'if (false){'],
   ['a PLY mesh described as a .glb', "if (a.kind === 'mesh'){", 'if (false){'],
   ['no depth still queues', "  if (!s.depths.length){ flash('pick at least one depth'); return; }\n  for (const file", '  for (const file'],
+  // The PLY row (convert.md §PLY, 2026-11-18).
+  ['every point a cube', 'point: { shape, r: +r }, opacity', "point: { shape: 'cube', r: +r }, opacity"],
+  ['the point not sent', 'Object.assign(opts, { point: job.s.point, opacity', 'Object.assign(opts, { opacity'],
+  ['the opacity not sent', 'opacity: job.s.opacity, meshColour: job.s.meshColour });', 'meshColour: job.s.meshColour });'],
+  ['the mesh colour not sent', 'meshColour: job.s.meshColour });', '});'],
+  ['a .ply\'s images not sent', 'w.postMessage({ ply: job.file, files, ...opts }', 'w.postMessage({ ply: job.file, files: [], ...opts }'],
+  ['saved point not read', 'if ([...pointSel.options].some(o => o.value === saved.point)) pointSel.value = saved.point;', ''],
+  ['saved opacity not read', 'if (Number.isFinite(saved.opacity) && saved.opacity >= 0 && saved.opacity <= 1) opacityIn.value = String(saved.opacity);', ''],
+  ['saved mesh colour not read', "if (saved.meshColour === 'vertices' || saved.meshColour === 'triangles') meshSel.value = saved.meshColour;", ''],
 ];
 
 test('the convert test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
