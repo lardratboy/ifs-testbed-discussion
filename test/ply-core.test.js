@@ -33,8 +33,8 @@ import { rgb8 } from '../attr-core.js';
 import { readVdag } from '../vdag-core.js';
 import * as REAL from '../convert/ply-core.js';
 import { convertPly, convertGlb, nameOf } from '../convert/convert-core.js';
-import { parseGlb, glbImages, glbMesh } from '../experiments/glb-core.mjs';
-import { writePly, cloud, cloudElements, mesh, meshGlb, rng } from './ply-fixture.js';
+import { parseGlb, glbImages, glbMesh, analyse, bakeDepth } from '../experiments/glb-core.mjs';
+import { writePly, cloud, cloudElements, mesh, meshGlb, rng, splat, splatElements, texturedMesh, texturedElements, texturedGlb, boxTextures, sphereMesh } from './ply-fixture.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..');
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
@@ -74,7 +74,7 @@ function denseCloud(xyz, rgb, D){
   const morton = k => { const x = k % side, y = Math.floor(k / side) % side, z = Math.floor(k / side / side); let m = 0; for (let b = 0; b < D; b++) m += ((x >> b & 1) + 2 * (y >> b & 1) + 4 * (z >> b & 1)) * 8 ** b; return m; };
   const order = [...occ.keys()].filter(k => occ[k]).sort((a, b) => morton(a) - morton(b));
   const words = rgb ? order.map(k => { const t = sums.get(k); return rgb8(t[0] / t[3], t[1] / t[3], t[2] / t[3]); }) : null;
-  return { occ, side, voxels: order.length, words, lo: lo.map((v, a) => v * s + off[a]), hi: hi.map((v, a) => v * s + off[a]) };
+  return { occ, side, voxels: order.length, words, sums: rgb ? sums : null, lo: lo.map((v, a) => v * s + off[a]), hi: hi.map((v, a) => v * s + off[a]) };
 }
 
 /* ---- the suite: everything ply-core promises, against module M ------------------------- */
@@ -208,8 +208,180 @@ async function suite(M, { quick = false } = {}){
   }
 }
 
+
+/* ---- the answers (convert.md §PLY, 2026-11-18), against oracles of their own ------------ */
+const SIG = v => 1 / (1 + Math.exp(-v)), SPLAT_BYTE = v => Math.min(255, Math.max(0, Math.round(127.5 + v * 255 * (1 / (2 * Math.sqrt(Math.PI))))));
+const mortonOf = (x, y, z, D) => { let m = 0; for (let b = 0; b < D; b++) m += ((x >> b & 1) + 2 * (y >> b & 1) + 4 * (z >> b & 1)) * 8 ** b; return m; };
+/* A grown cloud on a dense grid: each point voxel's kernel stamped (a cube
+   |d|∞ ≤ r, or a ball |d|² ≤ r(r + 1)), clipped to the world; the skin is
+   every voxel with a face on an empty voxel or the world's edge; a skin
+   voxel's word is the mean of the points in the smallest cube round it
+   that holds any, each cube summed afresh. */
+function denseGrow(base, D, shape, r){
+  const { occ, side, sums } = base, N = side, grown = new Uint8Array(N ** 3), at = (x, y, z) => x + N * (y + N * z);
+  for (let k = 0; k < occ.length; k++) if (occ[k]){
+    const x = k % N, y = Math.floor(k / N) % N, z = Math.floor(k / N / N);
+    for (let dz = -r; dz <= r; dz++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++){
+      if (shape === 'ball' && dx * dx + dy * dy + dz * dz > r * r + r) continue;
+      const X = x + dx, Y = y + dy, Z = z + dz;
+      if (X >= 0 && Y >= 0 && Z >= 0 && X < N && Y < N && Z < N) grown[at(X, Y, Z)] = 1;
+    }
+  }
+  const skin = new Uint8Array(N ** 3), filled = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < N && y < N && z < N && grown[at(x, y, z)] === 1;
+  const list = [];
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){
+    if (!grown[at(x, y, z)]) continue;
+    if ([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([a, b, c]) => filled(x + a, y + b, z + c))) continue;
+    skin[at(x, y, z)] = 1; list.push([mortonOf(x, y, z, D), x, y, z]);
+  }
+  list.sort((a, b) => a[0] - b[0]);
+  const words = sums ? list.map(([, x, y, z]) => {
+    for (let s = 0; s <= r; s++){
+      const t = [0, 0, 0, 0];
+      for (let dz = -s; dz <= s; dz++) for (let dy = -s; dy <= s; dy++) for (let dx = -s; dx <= s; dx++){
+        const X = x + dx, Y = y + dy, Z = z + dz;
+        if (X < 0 || Y < 0 || Z < 0 || X >= N || Y >= N || Z >= N) continue;
+        const v = sums.get(at(X, Y, Z));
+        if (v){ t[0] += v[0]; t[1] += v[1]; t[2] += v[2]; t[3] += v[3]; }
+      }
+      if (t[3]) return rgb8(t[0] / t[3], t[1] / t[3], t[2] / t[3]);
+    }
+    throw new Error('a grown voxel with no point within its reach');
+  }) : null;
+  return { grown, skin, side: N, voxels: grown.reduce((a, v) => a + v, 0), words };
+}
+
+async function suite2(M, { quick = false } = {}){
+  // Growth: every shape and radius against the dense stamp, voxels and skin by id, words word for word.
+  const P = await M.readPly(chunked(cloud('le'), 4096)), box = M.pointBox(P);
+  // D = 7 is two blocks a side, so kernels cross a block's edge (the skin needs sources r + 1 away).
+  const kernels = [['cube', 1], ['cube', 2], ['cube', 3], ['ball', 1], ['ball', 2], ['ball', 3]];
+  const runs = quick ? [[6, 'cube', 1], [6, 'ball', 2], [7, 'cube', 3]] : [5, 6, 7].flatMap(D => kernels.map(k => [D, ...k]));
+  for (const D of [5, 6, 7]){
+    if (!runs.some(([d]) => d === D)) continue;
+    const base = denseCloud(CLOUD.xyz, CLOUD.rgb, D);
+    for (const [, shape, r] of runs.filter(([d]) => d === D)){
+      const st = createStore(), got = M.pointsDepth(P, box, D, st, { point: { shape, r } }), want = denseGrow(base, D, shape, r);
+      assert.equal(got.root, st.fromDense(want.grown, want.side).root, `D = ${D}, ${shape} ${r}: not the stamp's voxels`);
+      assert.equal(got.skin, st.fromDense(want.skin, want.side).root, `D = ${D}, ${shape} ${r}: not the stamp's skin`);
+      assert.equal(got.voxels, want.voxels);
+      assert.equal(got.points, base.voxels);
+      assert.ok(want.words.length < want.voxels, 'no inside: the skin goes untested');
+      assert.deepEqual(Array.from(got.words), want.words, `D = ${D}, ${shape} ${r}: not the stamp's words`);
+      assert.equal(M.pointsDepth(P, box, D, createStore(), { point: { shape, r }, bake: false }).words, null);
+    }
+  }
+  // A lattice that grows to fill its box, so the world's edge is the skin there.
+  const lat = [], lc = [];
+  for (let z = 0; z <= 12; z++) for (let y = 0; y <= 12; y++) for (let x = 0; x <= 12; x++){ lat.push([x / 12, y / 12, z / 12]); lc.push([x * 20, y * 20, z * 20]); }
+  const LP = await M.readPly(chunked(writePly('le', [{ name: 'vertex', props: [...['x', 'y', 'z'].map(name => ({ name, type: 'float' })), ...['red', 'green', 'blue'].map(name => ({ name, type: 'uchar' }))], rows: lat.map((p, i) => [...p, ...lc[i]]) }]), 4096));
+  for (const [shape, r] of [['cube', 3], ['ball', 3]]){
+    const st = createStore(), got = M.pointsDepth(LP, M.pointBox(LP), 6, st, { point: { shape, r } }), want = denseGrow(denseCloud(lat.flat(), lc.flat(), 6), 6, shape, r);
+    assert.equal(got.skin, st.fromDense(want.skin, want.side).root, `the lattice, ${shape} ${r}: not the stamp's skin`);
+    assert.deepEqual(Array.from(got.words), want.words);
+  }
+
+  // The kernel's sizes: a ball of radius r + ½.
+  assert.deepEqual([1, 2, 3].map(r => M.kernelOf('ball', r).d.length / 3), [19, 81, 179]);
+  assert.deepEqual([0, 1, 3].map(r => M.kernelOf('cube', r).d.length / 3), [1, 27, 343]);
+  for (const [s, r] of [['disc', 1], ['cube', 4], ['ball', -1], ['cube', 1.5]]) assert.throws(() => M.kernelOf(s, r), /a cube or a ball|radius is 0 to 3/);
+
+  // Opacity: a splat's alpha is the sigmoid of its logit, and the faint are dropped before the fit.
+  const rows = splatElements()[0].rows;
+  for (const format of quick ? ['le'] : ['ascii', 'le', 'be']){
+    const S = await M.readPly(chunked(splat(format), 333));
+    assert.equal(S.alphaKind, 'opacity');
+    assert.deepEqual(Array.from(S.alpha), rows.map(r => Math.fround(SIG(r[9]))), `${format}: the splats' alpha`);
+    for (const t of [0.05, 0.5]){
+      const keep = rows.map(r => Math.fround(SIG(r[9])) >= t), b = M.pointBox(S, { opacity: t });
+      assert.equal(b.faint, keep.filter(k => !k).length);
+      assert.equal(b.kept, keep.filter(Boolean).length);
+      assert.ok(b.faint > 0 && b.kept > 0);
+      const xyz = rows.filter((_, i) => keep[i]).flatMap(r => r.slice(0, 3)), rgb = rows.filter((_, i) => keep[i]).flatMap(r => r.slice(6, 9).map(SPLAT_BYTE));
+      const st = createStore(), got = M.pointsDepth(S, b, 6, st), want = denseCloud(xyz, rgb, 6);
+      assert.equal(got.root, st.fromDense(want.occ, want.side).root, `opacity ${t}: not the kept points' voxels`);
+      assert.deepEqual(Array.from(got.words), want.words);
+      assert.deepEqual([got.M.lo, got.M.hi], [want.lo, want.hi], `opacity ${t}: the fit isn't the kept points'`);
+    }
+    assert.equal(M.pointBox(S).faint, 0);
+  }
+  // Alpha in a colour's range: a ushort alpha, and no alpha at all keeps everything.
+  const ar = Array.from({ length: 50 }, (_, i) => [i % 7, (i * 3) % 5, i % 4, (i * 1311) % 65536]);
+  const AP = await M.readPly(chunked(writePly('be', [{ name: 'vertex', props: [...['x', 'y', 'z'].map(name => ({ name, type: 'float' })), { name: 'alpha', type: 'ushort' }], rows: ar }]), 7));
+  assert.equal(AP.alphaKind, 'alpha');
+  assert.deepEqual(Array.from(AP.alpha), ar.map(r => Math.fround(r[3] / 65535)));
+  assert.equal(M.pointBox(AP, { opacity: 0.5 }).kept, ar.filter(r => r[3] / 65535 >= 0.5).length);
+
+  // Textures: the corners read back, wherever the list sits and whichever element holds them.
+  const glbG = (() => { const g = texturedGlb(), { J, BIN } = parseGlb(g); return glbMesh(J, BIN, glbImages(J, BIN).map((im, i) => ({ w: 1 + i, h: 1, rgba: new Uint8Array(4 + 4 * i) }))); })();
+  const images = glbG.images;
+  for (const [format, opts] of quick ? [['le', {}]] : [['ascii', {}], ['le', { before: true }], ['be', {}], ['ascii', { uvAt: 'vertex' }], ['le', { uvAt: 'vertex', coloured: false }]]){
+    const T = await M.readPly(chunked(texturedMesh(format, opts), quick ? 64 : 5));
+    assert.deepEqual(T.textures, ['box texture.png', 'trim.png']);
+    assert.equal(T.nt, 13);
+    const G = M.plyMesh(T, images);
+    assert.deepEqual(Array.from(G.P), Array.from(glbG.P), `${format} ${JSON.stringify(opts)}: the corners`);
+    assert.deepEqual(Array.from(G.UV), Array.from(glbG.UV), `${format} ${JSON.stringify(opts)}: the texture corners`);
+    assert.deepEqual(Array.from(G.MAT), Array.from(glbG.MAT), `${format} ${JSON.stringify(opts)}: the materials`);
+    assert.equal(G.CO, null, 'textured, the vertex colours stay out');
+    assert.deepEqual(G.materials, glbG.materials);
+    // No texture found: the untextured mesh, its vertex colours kept.
+    const U = M.plyMesh(T, []);
+    assert.deepEqual([U.UV.length, U.materials.length, Math.max(...U.MAT)], [0, 0, -1]);
+    assert.equal(!!U.CO, opts.coloured !== false);
+  }
+  const bad = writePly('ascii', [{ name: 'vertex', props: ['x', 'y', 'z'].map(name => ({ name, type: 'float' })), rows: [[0, 0, 0], [1, 0, 0], [0, 1, 0]] },
+    { name: 'face', props: [{ name: 'vertex_indices', list: ['uchar', 'int'] }, { name: 'texcoord', list: ['uchar', 'float'] }], rows: [[[0, 1, 2], [0, 0, 1, 0]], [[0, 1, 2], [0, 0, 1, 0, 0, 1]]] }], { comments: ['TextureFile a.png'] });
+  const B = await M.readPly(chunked(bad, 11));
+  assert.ok(B.notes.some(n => /1 faces whose texcoord list isn't two a corner/.test(n)), B.notes.join());
+  assert.deepEqual(Array.from(B.tuv), [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1].map(Math.fround));
+  const noFile = await M.readPly(chunked(writePly('ascii', texturedElements(), {}), 64));
+  assert.ok(noFile.notes.some(n => /texture coordinates but no TextureFile/.test(n)));
+  assert.equal(noFile.tuv, null);
+
+  // Colour from a scan's vertices: the smallest cube round each skin voxel holding a vertex, else the triangle bake.
+  const SP = await M.readPly(chunked(sphereMesh('le', 48), 4096)), SG = M.plyMesh(SP), SA = analyse(SG);
+  // null: the default reach, 3.
+  for (const [D, asked] of quick ? [[6, 1], [6, null]] : [[6, 1], [6, null], [7, 2]]){
+    const reach = asked ?? 3;
+    let got = null, oracle = null;
+    bakeDepth(SG, SA, D, { colour: (Mf, st, skin, d, slow) => {
+      got = asked === null ? M.vertexWords(SP, Mf, st, skin, d, slow) : M.vertexWords(SP, Mf, st, skin, d, slow, { reach });
+      const N = 2 ** d, sums = new Map(), at = (x, y, z) => x + N * (y + N * z), list = [];
+      for (let i = 0; i < SP.n; i++){
+        const v = [0, 1, 2].map(a => Math.min(N - 1, Math.max(0, Math.floor(SP.xyz[3 * i + a] * Mf.scale + Mf.off[a])))), k = at(...v), t = sums.get(k) ?? [0, 0, 0, 0];
+        t[0] += SP.rgb[3 * i]; t[1] += SP.rgb[3 * i + 1]; t[2] += SP.rgb[3 * i + 2]; t[3]++; sums.set(k, t);
+      }
+      for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (st.query(skin, d, x, y, z)) list.push([mortonOf(x, y, z, d), x, y, z]);
+      list.sort((a, b) => a[0] - b[0]);
+      let fell = 0;
+      const words = list.map(([, x, y, z]) => {
+        for (let s = 0; s <= reach; s++){
+          const t = [0, 0, 0, 0];
+          for (let dz = -s; dz <= s; dz++) for (let dy = -s; dy <= s; dy++) for (let dx = -s; dx <= s; dx++){
+            const v = sums.get(at(x + dx, y + dy, z + dz));
+            if (v && x + dx >= 0 && y + dy >= 0 && z + dz >= 0 && x + dx < N && y + dy < N && z + dz < N){ t[0] += v[0]; t[1] += v[1]; t[2] += v[2]; t[3] += v[3]; }
+          }
+          if (t[3]) return rgb8(t[0] / t[3], t[1] / t[3], t[2] / t[3]);
+        }
+        fell++;
+        const c = slow(x, y, z);
+        return rgb8(c[0], c[1], c[2]);
+      });
+      oracle = { words, fell };
+      return got;
+    } });
+    assert.deepEqual(Array.from(got.words), oracle.words, `D = ${D}, reach ${reach}: not the oracle's words`);
+    assert.equal(got.fellBack, oracle.fell);
+    if (reach === 1) assert.ok(oracle.fell > 0 && oracle.fell < oracle.words.length / 2, `reach 1 should fall back sometimes: ${oracle.fell} of ${oracle.words.length}`);
+  }
+}
+
 test('ply-core: the reader, the numbers, the cloud and the mesh against their oracles', { timeout: 300000 }, async () => {
   await suite(REAL);
+});
+test('ply-core: point size and shape, opacity, textures, colour from vertices against theirs', { timeout: 300000 }, async () => {
+  await suite2(REAL);
 });
 
 /* ---- convertPly, through the page's core and the CLI -------------------------------------- */
@@ -279,6 +451,73 @@ test('convertPly: a mesh writes the files convertGlb writes of the same triangle
   assert.ok(got.asset.notes.some(n => /no colour in the file/.test(n)));
 });
 
+test('convertPly: the answers\' settings (point, opacity, mesh colour, textures)', { timeout: 300000 }, async () => {
+  // A grown cloud: its skin's words only, inside the shape, and the file holds it.
+  const plain = await convertPly(chunked(cloud('le'), 4096), { name: 'cloud', depths: [6, 7] });
+  for (const point of [{ shape: 'cube', r: 2 }, { shape: 'ball', r: 1 }]){
+    const got = await convertPly(chunked(cloud('le'), 4096), { name: 'cloud', depths: [6, 7], point });
+    assert.deepEqual(got.asset.point, point);
+    for (const [k, w] of got.worlds.entries()){
+      const st = createStore(), P = await REAL.readPly(chunked(cloud('le'), 1 << 20)), want = REAL.pointsDepth(P, REAL.pointBox(P), w.D, st, { point });
+      assert.equal(w.voxels, want.voxels);
+      assert.equal(w.skin, want.words.length);
+      assert.ok(w.skin < w.voxels && w.voxels > plain.worlds[k].voxels);
+      assert.equal(w.points, plain.worlds[k].voxels);
+      const { worlds: [back] } = await readVdag(w.bytes);
+      assert.equal(back.voxels, w.voxels);
+      assert.equal(back.colourStatus, 'baked');
+    }
+  }
+  // The default point is the old file, byte for byte.
+  const one = await convertPly(chunked(cloud('le'), 4096), { name: 'cloud', depths: [6, 7], point: { shape: 'ball', r: 0 } });
+  for (const [k, w] of one.worlds.entries()) assert.ok(same(w.bytes, plain.worlds[k].bytes));
+  await assert.rejects(convertPly(chunked(cloud('le'), 4096), { depths: [6], point: { shape: 'cube', r: 5 } }), /radius is 0 to 3/);
+  await assert.rejects(convertPly(chunked(cloud('le'), 4096), { depths: [6], opacity: 2 }), /opacity is 0 to 1/);
+  await assert.rejects(convertPly(chunked(cloud('le'), 4096), { depths: [6], meshColour: 'faces' }), /triangles or its vertices/);
+
+  // Opacity: noted, and a cloud with no alpha keeps every point (and says so).
+  const faint = await convertPly(chunked(splat('le'), 4096), { name: 'splat', depths: [6], opacity: 0.5 });
+  const keep = splatElements()[0].rows.filter(r => 1 / (1 + Math.exp(-Math.fround(r[9]))) >= 0.5).length;
+  assert.equal(faint.asset.kept, keep);
+  assert.ok(faint.asset.notes.some(n => new RegExp(`${splatElements()[0].rows.length - keep} points under opacity 0.5 dropped`).test(n)), faint.asset.notes.join());
+  const bare = await convertPly(chunked(mesh('le'), 4096), { name: 'x', depths: [6], opacity: 0.5 });
+  assert.equal(bare.asset.kind, 'mesh');
+  const noAlpha = writePly('le', [{ name: 'vertex', props: ['x', 'y', 'z'].map(name => ({ name, type: 'float' })), rows: [[0, 0, 0], [1, 1, 1]] }]);
+  assert.ok((await convertPly(chunked(noAlpha, 4096), { depths: [6], opacity: 0.5 })).asset.notes.some(n => /every point kept/.test(n)));
+  await assert.rejects(convertPly(chunked(splat('le'), 4096), { depths: [6], opacity: 1 }), /every point is fainter/);
+
+  // Colour from the vertices: the triangle bake's shape and skin, other words.
+  const tri = await convertPly(chunked(sphereMesh('le', 48), 4096), { name: 'ball', depths: [6, 7] });
+  const vtx = await convertPly(chunked(sphereMesh('le', 48), 4096), { name: 'ball', depths: [6, 7], meshColour: 'vertices' });
+  assert.deepEqual([tri.asset.meshColour, vtx.asset.meshColour], ['triangles', 'vertices']);
+  for (const [k, w] of vtx.worlds.entries()){
+    assert.deepEqual([w.voxels, w.skin, w.nodes], [tri.worlds[k].voxels, tri.worlds[k].skin, tri.worlds[k].nodes]);
+    assert.ok(!same(w.bytes, tri.worlds[k].bytes), 'the same words both ways');
+    assert.ok(w.fellBack >= 0 && w.fellBack < w.skin / 4, `${w.fellBack} of ${w.skin} fell back`);
+    assert.equal((await readVdag(w.bytes)).worlds[0].colourStatus, 'baked');
+  }
+
+  // Textured: the .glb of the same triangles, byte for byte, however the corners are held.
+  const [t0, t1] = boxTextures(), files = new Map([['box texture.png', new Uint8Array(t0)], ['trim.png', new Uint8Array(t1)], ['other.txt', new Uint8Array(3)]]);
+  for (const [what, opts] of [['six', { bits: 6 }], ['eight', { bits: 8 }], ['plain', { bake: false }]]){
+    const want = await convertGlb(texturedGlb(), { name: 'box', depths: [6, 7], ...opts });
+    for (const [format, uv] of [['ascii', {}], ['le', { before: true }], ['be', { uvAt: 'vertex' }]]){
+      const got = await convertPly(chunked(texturedMesh(format, uv), 333), { name: 'box', depths: [6, 7], files, meshColour: 'vertices', ...opts });
+      assert.equal(got.asset.textured, 2);
+      if (opts.bake !== false) assert.ok(got.asset.notes.some(n => /vertex colours left out/.test(n)) && got.asset.meshColour === 'triangles', got.asset.notes.join());
+      for (const [k, w] of want.worlds.entries()) assert.ok(same(got.worlds[k].bytes, w.bytes), `${what} ${format} ${JSON.stringify(uv)}, D = ${w.D}: not the .glb's file`);
+    }
+  }
+  // A texture not given: noted, and the mesh as if it had none (its vertex colours).
+  const missing = await convertPly(chunked(texturedMesh('le'), 4096), { name: 'box', depths: [6], files: new Map([['trim.png', new Uint8Array(t1)]]) });
+  assert.ok(missing.asset.notes.some(n => /box texture.png wasn't with the .ply/.test(n)), missing.asset.notes.join());
+  assert.equal(missing.asset.textured, 1);
+  const none = await convertPly(chunked(texturedMesh('le'), 4096), { name: 'box', depths: [6] });
+  const untextured = await convertPly(chunked(writePly('le', texturedElements(), {}), 4096), { name: 'box', depths: [6] });
+  assert.ok(same(none.worlds[0].bytes, untextured.worlds[0].bytes), 'no texture found isn\'t the untextured mesh');
+  assert.equal(none.asset.vertexColours, true);
+});
+
 test('experiments/ply-vdag.mjs writes the page\'s bytes', { timeout: 120000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ply-vdag-'));
   try {
@@ -290,6 +529,19 @@ test('experiments/ply-vdag.mjs writes the page\'s bytes', { timeout: 120000 }, a
       for (const w of want.worlds) assert.ok(same(readFileSync(join(dir, w.file)), w.bytes), `${file}, D = ${w.D}: the CLI's file isn't the page's`);
     }
     assert.deepEqual(readdirSync(dir).filter(f => f.endsWith('.vdag')).sort(), ['box-d6.vdag', 'box-d7.vdag', 'cloud-scan-d6.vdag', 'cloud-scan-d7.vdag']);
+    // The settings, and a texture beside the file.
+    const [t0, t1] = boxTextures();
+    writeFileSync(join(dir, 'box texture.png'), t0); writeFileSync(join(dir, 'trim.png'), t1);
+    for (const [file, bytes, flags, opts] of [['splat.ply', splat('le'), ['--point=ball:2', '--opacity=0.3'], { point: { shape: 'ball', r: 2 }, opacity: 0.3 }],
+                                              ['ball.ply', sphereMesh('be', 32), ['--colour=vertices'], { meshColour: 'vertices' }],
+                                              ['tex.ply', texturedMesh('ascii'), [], { files: new Map([['box texture.png', t0], ['trim.png', t1]]) }]]){
+      writeFileSync(join(dir, file), bytes);
+      const r = spawnSync(process.execPath, [join(ROOT, 'experiments/ply-vdag.mjs'), join(dir, file), '--D=6', `--out=${dir}`, ...flags], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      const want = await convertPly(chunked(bytes, 65536), { name: nameOf(file), depths: [6], thumbs: false, ...opts });
+      if (file === 'tex.ply') assert.equal(want.asset.textured, 2);
+      assert.ok(same(readFileSync(join(dir, want.worlds[0].file)), want.worlds[0].bytes), `${file} ${flags.join(' ')}: the CLI's file isn't the page's`);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -313,10 +565,29 @@ const MUTANTS = [
   ['blue is red', 'words[u] = rgb8(r / c, g / c, b / c);', 'words[u] = rgb8(r / c, g / c, r / c);'],
   ['first point\'s colour', 'if (words){ const q = 3 * I[j]; r += rgb[q];', 'if (words && j === i){ const q = 3 * I[j]; r += rgb[q];'],
   ['the floor at 5%', '(a === 1 ? 0.04 * side :', '(a === 1 ? 0.05 * side :'],
-  ['infinities kept', 'if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))) continue;\n    kept++;', 'kept++;'],
+  ['infinities kept', 'if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))) continue;\n    if (A && A[i] < opacity)', 'if (A && A[i] < opacity)'],
   ['a run past its child', 'while (b < hi && keys[b] < lim) b++;', 'while (b < hi && keys[b] <= lim) b++;'],
   ['one radix pass short', 'for (let shift = 0; shift < bits; shift += 11){', 'for (let shift = 0; shift < bits - 11; shift += 11){'],
   ['sRGB as linear', 'Math.pow(c / 255, 2.2)', 'c / 255'],
+  // The answers (convert.md §PLY, 2026-11-18).
+  ['a ball of radius r', 'dx * dx + dy * dy + dz * dz <= r * (r + 1)', 'dx * dx + dy * dy + dz * dz <= r * r'],
+  ['the pad only the kernel', 'pad = r + 1, G = blockGrid', 'pad = r, G = blockGrid'],
+  ['no neighbour block\'s sources', 'if (!pad && (dx || dy || dz)) continue;', 'if (dx || dy || dz) continue;'],
+  ['a skin face unasked', 'if (mark[i - 1] && mark[i + 1] && mark[i - E]', 'if (mark[i + 1] && mark[i - E]'],
+  ['past the world\'s edge', 'if (c[0] + x < 0 || c[1] + y < 0 || c[2] + z < 0 || c[0] + x >= side', 'if (c[0] + x < 0 || c[1] + y < 0 || c[2] + z < 0 || c[0] + x > side'],
+  ['a blur, not the nearest ring', '      if (n) return rgb8(r / n, gr / n, b / n);\n    }\n    return -1;', '    }\n    return n ? rgb8(r / n, gr / n, b / n) : -1;'],
+  ['the faint kept', 'if (A && A[i] < opacity){ faint++; continue; }', 'if (A && A[i] < opacity){ faint++; }'],
+  ['the faint fitted', 'if (A && A[i] < opacity){ faint++; continue; }\n    kept++;', 'kept++;'],
+  ['opacity as alpha', '1 / (1 + Math.exp(-v))', 'v'],
+  ['alpha as bytes', 'al.scale = al.t >= 6 ? 1 : 1 / (2 ** (8 * SIZE[al.t]) - 1);', 'al.scale = 1 / 255;'],
+  ['v not flipped', 'UV[6 * t + 2 * e + 1] = 1 - w;', 'UV[6 * t + 2 * e + 1] = w;'],
+  ['texnumber ignored', 'const k = P.tmat ? P.tmat[t] : 0;', 'const k = 0;'],
+  ['a missing texture drawn', 'MAT[t] = k >= 0 && k < P.textures.length ? k : -1;', 'MAT[t] = k;'],
+  ['texture corners a fan apart', 'U[q + 2] = C[2 * i]; U[q + 3] = C[2 * i + 1];', 'U[q + 2] = C[2 * i - 2]; U[q + 3] = C[2 * i - 1];'],
+  ['a face before its texture', 'if (this.el === this.faceEl){ this.face(this.nc);', 'if (this.el === this.faceEl && this.ntc < -1){ this.face(this.nc);'],
+  ['vertex colours with a texture', 'CO = rgb && !textured ? new Float32Array', 'CO = rgb ? new Float32Array'],
+  ['a vertex\'s reach of none', 'slow, { reach = 3 } = {}){', 'slow, { reach = 0 } = {}){'],
+  ['the reach cut short', 'for (let s = 0; s <= reach; s++){\n      const sh = shells[s];', 'for (let s = 0; s < reach; s++){\n      const sh = shells[s];'],
 ];
 
 test('every mutant of ply-core.js is caught', { timeout: 600000 }, async t => {
@@ -330,7 +601,7 @@ test('every mutant of ply-core.js is caught', { timeout: 600000 }, async t => {
       writeFileSync(file, src.replace(from, to).replaceAll("from '../", "from '../../"));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      try { await suite(M, { quick: true }); } catch (e){ caught = e; }
+      try { await suite(M, { quick: true }); await suite2(M, { quick: true }); } catch (e){ caught = e; }
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 160)}`);
     }

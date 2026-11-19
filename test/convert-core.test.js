@@ -23,10 +23,15 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createCounts } from '../dag-core.js';
+import { rgb8 } from '../attr-core.js';
+import { closestOnTri } from '../experiments/mesh-core.mjs';
+import { readPly, plyMesh } from '../convert/ply-core.js';
+import { sphereMesh, texturedGlb } from './ply-fixture.js';
 import { convertGlb, decodePng, thumbnail, nameOf, slugOf, DEPTHS } from '../convert/convert-core.js';
 import { decodePng as zlibPng } from '../experiments/mesh-asset.mjs';
-import { parseGlb, glbImages, glbMesh, analyse, bakeDepth } from '../experiments/glb-core.mjs';
+import { parseGlb, glbImages, glbMesh, analyse, bakeDepth, bakeSkin } from '../experiments/glb-core.mjs';
 import { fixtureGlb, png, rgbaTexture } from './glb-fixture.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -142,4 +147,84 @@ test('names and refusals', async () => {
   await assert.rejects(convertGlb(glb, { depths: [5] }), /D = 5/);
   await assert.rejects(convertGlb(glb, { depths: [6], bits: 7 }), /bits is 6 or 8/);
   await assert.rejects(convertGlb(new Uint8Array(64), { depths: [6] }), /not a glTF binary/);
+});
+
+/* ---- bakeSkin's grid start (convert.md §PLY Q2, 2026-11-18) ---------------------------------
+   A skin voxel's word is the nearest asset triangle's colour at its centre
+   (ties to the lowest index), or baker's when that triangle is cut away
+   there. Both starts are held to that, worked out here by brute force over
+   every triangle, on the fixture (textures, a cutout card, a sheet), the
+   textured box (faces meeting at shared corners, where ties are) and a
+   sphere of small triangles; then mutants of the grid's text. */
+async function bakeCases(){
+  const cases = [];
+  const glb = fixtureGlb(), { J, BIN } = parseGlb(glb), images = [];
+  for (const im of glbImages(J, BIN)) images.push(await decodePng(im.bytes));
+  cases.push(['fixture', glbMesh(J, BIN, images)]);
+  const tg = texturedGlb(), T = parseGlb(tg), ti = [];
+  for (const im of glbImages(T.J, T.BIN)) ti.push(await decodePng(im.bytes));
+  cases.push(['textured box', glbMesh(T.J, T.BIN, ti)]);
+  async function* one(b){ yield b; }
+  cases.push(['sphere', plyMesh(await readPly(one(sphereMesh('le', 40))))]);
+  return cases;
+}
+function bruteWords(M, sample, store, skin, D, slow){
+  let nA = 0; while (nA < M.n && M.src[nA] >= 0) nA++;
+  const N = 2 ** D, list = [], bary = [0, 0, 0], p = [0, 0, 0];
+  const morton = (x, y, z) => { let m = 0; for (let b = 0; b < D; b++) m += ((x >> b & 1) + 2 * (y >> b & 1) + 4 * (z >> b & 1)) * 8 ** b; return m; };
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (store.query(skin, D, x, y, z)) list.push([morton(x, y, z), x, y, z]);
+  list.sort((a, b) => a[0] - b[0]);
+  return list.map(([, x, y, z]) => {
+    p[0] = x + 0.5; p[1] = y + 0.5; p[2] = z + 0.5;
+    let best = Infinity, bi = -1;
+    for (let i = 0; i < nA; i++){ const d = closestOnTri(M, i, p, bary); if (d < best){ best = d; bi = i; } }
+    if (M.keep && !M.keep(bi, p)){ const c = slow(x, y, z); return rgb8(c[0], c[1], c[2]); }
+    closestOnTri(M, bi, p, bary);
+    const c = sample(bi, bary);
+    return rgb8(c[0], c[1], c[2]);
+  });
+}
+async function bakeSuite(bakeSkin, { quick = false } = {}){
+  for (const [what, G] of await bakeCases()){
+    const A = analyse(G);
+    for (const D of quick ? [7] : [6, 7, 8]){
+      // The real build for the shape, the skin and the sampler (no words); the bake under test on top.
+      const { M, sample, b, sk, slow } = bakeDepth(G, A, D, { colour: () => ({ words: null }) });
+      const oracle = bruteWords(M, sample, b.store, sk.root, D, slow), tests = {};
+      for (const start of ['grid', 'root']){
+        const W = bakeSkin(G, M, sample, b.store, sk.root, D, slow, { start });
+        const words = Array.from(W.words); tests[start] = W.tests;
+        assert.equal(words.length, createCounts(b.store).of(sk.root));
+        assert.deepEqual(words, oracle, `${what}, D = ${D}, start ${start}: not the nearest triangle's words`);
+      }
+      if (D === 8) assert.ok(tests.grid < tests.root, `${what}: the grid made ${tests.grid} tests, the walk ${tests.root}`);
+    }
+  }
+}
+test('bakeSkin from a grid: the nearest triangle\'s words, as from the root', { timeout: 300000 }, async () => {
+  await bakeSuite(bakeSkin);
+});
+const BAKE_MUTANTS = [
+  // The bound is a worst case, so a little too tight (0.75) passes on these assets; a whole voxel too tight doesn't.
+  ['the bound too tight', "inset = start === 'grid' ? 0.5 : 0;", "inset = start === 'grid' ? 1 : 0;"],
+  ['the cell\'s bound too tight', 'const lim = Math.sqrt(best) + 2 * (h - 0.5) * R3 + 1e-9 * side;', 'const lim = Math.sqrt(best) + 1e-9 * side;'],
+  ['the rings stop at the first that holds one', 'if (best < Infinity && (r - 0.5) * side >', 'if (best < Infinity && r > 0 || 0 >'],
+  // Not a mutant: the list's sort (ties to the lowest index). place() nudges every asset off the grid, so an
+  // exact tie between two triangles in different bins needs a coincidence none of these assets has.
+  ['a triangle in its first corner\'s bin', 'lo.push(Math.max(0, Math.floor(Math.min(a, b, c) / side))); hi.push(Math.min(n - 1, Math.floor(Math.max(a, b, c) / side)));', 'lo.push(Math.max(0, Math.floor(a / side))); hi.push(Math.min(n - 1, Math.floor(a / side)));'],
+];
+test('every mutant of the grid start is caught', { timeout: 600000 }, async t => {
+  const src = readFileSync(join(ROOT, 'experiments/glb-core.mjs'), 'utf8'), dir = mkdtempSync(join(ROOT, 'experiments', '.bake-mutants-'));
+  try {
+    for (const [k, [name, from, to]] of BAKE_MUTANTS.entries()){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in glb-core.mjs`);
+      const file = join(dir, `glb-mutant-${k}.mjs`);
+      writeFileSync(file, src.replace(from, to).replaceAll("from '../", "from '../../").replaceAll("from './", "from '../"));
+      const M = await import(pathToFileURL(file).href);
+      let caught = null;
+      try { await bakeSuite(M.bakeSkin, { quick: true }); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 160)}`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
