@@ -1,0 +1,101 @@
+/* A universe drawn by stream-viewer.html (docs/universe-plan.md step 3,
+   docs/universe-log.md): universeSelftest() on the page, raster only, real workers,
+   every frame held to the page's invariants() per instance:
+     - one world as one identity instance is the plain world's frame, byte for byte,
+       in five colour modes (the turned shader against the plain one);
+     - instances against the same placements baked into one DAG, at lod 0: turned,
+       mirrored and off the chunk grid, the words and the shading byte for byte and the
+       distances within a hair; at ×2, the words differing only on edges;
+     - the clearance and the picks against the bake's, the HUD's "you are in", copies
+       sharing chunks, occlusion changing nothing at rest, the wireframe turned;
+     - the demo, universe:1, through the menu's road: 21 instances of 7 worlds, every
+       ground at the plane's height, converged, all in view, the tint, what it refuses;
+       a shelf world put in it.
+   Then mutants of the page's wiring (UNIVERSE_MUTANTS), each a copy that must fail
+   the selftest. STREAM_PAGE picks the page. */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
+
+const chrome = findChrome();
+const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
+const PAGE = process.env.STREAM_PAGE || 'stream-viewer.html';
+const QUERY = 'world=kit:1&workers=2&ray=off';
+let server, browser, consoleErrors = [];
+
+before(async () => {
+  if (skip) return;
+  server = await serveStatic();
+  browser = await launchChrome(chrome);
+  const s = browser.session;
+  s.ws.addEventListener('message', ({ data }) => {
+    const m = JSON.parse(data);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error')
+      consoleErrors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
+    if (m.method === 'Runtime.exceptionThrown')
+      consoleErrors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  });
+  await s.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 680, deviceScaleFactor: 1, mobile: false });
+});
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function run(file){
+  const s = browser.session;
+  await s.send('Page.navigate', { url: `${server.origin}/${file}?${QUERY}` });
+  await s.waitFor(`typeof universeSelftest === 'function' && window.__stream?.world?.id === 'kit:1'`, { timeout: 120000, label: `${file} to boot` });
+  return s.evaluate('universeSelftest()');
+}
+
+test('the page draws a universe: instances as their bake, one as the plain world, the demo', { skip, timeout: 600000 }, async t => {
+  consoleErrors = [];
+  const r = await run(PAGE);
+  t.diagnostic(`identity: ${JSON.stringify(r.identity)} (${r.identityLit} lit)`);
+  for (const k of ['bake', 'scaled']) t.diagnostic(`${k}: ${JSON.stringify(r[k]?.eyes?.map(e => ({ words: e.words.n, shade: e.shade.n, dist: e.dist.max, lit: e.lit })))} picks ${JSON.stringify(r[k]?.picks)}`);
+  t.diagnostic(`copies ${JSON.stringify(r.copies)}, occlusion ${JSON.stringify(r.occlusion)}, wire ${JSON.stringify(r.wire)}`);
+  t.diagnostic(`demo ${JSON.stringify(r.demo)}, ${r.frames} frames, ${r.ms} ms`);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.violations, []);
+  assert.ok(r.ok);
+  assert.deepEqual(consoleErrors, []);
+});
+
+/* Each must fail the selftest, and its text must occur exactly once in the page. */
+const UNIVERSE_MUTANTS = [
+  ['no turn', "vec3 q = ${turned ? 'uTurn * p' : 'p'};", "vec3 q = ${turned ? 'p' : 'p'};"],
+  ['the normal not turned', "vNormal = ${turned ? 'uTurn * NORMAL[face] / uScale' : 'NORMAL[face]'};", "vNormal = ${turned ? 'NORMAL[face]' : 'NORMAL[face]'};"],
+  ['a mirror\'s winding kept', 'gl.frontFace(P.mirrored ? gl.CW : gl.CCW);', 'gl.frontFace(gl.CCW);'],
+  ['mirrors the wrong way round', 'mirrored: det < 0,', 'mirrored: det > 0,'],
+  ['the turn transposed', 'gl.uniformMatrix3fv(U.uTurn, false, P.M);', 'gl.uniformMatrix3fv(U.uTurn, true, P.M);'],
+  ['the origin in the universe', 'gl.uniform3f(U.uOrigin, origin[0], origin[1], origin[2]);', 'gl.uniform3f(U.uOrigin, rel[0], rel[1], rel[2]);'],
+  ['clearance in the universe\'s frame', 'clearanceOf(W.worlds.get(inst.world), toLocal(inst.frame, eye), 2048).d * inst.frame.k', 'clearanceOf(W.worlds.get(inst.world), eye, 2048).d * inst.frame.k'],
+  ['clearance unscaled', 'toLocal(inst.frame, eye), 2048).d * inst.frame.k);', 'toLocal(inst.frame, eye), 2048).d);'],
+  ['a pick\'s direction unturned', 'toLocal(inst.frame, o), dirToLocal(inst.frame, d));', 'toLocal(inst.frame, o), d);'],
+  ['copies counted from 0', 'copy: copies.indexOf(u.instances[i]) + 1,', 'copy: copies.indexOf(u.instances[i]),'],
+  ['no colour to the workers', 'worldSnapshot(w.store, w.root, w.D, { counts, colour: w.colour ?? null })', 'worldSnapshot(w.store, w.root, w.D, { counts, colour: null })'],
+  ['the scatter groundless', "ground: scatterGround(desc), colour: { kind: 'scatter'", "ground: null, colour: { kind: 'scatter'"],
+  ['no tint', 'const a = state.tint ? tintAt(lod) : 0;', 'const a = 0;'],
+  ['no instance in view', '    view.inView.add(P.index);\n', '\n'],
+  ['walking in a universe', "if (on && W?.universe){ walk.note", "if (on && W?.universe && false){ walk.note"],
+  ['actors in a universe', "if (W.universe){ actors.note = 'no actors in a universe yet';", "if (false){ actors.note = 'no actors in a universe yet';"],
+  ['the shelf world left out', '  if (!state.uniFiles.includes(W.id)) state.uniFiles.push(W.id);\n', '\n'],
+];
+test('the universe test catches every mutant of the page', { skip, timeout: 1800000 }, async t => {
+  const src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of UNIVERSE_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-universe-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      let r = null, thrown = null;
+      try { r = await run(file); } catch (e){ thrown = e; }
+      const caught = thrown ? thrown.message : r.ok ? null : (r.errors[0] ?? r.violations[0]);
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${String(caught).split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
+});

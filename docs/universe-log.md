@@ -142,3 +142,125 @@ So a demo universe of a few kits and cities is a few MB a worker, and holding ev
 ### Next
 
 Step 3: the page draws a fixed universe, `?world=universe:<seed>`. It needs `renderView`'s raster loop to draw each tree's chunks with the instance's turn (`turnMatrix`), the eye mapped per instance, the universe's far plane, and the HUD naming the world the eye is in. Then `universeSelftest()` holds one identity instance to today's frame and instances to their bake.
+
+## Step 3: the page draws a universe (2026-11-19)
+
+**The demo you asked for:** `?world=universe:1`, or "universe" at the bottom of the world menu. Fly from a kit to a city to the scatter without a load. The seed control works as it does for every seeded world: `[` and `]` step the seed, and the eye stays where it is.
+
+**What's built:**
+- **The demo's layout** is a pure function: universe-core's `demoUniverse(seed, files)`, nine tiles on a 3 × 3 plane of 512 cells:
+  - the D = 8 kit at seeds s, s + 1 and s + 2;
+  - the D = 9 city at s and s + 1;
+  - the D = 9 scatter at s;
+  - three repeats: the first kit at ×2, and the first kit and the first city again at a quarter turn about y (which quarter is a hash of the seed, never the first copy's own turn).
+
+  The worlds are named by the page's own ids (`kit:2`, `city:1`, `scatter:1`), so the HUD reads as the world menu does. The flat ground fills the rest: twelve copies of one D = 8 flat world.
+- **Building it** (`buildUniverse`): each world is built the way the page builds it alone. The kits and the cities are built on the main thread (about 45 and 80 ms for the three and the two, in Node), the scatter in the workers with the toast. Then `installUniverse` does the rest:
+  - lays the worlds out with `planeOf`;
+  - adds clay's flat worlds;
+  - makes one snapshot a world;
+  - hands the universe to step 1's `streamer.setUniverse` and step 2's `pool.setUniverse`.
+
+  The whole build is about 460 ms on the M2 Max, most of it the scatter.
+- **Drawing it** (universe-plan §5):
+  - **A turned twin of the raster shader** (`rasterVS(…, turned)`):
+    - the records stay in their world's frame;
+    - `uOrigin` is the chunk's corner less the eye mapped into that frame (`toLocal`), so the "three faces a cube" choice is made where it's right;
+    - `uTurn` (`turnMatrix`) takes the point and the normal to the universe.
+  - **A plain world still draws with the shader as it was.** The turned one is a second program, so no frame of any other test can move.
+  - **The raster loop** finds where each chunk is in the universe (`placeChunk`) for culling, sorting and occlusion. When the loop moves to another instance, `instanceUniforms` sets that instance's uniforms.
+  - **A mirrored instance flips `frontFace`:** a mirror reverses every face's winding, and CULL_FACE would otherwise cull the front faces.
+  - **Occlusion** keys a drawn chunk by instance and chunk (`3|kit:1/0:1,0,2`), since two copies are two boxes on screen. It's off by default here, as everywhere but the caves and the kit.
+  - **The wireframe** draws turned too (`wireDrawU`).
+  - **The ray path is off**, as the plan said: every chunk is records.
+- **The tint** (Q8), `tintOf` and `tintAt` in universe-core:
+  - a hue a kind: the kits orange, the cities blue, the scatter green, flat ground grey, a shelf world violet;
+  - moved a little by the world's key, so two kits differ;
+  - mixed in from lod 2 at 0.15 a lod, up to 0.45.
+
+  None at lods 0 and 1, where you're close and the world's own colours are what matter. `?tint=0` turns it off.
+- **The HUD** has a universe line:
+  - where the eye is: `in city:1, copy 2 of 2 (city, seed 1)`, or "between worlds";
+  - how many instances and worlds are in view;
+  - the plane's height and size.
+- **The eye's clearance** (`universeClearance`) is clearanceOf in each instance's own frame, nearest cube first. It stops at the first cube farther than the best so far, so a frame asks one or two instances, not 21.
+- **The orbit camera's target** (`pickUniverse`) is edit-core's `pick` in every instance, with the ray mapped in by `toLocal` and the new `dirToLocal`, so each hit's t is the universe's.
+- **The shelf's "to the universe"**: the shelf world on screen joins the universe as a tile after the nine, upright on the plane, and the universe opens. A link can't hold it, as it can't hold a file.
+- **What a universe refuses, each saying why:**
+  - edit mode (`B`): an edit would change every copy;
+  - walking (`C`): step 4;
+  - actors;
+  - exporting it, or putting it on the shelf.
+
+**What holds it:**
+- **`test/universe-core.test.js`** has more checks and **9 more mutants** (32 now):
+  - `dirToLocal` as toLocal's linear part, and the matrix taking it back, in all 48 turns and five scales;
+  - `demoUniverse` for twelve seeds: the six worlds, three repeats never at the first copy's turn and scale, one at ×2, laid out by `planeOf` with each core's own datum, the plane at the scatter's;
+  - files as tiles after the nine;
+  - the tint: none below lod 2, rising to its cap, a hue a kind.
+- **`universeSelftest()`**, in a new **`test/browser/universe.test.js`**: about 4 s, raster only, two workers, every frame held to `invariants()`. That function now checks a universe the way `frameChecker` does: per instance, nothing drawn under its own ancestor, every entry its own world's, a pin a world drawn, every chunk records. The selftest holds:
+  - **One identity instance is the plain world's frame, byte for byte.** The D = 8 kit, three eyes, five colour modes (attribute, gamut, distance, words, lod): 0 pixels differ, so the turned shader multiplying by the identity changes nothing.
+  - **Instances against their bake.** Kits, spheres and tori of D = 6 are placed one to an octant of a D = 8 box, off the chunk grid:
+    - at the four turns about y, turns off y, and two mirrors;
+    - baked into one DAG by a one log in a store of its own (twinWorld's road), then drawn as instances;
+    - at lod 0, from four eyes exact in float32.
+
+    The words and the shading are equal **byte for byte**. The distances differ by at most 168 steps of the 24-bit depth (0.02 voxel), where two triangulations of one face interpolate differently; the test allows 256.
+  - **The same at ×2**, which can't be byte for byte; see below.
+  - **The clearance and 280 picks** against the bake's own (stream-core's `clearance` and edit-core's `pick` on the baked DAG), to 1e-9.
+  - **The HUD** at every instance's centre names that instance, its copy and the count.
+  - **A kit drawn by three instances** is resident once.
+  - **Occlusion by queries** changes no frame at rest.
+  - **The wireframe** draws turned, with no GL error.
+  - **The demo** through `loadWorld`:
+    - 21 instances of 7 worlds, every instance's ground at the plane's height (each core's datum, worked out in the test), the plane at 195;
+    - converged with no holes, all 21 in the opening view;
+    - the tint changing the far frame;
+    - edit mode, walking and actors refused, and export and the shelf off.
+  - **"To the universe"**: a D = 7 sphere put on the shelf, then in the universe, drawn there.
+- **Then 17 mutants of the page's wiring** (`UNIVERSE_MUTANTS`), all caught the first time (about 75 s):
+  - the turn, the normal or the mirror's winding left out, mirrors the wrong way round, the matrix transposed;
+  - the origin in the universe's frame;
+  - the clearance unmapped or unscaled, a pick's direction unturned;
+  - the HUD's copy counted from 0;
+  - no colour to the workers;
+  - the scatter with no ground, no tint, no instance counted in view;
+  - walking or actors let in;
+  - the shelf world left out.
+
+### Numbers
+
+From the M2 Max's GPU in headless Chrome, 1000 × 680, the demo at seed 1 (21 instances: 9 tiles, 12 flat):
+
+| eye | in view | cut (leaves) | resident | drawn | cubes | raster |
+|---|---|---|---|---|---|---|
+| the opening view, over the low corner | 21 of 21 | 53 (lods 1, 2) | 59 chunks, 7.3 MB | 79 | 1.29M | 3.9 ms |
+| a street, looking into city:1 | 10 | 294 (lods 0–2) | 351, 47.5 MB | 162 | 3.66M | 8.8 ms |
+| 800 up, looking straight down | 9 | 165 (lods 0, 1) | 193, 27.8 MB | 80 | 1.48M | 4.1 ms |
+
+- **"Drawn" is above "resident" in the opening view**, because copies draw one world chunk more than once: 79 draws from 59 entries.
+- **A view of nine worlds costs about what one world's does.** The opening view's 53 leaves are well under the 1,024 cap, as step 1's numbers said.
+- **The street view is the most**, because a city close up is.
+
+### What went wrong on the way
+
+- **×2 can't be byte for byte, for two reasons.**
+  - **Rasterisation.** A world voxel at ×2 is one cube of side 2 drawn as instances, and eight unit cubes in the bake. They're rasterised from different vertices, so a pixel exactly on an edge can go either way, sometimes showing a pixel of a voxel behind at a corner.
+  - **The bake's colour.** The bake asks a *named* child's colour field at the parent voxel's centre. At ×2 that is a quarter voxel off the child voxel's own centre, and the kit's colour moved a 6-bit step there in a few pixels.
+
+  So the ×2 case uses a **baked** sphere (a word a voxel, the same wherever it's asked) and compares only the words. They may differ only at pixels on an edge in one frame or the other, and under 0.2% of the lit pixels. It's 5 to 8 pixels of about 7,400. My first rule (the differing value found within a pixel or two in the other frame) failed on exactly those corner pixels.
+- **The first bake layout overlapped,** and `createUniverse` refused it, as it should. The test now puts one placement to an octant.
+- **A universe smaller than 256 has a different fog.** The fog and the depth scale follow `W.side`, the power of two round the universe, so a test universe must reach the bake's far corner. One placement alone gave a universe of 128 and shading that differed everywhere.
+- **Fog is the universe's, not each world's.** The plan said gamut colour *and fog* would be per world. Gamut is per world: a turned copy has its gamut turned with it. Per-world fog would make a small world near you foggier than a large one at the same distance, so there is one fog for the whole view.
+- **The page's pin check counted worlds no instance named:** the bake test hands `installUniverse` all its children, and only the drawn ones get pins. `installUniverse` now keeps only the worlds an instance names, and the check counts those.
+- **The render film's code panels** quoted the draw loop and `rasterVS` lines this step changed. `renderanim/check.mjs` caught all twelve. The loop's per-instance uniforms moved into `instanceUniforms`, so the panel still shows the plain loop with one line added, and the film's anchors, highlights and caption follow `RD.tris`.
+
+### What you'll see
+
+- **The scatter sets the plane's height** (195, as step 1 said), and its hills stand up to 60 voxels above its neighbours along most of its edge. With the crust 8 deep you see under them from the side: this is the "steps and all" you chose.
+- **The road meets the flat ground.** A city's ground is its road's top, a step below its sidewalks, so the flat ground beside it is level with the road.
+- **The tint is faint.** At the opening view's lods 1 and 2 only lod 2 gets 0.15 of it. From farther off it's more. Say if you want it stronger, or from a nearer lod.
+
+### Next
+
+Step 4: walking across worlds. `compositeWorld` over the universe as the walker's world, the dungeon's secret doors as holes turned into the universe, and the walker following the eye across a border.
