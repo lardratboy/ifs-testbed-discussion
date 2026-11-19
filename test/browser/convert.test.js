@@ -1,4 +1,4 @@
-/* convert/index.html, the page that makes world files from a .glb (docs/convert.md),
+/* convert/index.html, the page that makes world files from a .glb or a .ply (docs/convert.md),
    by its real controls: the file input (DevTools' setFileInputFiles), drops
    (a DragEvent carrying Files), the depth boxes, the colour menu, cancel,
    again, remove, and the settings kept across a reload.
@@ -9,7 +9,11 @@
    browser's DecompressionStream, and the wiring. A JPEG goes through the
    worker's platform decoder: the page decodes the same JPEG on its main
    thread the same way, and a PNG of those pixels, converted in Node, must be
-   the page's file. An image beside the .glb, dropped with it, is used.
+   the page's file. An image beside the .glb, dropped with it, is used. A
+   binary PLY cloud picked and an ASCII PLY mesh dropped (test/ply-fixture.js)
+   must be Node's convertPly bytes, which test/ply-core.test.js holds to its
+   oracles. And on its own, a 130 MB ASCII cloud: done, with progress shown
+   while it's read, the page's thread never stalled, Node's bytes.
 
    Then mutants of the page's wiring (CONVERT_MUTANTS), each a copy written
    beside it as convert/mutant-convert-<k>.html (gitignored), which the same
@@ -18,12 +22,13 @@
    CONVERT_PAGE picks the page (default convert/index.html). */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, rmSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, mkdtempSync, createReadStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
-import { convertGlb } from '../../convert/convert-core.js';
+import { convertGlb, convertPly } from '../../convert/convert-core.js';
 import { fixtureGlb, png, rgbaTexture } from '../glb-fixture.js';
+import { cloud, mesh, bigCloud } from '../ply-fixture.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -36,6 +41,7 @@ before(async () => {
   if (skip) return;
   dir = mkdtempSync(join(tmpdir(), 'convert-page-'));
   writeFileSync(join(dir, 'fixture-box.glb'), fixtureGlb());
+  writeFileSync(join(dir, 'cloud scan.ply'), cloud('le'));
   PNG.bytes = png(16, 16, 6, rgbaTexture(16, 16));
   server = await serveStatic();
   browser = await launchChrome(chrome);
@@ -72,6 +78,13 @@ async function drop(s, files){
   })()`);
 }
 const jobs = s => s.evaluate('__convert.jobs()');
+async function* chunked(bytes, size = 1 << 16){ for (let o = 0; o < bytes.length; o += size) yield bytes.slice(o, o + size); }
+async function pick(s, path){
+  const { root } = await s.send('DOM.getDocument', { depth: 0 }), { nodeId } = await s.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#files' });
+  await s.send('DOM.setFileInputFiles', { nodeId, files: [path] });
+}
+// The newest card's line about its asset (a flash is a .job too, at the top, so not by index).
+const lastAbout = s => s.evaluate(`[...document.querySelectorAll('.job')].at(-1).querySelector('.about').textContent`);
 async function settled(s, n, label){
   await s.waitFor(`__convert.idle() && __convert.jobs().length === ${n}`, { timeout: 120000, label });
   return (await jobs(s))[n - 1];
@@ -167,7 +180,29 @@ async function drive(s, page){
   await s.evaluate(`(document.querySelector('.job .buttons button:nth-child(4)').click(), true)`);
   assert.deepEqual((await jobs(s)).map(j => j.name), ['fixture-ext.glb', 'fixture-jpeg.glb', 'slow.glb']);
 
-  // 7. The settings outlive a reload.
+  // 7. A binary PLY point cloud through the file input: D = 6 and 7, six bits. The worker reads the File itself.
+  await setDepths(s, [6, 7]); await setColour(s, '6');
+  await pick(s, join(dir, 'cloud scan.ply'));
+  // Taken, or refused at once (a flash naming it), rather than waited on.
+  await s.waitFor(`__convert.jobs().length === 4 || [...document.querySelectorAll('#jobs .status.bad')].some(e => e.textContent.includes('cloud scan'))`, { timeout: 30000, label: 'the cloud taken' });
+  assert.equal((await jobs(s)).length, 4, 'the .ply wasn\'t taken');
+  j = await settled(s, 4, 'the picked cloud');
+  assert.equal(j.state, 'done', `the picked cloud: ${j.state} ${j.error ?? ''}`);
+  assert.deepEqual(j.worlds.map(w => w.file), ['cloud-scan-d6.vdag', 'cloud-scan-d7.vdag']);
+  assert.match(j.notes, /2 points with no finite place dropped/);
+  assert.equal(await lastAbout(s), 'a point cloud (PLY, binary): 602 points, coloured');
+  await expectSame(s, 3, await convertPly(chunked(cloud('le')), { name: 'cloud scan', depths: [6, 7], bits: 6 }), 'the picked cloud');
+
+  // 8. A dropped ASCII PLY mesh: D = 6, eight bits.
+  await setDepths(s, [6]); await setColour(s, '8');
+  await drop(s, [['box.ply', b64(mesh('ascii'))]]);
+  j = await settled(s, 5, 'the dropped mesh');
+  assert.equal(j.state, 'done', `the dropped mesh: ${j.state} ${j.error ?? ''}`);
+  assert.equal(await lastAbout(s), 'a mesh (PLY, ASCII): 13 triangles, 2 components, 1 solid · vertex colours');
+  await expectSame(s, 4, await convertPly(chunked(mesh('ascii')), { name: 'box', depths: [6], bits: 8 }), 'the dropped mesh');
+  await setDepths(s, [6]); await setColour(s, '0');
+
+  // 9. The settings outlive a reload.
   await s.send('Page.reload', {});
   await s.waitFor('!!window.__convert', { timeout: 30000, label: 'the reload' });
   const kept = await s.evaluate(`({ depths: [6, 7, 8, 9, 10].filter(D => document.getElementById('d' + D).checked), colour: document.getElementById('colour').value })`);
@@ -179,18 +214,57 @@ test('convert page: picked and dropped files make Node\'s bytes; cancel, again, 
   await drive(browser.session, PAGE);
 });
 
+/* What .ply support was asked for: files of 120 MB and more, without the tab
+   giving out. A 130 MB ASCII cloud (3.7 million points) is picked; the worker
+   reads it a slice at a time and says how far it's got, the page's thread
+   never stops for long (a 20 ms ticker's longest gap), and the file is
+   Node's. Not in the mutant runs: it's the cost of a minute. */
+test('convert page: a 130 MB ASCII cloud, read in the worker with progress, the page never stalls', { skip, timeout: 300000 }, async () => {
+  const s = browser.session, path = join(dir, 'big cloud.ply');
+  await bigCloud(path, 3_700_000);
+  consoleErrors = [];
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}` });
+  await s.waitFor('!!window.__convert', { timeout: 30000, label: 'the convert page to boot' });
+  await setDepths(s, [8]); await setColour(s, '6');
+  await s.evaluate(`(() => {
+    const g = window.__watch = { last: performance.now(), max: 0, seen: new Set() };
+    setInterval(() => {
+      const now = performance.now(); g.max = Math.max(g.max, now - g.last); g.last = now;
+      const st = document.querySelector('.job .status')?.textContent; if (st) g.seen.add(st.replace(/ · .*$/, ''));
+    }, 20);
+    return true;
+  })()`);
+  const t0 = performance.now();
+  await pick(s, path);
+  const j = await settled(s, 1, 'the big cloud');
+  const took = performance.now() - t0;
+  assert.equal(j.state, 'done', `the big cloud: ${j.state} ${j.error ?? ''}`);
+  const watch = await s.evaluate('({ max: __watch.max, seen: [...__watch.seen] })');
+  const pct = watch.seen.map(t => /^reading the file (\d+)%$/.exec(t)?.[1]).filter(Boolean).map(Number);
+  assert.ok(pct.some(p => p > 0 && p < 100), `no progress shown while reading: ${watch.seen.join(' | ')}`);
+  assert.ok(watch.max < 1000, `the page's thread stopped for ${watch.max.toFixed(0)} ms`);
+  const want = await convertPly(createReadStream(path, { highWaterMark: 8 << 20 }), { name: 'big cloud', depths: [8] });
+  await expectSame(s, 0, want, 'the big cloud');
+  assert.deepEqual(consoleErrors, []);
+  console.log(`# the big cloud: ${(took / 1000).toFixed(1)} s in the page, ${pct.length} progress steps, longest stall ${watch.max.toFixed(0)} ms`);
+});
+
 const CONVERT_MUTANTS = [
   ['the depth boxes ignored', 'const depths = DEPTHS.filter(D => document.getElementById(`d${D}`).checked), c = +colourSel.value;', 'const depths = [6, 7], c = +colourSel.value;'],
   ['eight bits ignored', 'return { depths, bake: c !== 0, bits: c || 6 };', 'return { depths, bake: c !== 0, bits: 6 };'],
   ['the colour menu ignored', 'return { depths, bake: c !== 0, bits: c || 6 };', 'return { depths, bake: true, bits: c || 6 };'],
-  ['a drop takes one file', 'const all = [...list], glbs', 'const all = [...list].slice(0, 1), glbs'],
-  ['files beside it not sent', 'w.postMessage({ glb, files, name', 'w.postMessage({ glb, files: [], name'],
+  ['a drop takes one file', 'const all = [...list], models', 'const all = [...list].slice(0, 1), models'],
+  ['files beside it not sent', 'w.postMessage({ glb, files, ...opts }', 'w.postMessage({ glb, files: [], ...opts }'],
   ['the file\'s whole name', 'name: job.name, depths: job.s.depths', 'name: job.file.name, depths: job.s.depths'],
   ['cancel does nothing', "if (job.state !== 'running' && job.state !== 'waiting') return;", 'return;'],
   ['again keeps the old settings', 'job.again.onclick = () => { reset(job, settings()); next(); };', 'job.again.onclick = () => { reset(job, job.s); next(); };'],
   ['no picture', 'if (w.thumb){', 'if (false){'],
   ['saved depths not read', 'const chosen = new Set(Array.isArray(saved.depths) ? saved.depths.filter(d => DEPTHS.includes(d)) : [8, 10]);', 'const chosen = new Set([8, 10]);'],
   ['saved colour not read', "if (['6', '8', '0'].includes(String(saved.colour))) colourSel.value = String(saved.colour);", ''],
+  ['a .ply not taken', 'models = all.filter(f => /\\.(glb|ply)$/i.test(f.name))', 'models = all.filter(f => /\\.glb$/i.test(f.name))'],
+  ['a .ply read as a .glb', 'const ply = /\\.ply$/i.test(job.file.name)', 'const ply = false'],
+  ['a cloud described as a mesh', "if (a.kind === 'points'){", 'if (false){'],
+  ['a PLY mesh described as a .glb', "if (a.kind === 'mesh'){", 'if (false){'],
   ['no depth still queues', "  if (!s.depths.length){ flash('pick at least one depth'); return; }\n  for (const file", '  for (const file'],
 ];
 

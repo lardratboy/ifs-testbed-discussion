@@ -5,3 +5,4 @@ worlds/
 test-3d-models/
 mutant-*.html
 .vscode/
+.ply-mutants-*/
