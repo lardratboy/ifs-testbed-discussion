@@ -31,8 +31,15 @@
    twice at other turns about y; tintOf and tintAt are the far view's tint a
    world (Q8). dirToLocal is toLocal's linear part, for rays (the orbit
    camera's pick).
+
+   WALKING ACROSS (step 4): universeWorld is the walker's world, scene-core's
+   compositeWorld with the instances as its children in an empty parent, so
+   each world is asked in its own frame and a box on a border asks both
+   sides; universeHoles turns each world's holes (the dungeon's secret
+   doors) into the universe with every copy.
    ===================================================================== */
-import { checkPlacement, contentBox, Y_TURNS } from './scene-core.js';
+import { EMPTY } from './dag-core.js';
+import { checkPlacement, contentBox, compositeWorld, Y_TURNS } from './scene-core.js';
 
 const PERM = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
 
@@ -135,6 +142,56 @@ export function createUniverse(worlds, instances){
    wins over the filler whose cube a groundless world's cube shares. */
 export function instanceAt(u, p){
   return u.instances.findIndex(({ cube }) => [0, 1, 2].every(i => p[i] >= cube.lo[i] && p[i] < cube.hi[i]));
+}
+
+/* ---- walking across worlds (step 4) ------------------------------------------------
+   The walker asks one question, walk-core's world(lo, hi): is anything in this
+   box of voxels? A universe answers it as scene-core's compositeWorld answers it
+   for an overlay, which is what an instance is: the instances are the children,
+   each box mapped into the world's own voxels (turned, scaled down with the
+   *any* rule's outward rounding) and asked there by boxHits. A box straddling
+   two cubes asks both, so walking off one world onto the next needs nothing at
+   the border; the grounds meet flush because planeOf put them at one height.
+   compositeWorld is held to bakeScene, by root id, solid, fill and room, in
+   scene-core.test.js; universe-core.test.js holds this one to the same
+   instances baked, and a walker to the same steps on both.
+
+   The parent is EMPTY: it holds nothing and its store is never asked (boxHits,
+   room and fill all stop at EMPTY before they look), so it needs only its side.
+   Outside the side is solid (actor-core's rule); the page's openWorld cuts a box
+   to [0, side) before asking, which makes outside air beside and above. So
+   `side` must be a power of two of at most 2^22 (actor-core's MAX_D, which
+   compositeWorld's dagWorld refuses past; universekit §6 is where positions
+   become relative), and every instance's cube must lie in [0, side)³, or a
+   world drawn outside it would be walked through.
+
+   Each probe tests every instance's content box (compositeWorld's `near`): 21
+   for the demo, a few microseconds. A lattice of thousands (step 5) needs a
+   grid over them first. */
+const NO_STORE = { child(){ throw new Error('universeWorld: the empty parent has no children'); } };
+export function universeWorld(u, side, opts){
+  const D = Math.log2(side);
+  if (!Number.isInteger(D)) throw new RangeError(`universeWorld: a side of ${side} isn't a power of two`);
+  if (u.box) for (let i = 0; i < 3; i++)
+    if (u.box.lo[i] < 0 || u.box.hi[i] > side) throw new RangeError(`universeWorld: the universe's box [${u.box.lo}, ${u.box.hi}) isn't inside [0, ${side})³`);
+  const placements = u.instances.map(x => ({ world: u.worlds.get(x.world), at: x.at, turn: x.turn, scale: x.scale }));
+  return compositeWorld({ store: NO_STORE, root: EMPTY, D }, placements, opts);
+}
+/* Holes, walk-core's withHoles's: boxes [x0, y0, z0, x1, y1, z1) a walker passes
+   though the world is solid there (the dungeon's secret doors). A world's are in
+   its own voxels, `holesOf(key, world)` gives them (or null), asked once a world;
+   every instance of it gets them turned into the universe by boxToUniverse, since
+   a box stays a box. A copy at ×2 has doors twice the size, as it has walls. */
+export function universeHoles(u, holesOf){
+  const out = [], memo = new Map();
+  for (const inst of u.instances){
+    if (!memo.has(inst.world)) memo.set(inst.world, holesOf(inst.world, u.worlds.get(inst.world)) ?? []);
+    for (const h of memo.get(inst.world)){
+      const b = boxToUniverse(inst.frame, [h[0], h[1], h[2]], [h[3], h[4], h[5]]);
+      out.push([b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]]);
+    }
+  }
+  return out;
 }
 
 /* ---- the plane (§4) ------------------------------------------------------------
