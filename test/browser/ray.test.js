@@ -74,7 +74,9 @@ test('raySelftest: classify exact, trace without bad rays, raster and ray draw t
     // Step 6: the GPU's word lookup equals the CPU's at every hit, exactly;
     // the heap never filled; and where the two paths hit the same cell
     // they show the same word, exactly.
-    assert.ok(c.attr.hits > 1000, `${c.world}: the attr probe hit too little`);
+    // Hits with a word: a hit on a buried cell only says both sides have none (the
+    // terrain's 64-voxel crust once passed this on 1,238 of them, 5730d19).
+    assert.ok(c.attr.hits - c.attr.none > 1000, `${c.world}: the attr probe hit too few words (${c.attr.hits} hits, ${c.attr.none} without one)`);
     assert.equal(c.attr.mismatches, 0, `${c.world}: ${JSON.stringify(c.attr.first)}`);
     assert.equal(c.heapFull, 0, `${c.world}: the heap filled`);
     assert.ok(c.words.compared > 1000, `${c.world}: the word comparison saw too little`);

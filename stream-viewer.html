@@ -5457,7 +5457,11 @@ window.raySelftest = async function raySelftest(opts = {}){
     r.classify = [11, 12345].map(seed => classifyProbe(seed, 128, 128))
       .reduce((a, b) => ({ cells: a.cells + b.cells, hits: a.hits + b.hits, mismatches: a.mismatches + b.mismatches, first: a.first.concat(b.first).slice(0, 4) }));
     r.trace = traceProbe(96, 72);
-    r.attr = attrProbe(96, 72);
+    // 128 × 96, its default: at 96 × 72 the terrain's eight traced chunks gave 886 hits,
+    // 840 of them with a word, under ray.test.js's 1,000. They were 2,017 before the
+    // crust went from 64 voxels to 8 (5730d19), but 1,238 of those were rays under
+    // the near raster hitting the crust's buried sides, cells with no word to compare.
+    r.attr = attrProbe(128, 96);
     r.bound = boundProbe(160, 120);
     r.mask = maskProbe(160, 120);
     // The eye inside a traced chunk, which only its back faces can mark
