@@ -330,7 +330,7 @@ import { createOneLog, createOneTable, replayLog } from './log-core.js';
 import * as gizmo from './gizmo-core.js';
 import * as camera from './camera-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
-import { createWorld, createStreamer, worldSnapshot, createTailer, keyOf, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
+import { createWorld, createStreamer, worldSnapshot, createTailer, createJobRunner, keyOf, forestKey, DEFAULTS, clearance as clearanceOf } from './stream-core.js';
 import { aimAt, aimInAir, pick, boxOf, boxEdges, reachOf, createRepeat, PALETTE, MAX_BLOCK_LEVEL, AIR_PER_SIDE, BREAK } from './edit-core.js';
 import { colourOf } from './colours.js';
 import { StreamPool } from './stream-pool.js';
@@ -347,11 +347,12 @@ import { sliceCore, rowsOf, automatonOf, AXIS_NAMES } from './testbed-rows.js';
 import { scatterDesc, groundOf, rotateOcc, unturn, PROPER } from './scatter-core.js';
 import { buildScatterInWorkers, buildKitInWorkers, ornamentsKept, isAbort } from './scatter-build.js';
 import { latticeDesc, latticeFromParam, latticeParam, budgetOf, maxCube, stackOf, gapOf } from './lattice-core.js';
-import { kitDesc, kitFromParam, kitParam, sideOf, KIT_LIMITS } from './kit-core.js';
+import { kitDesc, kitFromParam, kitParam, sideOf, buildKit, kitGround, KIT_LIMITS } from './kit-core.js';
 import { caveDesc } from './cave-core.js';
 import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS, GROUND_DEPTH } from './clay-core.js';
 import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, planFromTable, secretDoors, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
-import { buildCity, cityPlan, cityDesc, TYPE_NAMES as CITY_TYPES, TOWER_NAMES as CITY_TOWERS, DISTRICT_NAMES as CITY_DISTRICTS } from './city-core.js';
+import { buildCity, cityPlan, cityDesc, cityGround, TYPE_NAMES as CITY_TYPES, TOWER_NAMES as CITY_TOWERS, DISTRICT_NAMES as CITY_DISTRICTS } from './city-core.js';
+import { createUniverse, planeOf, flatGround, flatKey } from './universe-core.js';
 import { createWalker, stepWalk, walkerEye, wishOf, lookBy, openWorld, withHoles, inside as walkerInside, settle as settleWalker, WALK } from './walk-core.js';
 
 const $ = id => document.getElementById(id);
@@ -5022,6 +5023,138 @@ window.streamSelftest = async function streamSelftest(opts = {}){
   report.ms = Math.round(performance.now() - t0);
   auto = saved.auto;
   window.__streamSelftest = report;
+  return report;
+};
+
+/* poolSelftest(): docs/universe-plan.md step 2, many worlds in the pool and the
+   workers, with real threads and nothing drawn (the page draws a universe in
+   step 3). A universe of the demo's kinds on the plane: the D = 8 kit at two
+   turns, the D = 9 city, and the flat ground round them (planeOf), so three
+   worlds, three colour descriptors and copies sharing chunks. A streamer of its
+   own (keepRecords, no GPU) and a StreamPool of its own fly it from the kit over
+   the city, with one worker killed part way, then rest. Held to:
+     - every frame: every chunk drawn is resident and its entry is its world's;
+     - at rest: converged, and every entry's records and words are what a
+       main-thread createJobRunner of its own world's snapshot makes of that job,
+       word for word (so each job ran in the world it names);
+     - the killed worker restarted, was handed every snapshot, and did jobs after;
+       no failure but the kill's;
+     - the same flight on a pool of no workers (the main-thread runners, one a
+       world) rests to the same bytes;
+     - on the workers' pool: a plain world after the universe (one revision on,
+       so the workers forget it) and the universe again, each to the same bytes;
+     - a tail refused in a universe.
+   `opts.pool` imports another StreamPool (test/browser/stream.test.js's mutants
+   of stream-pool.js and chunk-worker.js), and `opts.bail` stops at the first
+   error, for them. */
+window.poolSelftest = async function poolSelftest(opts = {}){
+  const t0 = performance.now(), { StreamPool: Pool } = opts.pool ? await import(opts.pool) : { StreamPool };
+  const report = { ok: false, errors: [] }, err = m => { if (report.errors.length < 20) report.errors.push(m); };
+  const kd = kitDesc({ D: 8 }), kitW = buildKit(kd), cd = cityDesc({ D: 9, seed: 1 }), cityW = buildCity(cd);
+  const worlds = new Map([['kit:1', { store: kitW.store, root: kitW.root, D: 8, ground: kitGround(kd), colour: kd }],
+                          ['city:1', { store: cityW.store, root: cityW.root, D: 9, ground: cityGround(cd), colour: cd }]]);
+  const plane = planeOf(worlds, [{ world: 'kit:1' }, { world: 'city:1' }, { world: 'kit:1', turn: 41 }], { cols: 3 });
+  for (const k of plane.flats){
+    const d = clayDesc({ D: k, lump: 0, ground: true }), w = buildClay(d);
+    worlds.set(flatKey(k), { store: w.store, root: w.root, D: k, ground: flatGround(k), colour: d });
+  }
+  const u = createUniverse(worlds, plane.instances);
+  const snaps = new Map([...worlds].map(([k, w]) => [k, worldSnapshot(w.store, w.root, w.D, { counts: createCounts(w.store), colour: w.colour })]));
+  const direct = new Map([...snaps].map(([k, sn]) => [k, createJobRunner(sn, colourOf)]));
+  report.worlds = [...worlds.keys()]; report.instances = u.instances.length; report.Y = plane.Y;
+  const workers = opts.workers ?? 2, frames = opts.frames ?? 150;
+  const from = [128.37, plane.Y + 60.21, 128.53], to = [plane.size[0] - 128.29, plane.Y + 90.77, 200.61];
+  const eyeAt = f => { const a = Math.min(1, f / frames); return [0, 1, 2].map(i => from[i] + a * (to[i] - from[i])); };
+  const tick = () => new Promise(r => setTimeout(r, 4));
+  // Every entry against its own world's runner, as the job it was made by.
+  const same = (a, b) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
+  const restBytes = (st, label) => {
+    let n = 0, bad = 0;
+    for (const e of st.S.cache.values()){
+      const r = direct.get(e.world)?.({ lod: e.lod, cx: e.x, cy: e.y, cz: e.z, lodRule: st.S.cfg.lodRuleOf(e.lod), kind: 'records', root: e.root });
+      n++;
+      if (!r || !same(e.records, r.records) || !same(e.attrs, r.attrs)){ if (!bad++) err(`${label}: ${e.key} isn't its world's bytes`); }
+    }
+    return { entries: n, bad };
+  };
+  const fly = async (pool, st, { label, kill = false, plain = null }) => {
+    const out = { label, frames: 0, killedAt: -1 };
+    let killed = null, before = 0;
+    for (let f = 0; f < frames + 2000; f++){
+      const eye = plain ? plain.eye : eyeAt(f);
+      st.update(eye); pool.dispatch(); st.service();
+      const fr = st.frame;
+      for (const d of fr.draw){
+        const e = st.S.cache.get(d.key);
+        if (!e){ err(`${label} frame ${f}: ${d.key} drawn, not resident`); break; }
+        if (!plain && (e.world !== d.world || e.key !== forestKey(e.world, keyOf(e.lod, e.x, e.y, e.z)))){ err(`${label} frame ${f}: ${d.key}'s entry is world ${e.world}'s`); break; }
+      }
+      if (kill && f === frames >> 1 && pool.liveWorkers > 1){
+        killed = pool.slots.find(sl => !sl.dead && sl.ready); before = killed.completed || 0;
+        killed.fail('poolSelftest: a worker died'); out.killedAt = f;
+      }
+      out.frames = f + 1;
+      if (opts.bail && report.errors.length) break;
+      const S = st.S;
+      if (f >= frames && !S.queue.some(c => !S.cache.has(c.key)) && !S.pending.size && !S.results.length && !fr.holes.length && st.sel.leaves.every(l => S.cache.has(l.key))) break;
+      await tick();
+    }
+    const S = st.S;
+    out.converged = !S.pending.size && !st.frame.holes.length && st.sel.leaves.every(l => S.cache.has(l.key));
+    out.drawn = st.frame.draw.length; out.distinct = new Set(st.frame.draw.map(d => d.key)).size;
+    out.failed = S.stats.failed;
+    if (killed) out.restarted = { restarts: killed.restarts, dead: killed.dead, after: (killed.completed || 0) - before };
+    Object.assign(out, restBytes(st, label));
+    return out;
+  };
+  const streamerOf = () => createStreamer({ keepRecords: true });
+  let pool = null, compat = null;
+  try {
+    const st = streamerOf(); st.setUniverse(u);
+    pool = new Pool(st, { workerCount: workers }); pool.start();
+    pool.setUniverse(snaps, 1);
+    report.workers = await fly(pool, st, { label: 'workers', kill: true });
+    report.mode = pool.mode;
+    try { pool.tail({}); report.tailRefused = false; } catch (e){ report.tailRefused = /no tails/.test(e.message); }
+    // The main thread's runners, one a world.
+    const st0 = streamerOf(); st0.setUniverse(u);
+    compat = new Pool(st0, { workerCount: 0 }); compat.start(); compat.setUniverse(snaps, 1);
+    const bailed = () => opts.bail && report.errors.length;
+    if (bailed()) throw new Error('bailed: ' + report.errors[0]);
+    report.compat = await fly(compat, st0, { label: 'main thread' });
+    report.compat.runners = compat.runners.size;
+    // A plain world on the workers' pool, then the universe again.
+    const city = worlds.get('city:1'), st1 = streamerOf();
+    st1.setWorld(createWorld(city.store, city.root, city.D));
+    // The same pool and workers under a new streamer (the page has one for its
+    // life, and moves it from world to world; this one is made a flight).
+    pool.streamer = st1; pool.setWorld(snaps.get('city:1'), 2);
+    direct.set(null, direct.get('city:1'));
+    report.plain = await fly(pool, st1, { label: 'a plain world after', plain: { eye: [256.37, 70.21, 256.53] } });
+    if (bailed()) throw new Error('bailed: ' + report.errors[0]);
+    const st2 = streamerOf(); st2.setUniverse(u);
+    pool.streamer = st2; pool.setUniverse(snaps, 3);
+    report.again = await fly(pool, st2, { label: 'the universe again' });
+    const runs = [report.workers, report.compat, report.plain, report.again];
+    for (const r of runs){
+      if (!r.converged) err(`${r.label}: didn't converge in ${r.frames} frames`);
+      if (!r.entries) err(`${r.label}: nothing resident`);
+    }
+    if (report.workers.killedAt < 0) err('no worker was killed (fewer than two live)');
+    else {
+      const k = report.workers.restarted;
+      if (k.restarts !== 1 || k.dead || !(k.after > 0)) err(`the killed worker: ${JSON.stringify(k)} (restarted once, alive, and jobs after)`);
+    }
+    if (report.workers.failed > 1) err(`workers: ${report.workers.failed} failures (the kill's only)`);
+    for (const r of [report.compat, report.plain, report.again]) if (r.failed) err(`${r.label}: ${r.failed} failures`);
+    if (!(report.workers.drawn > report.workers.distinct)) err('no world chunk drawn by two copies');
+    if (report.compat.runners !== worlds.size) err(`main thread: ${report.compat.runners} runners for ${worlds.size} worlds`);
+    if (!report.tailRefused) err('a tail in a universe wasn\'t refused');
+    report.ok = !report.errors.length;
+  } catch (e){ err(String(e.stack || e)); }
+  finally { pool?.suspend(); compat?.suspend(); }
+  report.ms = Math.round(performance.now() - t0);
+  window.__poolSelftest = report;
   return report;
 };
 

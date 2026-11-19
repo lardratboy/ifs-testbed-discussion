@@ -353,6 +353,67 @@ test('the faces test catches every mutant of the page', { skip, timeout: 900000 
   }
 });
 
+/* Many worlds in the pool and the workers (docs/universe-plan.md step 2):
+   poolSelftest() flies a universe of the kit, the city and the flat ground with
+   real workers, one killed part way, and holds every entry at rest to its own
+   world's main-thread runner, word for word; then the main-thread pool, then a
+   plain world and the universe again on the same workers. Nothing is drawn: the
+   page draws a universe in step 3. Then mutants of stream-pool.js and
+   chunk-worker.js, each a copy beside them (`mutant-pool-<k>.js`, whose worker
+   is `mutant-worker-<k>.js` when the worker is the mutant), imported by the
+   selftest in place of the pool. */
+const poolHolds = r => {
+  assert.deepEqual(r.errors, [], 'poolSelftest: ' + r.errors.join('; '));
+  assert.ok(r.ok);
+  assert.equal(r.mode, 'workers');
+  assert.ok(r.workers.killedAt >= 0 && r.workers.restarted.after > 0, 'a worker killed, restarted, and working');
+  for (const k of ['workers', 'compat', 'plain', 'again']){
+    assert.ok(r[k].converged, `${k}: converged`);
+    assert.ok(r[k].entries > 0 && r[k].bad === 0, `${k}: ${r[k].bad} of ${r[k].entries} entries not their world's bytes`);
+  }
+  assert.ok(r.workers.drawn > r.workers.distinct, 'copies share chunks');
+  assert.ok(r.tailRefused);
+};
+// [name, file, text, replacement]: each text must occur exactly once in its file.
+const POOL_MUTANTS = [
+  ['one snapshot posted', 'stream-pool.js', 'for (const [id, snap] of snaps) slot.worker.postMessage', 'for (const [id, snap] of [...snaps].slice(0, 1)) slot.worker.postMessage'],
+  ['the job names no world', 'stream-pool.js', 'id: job.world ?? null, lod: job.lod,', 'id: null, lod: job.lod,'],
+  ['a restarted worker gets no snapshots', 'stream-pool.js', "this.mode = 'workers';\n          this._sendWorld(slot);", "this.mode = 'workers';\n          if (!this.world?.snaps) this._sendWorld(slot);"],
+  ['the main thread runs the first world', 'stream-pool.js', 'const snap = snaps.get(job.world);', 'const snap = snaps.values().next().value;'],
+  ['the main thread keeps one runner', 'stream-pool.js', 'let r = this.runners.get(job.world);', 'let r = this.runners.values().next().value;'],
+  ['the worker keeps one world', 'chunk-worker.js', 'runners.set(data.id ?? null, runner);', 'runners.set(null, runner);'],
+  ['the worker runs the first world', 'chunk-worker.js', 'const runner = runners.get(data.id ?? null);', 'const runner = runners.values().next().value;'],
+];
+test('many worlds in the pool: real workers, one killed, every entry its world\'s bytes', { skip, timeout: 300000 }, async t => {
+  const e0 = consoleErrors.length, r = await browser.session.evaluate('poolSelftest()');
+  t.diagnostic(JSON.stringify({ worlds: r.worlds, instances: r.instances, ms: r.ms,
+    runs: ['workers', 'compat', 'plain', 'again'].map(k => r[k] && { k, frames: r[k].frames, entries: r[k].entries, drawn: r[k].drawn, distinct: r[k].distinct, failed: r[k].failed }) }));
+  poolHolds(r);
+  assert.deepEqual(consoleErrors.slice(e0), []);
+});
+test('the pool test catches every mutant of stream-pool.js and chunk-worker.js', { skip, timeout: 900000 }, async t => {
+  const src = { 'stream-pool.js': readFileSync(join(REPO_ROOT, 'stream-pool.js'), 'utf8'), 'chunk-worker.js': readFileSync(join(REPO_ROOT, 'chunk-worker.js'), 'utf8') };
+  const workerAt = "new URL('./chunk-worker.js', import.meta.url)";
+  assert.equal(src['stream-pool.js'].split(workerAt).length, 2, 'the pool names its worker once');
+  for (const [k, [name, file, from, to]] of POOL_MUTANTS.entries()){
+    assert.equal(src[file].split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${file}`);
+    const pool = `mutant-pool-${k}.js`, worker = `mutant-worker-${k}.js`;
+    let poolText = file === 'stream-pool.js' ? src[file].replace(from, to) : src['stream-pool.js'];
+    if (file === 'chunk-worker.js'){
+      poolText = poolText.replace(workerAt, `new URL('./${worker}', import.meta.url)`);
+      writeFileSync(join(REPO_ROOT, worker), src[file].replace(from, to));
+    }
+    writeFileSync(join(REPO_ROOT, pool), poolText);
+    try {
+      const r = await browser.session.evaluate(`poolSelftest({ pool: './${pool}', bail: true, frames: 90 })`);
+      let caught = null;
+      try { poolHolds(r); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, pool), { force: true }); rmSync(join(REPO_ROOT, worker), { force: true }); }
+  }
+});
+
 /* Actors (docs/actors-log.md steps 2 and 3): fliers ticked on the page by
    actor-core.js, drawn as specimen bodies (body-core.js) into the raster target.
    With none the frame is the one before any were made, byte for byte, both
