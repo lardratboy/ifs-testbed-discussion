@@ -228,3 +228,7 @@ What it would tell us: whether a view's region count stays small (§3.4's guess)
 11. **Start with the sketch** (§7)?
 
 [BPT: perhaps start with simple world instancing with different transforms ]
+
+## After the answers (2026-11-19)
+
+The plan that follows from them is [universe-plan.md](universe-plan.md): worlds as instances with exact transforms, grounds lined up, and the demo of moving from world to world.
