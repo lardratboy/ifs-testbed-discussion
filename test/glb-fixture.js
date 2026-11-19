@@ -68,6 +68,8 @@ export function glb({ meshes, materials, images = [], textures = [], nodes, scen
     const P = Float32Array.from(m.positions), lo = [0, 1, 2].map(k => Math.min(...P.filter((_, i) => i % 3 === k))), hi = [0, 1, 2].map(k => Math.max(...P.filter((_, i) => i % 3 === k)));
     const attributes = { POSITION: acc(P, 'VEC3', 5126, 34962, { min: lo, max: hi }) };
     if (m.uvs) attributes.TEXCOORD_0 = acc(Float32Array.from(m.uvs), 'VEC2', 5126, 34962);
+    // COLOR_0, linear floats (test/ply-core.test.js: a PLY mesh's colours as glTF holds them).
+    if (m.colors) attributes.COLOR_0 = acc(Float32Array.from(m.colors), 'VEC3', 5126, 34962);
     J.meshes.push({ primitives: [{ attributes, indices: acc(Uint16Array.from(m.indices), 'SCALAR', 5123, 34963), material: m.material }] });
   }
   if (images.length){
