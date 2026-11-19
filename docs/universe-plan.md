@@ -2,7 +2,7 @@
 
 Your answers to [universekit.md](universekit.md)'s eleven questions, and to what came after (2026-11-19): tiled worlds, on a plane, any `.vdag` a tile, instanced and unique alike, layers for the stores, a tint a world in the far view, entities later. **The short-term goal is to show that we can move from world to world in a universe of worlds.** Start with "simple world instancing with different transforms". Exact turns first, and line the grounds up.
 
-This is the plan for that. Nothing in it is built yet. Its four questions are answered (2026-11-19, §9). One new question came out of them.
+This is the plan for that. Nothing in it is built yet. Its questions are answered (2026-11-19, §9).
 
 ## The short version
 
@@ -74,7 +74,7 @@ Each kind of world says where its ground is: a **datum**, the y a walker stands 
 | flat ground (clay) | the slab's top, at the centre plane |
 | dungeon | its top floor's floor (the top floor is roofless) |
 | caves | sea level |
-| scatter | the hills' height at the edge, **which varies along it** (question 5) |
+| scatter | **the hills' lowest height along its edge**, steps and all (question 5): `groundOf(desc).top`'s minimum over the edge columns |
 | a file, a shape, a lattice, a testbed row | **none**: it stands on the plane, its content box's bottom at the datum |
 
 **The layout** (`planeOf` in universe-core) puts every datum at one universe height Y. It lays worlds out on a grid of cells of side 2^g, each world at an aligned spot in its cell. It turns worlds only about y by default (`Y_TURNS`), so a ground stays a ground. The other turns are there for worlds with no ground.
@@ -147,3 +147,7 @@ After these, in the order you pick: **layers** (Q7: worlds of several seeds shar
    - **a flat ground for the scatter** (`ground: 'flat'` in its descriptor: the specimens resting on a slab, the hills kept as the default so its pinned counts don't move), which is what I'd do;
    - the hills, lined up at their lowest edge height, steps and all;
    - the hills, flattened toward the edge over the last cell or two, which changes the scatter world itself.
+
+[BPT: the hills, lined up at their lowest edge height, steps and all ]
+
+*(§4's table. So the scatter never dips below the plane: everywhere else along its edge its hills stand up from their neighbours, and where they stand more than the crust's 8 voxels you can see under them. The filler leaves a hole under the scatter, as under any world with its own ground: at the lowest point the hills' top faces lie in the plane's own plane, facing the same way, and would flicker. The scatter world is unchanged, and so are its pinned counts.)*
