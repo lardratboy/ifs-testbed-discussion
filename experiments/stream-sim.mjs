@@ -31,8 +31,12 @@ import { colourOf } from '../colours.js';
 
 // The snapshot's colour descriptor, if any, is resolved as a worker would
 // (colours.js), so simulated jobs carry their attribute words (step 6).
-export function createSim({ world, snap, memo = new Map() }){
-  const runner = createJobRunner(snap, colourOf);
+// A universe (stream-core §1b) instead of a world: `universe` and a snapshot
+// a world (`snaps`, by key), each job run by its own world's runner.
+export function createSim({ world, snap, memo = new Map(), universe = null, snaps = null }){
+  const runners = universe ? new Map([...snaps].map(([k, s]) => [k, createJobRunner(s, colourOf)])) : null;
+  const runner = universe ? job => runners.get(job.world)(job) : createJobRunner(snap, colourOf);
+  if (universe) runner.tail = () => { throw new Error('a universe has no tails'); };
   const run = job => {
     // Root and colour too, for an edited world. A world never edited has one
     // of each, so its memo can be shared between flights as before.
@@ -48,7 +52,7 @@ export function createSim({ world, snap, memo = new Map() }){
   const makeStreamer = (options = {}) => {
     const st = createStreamer({ now: () => 0, keepRecords: false, ...options,
                                 dispose: e => { disposed.push(e.key); options.dispose?.(e); } });
-    st.setWorld(world);
+    if (universe) st.setUniverse(universe); else st.setWorld(world);
     return st;
   };
   /* Fly `path(t)` (t in ms → eye) for `frames` frames. `check(frame, ctx)`
