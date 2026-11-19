@@ -12,6 +12,15 @@
      - each world's datum against its own voxels: the kit and the city solid
        under it at every edge column, the scatter's lowest edge top one below
        it, read off the DAG, and clay's flat ground's slab against clayVoxel.
+     - walking across (step 4): universeWorld against the same instances baked
+       by bakeScene into one DAG (which shares nothing with compositeWorld but
+       boxHits), on random boxes, and a walker taking the same steps on both,
+       frame for frame, across turned, mirrored and scaled worlds and across a
+       plane of a kit, a city and flat ground, never inside; on that plane,
+       crossings at corridors read off each world's own DAG, standing at the
+       plane's height every frame; and a turned dungeon's and a mirrored ×2
+       copy's secret doors (universeHoles) against the plain dungeon with its
+       holes, box for box.
    The forest cut and cover are stream-core's, held in test/stream-core.test.js.
    Then mutants of universe-core.js's text (the actor-core way: one string
    replaced each, its text exactly once in the file, each caught). */
@@ -21,9 +30,11 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createStore, applyG } from '../dag-core.js';
+import { createStore, applyG, EMPTY } from '../dag-core.js';
 import { rotateOcc, buildScatter, scatterDesc, scatterGround, groundOf } from '../scatter-core.js';
-import { childFrame, Y_TURNS } from '../scene-core.js';
+import { childFrame, Y_TURNS, bakeScene } from '../scene-core.js';
+import * as WK from '../walk-core.js';
+import * as DG from '../dungeon-core.js';
 import { dagWorld } from '../actor-core.js';
 import { buildKit, kitDesc, kitGround, KIT_GROUND_Y } from '../kit-core.js';
 import { buildCity, cityDesc, cityGround } from '../city-core.js';
@@ -376,6 +387,166 @@ test('the datums: the scatter at one above its lowest edge top, read off the DAG
   }
 });
 
+/* ---- walking across worlds (step 4) ---------------------------------------------------
+   The oracle is the bake: the same instances as placements, bakeScene'd into one DAG
+   in a store of its own, asked by actor-core's dagWorld. compositeWorld and bakeScene
+   share only boxHits (scene-core.test.js holds them to a dense stamp), so a box the
+   universe maps wrong answers differently. The bakes, layouts and corridors are
+   made once with the real core (U); a mutant is asked only for its universe, its
+   walking world and its holes. */
+const KIT6 = (() => { const d = kitDesc({ D: 6 }), w = buildKit(d); return { store: w.store, root: w.root, D: 6 }; })();
+const bakeOf = (worlds, instances, D) => {
+  const store = createStore();
+  const root = bakeScene(store, EMPTY, D, instances.map(x => ({ world: worlds.get(x.world), at: x.at, turn: x.turn ?? 0, scale: x.scale ?? 0 })));
+  return dagWorld(store, root, D);
+};
+// Apart in a 256 box: the four turns about y and others off it, a mirror (1, x
+// flipped), the lopsided 16³ at ×2 and at ½, off the chunk grid.
+const SMALL_WORLDS = new Map([['kit6', KIT6], ['ball', BALL], ['lop', LOP]]);
+const SMALL = [
+  { world: 'kit6', at: [4, 4, 4], turn: 0 },     { world: 'ball', at: [148, 2, 6], turn: 41 },
+  { world: 'kit6', at: [6, 3, 158], turn: 44 },  { world: 'kit6', at: [152, 132, 40], turn: 1 },
+  { world: 'ball', at: [178, 9, 140], turn: 8 }, { world: 'lop', at: [96, 0, 100], turn: 17, scale: 1 },
+  { world: 'lop', at: [61, 0, 87], turn: 5, scale: -1 },
+].map(x => ({ turn: 0, scale: 0, ...x }));
+let WALK_FIXTURE = null;
+function walkFixture(){
+  if (WALK_FIXTURE) return WALK_FIXTURE;
+  const small = { worlds: SMALL_WORLDS, instances: SMALL, side: 256, bake: bakeOf(SMALL_WORLDS, SMALL, 8) };
+  // The plane: the D = 8 kit and the D = 9 city on two cells of 512, flat ground round the kit.
+  const pw = new Map([['kit', KIT], ['city', CITY]]), pl = U.planeOf(pw, [{ world: 'kit' }, { world: 'city' }], { cols: 2 });
+  const worlds = withFlats(pw, pl.flats);
+  const plane = { worlds, instances: pl.instances, Y: pl.Y, side: 1024, bake: bakeOf(worlds, pl.instances, 10) };
+  // Corridors across a border, read off each world's own DAG (every instance here is
+  // upright, so a world's voxel is the universe's less its corner): along `a`, from
+  // `from` to `to`, at c on the other axis, the walker's three voxels across clear
+  // for 6 above the plane and solid under it, on both sides.
+  const own = (lo, hi) => {
+    for (const x of pl.instances){
+      const w = worlds.get(x.world), L = lo.map((v, i) => Math.max(v, x.at[i]) - x.at[i]), H = hi.map((v, i) => Math.min(v, x.at[i] + 2 ** w.D) - x.at[i]);
+      if (L.every((v, i) => v < H[i]) && dagWorld(w.store, w.root, w.D).solid(L, H)) return true;
+    }
+    return false;
+  };
+  const Y = pl.Y, b = (a, u, c, y0, y1) => { const lo = [0, y0, 0], hi = [0, y1, 0]; lo[a] = Math.min(u[0], u[1]); hi[a] = Math.max(u[0], u[1]); lo[2 - a] = c - 1; hi[2 - a] = c + 2; return [lo, hi]; };
+  const corridor = (a, from, to, cs) => {
+    for (const c of cs){
+      const [l1, h1] = b(a, [from - 2, to + 2], c, Y, Y + 6), [l2, h2] = b(a, [from - 2, to + 2], c, Y - 1, Y);
+      if (!own(l1, h1)){
+        // Solid under every voxel of the way, so the walker never steps down.
+        let floor = true;
+        for (let v = Math.min(from, to) - 2; v < Math.max(from, to) + 2 && floor; v++){ const lo = l2.slice(), hi = h2.slice(); lo[a] = v; hi[a] = v + 1; for (let d = -1; d < 2 && floor; d++){ lo[2 - a] = hi[2 - a] = c + d; hi[2 - a]++; floor = own(lo, hi); } }
+        if (floor) return { a, from, to, c };
+      }
+    }
+    return null;
+  };
+  const range = (a, b) => Array.from({ length: b - a }, (_, i) => a + i);
+  plane.crossings = [
+    ['the kit to flat ground along x', corridor(0, 246, 266, range(8, 248))],
+    ['the kit to flat ground along z', corridor(2, 246, 266, range(8, 248))],
+    ['flat ground to the city along x', corridor(0, 500, 524, range(8, 504))],
+  ];
+  for (const [what, c] of plane.crossings) assert.ok(c, `no clear corridor for ${what}`);
+  // The dungeon, turned about y, and a mirrored copy at ×2 beside it.
+  const dd = DG.dungeonDesc({ D: 8, floors: 4, seed: 1 }), plan = DG.dungeonPlan(dd), dg = DG.buildDungeon(dd, { plan });
+  const dungeon = { store: dg.store, root: dg.root, D: 8, holes: DG.secretDoors(plan) };
+  WALK_FIXTURE = { small, plane, dungeon };
+  return WALK_FIXTURE;
+}
+// Steer through (x, z) targets with the run held (so it climbs what it meets), a jump
+// and a sway when it stops getting nearer; every frame's walker as numbers.
+function walkRoute(world, start, targets, { max = 60 * 120, each } = {}){
+  const w = WK.createWalker(start), trace = [];
+  let ti = 0, frames = 0, best = Infinity, since = 0;
+  while (ti < targets.length && frames < max){
+    const [x, z] = targets[ti], dx = x - w.p[0], dz = z - w.p[2], l = Math.hypot(dx, dz);
+    if (l < 2){ ti++; best = Infinity; since = 0; continue; }
+    if (l < best - 0.5){ best = l; since = 0; } else since++;
+    const sway = since > 120 ? [Math.cos(frames / 40), Math.sin(frames / 40)] : [0, 0], m = [dx / l + sway[0], dz / l + sway[1]], ml = Math.hypot(...m) || 1;
+    WK.stepWalk(w, world, { move: [m[0] / ml, m[1] / ml], sprint: true, climb: true, jump: since > 60 && since % 90 < 10 }, 1 / 60);
+    frames++;
+    trace.push(w.p[0], w.p[1], w.p[2], w.v[0], w.v[1], w.v[2], w.lift, +w.ground, +w.climbing);
+    each?.(w);
+  }
+  return { reached: ti, frames, trace, w };
+}
+function walkSuite(M){
+  const { small, plane, dungeon } = walkFixture();
+  assert.throws(() => M.universeWorld(M.createUniverse(small.worlds, small.instances), 255), /power of two/);
+  assert.throws(() => M.universeWorld(M.createUniverse(small.worlds, small.instances), 128), /inside/);
+  assert.throws(() => M.universeWorld(M.createUniverse(small.worlds, [{ world: 'ball', at: [-4, 0, 0] }]), 256), /inside/);
+  for (const [name, f] of [['small', small], ['plane', plane]]){
+    const u = M.createUniverse(f.worlds, f.instances), C = M.universeWorld(u, f.side), B = f.bake, rnd = seeded(name.length * 7 + 1);
+    // Random boxes, from walker-sized to a few voxels, some reaching outside.
+    for (let i = 0; i < 20000; i++){
+      const lo = [0, 1, 2].map(() => Math.floor(rnd() * (f.side + 16)) - 8), hi = lo.map(v => v + 1 + Math.floor(rnd() * 6));
+      if (C.solid(lo, hi) !== B.solid(lo, hi)) assert.fail(`${name}: the box [${lo}, ${hi}) is ${C.solid(lo, hi) ? 'solid' : 'clear'} in the universe and not in the bake`);
+    }
+    // Walk round the instances' tops and back, on both, frame for frame.
+    const centre = x => [0, 2].map(a => (x.cube.lo[a] + x.cube.hi[a]) / 2 + 0.5);
+    const route = name === 'small' ? [0, 1, 4, 2, 0].map(i => centre(u.instances[i])) : [centre(u.instances[1]), centre(u.instances[0])];
+    const start = [route[0][0], name === 'small' ? 100 : 600, route[0][1]];
+    const wb = WK.openWorld(B.solid, f.side), wc = WK.openWorld(C.solid, f.side), seen = [];
+    const a = walkRoute(wb, start, route.slice(1)), b = walkRoute(wc, start, route.slice(1), { each: w => {
+      if (WK.inside(wb, w.o, w.p)) assert.fail(`${name}: the walker is inside the bake at ${w.p}`);
+      const i = M.instanceAt(u, [w.p[0], w.p[1] + 2, w.p[2]]); if (i >= 0 && seen[seen.length - 1] !== i) seen.push(i);
+    } });
+    assert.equal(a.reached, route.length - 1, `${name}: the walk on the bake didn't get round (${a.reached} of ${route.length - 1} at ${a.w.p})`);
+    assert.equal(b.frames, a.frames, `${name}: ${b.frames} frames on the universe, ${a.frames} on the bake`);
+    for (let i = 0; i < a.trace.length; i++) if (a.trace[i] !== b.trace[i]) assert.fail(`${name}: frame ${Math.floor(i / 9)}, the walker isn't the bake's (${b.trace[i]} for ${a.trace[i]})`);
+    // Through three instances at least, of two kinds (small) or all three (the kit, flat ground, the city).
+    const kinds = new Set(seen.map(i => u.instances[i].world.split(':')[0]));
+    assert.ok(new Set(seen).size >= 3 && kinds.size >= (name === 'small' ? 2 : 3), `${name}: the walk went through ${seen.map(i => u.instances[i].world)}`);
+    // The plane: across each border at a clear corridor, on the ground at the plane's height every frame.
+    if (name === 'plane') for (const [what, c] of f.crossings){
+      const p0 = [0, plane.Y + WK.WALK.eye, 0]; p0[c.a] = c.from + 0.5; p0[2 - c.a] = c.c + 0.5;
+      const w = WK.createWalker(p0), was = [];
+      for (const [goal, dir] of [[c.to + 0.5, 1], [c.from + 0.5, -1]]){
+        for (let n = 0; n < 600 && dir * (goal - w.p[c.a]) > 0; n++){
+          const mv = [0, 0]; mv[c.a ? 1 : 0] = dir;
+          WK.stepWalk(w, wc, { move: mv }, 1 / 60);
+          if (!w.ground || w.p[1] !== plane.Y) assert.fail(`${what}: at ${w.p} the walker isn't standing at the plane's ${plane.Y}`);
+          const i = M.instanceAt(u, [w.p[0], w.p[1] + 2, w.p[2]]); if (was[was.length - 1] !== i) was.push(i);
+        }
+        assert.ok(dir * (goal - w.p[c.a]) <= 0, `${what}: stopped at ${w.p}`);
+      }
+      assert.equal(was.length, 3, `${what}: the walker went through ${was.map(i => i < 0 ? 'nothing' : u.instances[i].world)}, not there and back`);
+      assert.notEqual(was[0], was[1]); assert.equal(was[0], was[2]);
+    }
+  }
+  // Holes: the dungeon turned about y, and a mirrored copy at ×2. A box of the dungeon's
+  // voxels, taken to the universe corner by corner, answers as the plain dungeon with its
+  // holes answers that box: so every door is where its copy put it, at its size.
+  const dw = new Map([['dungeon', dungeon], ['ball', BALL]]), list = [{ world: 'dungeon', at: [0, 0, 0], turn: 41 }, { world: 'dungeon', at: [256, 0, 0], turn: 1, scale: 1 }, { world: 'ball', at: [800, 0, 0] }];
+  const u = M.createUniverse(dw, list), asked = [];
+  const holes = M.universeHoles(u, (key, w) => { asked.push(key); return w.holes ?? null; });
+  assert.deepEqual(asked, ['dungeon', 'ball'], 'holes are asked once a world');
+  assert.equal(holes.length, 2 * dungeon.holes.length);
+  const plain = WK.withHoles(dagWorld(dungeon.store, dungeon.root, 8).solid, dungeon.holes), held = WK.withHoles(M.universeWorld(u, 1024).solid, holes);
+  const dag = dagWorld(dungeon.store, dungeon.root, 8).solid, rnd = seeded(41);
+  let doors = 0;
+  for (const x of u.instances.slice(0, 2)){
+    const toU = (lo, hi) => {
+      const ulo = [Infinity, Infinity, Infinity], uhi = [-Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < 8; k++){ const q = U.toUniverse(x.frame, [k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]]); for (let i = 0; i < 3; i++){ ulo[i] = Math.min(ulo[i], q[i]); uhi[i] = Math.max(uhi[i], q[i]); } }
+      return [ulo, uhi];
+    };
+    const boxes = [];
+    for (const h of dungeon.holes){
+      boxes.push([h.slice(0, 3), h.slice(3)]);
+      for (let k = 0; k < 4; k++){ const lo = h.slice(0, 3).map(v => v - 2 + Math.floor(rnd() * 4)); boxes.push([lo, lo.map(v => v + 1 + Math.floor(rnd() * 5))]); }
+    }
+    for (const [lo, hi] of boxes){
+      const want = plain(lo, hi), got = held(...toU(lo, hi));
+      if (want !== got) assert.fail(`the dungeon at turn ${x.turn}, scale ${x.scale}: its box [${lo}, ${hi}) is ${got ? 'solid' : 'clear'} in the universe and ${want ? 'solid' : 'clear'} alone`);
+      if (!want && dag(lo, hi)) doors++;
+    }
+  }
+  assert.ok(doors >= 2 * dungeon.holes.length, `only ${doors} boxes were doors (solid, and passed)`);
+}
+test('walking across worlds: the universe as the bake answers, a walker taking the bake\'s steps, the plane\'s borders flush, the dungeon\'s doors turned', () => walkSuite(U));
+
 /* ---- mutants ------------------------------------------------------------------------- */
 const MUTANTS = [
   ['toLocal: the flip on the wrong axis', 'out[f.P[i]] = f.fl[i] ? f.R - w : w;', 'out[i] = f.fl[i] ? f.R - w : w;'],
@@ -411,6 +582,12 @@ const MUTANTS = [
   ['demo: files untiled', 'tiles.push({ world: key, turn: 0, scale: 0 });', ''],
   ['tint: at lod 2 none', 'lod < TINT_FROM ? 0', 'lod <= TINT_FROM ? 0'],
   ['tint: unbounded', 'Math.min(TINT_MAX, 0.15 * (lod - TINT_FROM + 1))', '0.15 * (lod - TINT_FROM + 1)'],
+  ['walking: the turns left out', 'at: x.at, turn: x.turn, scale', 'at: x.at, turn: 0, scale'],
+  ['walking: the scales left out', 'turn: x.turn, scale: x.scale }));', 'turn: x.turn, scale: 0 }));'],
+  ['walking: worlds outside the side', 'if (u.box.lo[i] < 0 || u.box.hi[i] > side) throw', 'if (false) throw'],
+  ['holes: not turned', 'const b = boxToUniverse(inst.frame, [h[0], h[1], h[2]], [h[3], h[4], h[5]]);', 'const b = { lo: [h[0], h[1], h[2]], hi: [h[3], h[4], h[5]] };'],
+  ['holes: the first copy\'s only', 'if (!memo.has(inst.world)) memo.set(', 'if (memo.has(inst.world)) continue; else memo.set('],
+  ['holes: y and z swapped', 'out.push([b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]]);', 'out.push([b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[2], b.hi[1]]);'],
   ['tint: one hue', 'const kind = key.slice(0, key.indexOf(\':\')), base = TINT_KIND[kind] ?? TINT_KIND.file;', 'const kind = key.slice(0, key.indexOf(\':\')), base = TINT_KIND.file;'],
 ];
 test('every mutant of universe-core.js is caught', async t => {
@@ -424,7 +601,7 @@ test('every mutant of universe-core.js is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [framesSuite, universeSuite, planeSuite, demoSuite]){
+      for (const suite of [framesSuite, universeSuite, planeSuite, demoSuite, walkSuite]){
         try { suite(M); } catch (e){ caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);

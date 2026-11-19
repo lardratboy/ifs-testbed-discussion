@@ -353,7 +353,7 @@ import { caveDesc } from './cave-core.js';
 import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS, GROUND_DEPTH } from './clay-core.js';
 import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, planFromTable, secretDoors, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
 import { buildCity, cityPlan, cityDesc, cityGround, TYPE_NAMES as CITY_TYPES, TOWER_NAMES as CITY_TOWERS, DISTRICT_NAMES as CITY_DISTRICTS } from './city-core.js';
-import { createUniverse, planeOf, flatGround, flatKey, toLocal, dirToLocal, boxToUniverse, turnMatrix, instanceAt, demoUniverse, tintOf, tintAt } from './universe-core.js';
+import { createUniverse, planeOf, flatGround, flatKey, toLocal, dirToLocal, boxToUniverse, turnMatrix, instanceAt, demoUniverse, tintOf, tintAt, universeWorld, universeHoles } from './universe-core.js';
 import { createWalker, stepWalk, walkerEye, wishOf, lookBy, openWorld, withHoles, inside as walkerInside, settle as settleWalker, WALK } from './walk-core.js';
 
 const $ = id => document.getElementById(id);
@@ -2324,7 +2324,7 @@ function installUniverse({ id, label = null, worlds, tiles = null, cols = 3, ins
   const ext = u.box ? Math.max(...[0, 1, 2].map(a => u.box.hi[a] - Math.min(0, u.box.lo[a]))) : 1;
   const D = Math.max(1, Math.ceil(Math.log2(ext)));
   const tiled = new Set((tiles ?? []).map(t => t.world));
-  setEditMode(false); if (walk.on) setWalk(false);
+  setEditMode(false);
   W = { id, label: label ?? `universe: ${tiled.size || held.size} worlds, ${u.instances.length} instances on one plane`, universe: u, worlds: held, plane,
         D, side: 2 ** D, top: 0, nodes, voxels, counts: null, store: null, root: null,
         buildMs, prepMs: performance.now() - t1, colour: { kind: 'universe' }, source: sourceOf(), classes: null,
@@ -2338,6 +2338,8 @@ function installUniverse({ id, label = null, worlds, tiles = null, cols = 3, ins
   fillShelf();
   edit.box = null; edit.press = null; edit.hot = null; edit.repeat.clear();
   showEdit();
+  // Walking carries on into a universe (step 4), unless it can't hold this one: then setWalk says why.
+  if (walk.on){ try { walkWorld(); } catch { setWalk(true); } }
   return W;
 }
 async function buildWorld(signal, gen){
@@ -2817,6 +2819,14 @@ function cameraEase(dt){
    by a click (Esc frees it), the mouse alone. The wheel doesn't dolly. Edit mode
    still works: the tools aim from the eye as they do flying.
 
+   **In a universe** (docs/universe-plan.md step 4): the world is universe-core's
+   universeWorld, every instance asked in its own world's frame (scene-core's
+   compositeWorld over an empty parent the universe's side), so the walker steps off
+   one world onto the next with nothing at the border, and the grounds meet flush
+   because the plane put them at one height. A dungeon off the shelf keeps its secret
+   doors: universeHoles turns each world's into the universe with every copy. The
+   eye is the walker's in either, so the HUD's "you are in" follows it across.
+
    **Climbing** (asked for 2026-11-14, for the kit, whose walls a walker couldn't
    leave): the run is walk-core's `climb` too, shift or the pad's L3, so you run at a
    wall and it climbs (2026-11-15). A walker on a wall that stops pushing, shift held,
@@ -2824,20 +2834,33 @@ function cameraEase(dt){
    tab in the user's Chrome, and ctrl-W does the same on Windows and Linux; a page
    can stop neither. */
 const walk = { on: params.get('walk') === '1', w: null, eye: null, world: null, of: null, store: null, root: null, holes: 0, moving: false, note: '' };
+// A dungeon's secret doors, from its descriptor's table (a file of one has it too).
+function doorsOf(colour){
+  if (colour?.kind !== 'dungeon' || !colour.table) return null;
+  try { return secretDoors(planFromTable(colour, colour.table)); } catch (e){ console.warn('no secret doors:', e.message); return null; }
+}
 function walkWorld(){
+  if (W.universe){
+    if (walk.of !== W){
+      const holes = universeHoles(W.universe, (key, w) => doorsOf(w.colour));
+      walk.world = openWorld(withHoles(universeWorld(W.universe, W.side).solid, holes), W.side);
+      walk.of = W; walk.store = null; walk.root = null; walk.holes = holes.length;
+    }
+    return walk.world;
+  }
   const root = W.edit ? W.edit.log.root : W.root;
   if (walk.of !== W || walk.store !== W.store || walk.root !== root){
-    let holes = [];
-    if (W.colour?.kind === 'dungeon' && W.colour.table){ try { holes = secretDoors(planFromTable(W.colour, W.colour.table)); } catch (e){ console.warn('no secret doors:', e.message); } }
+    const holes = doorsOf(W.colour) ?? [];
     walk.world = openWorld(withHoles(dagWorld(W.store, root, W.D).solid, holes), W.side);
     walk.of = W; walk.store = W.store; walk.root = root; walk.holes = holes.length;
   }
   return walk.world;
 }
 function setWalk(on){
-  if (on && W?.universe){ walk.note = 'walking across worlds is universe-plan step 4: fly for now'; on = false; }
-  else if (on && W && W.D > ACTOR_MAX_D){ walk.note = `no walking past D = ${ACTOR_MAX_D}`; on = false; }
-  else walk.note = '';
+  walk.note = '';
+  if (on && W && W.D > ACTOR_MAX_D){ walk.note = `no walking past D = ${ACTOR_MAX_D}`; on = false; }
+  // universeWorld refuses a universe it can't hold (a world outside its side): say so here, not every frame.
+  else if (on && W?.universe){ try { walkWorld(); } catch (e){ walk.note = `no walking in this universe: ${e.message}`; on = false; } }
   walk.on = on; walk.w = null; walk.eye = null; walk.moving = false;
   keys.delete('Space');
   if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
@@ -5444,13 +5467,20 @@ window.poolSelftest = async function poolSelftest(opts = {}){
      - the demo, `universe:1`, through loadWorld: 21 instances of 7 worlds, every
        ground at the plane's height (each core's datum, read here), converged with
        no holes, every instance in the opening view, the tint changing a far frame;
-       no edit, no walking, no actors, no export, each saying why;
-     - "to the universe": a sphere put on the shelf, then in the universe, drawn.
+       no edit, no actors, no export, each saying why;
+     - **walking across** (step 4): the page's own walkStep, its keys and yaw, steered
+       round four of the turned instances and back on the bake and then on the
+       instances, the same numbers every frame, walking kept on as the universe comes
+       in, never inside the bake, through three instances at least by the HUD; in the
+       demo, from flat ground onto city:1's road and back at a corridor read off the
+       two worlds' own DAGs, standing at the plane's height every frame;
+     - "to the universe": a sphere put on the shelf, then in the universe, drawn; a
+       dungeon with it, whose secret doors are holes in the universe where it stands.
    `opts.quick` skips the demo (the mutants that don't touch it). */
 window.universeSelftest = async function universeSelftest(opts = {}){
   const t0 = performance.now();
   const saved = { auto, path: state.path, detail: state.detail, tint: state.tint, occ: state.occlusion, chosen: state.occlusionChosen, color: state.color, wire: state.wire,
-                  world: state.world, depth: state.depth, uniFiles: state.uniFiles.slice(), eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch };
+                  world: state.world, depth: state.depth, uniFiles: state.uniFiles.slice(), eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch, dungeon: state.dungeon };
   auto = false;
   const report = { violations: [], errors: [], frames: 0, ok: false };
   const err = m => { if (report.errors.length < 40) report.errors.push(m); };
@@ -5606,6 +5636,52 @@ window.universeSelftest = async function universeSelftest(opts = {}){
     const eyes = [[-40.5, 180.25, -60.75], [300.5, 90.25, 128.5], [128.5, -30.5, 200.25], [70.5, 60.25, 70.75]], at = [128, 100, 128];
     report.bake = await bakeCase('turned', P, eyes, at, true);
     report.scaled = await bakeCase('×2', P2, [[300.5, 230.25, 60.75], [60.5, 200.25, 300.5], [100.5, 300.25, 100.5]], [192, 150, 192], false);
+
+    // ---- walking across (step 4): the walker on the bake, then on the instances ----
+    /* The page's walkStep with its keys and yaw, from above the first kit round three
+       instances and back (route), the run held so it climbs what it meets, a jump and a
+       sway when it stops getting nearer: the same numbers every frame on the bake (a
+       plain world: walkWorld's dagWorld) and on the instances (universeWorld). Nothing
+       is drawn, so nothing settles: the walk asks the world, not the frame. */
+    if (!opts.only){
+      const route = [0, 1, 5, 3, 0].map(i => { const p = P[i], h = 2 ** (kids[p.world].D + p.scale) / 2; return [p.at[0] + h + 0.5, p.at[2] + h + 0.5]; });
+      const walkRun = each => {
+        cam.eye = [route[0][0], 100 + WALK.eye, route[0][1]]; cam.pitch = 0; walk.w = null;
+        const trace = [];
+        let ti = 1, frames = 0, best = Infinity, since = 0;
+        while (ti < route.length && frames < 60 * 120){
+          const at = walk.w ? walk.w.p : cam.eye, dx = route[ti][0] - at[0], dz = route[ti][1] - at[2], l = Math.hypot(dx, dz);
+          if (l < 2){ ti++; best = Infinity; since = 0; continue; }
+          if (l < best - 0.5){ best = l; since = 0; } else since++;
+          cam.yaw = Math.atan2(dx, dz) + (since > 120 ? Math.sin(frames / 40) : 0);
+          keys.clear(); keys.add('KeyW'); keys.add('ShiftLeft'); if (since > 60 && since % 90 < 10) keys.add('Space');
+          walkStep(1000 / 60, null);
+          frames++;
+          const w = walk.w; trace.push(w.p[0], w.p[1], w.p[2], w.v[0], w.v[1], w.v[2], w.lift, +w.ground, +w.climbing, cam.eye[1]);
+          each?.(w);
+        }
+        keys.clear();
+        return { reached: ti - 1, frames, trace };
+      };
+      bakeOf(P);
+      setWalk(true);
+      const onBake = walkWorld(), a = walkRun(null);
+      installUniverse({ id: 'selftest', label: 'walking across, as instances', worlds: new Map(worlds), instances: P });
+      if (!walk.on) err('walking stopped as the universe came in');
+      const seen = [];
+      let inside = 0;
+      const b = walkRun(w => {
+        if (walkerInside(onBake, WALK, w.p) && !inside++) err(`walking across: the walker is inside the bake at ${w.p}`);
+        const at = whereInUniverse(); if (at && seen[seen.length - 1] !== at.index) seen.push(at.index);
+      });
+      setWalk(false);
+      let first = -1;
+      for (let i = 0; i < Math.max(a.trace.length, b.trace.length) && first < 0; i++) if (a.trace[i] !== b.trace[i]) first = i;
+      report.walk = { frames: a.frames, reached: a.reached, of: route.length - 1, instances: new Set(seen).size, differ: first < 0 ? null : Math.floor(first / 10) };
+      if (a.reached !== route.length - 1) err(`walking across: the walk on the bake reached ${a.reached} of ${route.length - 1} places`);
+      if (first >= 0) err(`walking across: frame ${report.walk.differ} on the instances isn't the bake's (${b.trace[first]} for ${a.trace[first]})`);
+      if (new Set(seen).size < 3) err(`walking across: the HUD saw instances ${seen}, not three`);
+    }
     installUniverse({ id: 'selftest', label: 'the bake as instances', worlds, instances: P });
     // The HUD: each instance's centre names it.
     { const u = W.universe;
@@ -5660,12 +5736,50 @@ window.universeSelftest = async function universeSelftest(opts = {}){
         if (!report.demo.tinted) err('the tint changed nothing in the opening view'); }
       // What a universe refuses, and says why.
       if (setEditMode(true) || edit.on || !/universe/.test(W.noEdit)) err('edit mode opened in a universe, or didn\'t say why');
-      setWalk(true); if (walk.on || !/step 4/.test(walk.note)) err('walking started in a universe');
+      setWalk(true); if (!walk.on || walk.note) err(`walking didn't start in a universe: ${walk.note}`);
+      // From flat ground onto city:1's road and back (step 4), at a corridor read off the
+      // two worlds' own DAGs (both upright: a voxel is the universe's less the corner),
+      // standing at the plane's height every frame: the datums meet flush.
+      { const city = u.instances.find(x => x.world === 'city:1'), Y = pl.Y, edge = city.cube.lo[0], from = edge - 12, to = edge + 12;
+        const own = (lo, hi) => u.instances.some(x => {
+          const w = W.worlds.get(x.world), R = 2 ** w.D, L = lo.map((v, i) => Math.max(v, x.at[i]) - x.at[i]), H = hi.map((v, i) => Math.min(v, x.at[i] + R) - x.at[i]);
+          if (!L.every((v, i) => v < H[i])) return false;
+          if (x.turn || x.scale) throw new Error(`the corridor meets ${x.world}, which is turned or scaled`);
+          return dagWorld(w.store, w.root, w.D).solid(L, H);
+        });
+        let c = -1;
+        for (let z = city.cube.lo[2] + 8; z < city.cube.hi[2] - 8 && c < 0; z++){
+          if (own([from - 2, Y, z - 1], [to + 2, Y + 6, z + 2])) continue;
+          let floor = true;
+          for (let x = from - 2; x < to + 2 && floor; x++) for (let d = -1; d < 2 && floor; d++) floor = own([x, Y - 1, z + d], [x + 1, Y, z + d + 1]);
+          if (floor) c = z;
+        }
+        if (c < 0) err('no clear corridor from flat ground onto city:1');
+        else {
+          cam.eye = [from + 0.5, Y + WALK.eye, c + 0.5]; cam.yaw = Math.PI / 2; cam.pitch = 0; walk.w = null;
+          const was = [];
+          let off = 0;
+          for (const [key, goal, dir] of [['KeyW', to + 0.5, 1], ['KeyS', from + 0.5, -1]]){
+            keys.clear(); keys.add(key);
+            for (let n = 0; n < 600 && dir * (goal - (walk.w ? walk.w.p[0] : cam.eye[0])) > 0; n++){
+              walkStep(1000 / 60, null);
+              if ((!walk.w.ground || walk.w.p[1] !== Y) && !off++) err(`the walk onto city:1: at ${walk.w.p} the walker isn't standing at the plane's ${Y}`);
+              const at = whereInUniverse()?.world ?? null; if (was[was.length - 1] !== at) was.push(at);
+            }
+          }
+          keys.clear();
+          report.demo.crossing = { z: c, was };
+          if (was.length !== 3 || was[1] !== 'city:1' || !/^flat:/.test(was[0]) || was[2] !== was[0]) err(`the walk onto city:1 went through ${was}`);
+        } }
       setWalk(false);
       setActors(4); if (ensureActors() || actors.A || !/universe/.test(actors.note)) err('actors came into a universe'); setActors(0);
       fillShelf();
       if (!$('fileExport').disabled || !$('shelfAdd').disabled) err('a universe can be exported or shelved');
-      // "To the universe": a sphere on the shelf, then in it.
+      // "To the universe": a dungeon and a sphere on the shelf, then in it.
+      state.world = 'dungeon:1'; state.dungeon = dungeonDesc({ D: 9, floors: 3, seed: 1 }); fillWorlds(); fillDepth();
+      await loadWorld(true);
+      const dg = addToShelf();
+      state.uniFiles.push(dg.id);
       state.world = 'shape:sphere'; state.depth = 7; fillWorlds();
       await loadWorld(true);
       const e = addToShelf();
@@ -5683,12 +5797,29 @@ window.universeSelftest = async function universeSelftest(opts = {}){
         if (!view.inView.has(mine)) err('the shelf world isn\'t drawn in the universe');
         if (!streamer.frame.draw.some(d => d.world === e.id && streamer.entry(d.key)?.count)) err('the shelf world has no cubes in the universe');
       }
-      shelf.splice(shelf.indexOf(e), 1);
+      // The dungeon's secret doors, holes in the universe where it stands (it's upright: a
+      // door's box is the dungeon's less its corner), the doors themselves solid there.
+      { const d = W.universe.instances.find(x => x.world === dg.id), doors = secretDoors(dungeonPlan(dungeonDesc({ D: 9, floors: 3, seed: 1 })));
+        setWalk(true);
+        const held = walk.on ? walkWorld() : null, bare = universeWorld(W.universe, W.side).solid;
+        report.demo.doors = { doors: doors.length, holes: walk.holes, at: d?.at ?? null };
+        if (!d || !held) err(`the dungeon isn't in the universe (${!!d}) or can't be walked (${walk.note})`);
+        else {
+          if (!doors.length || walk.holes !== doors.length) err(`the dungeon's ${doors.length} secret doors are ${walk.holes} holes in the universe`);
+          let bad = 0;
+          for (const h of doors){
+            const lo = [0, 1, 2].map(i => h[i] + d.at[i]), hi = [0, 1, 2].map(i => h[3 + i] + d.at[i]);
+            if ((held(lo, hi) || !bare(lo, hi)) && !bad++) err(`a secret door at [${lo}, ${hi}): ${bare(lo, hi) ? 'solid' : 'clear'} alone, ${held(lo, hi) ? 'solid' : 'clear'} to the walker`);
+          }
+        }
+        setWalk(false); }
+      shelf.splice(shelf.indexOf(e), 1); shelf.splice(shelf.indexOf(dg), 1);
     }
   } catch (e){ err(String(e.stack || e)); }
   finally {
     state.tint = saved.tint; state.detail = saved.detail; streamer.setOptions({ detail: state.detail }); state.wire = saved.wire; state.color = saved.color;
-    state.uniFiles = saved.uniFiles; setPath(saved.path);
+    state.uniFiles = saved.uniFiles; setPath(saved.path); state.dungeon = saved.dungeon;
+    if (walk.on) setWalk(false); keys.clear();
     if (saved.chosen) setOcclusion(saved.occ, { chosen: true }); else { state.occlusionChosen = false; setOcclusion(occlusionDefault(saved.world)); }
     auto = saved.auto;
   }

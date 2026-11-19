@@ -264,3 +264,53 @@ From the M2 Max's GPU in headless Chrome, 1000 × 680, the demo at seed 1 (21 in
 ### Next
 
 Step 4: walking across worlds. `compositeWorld` over the universe as the walker's world, the dungeon's secret doors as holes turned into the universe, and the walker following the eye across a border.
+
+## Step 4: walking across worlds (2026-11-19)
+
+`C` walks in a universe now. You can walk off a kit onto the flat ground and onto a city's road, and climb the city with shift held. The HUD's "you are in" follows you across each border. There's nothing at a border: no load, no seam, no step.
+
+**What was built:**
+- **`universeWorld(u, side)`** in universe-core.js is the walker's world. It is scene-core's `compositeWorld` with the instances as its children, in an empty parent of the universe's side. A box of universe voxels is mapped into each world it meets, turned and scaled (down by the *any* rule's outward rounding), and asked there by `boxHits`. A box on a border meets both worlds and asks both. The grounds meet flush because `planeOf` put them at one height (step 1).
+  - The parent is EMPTY: `boxHits`, `room` and `fill` all stop at EMPTY before they ask a store, so it needs only a side.
+  - It throws unless the side is a power of two of at most 2^22 (actor-core's limit, universekit §6) and every instance's cube lies inside it. Content outside would be drawn and walked through.
+- **`universeHoles(u, holesOf)`** turns each world's holes (walk-core's `withHoles`, the dungeon's secret doors) into the universe, for every copy, by `boxToUniverse`. It asks once a world. A copy at ×2 has doors twice the size, as it has walls.
+- **The page**: in a universe, `walkWorld` is `openWorld(withHoles(universeWorld(…).solid, universeHoles(…)), W.side)`. A world's doors come from its colour descriptor's table (`doorsOf`, the plain world's old line moved out), so a dungeon put in the universe from the shelf keeps its doors. Walking carries on as a universe is installed, where it used to be turned off. `setWalk` says why if `universeWorld` refuses one.
+- **Nothing else moved.** The walker is in universe coordinates because the eye is, so "following the eye across a border" needed nothing. walk-core, scene-core and the draw are unchanged.
+
+**What holds it:**
+- **`test/universe-core.test.js`**: the oracle is the same instances baked by `bakeScene` into one DAG in a store of its own. `compositeWorld` and the bake share only `boxHits`.
+  - On a 256 box of turned, mirrored, ×2 and ½ worlds (kits, balls, the lopsided 16³), and on a plane of the D = 8 kit, the D = 9 city and flat ground (1024 a side), 20,000 random boxes answer as the bake's.
+  - A walker steered round the instances, with the run held so it climbs what it meets, takes **the bake's steps, frame for frame**: position, velocity, lift, ground and climbing, all `===`. On the plane that is 4,333 frames from the kit over flat ground to the city and back, never inside the bake, through three instances at least.
+  - On the plane, three crossings (kit to flat ground along x and along z, flat ground to the city along x), at corridors read off each world's own DAG. The walker stands at the plane's height **every frame** there and back: the datums meet flush.
+  - The D = 8 dungeon turned about y, and a mirrored copy at ×2. A box of its voxels (each door, and boxes around each) taken to the universe corner by corner answers as the plain dungeon with its holes answers it. 2 × 30 doors are solid and passed.
+  - Then **6 more mutants** (38 now): the turns or the scales left out, worlds outside the side allowed, holes unturned, holes for the first copy only, y and z swapped.
+- **`universeSelftest()`**:
+  - The page's own `walkStep`, with its keys and yaw, walks round four of step 3's turned instances on the bake, then on the instances. Every frame is the same numbers (1,981 frames). Walking stays on as the universe comes in, the walker is never inside the bake, and the HUD saw three instances.
+  - In the demo: from flat ground onto city:1's road and back, at a corridor read off the two worlds' own DAGs, standing at 195 every frame. The HUD said flat:8, city:1, flat:8.
+  - A D = 9 dungeon goes on the shelf and into the universe with the sphere. Its 30 secret doors are 30 holes where it stands, each solid to the eye and clear to the walker.
+  - **4 more page mutants** (21 now): walking refused again, the plain world's walker in a universe, the universe walked unturned, no doors in a universe, walking stopped by a universe. The old "walking in a universe" mutant went with the refusal. walk.test.js's "no secret doors" mutant follows the line to `doorsOf`.
+
+### Numbers
+
+In Node on the M2 Max, the plane of the kit, the city and three flat tiles (1024 a side, 5 instances):
+- the bake for the oracle: 104 ms and 7,270 nodes;
+- 20,000 random boxes against both worlds: 30 ms, so a probe costs about a microsecond;
+- the 4,333-frame walk from the kit to the city and back: 44 ms on the instances and 54 ms on the bake, about 10 µs a frame.
+
+So walking a universe costs about what walking one world does. Each probe tests every instance's content box first (compositeWorld's `near`), which is nothing at 21 instances. Step 5's lattice of thousands needs a grid over them first.
+
+### What went wrong on the way
+
+- **My first check of the small walk wanted five instances visited.** One ball hovers 9 voxels up, and the walker passed under its cube, never in it. The check now asks for three different instances. The frame-for-frame match had passed: the walk was right and the count was wrong.
+- **One mutant (holes for every world taken from the first's) was caught by a crash, not an answer.** It's now "holes for the first copy only", which gives wrong answers and is caught by the count.
+- **One page mutant, "actors in a universe", is caught by a TypeError, not by the refusal's message.** With the refusal gone, actors read `W.store`, which a universe hasn't got. It fails the run, as a mutant must, but a crash isn't a reason. It can get a message when actors come to universes (Q9).
+
+### What you'll see
+
+- **Press `C` in `universe:1`.** From the opening view you fall a long way (about 4 s) onto whatever is under you. Walk off a kit's edge and the flat ground is level with it. The city's road is level with the flat ground, a step below its sidewalks.
+- **The kit at ×2** has two-voxel steps, so its stairs want a jump. This is the same world scaled, not a different world.
+- **The scatter's hills stand up from their neighbours** ("steps and all", step 3): walking onto it is a climb, which shift does.
+
+### Next
+
+Step 5: the lattice by hash. `universe:<seed>` without a fixed list, worlds built as the eye comes near and dropped when it leaves, the eye's origin rolling with it. The walker will need `universeWorld` to find its instances through a grid, and positions to become relative past 2^22.

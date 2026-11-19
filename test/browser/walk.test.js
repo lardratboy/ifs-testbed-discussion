@@ -166,7 +166,7 @@ const WALK_MUTANTS = [
   ['the wheel dollies', 'const dollyBy = s => { if (walk.on) return; orbitRadius();', 'const dollyBy = s => { orbitRadius();'],
   ['no jump', "const jump = keys.has('Space') ||", "const jump = keys.has('KeyJ') ||"],
   ['the eye not followed', 'if (!walk.w || !walk.eye || walk.eye.some((v, a) => v !== e[a])){', 'if (!walk.w){'],
-  ['no secret doors', 'holes = secretDoors(planFromTable(W.colour, W.colour.table));', 'holes = [];'],
+  ['no secret doors', 'const holes = doorsOf(W.colour) ?? [];', 'const holes = [];'],
   ['a run doesn\'t climb', '{ move: wishOf(cam.yaw, fw, st), sprint, jump, climb: sprint }', '{ move: wishOf(cam.yaw, fw, st), sprint, jump }'],
   ['no lock', "&& document.pointerLockElement !== canvas) canvas.requestPointerLock?.();", '&& false) canvas.requestPointerLock?.();'],
 ];

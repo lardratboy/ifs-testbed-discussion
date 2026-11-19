@@ -10,7 +10,10 @@
        sharing chunks, occlusion changing nothing at rest, the wireframe turned;
      - the demo, universe:1, through the menu's road: 21 instances of 7 worlds, every
        ground at the plane's height, converged, all in view, the tint, what it refuses;
-       a shelf world put in it.
+       a shelf world put in it;
+     - walking across (step 4): the walker taking the bake's steps on the instances,
+       frame for frame; in the demo, flat ground onto a city's road and back, standing
+       at the plane's height; a dungeon off the shelf with its secret doors as holes.
    Then mutants of the page's wiring (UNIVERSE_MUTANTS), each a copy that must fail
    the selftest. STREAM_PAGE picks the page. */
 import { test, before, after } from 'node:test';
@@ -57,6 +60,7 @@ test('the page draws a universe: instances as their bake, one as the plain world
   t.diagnostic(`identity: ${JSON.stringify(r.identity)} (${r.identityLit} lit)`);
   for (const k of ['bake', 'scaled']) t.diagnostic(`${k}: ${JSON.stringify(r[k]?.eyes?.map(e => ({ words: e.words.n, shade: e.shade.n, dist: e.dist.max, lit: e.lit })))} picks ${JSON.stringify(r[k]?.picks)}`);
   t.diagnostic(`copies ${JSON.stringify(r.copies)}, occlusion ${JSON.stringify(r.occlusion)}, wire ${JSON.stringify(r.wire)}`);
+  t.diagnostic(`walk ${JSON.stringify(r.walk)}`);
   t.diagnostic(`demo ${JSON.stringify(r.demo)}, ${r.frames} frames, ${r.ms} ms`);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.violations, []);
@@ -80,7 +84,11 @@ const UNIVERSE_MUTANTS = [
   ['the scatter groundless', "ground: scatterGround(desc), colour: { kind: 'scatter'", "ground: null, colour: { kind: 'scatter'"],
   ['no tint', 'const a = state.tint ? tintAt(lod) : 0;', 'const a = 0;'],
   ['no instance in view', '    view.inView.add(P.index);\n', '\n'],
-  ['walking in a universe', "if (on && W?.universe){ walk.note", "if (on && W?.universe && false){ walk.note"],
+  ['walking refused in a universe', 'else if (on && W?.universe){ try { walkWorld(); }', 'else if (on && W?.universe){ on = false; try { walkWorld(); }'],
+  ['the walker\'s world the plain one', '  if (W.universe){\n    if (walk.of !== W){\n', '  if (false){\n    if (walk.of !== W){\n'],
+  ['the universe walked unturned', 'walk.world = openWorld(withHoles(universeWorld(W.universe, W.side).solid, holes), W.side);', 'walk.world = openWorld(withHoles(universeWorld({ ...W.universe, instances: W.universe.instances.map(x => ({ ...x, turn: 0 })) }, W.side).solid, holes), W.side);'],
+  ['no doors in a universe', 'universeHoles(W.universe, (key, w) => doorsOf(w.colour))', '[]'],
+  ['walking stopped by a universe', '  if (walk.on){ try { walkWorld(); } catch { setWalk(true); } }\n', '  if (walk.on) setWalk(false);\n'],
   ['actors in a universe', "if (W.universe){ actors.note = 'no actors in a universe yet';", "if (false){ actors.note = 'no actors in a universe yet';"],
   ['the shelf world left out', '  if (!state.uniFiles.includes(W.id)) state.uniFiles.push(W.id);\n', '\n'],
 ];
