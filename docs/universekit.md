@@ -186,13 +186,45 @@ What it would tell us: whether a view's region count stays small (§3.4's guess)
 ## Questions
 
 1. **Which universe** (§2)? A, one deeper kit (cheap, repetitive); B, a tiled universe of unique worlds (what you described); or C, a kit of worlds (B's regions, composed and turned like parts). My recommendation: B, with C later.
+
+[BPT: B I agree tiled (or overlapped) ]
+
 2. **Flat or full?** Regions side by side on a ground, a landscape of worlds where the kit's and the caves' gravity make sense. Or stacked in all three axes, a space packed full where you fly. The kit has a ground, the caves a sea level, and neither has a top.
+
+[BPT: I think world tile placement can be a lattice or a plane, most likely they will be on a plane]
+
 3. **What's in it, and how often?** Kits, caves and mountains, specimen fields, lattices, IFS monuments (the testbed rows at L = 8 are 65,536³ in a few hundred nodes). Uniform, or in districts? Rare landmarks (a D = 20 kit tower)?
+
+[BPT: yes the universe of tiled worlds should support any .vdag ]
+
 4. **How big is endless?** My recommendation: finite, D = 24 to start (16.7M voxels a side, about two hours across at street speed), D = 32 later if it isn't enough.
+
+[BPT: D=24 is huge, and yes finite dimensions for each world but lattice of worlds could support what seems like endless ]
+
 5. **Gaps between regions to start?** One empty chunk between regions keeps the apron and the seams inside a region (§5.3). Neighbours that touch come second.
+
+[BPT: gosh the goal is seamless, but different lod's or D= settings for worlds poses some interesting challenges ]
+
 6. **Unique or repeated?** With names, a repeated region costs nothing (the same descriptor is the same nodes). A universe could be a few hundred unique regions placed many times, or every region its own seed. Repeats are cheaper and look tiled; unique is what "packed full" suggests to me.
+
+[BPT: instanced worlds or unqiue should support both ]
+
 7. **Layers for the stores** (§3.3)? My recommendation: a shared base (parts, specimens, detail materials) and a tail per region, rebuilt from names in each worker.
+
+[BPT: layers ]
+
 8. **The far view's colour** (§5.4): a tint per region at coarse lods, so the universe from afar shows where the kits end and the caves begin?
+
+[BPT: tints per region sounds fine ]
+
 9. **Physics and entities**: in scope for the first universe, or after it streams?
+
+[BPT: entities after we get it working, moving from world to world seems necessary eventually to make things seem like a whole place ]
+
 10. **What massive means** (ifsandwhats.md Q2, still open): a universe is the moment to set targets. View distance, frame time on your Mac, memory. The engine's cost is per view, so these are what decide it.
+
+[BPT: limited by memory and machine speed ]
+
 11. **Start with the sketch** (§7)?
+
+[BPT: perhaps start with simple world instancing with different transforms ]

@@ -314,8 +314,25 @@ The test holds it as the mesh was held. The fixture's box with two textures, its
 ### Questions (2026-11-18)
 
 1. **A point's size: in voxels, or in the scan's units?** Now it's voxels of each depth, so a depth always looks closed. The other way is a size in the file's units, or picked from the cloud's own spacing (the median distance to a point's nearest neighbour: one more sort). Then the same physical splat would be a 7³ cube at D = 10 and one voxel at D = 8.
+
+[BPT: I think things are fine, the splats conversion will eventually need to be upgraded but we can hold off for now ]
+
 2. **Deeper clouds by buckets**, as in §3: D = 11 and 12 for clouds, one world a file, the buckets in parallel workers. Worth building now, with growth (a D = 12 grown skin is large)?
+
+[BPT: D <= 10 for now is fine ]
+
 3. **Tiles or layers: which did you mean?** Several scans merged into one frame at conversion (a matrix a file) is cheap and exact. A placements section in the file (SCNE) is the scene plan's parked step, and the way to "worlds that open placed".
+
+[BPT: We should discuss SCNE again ]
+
 4. **Opacity's default.** 0 keeps the old files. Splat trainers leave many floaters, and 0.1 or so is a common cut; should splat files default to it?
+
+[BPT: The user has the option to set it let's leave our default at 0 for now ]
+
 5. **A textured PLY with vertex colours**: leave them out (as now), or multiply them in as glTF would?
+
+[BPT: leave them out ]
+
 6. **Mesh colour on its own?** The triangle bake stays the default. Should a mesh of more than, say, 500K triangles with vertex colours pick "from its vertices" itself, saying so?
+
+[BPT: I am fine with how things are let's leave it as is ]
