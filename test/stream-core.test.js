@@ -2593,7 +2593,7 @@ test('a flight across endless windows: re-centred, worlds landing, the eye in ea
   const L = { ...U.endlessOf(1, { grounds: { kit: 4, city: 8, dungeon: 48, scatter: 195 } }), radius: 2 };
   // Stand-ins of each kind's depth: the planeOf layout asks D and ground only.
   const stand = { 8: shapeWorld('sphere', 8), 9: shapeWorld('terrain', 9) };
-  const flat = buildClay(clayDesc({ D: 8, lump: 0, ground: true }));
+  const flat = buildClay(U.flatDesc(8));
   const built = new Map([[U.flatKey(8), { store: flat.store, root: flat.root, D: 8, ground: 128 }]]), snaps = new Map(), firstWanted = new Map();
   const snapOf = new Map();
   const snapFor = w => { if (!snapOf.has(w.store)) snapOf.set(w.store, worldSnapshot(w.store, w.root, w.D, { counts: createCounts(w.store) })); return snapOf.get(w.store); };

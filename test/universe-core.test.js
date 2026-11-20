@@ -40,7 +40,7 @@ import { buildKit, kitDesc, kitGround, KIT_GROUND_Y } from '../kit-core.js';
 import { buildCity, cityDesc, cityGround } from '../city-core.js';
 import { buildClay, clayDesc, clayVoxel } from '../clay-core.js';
 import * as U from '../universe-core.js';
-import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
+import { SHAPES, fieldOf, CRUST } from '../experiments/shapes.mjs';
 
 // −0 and 0 are one number here (a flip of zero is −0, and assert.equal is Object.is).
 const z0 = x => x + 0;
@@ -63,7 +63,7 @@ const CITY = (() => { const d = cityDesc({ D: 9 }), w = buildCity(d); return { s
 const BALL = { ...shapeWorld('sphere', 6), ground: null };
 const FLATS = new Map();
 const flatWorld = k => {
-  if (!FLATS.has(k)){ const w = buildClay(clayDesc({ D: k, lump: 0, ground: true })); FLATS.set(k, { store: w.store, root: w.root, D: k, ground: U.flatGround(k) }); }
+  if (!FLATS.has(k)){ const w = buildClay(U.flatDesc(k)); FLATS.set(k, { store: w.store, root: w.root, D: k, ground: U.flatGround(k) }); }
   return FLATS.get(k);
 };
 const withFlats = (worlds, flats) => { const m = new Map(worlds); for (const k of flats) m.set(U.flatKey(k), flatWorld(k)); return m; };
@@ -333,19 +333,22 @@ function demoSuite(M){
 }
 test('the demo universe: the kit, the city and the scatter, three repeats, laid out with each core\'s datum; the tint', () => demoSuite(U));
 
-test('flat ground: its slab under the centre plane, as clayVoxel and the DAG say', () => {
+function flatSuite(M){
   for (const k of [8, 9, 11]){
-    const desc = clayDesc({ D: k, lump: 0, ground: true }), w = flatWorld(k), dw = dagWorld(w.store, w.root, w.D), c = U.flatGround(k), side = 2 ** k;
+    const desc = M.flatDesc(k), b = buildClay(desc), dw = dagWorld(b.store, b.root, k), c = M.flatGround(k), side = 2 ** k, d = CRUST;
     const rand = seeded(k);
     for (let n = 0; n < 64; n++){
       const x = Math.floor(rand() * side), z = Math.floor(rand() * side), at = y => dw.solid([x, y, z], [x + 1, y + 1, z + 1]);
       assert.ok(clayVoxel(desc, x, c - 1, z) && at(c - 1), `D = ${k}: solid just under the datum at ${x},${z}`);
       assert.ok(!clayVoxel(desc, x, c, z) && !at(c), `D = ${k}: air at the datum`);
-      assert.ok(at(c - 64) && !at(c - 65), `D = ${k}: 64 deep`);
+      assert.ok(at(c - d) && !at(c - d - 1) && clayVoxel(desc, x, c - d, z) && !clayVoxel(desc, x, c - d - 1, z), `D = ${k}: ${d} deep`);
     }
   }
-  assert.throws(() => clayDesc({ D: U.FLAT_MIN_D - 1, lump: 0, ground: true }), /outside/, 'FLAT_MIN_D is clay\'s smallest');
-});
+  assert.throws(() => clayDesc({ D: M.FLAT_MIN_D - 1, lump: 0, ground: true }), /outside/, 'FLAT_MIN_D is clay\'s smallest');
+  // As thick as the hills beside it (asked for 2026-11-19).
+  assert.equal(M.FLAT_DEPTH, CRUST, 'the flat ground the hills\' crust');
+}
+test('flat ground: its slab under the centre plane, the hills\' crust deep, as clayVoxel and the DAG say', () => flatSuite(U));
 
 /* ---- the datums, against the voxels --------------------------------------------------- */
 function edgeColumns(D, fn){
@@ -841,6 +844,9 @@ const MUTANTS = [
   ['held: a wanted world dropped', 'const cold = held.filter(h => !want.has(h.key))', 'const cold = held.filter(h => true)'],
   ['held: the newest dropped first', 'sort((a, b) => a.seen - b.seen ||', 'sort((a, b) => b.seen - a.seen ||'],
   ['held: one too many', 'if (total <= budget) break;', 'if (total < 0) break;'],
+  // The flat ground the hills' crust deep (asked for 2026-11-19).
+  ['flat: clay\'s 64 deep', 'export const flatDesc = k => clayDesc({ D: k, lump: 0, ground: true, depth: FLAT_DEPTH });', 'export const flatDesc = k => clayDesc({ D: k, lump: 0, ground: true });'],
+  ['flat: a crust of 16', 'FLAT_DEPTH = 8;', 'FLAT_DEPTH = 16;'],
 ];
 test('every mutant of universe-core.js is caught', async t => {
   const src = readFileSync(new URL('../universe-core.js', import.meta.url), 'utf8');
@@ -853,7 +859,7 @@ test('every mutant of universe-core.js is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [framesSuite, universeSuite, planeSuite, demoSuite, walkSuite, endlessSuite]){
+      for (const suite of [framesSuite, universeSuite, planeSuite, demoSuite, walkSuite, endlessSuite, flatSuite]){
         try { suite(M); } catch (e){ caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);

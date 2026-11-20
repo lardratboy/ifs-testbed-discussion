@@ -409,3 +409,17 @@ All five of the plan's steps are built. What comes after them is yours to pick (
 - **a universe in a file** (the parked `SCNE` section);
 - **overlaps**;
 - **bigger worlds in the lattice**, such as the caves or a city at D = 10, which need cells of 1,024 or worlds spanning several cells.
+
+## After step 5: flat ground as thick as the hills (2026-11-19)
+
+You asked for the green checkerboard between worlds to have the hills' crust thickness, in both the nine-tile demo and the endless lattice. It was clay's flat ground, a slab 64 deep (`GROUND_DEPTH`). Now it's 8, the hills' `CRUST`.
+
+- **clay-core**: the descriptor takes an optional `depth`, the slab's depth. At 64 it's left out of the descriptor, so every clay descriptor before it is the same object: clay's own worlds, links, and world files with vdag's golden hashes. One read from a file without it is 64 deep. The page's clay worlds never set it.
+- **universe-core**: `flatDesc(k)` is the universes' flat ground, `FLAT_DEPTH` = 8 deep. Every place that builds a universe's flat ground uses it: the demo, the endless lattice, `poolSelftest`, and the Node tests.
+- **Nothing else moves.** The datum is the slab's top, so the plane's height and every ground on it are where they were.
+
+What holds it:
+- clay-core.test.js stamps slabs 1, 8 and 13 deep, and a ball pressed through a slab 3 deep, with its own arithmetic. It also checks the descriptor's refusals, and that 64 is the default and left out.
+- universe-core.test.js holds the flat ground 8 deep by clayVoxel and the DAG, and `FLAT_DEPTH` to shapes.mjs's `CRUST`. That test is now one of the suites the mutants run, with 2 more mutants (65 now): clay's 64 back, and a crust of 16.
+
+![the demo plane's edge: the flat ground's crust beside the city's ground layer](images/universe-flat-crust.png)
