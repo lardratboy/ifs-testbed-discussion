@@ -23,7 +23,8 @@
    each comes as a 'world' message with its key (`id`), and a job names one
    (`id`, null for a plain world, which is how setWorld's messages read). A
    world message of a new revision forgets every runner; one of the same
-   revision adds a world. A universe has no tails. */
+   revision adds a world (or replaces it), and a 'drop' of the same revision
+   forgets one (the endless lattice's windows, step 5). A universe has no tails. */
 import { createJobRunner } from './stream-core.js';
 import { colourOf } from './colours.js';
 
@@ -34,6 +35,11 @@ self.onmessage = ({ data }) => {
     if (data.revision !== revision){ runners.clear(); revision = data.revision; }
     const runner = createJobRunner(data.snap, colourOf);
     runners.set(data.id ?? null, runner);
+    return;
+  }
+  // A world a universe no longer names (stream-pool's updateUniverse, step 5).
+  if (data.type === 'drop'){
+    if (data.revision === revision) runners.delete(data.id);
     return;
   }
   if (data.type === 'tail'){

@@ -351,9 +351,12 @@ import { latticeDesc, latticeFromParam, latticeParam, budgetOf, maxCube, stackOf
 import { kitDesc, kitFromParam, kitParam, sideOf, buildKit, kitGround, KIT_LIMITS } from './kit-core.js';
 import { caveDesc } from './cave-core.js';
 import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS, GROUND_DEPTH } from './clay-core.js';
-import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, planFromTable, secretDoors, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
+import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, dungeonGround, planFromTable, secretDoors, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
 import { buildCity, cityPlan, cityDesc, cityGround, TYPE_NAMES as CITY_TYPES, TOWER_NAMES as CITY_TOWERS, DISTRICT_NAMES as CITY_DISTRICTS } from './city-core.js';
-import { createUniverse, planeOf, flatGround, flatKey, toLocal, dirToLocal, boxToUniverse, turnMatrix, instanceAt, demoUniverse, tintOf, tintAt, universeWorld, universeHoles } from './universe-core.js';
+import { createUniverse, planeOf, flatGround, flatKey, toLocal, dirToLocal, boxToUniverse, turnMatrix, instanceAt, demoUniverse, tintOf, tintAt, universeWorld, universeHoles,
+         endlessOf, endlessWindow, recentre, cellAt, cellOf, districtOf, worldsToDrop, ENDLESS, ENDLESS_KINDS } from './universe-core.js';
+import { tileGrounds, buildTile } from './tile-worlds.js';
+import { TileBuilder } from './endless-build.js';
 import { createWalker, stepWalk, walkerEye, wishOf, lookBy, openWorld, withHoles, inside as walkerInside, settle as settleWalker, WALK } from './walk-core.js';
 
 const $ = id => document.getElementById(id);
@@ -1619,6 +1622,7 @@ const catalogue = () => {
   out.push({ id: isCity(state.world) ? state.world : 'city:1', label: 'city: districts, towers, rooms to walk into, parks', group: 'built (districts and lots)' });
   out.push({ id: 'clay', label: 'clay, flat ground or empty', group: 'to sculpt' });
   out.push({ id: isUniverse(state.world) ? state.world : 'universe:1', label: `universe: kits, cities and the scatter on one plane${state.uniFiles.length ? ` (+${state.uniFiles.length} from the shelf)` : ''}`, group: 'universe' });
+  out.push({ id: isEndless(state.world) ? state.world : 'endless:1', label: `endless: districts of worlds, built as you fly${state.uniFiles.length ? ` (+${state.uniFiles.length} from the shelf)` : ''}`, group: 'universe' });
   for (const e of shelf) out.push({ id: e.id, label: e.name, group: 'shelf' });
   return out;
 };
@@ -1758,6 +1762,8 @@ const isKit = id => id.startsWith('kit:'), isCaves = id => /^caves:\d+$/.test(id
 const isDungeon = id => /^dungeon:\d+$/.test(id);
 const isCity = id => /^city:\d+$/.test(id);
 const isUniverse = id => /^universe:\d+$/.test(id);
+// The endless lattice (universe-plan step 5): a universe too, so everything a universe refuses it refuses.
+const isEndless = id => /^endless:\d+$/.test(id);
 const isShape = id => id.startsWith('shape:');
 /* Which worlds take worlds (gizmo-plan §7 steps 4 and 5, vdagplacement §1): every
    world with a named colour. The kit, the shapes and the testbed rows are real stores
@@ -1794,7 +1800,7 @@ function fillDepth(){
   fillSeed();
   // The lattice has no depth to pick: its controls show instead.
   // Nor a universe: each of its worlds is the depth demoUniverse gives it.
-  $('depthL').hidden = isLattice(state.world) || isFile(state.world) || isUniverse(state.world); $('latticeCtl').hidden = !isLattice(state.world);
+  $('depthL').hidden = isLattice(state.world) || isFile(state.world) || isUniverse(state.world) || isEndless(state.world); $('latticeCtl').hidden = !isLattice(state.world);
   $('kitCtl').hidden = !isKit(state.world);
   $('clayCtl').hidden = !isClay(state.world);
   $('dungeonCtl').hidden = !isDungeon(state.world);
@@ -2000,7 +2006,7 @@ function showCity(){
    leave it in rock). Seeds wrap within 1…65,535, kitDesc's and
    latticeDesc's range. */
 const SEED_MAX = 0xffff, SEED_DEBOUNCE = 250;
-const isSeeded = id => isScatter(id) || isLattice(id) || isKit(id) || isCaves(id) || isDungeon(id) || isCity(id) || isUniverse(id);
+const isSeeded = id => isScatter(id) || isLattice(id) || isKit(id) || isCaves(id) || isDungeon(id) || isCity(id) || isUniverse(id) || isEndless(id);
 const seedOf = id => +id.slice(id.indexOf(':') + 1) || 1;
 const wrapSeed = s => ((Math.round(s) - 1) % SEED_MAX + SEED_MAX) % SEED_MAX + 1;
 const randomSeed = () => 1 + Math.floor(Math.random() * SEED_MAX);
@@ -2059,7 +2065,7 @@ const mbOf = n => n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e4 ? `${(n / 1
 // What a link or a file should say this world was built from.
 function sourceOf(){
   if (isFile(state.world)) return shelfEntry(state.world)?.source ?? null;
-  return { world: state.world, depth: isLattice(state.world) || isKit(state.world) || isClay(state.world) || isDungeon(state.world) || isUniverse(state.world) ? null : state.depth,
+  return { world: state.world, depth: isLattice(state.world) || isKit(state.world) || isClay(state.world) || isDungeon(state.world) || isUniverse(state.world) || isEndless(state.world) ? null : state.depth,
            lattice: isLattice(state.world) ? latticeParam(state.lattice) : null, kit: isKit(state.world) ? kitParam(state.kit) : null,
            clay: isClay(state.world) ? clayParam(state.clay) : null, dungeon: isDungeon(state.world) ? dungeonParam(state.dungeon) : null };
 }
@@ -2342,8 +2348,155 @@ function installUniverse({ id, label = null, worlds, tiles = null, cols = 3, ins
   if (walk.on){ try { walkWorld(); } catch { setWalk(true); } }
   return W;
 }
+/* ---- the endless lattice (docs/universe-plan.md step 5, docs/universe-log.md) ------
+   `endless:<seed>`: a universe with no list of worlds. universe-core decides
+   everything: which world each cell of 512 holds (cellOf, districts from a slow
+   field), the window of cells round the eye (endlessWindow, a disc of radius 4), when
+   it re-centres (recentre) and which built worlds to let go (worldsToDrop). The page
+   moves the eye, builds and hands over:
+     - worlds are built by tile-worlds.js in two long-lived world workers
+       (endless-build.js), nearest first, the queue being exactly what the window
+       wants and nothing holds; each comes back as keys, read as a storeView, and is
+       held here with its counts and its snapshot, made once (`E.held`);
+     - a cell whose world hasn't landed is a park (four tiles of flat:8) until it
+       does; a world landing, or the window re-centring, makes a new window, and
+       installEndless hands it over with no flush: the streamer's setUniverse with
+       `keep` (a world's entries stay as long as some cell names it) and the pool's
+       updateUniverse (only the worlds gained, and a drop for each lost);
+     - THE ORIGIN ROLLS: the window's coordinates start at its low corner cell, so a
+       re-centre moves them by whole cells, and shiftOrigin moves the eye, the walker
+       and the orbit camera's memory by the same whole number of voxels. Exact in
+       float64, so nothing on screen moves, and no coordinate grows however far you
+       fly. The link holds the eye absolute (absoluteEye), so a link made anywhere
+       opens there;
+     - held worlds stay under ENDLESS_BUDGET bytes (keys, counts and snapshot, about
+       48 bytes a node), so flying back finds them built; the flat world and the
+       shelf's files are never let go;
+     - a new seed keeps every held world: a key names everything that makes its world
+       (`kit:5` is the D = 8 kit at seed 5 in any lattice), so the scatters, the
+       costly ones, carry over.
+   W is one object for the lattice's life: W.universe, W.worlds and W.side follow the
+   window, W.endless holds the rest. */
+const ENDLESS_BUDGET = 96 * 1048576, NODE_BYTES = 48;
+let tileBuilder = null;
+const absoluteEye = () => W?.endless ? cam.eye.map((v, a) => v + W.endless.win.offset[a]) : cam.eye.slice();
+// The fog: a universe's side, or in the endless lattice its horizon's (step 5), so the window's edge fades out.
+const fogDist = () => W?.endless ? W.endless.fog : 1.5 * W.side;
+function holdWorld(E, key, w){
+  const counts = w.counts ?? createCounts(w.store), nodes = w.store.size;
+  const world = { ...w, key, counts, side: 2 ** w.D, nodes };
+  const colour = w.colour ?? null;
+  E.held.set(key, { key, world, snap: worldSnapshot(w.store, w.root, w.D, { counts, colour }), bytes: NODE_BYTES * nodes, seen: E.tick, pinned: !!w.pinned });
+}
+function landTile(tile, data){
+  const E = W?.endless;
+  if (!E) return;
+  const store = storeView({ keys: data.keys });
+  holdWorld(E, tile.world, { store, root: data.root, D: data.D, ground: data.ground, colour: data.colour, label: data.label });
+  E.built++; E.buildMs += data.ms;
+  if (E.win.want.some(t => t.world === tile.world)) E.landed = true;
+}
+async function buildEndless(){
+  const seed = seedOf(state.world), old = W?.endless ?? null;
+  state.uniFiles = state.uniFiles.filter(id => shelfEntry(id));
+  const files = state.uniFiles.map(id => { const f = shelfEntry(id); return { key: id, f, world: { store: storeView({ keys: f.keys }), root: f.root, D: f.D } }; });
+  const L = endlessOf(seed, { grounds: tileGrounds(ENDLESS_KINDS), files });
+  // The eye, absolute: from a link (no lattice yet), or the lattice before this seed.
+  const abs = absoluteEye();
+  const E = { L, held: old ? old.held : new Map(), failed: old ? old.failed : new Map(), tick: old ? old.tick : 0, recentres: 0, installs: 0, built: 0, buildMs: 0, landed: false,
+              fog: 0.7 * L.radius * L.cell, budget: old ? old.budget : ENDLESS_BUDGET, win: null, t0: performance.now() };
+  if (!E.held.has(flatKey(L.flatK))){
+    const d = clayDesc({ D: L.flatK, lump: 0, ground: true }), f = buildClay(d);
+    holdWorld(E, flatKey(L.flatK), { store: f.store, root: f.root, D: L.flatK, ground: flatGround(L.flatK), colour: d, label: `flat ground, ${2 ** L.flatK}²`, pinned: true });
+  }
+  for (const { key, f, world } of files) if (!E.held.has(key)) holdWorld(E, key, { ...world, ground: null, colour: f.colour, label: f.name, pinned: true });
+  tileBuilder ??= new TileBuilder({ workers: workerCount ? 2 : 0, onBuilt: landTile,
+                                    onFailed: (t, why) => { console.warn('endless: no', t.world, why); W?.endless?.failed.set(t.world, why); } });
+  const win = endlessWindow(L, cellAt(L, abs), heldWorlds(E));
+  installEndless(E, win, true);
+  cam.eye = abs.map((v, a) => v - win.offset[a]);
+  return true;
+}
+const heldWorlds = E => new Map([...E.held].map(([k, h]) => [k, h.world]));
+/* A window to the streamer and the pool. `fresh`: the lattice's first, a new W, a new
+   revision; otherwise W stays and the universe is swapped with no flush. Only the
+   worlds an instance names go to either (an unbuilt cell names flat:8). */
+function installEndless(E, win, fresh){
+  const named = new Set(win.instances.map(x => x.world)), worlds = new Map(), snaps = new Map();
+  for (const k of named){ const h = E.held.get(k); worlds.set(k, h.world); snaps.set(k, h.snap); h.seen = E.tick; }
+  const u = createUniverse(worlds, win.instances);
+  E.win = win; E.installs++;
+  let voxels = 0, nodes = 0;
+  for (const inst of u.instances){ const w = worlds.get(inst.world); voxels += w.counts.of(w.root) * inst.frame.k ** 3; }
+  for (const w of worlds.values()) nodes += w.nodes;
+  if (fresh){
+    setEditMode(false);
+    W = { id: state.world, label: `endless universe, seed ${E.L.seed}`, universe: u, worlds, plane: { Y: E.L.Y, size: [win.side, win.side] }, endless: E,
+          D: Math.log2(win.side), side: win.side, top: 0, nodes, voxels, counts: null, store: null, root: null,
+          buildMs: 0, prepMs: 0, colour: { kind: 'universe' }, source: sourceOf(), classes: null, edit: null, lazy: null, importing: null,
+          noEdit: 'a universe doesn\'t edit: an edit would change every copy of a world (universe-plan §1). Open a world on its own to edit it' };
+    ray.frame = null;
+    streamer.setUniverse(u);
+    pool.setUniverse(snaps, ++worldEpoch);
+    colourForWorld(); fillShelf();
+    edit.box = null; edit.press = null; edit.hot = null; edit.repeat.clear();
+    showEdit();
+  } else {
+    Object.assign(W, { universe: u, worlds, nodes, voxels, D: Math.log2(win.side), side: win.side });
+    streamer.setUniverse(u, { keep: true });
+    pool.updateUniverse(snaps);
+    // Occlusion's results are keyed by instance, and a window numbers them afresh.
+    if (state.occlusion !== 'off') setOcclusion(state.occlusion);
+  }
+  dirty = true;
+  // Walking carries on across a window, unless universeWorld can't hold it: then setWalk says why.
+  if (walk.on) try { walkWorld(); } catch { setWalk(true); }
+}
+/* Move every position the page holds by d, whole voxels: the eye, the last eye the cut
+   was made at, the walker and its eye, and the orbit camera's note that it last moved
+   the camera (camKey has the eye in it). */
+function shiftOrigin(d){
+  const ours = orbitCam.seen === camKey();
+  for (let a = 0; a < 3; a++){
+    cam.eye[a] += d[a]; lastEye[a] += d[a];
+    if (walk.w) walk.w.p[a] += d[a];
+    if (walk.eye) walk.eye[a] += d[a];
+  }
+  if (ours) orbitCam.seen = camKey();
+}
+function endlessTick(){
+  const E = W.endless, L = E.L;
+  E.tick++;
+  const centre = recentre(L, E.win, cam.eye), moved = centre !== E.win.centre;
+  if (moved || E.landed){
+    E.landed = false;
+    const win = endlessWindow(L, centre, heldWorlds(E));
+    if (moved){ shiftOrigin(E.win.offset.map((v, a) => v - win.offset[a])); E.recentres++; }
+    installEndless(E, win, false);
+    saveView();
+  }
+  tileBuilder.want(E.win.want.filter(t => t.kind !== 'file' && !E.failed.has(t.world)), k => E.held.has(k));
+  if (E.tick % 60 === 0) endlessDrop(E);
+}
+// The held worlds over the budget, least recently wanted first; never one the window wants, the flat world or a file.
+function endlessDrop(E){
+  const want = new Set(E.win.want.map(t => t.world)), drop = worldsToDrop([...E.held.values()].filter(h => !h.pinned), want, E.budget);
+  for (const k of drop) E.held.delete(k);
+  return drop;
+}
+function endlessLine(){
+  const E = W.endless, abs = absoluteEye(), cell = cellAt(E.L, abs), d = districtOf(E.L, cell[0], cell[1]);
+  let bytes = 0;
+  for (const h of E.held.values()) bytes += h.bytes;
+  const built = E.win.cells.filter(c => c.built).length, parks = E.win.cells.filter(c => !c.tile).length;
+  return `<span class="sec">endless</span> seed ${E.L.seed}, cell ${cell.join(', ')} (${d.kind.kind === 'park' ? 'a park district' : `${d.kind.kind}s`})  ` +
+    `window ${E.win.cells.length} cells round ${E.win.centre.join(', ')}: ${built} built, ${parks} parks, ${E.win.cells.length - built - parks} to come  ` +
+    `worlds held ${E.held.size} (${mbOf(bytes)}), building ${tileBuilder.busy}, queued ${tileBuilder.queue.length}${E.failed.size ? `, <span class="warn">${E.failed.size} failed</span>` : ''}  ` +
+    `origin rolled ${E.recentres}×, at ${E.win.offset[0]}, ${E.win.offset[2]}`;
+}
 async function buildWorld(signal, gen){
   if (isUniverse(state.world)) return buildUniverse(signal, gen);
+  if (isEndless(state.world)) return buildEndless();
   const t0 = performance.now();
   let store = createStore(), root, D, label, colour, scatter = null, lattice = null, kit = null, caves = null, clay = null, dungeon = null, city = null, classes = null, file = null, shaped = false;
   // The keys a scene log starts from (a world that takes worlds), and why a world takes none.
@@ -2554,6 +2707,11 @@ function defaultView(){
   // A file opens where it was saved, if it says.
   if (W.file?.view) return { eye: W.file.view.eye.slice(), yaw: W.file.view.yaw, pitch: W.file.view.pitch };
   if (isRow(W.id)) return { eye: [-0.15 * s, 1.1 * s, -0.25 * s], yaw: 0.62, pitch: -0.5 };
+  // The endless lattice: low over its centre cell's near edge, looking along z over it.
+  if (W.endless){
+    const { L, win } = W.endless, C = L.cell, c = [win.centre[0] - win.origin[0], win.centre[1] - win.origin[1]];
+    return { eye: [(c[0] + 0.5) * C + 0.37, L.Y + 180.21, c[1] * C + 0.06 * C + 0.53], yaw: 0, pitch: -0.3 };
+  }
   // A universe from outside the plane's low corner, above it, looking at its middle:
   // every world at once, then fly from one to the next.
   if (W.universe){
@@ -2841,10 +2999,11 @@ function doorsOf(colour){
 }
 function walkWorld(){
   if (W.universe){
-    if (walk.of !== W){
+    // By the universe, not W: the endless lattice swaps its universe under one W (step 5).
+    if (walk.of !== W.universe){
       const holes = universeHoles(W.universe, (key, w) => doorsOf(w.colour));
       walk.world = openWorld(withHoles(universeWorld(W.universe, W.side).solid, holes), W.side);
-      walk.of = W; walk.store = null; walk.root = null; walk.holes = holes.length;
+      walk.of = W.universe; walk.store = null; walk.root = null; walk.holes = holes.length;
     }
     return walk.world;
   }
@@ -3630,7 +3789,7 @@ function drawWire(w, h){
   gl.uniform3f(WU_.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
   gl.uniform1f(WU_.uInvSide, 1 / W.side);
   gl.uniform1i(WU_.uColorMode, state.color);
-  gl.uniform1f(WU_.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(WU_.uFog, 1 / fogDist());
   gl.uniform1f(WU_.uDepthScale, 1 / (8 * W.side));
   for (let i = wireList.length - 1; i >= 0; i--){
     const { d, e, origin, P, open, n } = wireList[i];
@@ -3703,7 +3862,7 @@ function drawSSAO(w, h, o = state.ssao, out = null, show = state.ssaoShow){
   common(SSAO_BU);
   gl.activeTexture(gl.TEXTURE0 + SSAO_AO_UNIT); gl.bindTexture(gl.TEXTURE_2D, A.tex);
   gl.uniform1i(SSAO_BU.uAO, SSAO_AO_UNIT);
-  gl.uniform1f(SSAO_BU.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(SSAO_BU.uFog, 1 / fogDist());
   gl.uniform1i(SSAO_BU.uShow, show ? 1 : 0);
   gl.uniform1i(SSAO_BU.uDepthBlur, o.depthBlur ? 1 : 0);
   if (!show){ gl.enable(gl.BLEND); gl.blendFunc(gl.ZERO, gl.SRC_COLOR); }
@@ -3990,7 +4149,7 @@ function drawPreview(w, h, out = null, mode = 0, force = null){
   gl.uniform3f(u.uShift, map.shift[0] - e[0], map.shift[1] - e[1], map.shift[2] - e[2]);
   gl.uniform1ui(u.uOpenSides, 0);
   gl.uniform1i(u.uColorMode, mode);
-  gl.uniform1f(u.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(u.uFog, 1 / fogDist());
   gl.uniform1f(u.uDepthScale, 1 / (8 * W.side));
   gl.uniform1i(u.uHasAttr, g.attr ? 1 : 0);
   gl.uniform1f(u.uBehind, mode ? 0.5 : PREVIEW_BEHIND);
@@ -4159,7 +4318,8 @@ function saveView(){
   const src = sourceOf();
   for (const [k, v] of [['world', src?.world], ['depth', src?.depth], ['lattice', src?.lattice], ['kit', src?.kit], ['clay', src?.clay], ['dungeon', src?.dungeon]])
     if (v == null) q.delete(k); else q.set(k, v);
-  q.set('eye', cam.eye.map(v => Math.round(v)).join(','));
+  // The endless lattice's eye is in its window's coordinates: a link holds it absolute (step 5).
+  q.set('eye', absoluteEye().map(v => Math.round(v)).join(','));
   q.set('yaw', cam.yaw.toFixed(3)); q.set('pitch', cam.pitch.toFixed(3));
   history.replaceState(null, '', '?' + q);
 }
@@ -4248,7 +4408,7 @@ function loadWorld(resetView){
     : isClay(state.world) ? `clay, D=${state.clay.D}`
     : isDungeon(state.world) ? `the dungeon, D=${state.dungeon.D}, ${state.dungeon.floors} floors`
     : isCity(state.world) ? `the city, D=${state.depth}`
-    : isUniverse(state.world) ? 'the universe'
+    : isUniverse(state.world) ? 'the universe' : isEndless(state.world) ? 'the endless universe'
     : isFile(state.world) ? shelfEntry(state.world)?.name ?? state.world : state.world) + ' …', null, true);
   // Let the message paint before a multi-second fromField. The scatter
   // and lattice worlds build in workers, so the page keeps drawing the
@@ -4520,7 +4680,7 @@ function drawActors(M, planes, T, w, h, colorMode){
   gl.uniformMatrix4fv(BODY_U.uViewProj, false, M);
   gl.uniform1ui(BODY_U.uOpenSides, 0);
   gl.uniform1i(BODY_U.uColorMode, colorMode);
-  gl.uniform1f(BODY_U.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(BODY_U.uFog, 1 / fogDist());
   gl.uniform1f(BODY_U.uDepthScale, 1 / (8 * W.side));
   for (let i = 0; i < A.N; i++){
     if (!A.alive[i]) continue;
@@ -4590,6 +4750,8 @@ let frameTick = 0;   // page frames, for the occlusion tracker's pauses
 function frame({ draw: doDraw = true } = {}){
   if (!W) return;
   frameTick++;
+  // The endless lattice: re-centre the window, take the worlds that landed (step 5).
+  if (W.endless) endlessTick();
   const e = cam.eye;
   if (!state.freeze && (dirty || Math.abs(e[0] - lastEye[0]) + Math.abs(e[1] - lastEye[1]) + Math.abs(e[2] - lastEye[2]) > 0.25)){
     streamer.update(e); lastEye = e.slice(); dirty = false;
@@ -4719,7 +4881,9 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   // rock 60 voxels off while they flew 20 from the eye. Without actors this
   // is the line it always was.
   view.near = Math.max(0.05, Math.min(64, 0.5 * Math.min(view.clear || clearance(), actors.A && actors.n ? actorClearance() : Infinity)));
-  const far = view.far = 4 * W.side + Math.hypot(...cam.eye);
+  // The endless lattice's eye is always inside its window, whose coordinates roll with
+  // it: no eye term, so a frame doesn't change when the origin does (step 5).
+  const far = view.far = W.endless ? 4 * W.side : 4 * W.side + Math.hypot(...cam.eye);
   const M = viewProj(w / h, view.near, far), planes = frustumPlanes(M);
   const run = timeIt ? timed : (_, fn) => fn();
   // A universe draws turned (rasterVS's `turned`), its gamut a world's own, set per
@@ -4730,7 +4894,7 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   gl.uniform3f(U.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
   gl.uniform1f(U.uInvSide, 1 / W.side);
   gl.uniform1i(U.uColorMode, colorMode);
-  gl.uniform1f(U.uFog, 1 / (1.5 * W.side));
+  gl.uniform1f(U.uFog, 1 / fogDist());
   gl.uniform1f(U.uDepthScale, 1 / (8 * W.side));
   const list = [];
   for (const d of streamer.frame.draw){
@@ -4829,7 +4993,7 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     gl.uniform1f(RP.uInvSide, 1 / W.side);
     gl.uniform3fv(RP.uLodColors, LOD_COLORS.flat());
     gl.uniform1i(RP.uColorMode, passes === 'mask' ? 10 : colorMode);
-    gl.uniform1f(RP.uFog, 1 / (1.5 * W.side));
+    gl.uniform1f(RP.uFog, 1 / fogDist());
     gl.uniform1f(RP.uDepthScale, 1 / (8 * W.side));
     gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
     if (!discardMiss){ gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
@@ -4910,7 +5074,7 @@ function hud(){
       `${W.lattice.threads ? `${W.lattice.threads} threads` : '<span class="warn">main thread</span>'} ${(W.buildMs / 1000).toFixed(1)} s\n` : '') +
     (W.caves ? `<span class="sec">caves</span> ${W.caves.info.tunnels.toLocaleString()} tunnels (${W.caves.info.mouths} mouths), ${W.caves.info.worms.toLocaleString()} worms, ` +
       `${k(W.voxels)} voxels, ${W.caves.threads ? `${W.caves.threads} threads, slowest part ${(W.caves.ms.slowestPart / 1000).toFixed(1)} s` : '<span class="warn">main thread</span>'}\n` : '') +
-    (W.universe ? universeLine() + '\n' : '') +
+    (W.universe ? universeLine() + '\n' : '') + (W.endless ? endlessLine() + '\n' : '') +
     (W.file ? `<span class="sec">file</span> ${W.file.fileName ? esc(W.file.fileName) : 'added here'}, ${k(W.voxels)} voxels, ${colourNote(W.file.colourStatus)}\n` : '') +
     (W.kit ? `<span class="sec">kit</span> ${W.kit.desc.libs.length ? `libraries ${W.kit.desc.libs.join(', ')}` : 'no libraries'}, ${W.kit.desc.ornaments} ornaments, ${W.kit.desc.ground ? 'ground and gravity' : 'floating'}, ` +
       `colour in level-${W.kit.desc.colourLevel} frames: ${k(W.voxels)} voxels, ${W.classes ? `${W.classes.toLocaleString()} Oh classes, ` : ''}${k(W.kit.dropped)} nodes pruned, a real store in ${W.kit.realMs.toFixed(1)} ms\n` : '') +
@@ -5063,6 +5227,8 @@ function invariants(phase, report, { noHoles, oneRoot = false }){
     const named = new Set(W.universe.instances.map(x => x.world).filter(k => W.worlds.get(k).root !== EMPTY));
     if (S.pins.size !== named.size || [...named].some(k => !S.pins.has(forestKey(k, keyOf(Math.max(0, W.worlds.get(k).D - 6), 0, 0, 0))))) bad(`${S.pins.size} pins for ${named.size} worlds drawn`);
     for (const e of S.cache.values()) if (e.kind !== 'records'){ bad(`${e.key} is a ${e.kind} in a universe`); break; }
+    // The endless lattice swaps its universe without a flush (step 5): never an entry of a world it hasn't got.
+    for (const e of S.cache.values()) if (!W.worlds.has(e.world)){ bad(`${e.key} of a world the universe hasn't got`); break; }
     if (noHoles && [...S.pins].every(k => S.cache.has(k)) && fr.holes.length) bad(`${fr.holes.length} holes`);
   }
   if (S.stats.lastInstalls > 1 && S.stats.lastUpload > S.cfg.uploadBytes) bad(`uploaded ${S.stats.lastUpload}`);
@@ -5445,6 +5611,209 @@ window.poolSelftest = async function poolSelftest(opts = {}){
   return report;
 };
 
+/* endlessSelftest(): docs/universe-plan.md step 5, the endless lattice (docs/universe-log.md).
+   Raster only, real chunk workers and world workers, every frame held to invariants()
+   (per instance, and never an entry of a world the universe hasn't got). Held to:
+     - endless:1 through the menu's road: every cell of the opening window built in the
+       world workers and drawn, every ground at the plane's 195, and three of the workers'
+       worlds (a kit, a city, a dungeon) the bytes tile-worlds' buildTile makes here;
+     - a flight of 2,600 voxels across x and z by dyadic steps, as move() would fly it:
+       re-centred at least four times, the absolute eye exactly the steps' sum every frame
+       (the origin rolls by whole voxels), the streamer never flushed (one revision, every
+       entry still resident the same object), converged at the end;
+     - a frame unchanged by the origin: the same absolute eye, looking down, with the
+       window centred on two different cells (the margin lets the eye sit in a cell the
+       window isn't centred on), byte for byte in two colour modes;
+     - the link: the eye saveView writes is absolute, and opening the lattice at it (from
+       another world, the eye kept) puts the eye back there, centred on its cell;
+     - a new seed keeps the eye where it is and every world it held;
+     - walking across a re-centre: over two parks side by side at a run, the walker
+       standing on the plane every frame and moving on by under half a voxel a frame,
+       the origin rolling under it;
+     - the held worlds over a budget of 0: every world the window doesn't want let go, and
+       none it does. */
+window.endlessSelftest = async function endlessSelftest(opts = {}){
+  const t0 = performance.now();
+  const saved = { auto, path: state.path, occ: state.occlusion, chosen: state.occlusionChosen, color: state.color, world: state.world, uniFiles: state.uniFiles.slice(),
+                  eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch };
+  auto = false;
+  const report = { violations: [], errors: [], frames: 0, ok: false };
+  // opts.bail (the mutants): stop at the first error or violation, which the catch below reports.
+  const err = m => { if (report.errors.length < 40) report.errors.push(m); if (opts.bail && !report.bailed){ report.bailed = true; throw new Error(m); } };
+  const W_ = 200, H_ = 150;
+  const pump = async (n, phase) => {
+    for (let f = 0; f < n; f++){
+      frame({ draw: false }); report.frames++; invariants(phase, report, { noHoles: false }); await sleep(4);
+      if (opts.bail && report.violations.length) err(report.violations[0]);
+    }
+  };
+  const builtAll = () => { const E = W.endless; return E.win.cells.every(c => !c.tile || c.built || E.failed.has(c.tile.world)) && !tileBuilder.busy; };
+  const settle = async (phase, all = false) => {
+    const end = performance.now() + (opts.settleMs ?? 90000);
+    for (let f = 0; performance.now() < end; f++){ await pump(1, phase); if (f > 2 && (!all || builtAll()) && isConverged()) return true; }
+    err(`${phase}: didn't converge${all && !builtAll() ? ' (worlds still to come)' : ''}`); return false;
+  };
+  const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++; return n; };
+  const lit = a => { let n = 0; for (let i = 3; i < a.length; i += 4) if (a[i]) n++; return n; };
+  // The eye at an absolute point (a jump: the next frame re-centres on it).
+  const jumpTo = (abs, yaw, pitch) => { cam.eye = abs.map((v, a) => v - W.endless.win.offset[a]); cam.yaw = yaw; cam.pitch = pitch; dirty = true; };
+  const sameAbs = (a, b) => a.every((v, i) => v === b[i]);
+  try {
+    setPath('off'); setOcclusion('off', { chosen: true }); state.uniFiles = [];
+    state.world = 'endless:1'; fillWorlds(); fillSeed();
+    if (!await loadWorld(true)) err('endless:1 didn\'t load');
+    const E = W.endless, L = E.L, C = L.cell;
+    // ---- the opening window, every cell built ----
+    await settle('opening', true);
+    report.opening = { cells: E.win.cells.length, built: E.win.cells.filter(c => c.built).length, parks: E.win.cells.filter(c => !c.tile).length, worlds: E.held.size,
+                       instances: W.universe.instances.length, ms: Math.round(performance.now() - E.t0), failed: [...E.failed.keys()] };
+    if (E.failed.size) err(`worlds failed to build: ${[...E.failed].map(([k, why]) => `${k}: ${why}`).join('; ')}`);
+    if (L.Y !== 195) err(`the plane at ${L.Y}, not the scatter's 195`);
+    const datum = { kit: kitGround(kitDesc({ D: 8 })), city: cityGround(cityDesc({ D: 9 })), dungeon: dungeonGround(dungeonDesc({ D: 9, floors: 3 })), scatter: scatterGround(scatterDesc({ D: 9 })), flat: flatGround(8) };
+    for (const x of W.universe.instances){
+      const kind = x.world.slice(0, x.world.indexOf(':'));
+      if (x.at[1] + datum[kind] * 2 ** x.scale !== L.Y){ err(`${x.world} at ${x.at}: its ground isn't at the plane's ${L.Y}`); break; }
+    }
+    { const kinds = new Set(E.win.want.map(t => t.kind)), checked = [];
+      for (const kind of ['kit', 'city', 'dungeon']){
+        const t = E.win.want.find(x => x.kind === kind);
+        if (!t){ continue; }
+        const mine = buildTile(t).store.snapshot().keys, theirs = E.held.get(t.world)?.world.store.snapshot().keys;
+        if (!theirs || mine.length !== theirs.length || mine.some((v, i) => v !== theirs[i])) err(`${t.world}: the world worker's keys aren't buildTile's`);
+        if (E.held.get(t.world)?.world.root !== buildTile(t).root) err(`${t.world}: the world worker's root isn't buildTile's`);
+        checked.push(t.world);
+      }
+      report.opening.kinds = [...kinds]; report.opening.checked = checked;
+      if (checked.length < 2) err(`only ${checked.length} kinds near the opening to check against buildTile`); }
+
+    // ---- a flight across cells: the origin rolls, nothing flushes ----
+    { const rev = streamer.S.revision, r0 = E.recentres, step = [2.5, 0, 1.25], frames = 700;
+      let abs = absoluteEye(), lost = 0;
+      cam.yaw = 1.1; cam.pitch = -0.25;
+      for (let f = 0; f < frames; f++){
+        const before = new Map(streamer.S.cache);
+        for (let a = 0; a < 3; a++){ cam.eye[a] += step[a]; abs[a] += step[a]; }
+        await pump(1, 'flight');
+        if (!sameAbs(absoluteEye(), abs) && !lost++) err(`flight frame ${f}: the eye is at ${absoluteEye()}, the steps say ${abs}`);
+        for (const [k, e] of before) if (streamer.S.cache.has(k) && streamer.S.cache.get(k) !== e){ err(`flight frame ${f}: ${k} replaced`); break; }
+      }
+      if (streamer.S.revision !== rev) err(`the flight flushed the streamer (revision ${rev} → ${streamer.S.revision})`);
+      report.flight = { recentres: E.recentres - r0, offset: E.win.offset.slice(), held: E.held.size };
+      if (E.recentres - r0 < 4) err(`the flight re-centred ${E.recentres - r0} times`);
+      await settle('after the flight', true); }
+
+    // ---- a frame unchanged by the origin ----
+    { // A built cell, the eye over it 30 voxels inside its +x neighbour's margin, looking down.
+      const c = E.win.cells.find(x => x.built && Math.abs(x.i - E.win.centre[0]) <= 1 && Math.abs(x.j - E.win.centre[1]) <= 1) ?? E.win.cells[0];
+      const P = [(c.i + 1) * C - 30.25, L.Y + 140.5, c.j * C + 256.75], yaw = -1.2, pitch = -1.1;
+      jumpTo(P, yaw, pitch); await settle('origin A', true);
+      const centreA = E.win.centre.slice(), a8 = renderPixels(W_, H_, 8, 'raster'), a5 = renderPixels(W_, H_, 5, 'raster');
+      // Into the neighbour (re-centres there), and back to P, inside its margin: the centre stays.
+      jumpTo([P[0] + 200, P[1], P[2]], yaw, pitch); await pump(3, 'origin, away');
+      jumpTo(P, yaw, pitch); await settle('origin B', true);
+      const centreB = E.win.centre.slice(), b8 = renderPixels(W_, H_, 8, 'raster'), b5 = renderPixels(W_, H_, 5, 'raster');
+      report.origin = { centreA, centreB, attr: differ(a8, b8), dist: differ(a5, b5), lit: lit(a8) };
+      if (centreA[0] === centreB[0] && centreA[1] === centreB[1]) err(`the origin test's windows have one centre (${centreA})`);
+      if (!sameAbs(absoluteEye(), P)) err(`the origin test's eye moved: ${absoluteEye()} for ${P}`);
+      if (report.origin.attr || report.origin.dist) err(`a frame changed with the origin: ${report.origin.attr} pixels in colour, ${report.origin.dist} in distance`);
+      if (report.origin.lit < 2000) err(`the origin test's frame is nearly empty (${report.origin.lit} lit)`); }
+
+    // ---- the link ----
+    { const abs = [C * 7 + 100.5, L.Y + 90.25, -C * 5 + 300.75];
+      jumpTo(abs, 0.4, -0.2); await pump(3, 'link');
+      saveView();
+      const link = new URLSearchParams(location.search).get('eye').split(',').map(Number);
+      report.link = { link, abs };
+      if (!sameAbs(link, abs.map(Math.round))) err(`the link holds ${link}, the absolute eye is ${abs}`);
+      // Open the lattice at it from another world, the eye kept.
+      state.world = 'clay'; fillWorlds(); await loadWorld(true);
+      cam.eye = link.slice(); state.world = 'endless:1'; fillWorlds(); fillSeed();
+      await loadWorld('keep');
+      if (!sameAbs(absoluteEye(), link)) err(`opened at the link, the eye is at ${absoluteEye()}, not ${link}`);
+      const want = cellAt(W.endless.L, link);
+      if (W.endless.win.centre[0] !== want[0] || W.endless.win.centre[1] !== want[1]) err(`opened at the link, the window is round ${W.endless.win.centre}, not ${want}`);
+      await settle('link', true); }
+
+    // ---- a new seed: the eye where it was, every world kept ----
+    { const E1 = W.endless, abs = absoluteEye(), had = [...E1.held.keys()];
+      await setSeed(2, { now: true });
+      if (W.endless.L.seed !== 2) err(`setSeed(2) made seed ${W.endless.L.seed}`);
+      if (!sameAbs(absoluteEye(), abs)) err(`a new seed moved the eye: ${absoluteEye()} from ${abs}`);
+      const lost = had.filter(k => !W.endless.held.has(k));
+      report.seed = { held: had.length, lost: lost.length };
+      if (lost.length) err(`a new seed let go of ${lost.length} worlds (${lost.slice(0, 3)})`);
+      await settle('seed 2', true);
+      await setSeed(1, { now: true }); await settle('seed 1 again', true); }
+
+    // ---- walking across a re-centre, along a row of parks ----
+    { const L1 = W.endless.L;
+      let row = null;
+      for (let j = -20; j < 20 && !row; j++) for (let i = -20; i < 20 && !row; i++)
+        if (!cellOf(L1, i, j) && !cellOf(L1, i + 1, j)) row = [i, j];
+      if (!row) err('no two parks side by side near the origin');
+      else {
+        const start = [row[0] * C + C - 40.5, L1.Y + WALK.eye, row[1] * C + 256.5];
+        jumpTo(start, Math.PI / 2, 0); await settle('walk', true);
+        setWalk(true);
+        if (!walk.on) err(`walking didn't start: ${walk.note}`);
+        const r0 = W.endless.recentres;
+        // At a run (21 voxels a second), over the border and on past the margin.
+        const goal = (row[0] + 1) * C + L1.margin + 40;
+        keys.clear(); keys.add('KeyW'); keys.add('ShiftLeft');
+        let last = null, bad = 0, frames = 0;
+        for (; frames < 900 && (!last || last[0] < goal); frames++){
+          move(1000 / 60); frame({ draw: false }); report.frames++; invariants('walk', report, { noHoles: false });
+          const p = walk.w.p.map((v, a) => v + W.endless.win.offset[a]);
+          if (last && walk.w.ground){
+            const dx = p[0] - last[0];
+            if ((p[1] !== L1.Y || dx < 0 || dx > 0.5 || p[2] !== last[2]) && !bad++) err(`walking frame ${frames}: from ${last} to ${p}`);
+          }
+          last = p;
+          if (frames % 8 === 0) await sleep(0);
+        }
+        keys.clear();
+        // The walker's world is the window's now, not the one it set out on: boxes all over
+        // the window answer as a world made afresh from the universe on screen.
+        { const fresh = openWorld(universeWorld(W.universe, W.side).solid, W.side), held = walkWorld(), side = W.endless.win.side;
+          let n = 0, solid = 0;
+          for (let k = 0; k < 4000; k++){
+            const lo = [(k * 0.6180339887 % 1) * 4600, W.endless.L.Y - 60 + (k * 0.7548776662 % 1) * 200, (k * 0.5698402910 % 1) * 4600].map(Math.floor), hi = lo.map(v => v + 3);
+            const a = held(lo, hi);
+            solid += a;
+            if (a !== fresh(lo, hi) && !n++) err(`walking: the walker's world says ${a} at ${lo}, the universe on screen ${!a}`);
+          }
+          report.walk_probe = { solid };
+          if (solid < 400) err(`walking: only ${solid} of 4,000 probes solid`); }
+        report.walk = { row, frames, recentres: W.endless.recentres - r0, at: last };
+        if (W.endless.recentres - r0 < 1) err('the walk crossed no re-centre');
+        if (!last || last[0] < goal) err(`the walk stopped at ${last}, short of ${goal}`);
+        setWalk(false);
+      } }
+
+    // ---- the held worlds under a budget of 0 ----
+    { const E2 = W.endless;
+      jumpTo([C * 30 + 256.5, E2.L.Y + 200.5, C * 30 + 256.5], 0, -0.3); await settle('far off', true);
+      const before = E2.held.size, budget = E2.budget;
+      E2.budget = 0;
+      const dropped = endlessDrop(E2), want = new Set(E2.win.want.map(t => t.world));
+      E2.budget = budget;
+      report.budget = { before, dropped: dropped.length, after: E2.held.size };
+      if (!dropped.length) err('a budget of 0 let nothing go');
+      for (const [k, h] of E2.held) if (!h.pinned && !want.has(k)){ err(`${k} kept under a budget of 0, unwanted`); break; }
+      for (const k of want) if (E2.win.cells.some(c => c.built && c.tile?.world === k) && !E2.held.has(k)){ err(`${k} let go, and the window wants it`); break; }
+      await pump(5, 'after the budget'); }
+  } catch (e){ if (!report.bailed) err(String(e.stack || e)); }
+  finally {
+    if (walk.on) setWalk(false); keys.clear();
+    state.uniFiles = saved.uniFiles; setPath(saved.path); state.color = saved.color;
+    if (saved.chosen) setOcclusion(saved.occ, { chosen: true }); else { state.occlusionChosen = false; setOcclusion(occlusionDefault(saved.world)); }
+    auto = saved.auto;
+  }
+  report.ok = !report.errors.length && !report.violations.length;
+  report.ms = Math.round(performance.now() - t0);
+  window.__endlessSelftest = report;
+  return report;
+};
 /* universeSelftest(): docs/universe-plan.md step 3, the page drawing a universe
    (docs/universe-log.md). Raster only, real workers, every frame held to the page's
    invariants() (per instance in a universe). Held to:

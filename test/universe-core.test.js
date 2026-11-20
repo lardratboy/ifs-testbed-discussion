@@ -352,10 +352,14 @@ function edgeColumns(D, fn){
   const side = 2 ** D;
   for (let i = 0; i < side; i++){ fn(i, 0); fn(i, side - 1); if (i > 0 && i < side - 1){ fn(0, i); fn(side - 1, i); } }
 }
-test('the datums: the kit and the city solid under theirs at every edge column, with air at it somewhere', () => {
+test('the datums: the kit, the city and the dungeon solid under theirs at every edge column, with air at it somewhere', () => {
   const cases = [['kit D = 8', kitDesc({ D: 8 }), d => buildKit(d), kitGround], ['kit D = 8 seed 2', kitDesc({ D: 8, seed: 2 }), d => buildKit(d), kitGround],
                  ['kit D = 10', kitDesc({ D: 10 }), d => buildKit(d), kitGround],
-                 ['city D = 9', cityDesc({ D: 9 }), d => buildCity(d), cityGround], ['city D = 9 seed 2', cityDesc({ D: 9, seed: 2 }), d => buildCity(d), cityGround]];
+                 ['city D = 9', cityDesc({ D: 9 }), d => buildCity(d), cityGround], ['city D = 9 seed 2', cityDesc({ D: 9, seed: 2 }), d => buildCity(d), cityGround],
+                 // The dungeon's (step 5): its slab's top, the top floor roofless under it.
+                 ['dungeon D = 9', DG.dungeonDesc({ D: 9, floors: 3 }), d => DG.buildDungeon(d), DG.dungeonGround],
+                 ['dungeon D = 9 seed 2', DG.dungeonDesc({ D: 9, floors: 3, seed: 2 }), d => DG.buildDungeon(d), DG.dungeonGround],
+                 ['dungeon D = 8, 4 floors', DG.dungeonDesc({ D: 8, floors: 4, seed: 3 }), d => DG.buildDungeon(d), DG.dungeonGround]];
   for (const [label, desc, build, groundOfDesc] of cases){
     const w = build(desc), dw = dagWorld(w.store, w.root, desc.D), y0 = groundOfDesc(desc), at = (x, y, z) => dw.solid([x, y, z], [x + 1, y + 1, z + 1]);
     let air = 0, cols = 0;
@@ -366,6 +370,7 @@ test('the datums: the kit and the city solid under theirs at every edge column, 
     });
     assert.ok(air > 0, `${label}: the datum layer is solid all round the edge`);
     if (label.startsWith('city')) assert.equal(air, cols, `${label}: the road all round the edge`);
+    if (label.startsWith('dungeon')) assert.equal(air, cols, `${label}: the slab's top all round the edge`);
   }
   assert.equal(kitGround(kitDesc({ D: 8, ground: false })), null, 'a kit without its ground has none');
   assert.equal(KIT_GROUND_Y, 4);
@@ -547,6 +552,229 @@ function walkSuite(M){
 }
 test('walking across worlds: the universe as the bake answers, a walker taking the bake\'s steps, the plane\'s borders flush, the dungeon\'s doors turned', () => walkSuite(U));
 
+/* ---- the endless lattice (step 5) ------------------------------------------------------
+   endlessOf, districtOf, cellOf, cellsAround, endlessWindow, recentre and worldsToDrop
+   against promises stated without their arithmetic:
+     - the plane's height is the highest ground any cell could bring (given grounds
+       where each term in turn is the highest);
+     - districts against a brute force over the centres three squares round (the core
+       searches two), with the centre written in floats;
+     - every tile a world of its district's kind (or a park), named as the page names
+       it, turned about y, at ×2 only if a kit, the scatter's seeds three;
+     - the disc against a brute force;
+     - a window: every cell of the disc once, every 256 square of it under one ground
+       (a grounded world's footprint or a flat tile), flat under a groundless world,
+       every ground at Y, the cubes inside [0, side) and over y = 0, no overlaps
+       (createUniverse), an unbuilt cell a park, the wanted worlds each once, nearest
+       first; and THE ROLLING ORIGIN: a cell's instances in absolute voxels (at plus
+       the window's offset) are the same in every window that holds it, and the walker's
+       world (universeWorld) answers a box the same in both;
+     - re-centring against a brute force of its rule; the held worlds' drops against
+       theirs.
+   The worlds are stand-ins of the right depth and datum (the real kit and city, a
+   terrain at D = 9 for the dungeon and the scatter), since planeOf asks only that. */
+const GROUNDS = { kit: kitGround(kitDesc({ D: 8 })), city: cityGround(cityDesc({ D: 9 })), dungeon: DG.dungeonGround(DG.dungeonDesc({ D: 9, floors: 3 })), scatter: 195 };
+const TERRAIN9 = shapeWorld('terrain', 9);
+// A file whose content floats: the lopsided 16³ baked 200 up a D = 8 cube.
+const FLOATER = (() => { const store = createStore(); return { store, root: bakeScene(store, EMPTY, 8, [{ world: LOP, at: [40, 200, 40], turn: 0, scale: 0 }]), D: 8 }; })();
+const standIn = (L, t) => t.kind === 'kit' ? { ...KIT, ground: L.grounds.kit } : t.kind === 'city' ? { ...CITY, ground: L.grounds.city }
+  : t.kind === 'file' ? { ...(t.world === 'file:9' ? FLOATER : BALL), ground: null } : { ...TERRAIN9, ground: L.grounds[t.kind] };
+function builtFor(L, win, every = 1){
+  const m = new Map([[U.flatKey(8), flatWorld(8)]]);
+  win.want.forEach((t, n) => { if (n % every === 0) m.set(t.world, standIn(L, t)); });
+  return m;
+}
+// The district by brute force: centres three squares round, in floats.
+function districtOracle(M, L, i, j){
+  const G = L.district, I0 = Math.floor(i / G), J0 = Math.floor(j / G);
+  let best = null;
+  for (let J = J0 - 3; J <= J0 + 3; J++) for (let I = I0 - 3; I <= I0 + 3; I++){
+    const h = hashOf(L.seed, I, J), cx = I * G + h % G + 0.5, cz = J * G + (h >>> 8) % G + 0.5;
+    const d = (i + 0.5 - cx) ** 2 + (j + 0.5 - cz) ** 2;
+    if (!best || d < best.d || (d === best.d && h < best.h)) best = { I, J, h, d };
+  }
+  return best;
+}
+// The core's hash, written out (it's the lattice's definition, not its arithmetic).
+function hashOf(a, b, c){
+  const h2 = (a, b) => {
+    let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 0x632be5ab, 0xc2b2ae35);
+    h = Math.imul(h ^ (h >>> 16), 0x7feb352d); h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+    return (h ^ (h >>> 16)) >>> 0;
+  };
+  return h2(h2(a, b), c);
+}
+function endlessSuite(M){
+  // The plane's height: each term the highest in turn.
+  const base = { kit: 4, city: 8, dungeon: 48, scatter: 100 };
+  assert.equal(M.endlessOf(1, { grounds: base }).Y, 128, 'flat ground\'s centre plane the highest');
+  assert.equal(M.endlessOf(1, { grounds: { ...base, scatter: 195 } }).Y, 195, 'the scatter\'s');
+  assert.equal(M.endlessOf(1, { grounds: { ...base, dungeon: 150 } }).Y, 150, 'the dungeon\'s');
+  assert.equal(M.endlessOf(1, { grounds: { ...base, city: 140 } }).Y, 140, 'the city\'s');
+  assert.equal(M.endlessOf(1, { grounds: { ...base, kit: 90 } }).Y, 180, 'the kit\'s at ×2');
+  assert.equal(M.endlessOf(1, { grounds: base, files: [{ key: 'file:9', world: FLOATER }] }).Y, 200, 'a file\'s content bottom');
+  assert.throws(() => M.endlessOf(0, { grounds: base }), /seed/);
+  assert.throws(() => M.endlessOf(1, { grounds: { kit: 4, city: 8, dungeon: 48 } }), /datum/);
+  const wide = M.endlessOf(1, { grounds: base, files: [{ key: 'file:1', world: { ...KIT, D: 10 } }, { key: 'file:2', world: BALL }] });
+  assert.deepEqual([wide.files, wide.left], [[{ key: 'file:2', D: BALL.D }], 1], 'a file wider than a cell left out');
+  assert.ok(!M.endlessOf(1, { grounds: base }).kinds.some(k => k.kind === 'file'), 'no file districts without files');
+
+  for (const [seed, files] of [[1, []], [7, [{ key: 'file:2', world: BALL }, { key: 'file:9', world: FLOATER }]]]){
+    const L = M.endlessOf(seed, { grounds: GROUNDS, files }), label = `seed ${seed}${files.length ? ' with files' : ''}`;
+    assert.equal(L.Y, files.length ? 200 : 195, `${label}: Y`);
+    // Districts and tiles over a region either side of zero.
+    const kinds = new Map(), worlds = new Map(), byDistrict = new Map();
+    let tiles = 0, parksIn = 0, cellsIn = 0;
+    for (let j = -40; j < 40; j++) for (let i = -40; i < 40; i++){
+      const d = M.districtOf(L, i, j), o = districtOracle(M, L, i, j);
+      assert.deepEqual([d.I, d.J], [o.I, o.J], `${label}: cell ${i},${j}'s district`);
+      const t = M.cellOf(L, i, j);
+      assert.deepEqual(M.cellOf(L, i, j), t, `${label}: cell ${i},${j} the same twice`);
+      const dk = `${d.I},${d.J}`;
+      if (!byDistrict.has(dk)) byDistrict.set(dk, d.kind.kind);
+      assert.equal(byDistrict.get(dk), d.kind.kind, `${label}: district ${dk} one kind`);
+      if (d.kind.kind !== 'park'){ cellsIn++; if (!t) parksIn++; }
+      if (!t){ kinds.set('park', (kinds.get('park') ?? 0) + 1); continue; }
+      tiles++;
+      assert.equal(t.kind, d.kind.kind, `${label}: cell ${i},${j} is its district's kind`);
+      kinds.set(t.kind, (kinds.get(t.kind) ?? 0) + 1);
+      assert.ok(Y_TURNS.includes(t.turn), `${label}: cell ${i},${j} turned ${t.turn}, not about y`);
+      assert.ok(t.scale === 0 || (t.scale === 1 && t.kind === 'kit'), `${label}: cell ${i},${j} (${t.kind}) at scale ${t.scale}`);
+      if (t.kind === 'file') assert.ok(files.some(f => f.key === t.world), `${label}: a file not on the shelf`);
+      else {
+        assert.equal(t.world, `${t.kind}:${t.seed}`, `${label}: ${t.world} named as the page names it`);
+        assert.ok(Number.isInteger(t.seed) && t.seed >= 1 && t.seed <= 0xffff, `${label}: seed ${t.seed}`);
+        assert.equal(t.D, M.ENDLESS_KINDS.find(k => k.kind === t.kind).D, `${label}: ${t.world}'s depth`);
+        if (t.kind === 'scatter') assert.ok([0, 1, 2].some(k => t.seed === (seed + k - 1) % 0xffff + 1), `${label}: scatter seed ${t.seed}`);
+      }
+      const w = worlds.get(t.world);
+      if (w) assert.deepEqual([w.D, w.kind], [t.D, t.kind], `${label}: ${t.world} the same world wherever it's named`);
+      else worlds.set(t.world, t);
+    }
+    for (const k of ['kit', 'city', 'dungeon', 'scatter', 'park', ...(files.length ? ['file'] : [])]) assert.ok(kinds.get(k) > 0, `${label}: no ${k} in 6,400 cells`);
+    assert.ok([...kinds.keys()].every(k => k === 'park' || L.kinds.some(x => x.kind === k)), `${label}: a kind it doesn't have`);
+    assert.ok(parksIn / cellsIn > 0.05 && parksIn / cellsIn < 0.15, `${label}: ${parksIn} of ${cellsIn} cells in built districts are parks`);
+    assert.ok(worlds.size < tiles / 4, `${label}: ${worlds.size} worlds for ${tiles} tiles: they should repeat`);
+    assert.ok(new Set([...worlds.values()].filter(t => t.kind === 'scatter').map(t => t.seed)).size <= 3, `${label}: three scatters at most`);
+    assert.ok(byDistrict.size > 300, `${label}: ${byDistrict.size} districts`);
+
+    // The disc.
+    for (const r of [0, 1, 3, 4]){
+      const got = M.cellsAround([5, -3], r), want = [];
+      for (let dj = -r - 1; dj <= r + 1; dj++) for (let di = -r - 1; di <= r + 1; di++) if (di * di + dj * dj <= r * r + r) want.push(`${5 + di},${-3 + dj}`);
+      assert.deepEqual(got.map(c => `${c[0]},${c[1]}`).sort(), want.sort(), `the disc of ${r}`);
+      for (let n = 1; n < got.length; n++) assert.ok(got[n][2] >= got[n - 1][2], `the disc of ${r}, nearest first`);
+      assert.ok(got.some(c => c[0] === 5 + r) && got.some(c => c[1] === -3 - r), `the disc of ${r} reaches ${r} on the axes`);
+    }
+
+    // Windows.
+    const C = L.cell, r = L.radius, wins = [];
+    for (const [centre, every] of [[[0, 0], 1], [[1, 0], 1], [[3, -2], 1], [[-60, 41], 1], [[0, 0], 2], [[40000, -70000], 1]]){
+      const at = `${label}, centre ${centre}${every > 1 ? ', half built' : ''}`;
+      const first = M.endlessWindow(L, centre, new Map());
+      const built = builtFor(L, first, every), win = M.endlessWindow(L, centre, built);
+      wins.push({ win, built, every });
+      assert.deepEqual(win.origin, [centre[0] - r, centre[1] - r], `${at}: the origin`);
+      assert.deepEqual(win.offset, [win.origin[0] * C, 0, win.origin[1] * C], `${at}: the offset`);
+      assert.ok(win.side >= (2 * r + 1) * C && win.side / 2 < (2 * r + 1) * C, `${at}: side ${win.side}`);
+      assert.deepEqual(win.cells.map(c => `${c.i},${c.j}`), M.cellsAround(centre, r).map(c => `${c[0]},${c[1]}`), `${at}: the disc's cells, nearest first`);
+      // The wanted worlds: each once, in the order of the nearest cell naming it.
+      const wantKeys = [];
+      for (const c of win.cells) if (c.tile && !wantKeys.includes(c.tile.world)) wantKeys.push(c.tile.world);
+      assert.deepEqual(win.want.map(t => t.world), wantKeys, `${at}: the wanted worlds`);
+      for (const c of win.cells) assert.equal(c.built, !!c.tile && built.has(c.tile.world), `${at}: cell ${c.i},${c.j} built`);
+      // createUniverse takes it: no overlaps; every cube in [0, side) and over 0.
+      const u = M.createUniverse(built, win.instances);
+      for (const x of u.instances) for (let a = 0; a < 3; a++) assert.ok(x.cube.lo[a] >= 0 && x.cube.hi[a] <= win.side, `${at}: ${x.world}'s cube on axis ${a}`);
+      // Every 256 square of every cell under one ground, flat under a groundless world,
+      // every ground at Y; an unbuilt cell four flat tiles.
+      const cover = new Map(), F = 256;
+      const mark = (x, z, s, what) => { for (let b = z; b < z + s; b += F) for (let a = x; a < x + s; a += F){ const k = `${a},${b}`; assert.ok(!cover.has(k), `${at}: ${k} under ${cover.get(k)} and ${what}`); cover.set(k, what); } };
+      for (const x of u.instances){
+        const w = built.get(x.world), side = 2 ** (w.D + x.scale);
+        if (x.world === U.flatKey(8)){ assert.equal(x.at[1] + U.flatGround(8), L.Y, `${at}: flat ground at Y`); mark(x.at[0], x.at[2], side, x.world); continue; }
+        if (w.ground != null){ assert.equal(x.at[1] + w.ground * 2 ** x.scale, L.Y, `${at}: ${x.world}'s ground at Y`); mark(x.at[0], x.at[2], side, x.world); }
+        else {
+          assert.equal(Math.floor(x.content.lo[1]), L.Y, `${at}: ${x.world} stands on the plane`);
+          for (let b = x.at[2]; b < x.at[2] + side; b += F) for (let a = x.at[0]; a < x.at[0] + side; a += F) assert.ok(u.instances.some(f => f.world === U.flatKey(8) && f.at[0] <= a && a < f.at[0] + F * 1 && f.at[2] <= b && b < f.at[2] + F), `${at}: no flat ground under ${x.world} at ${a},${b}`);
+        }
+      }
+      for (const c of win.cells){
+        const x0 = (c.i - win.origin[0]) * C, z0 = (c.j - win.origin[1]) * C;
+        for (let b = z0; b < z0 + C; b += F) for (let a = x0; a < x0 + C; a += F) assert.ok(cover.has(`${a},${b}`), `${at}: cell ${c.i},${c.j} has a hole at ${a},${b}`);
+        if (!c.built){
+          const inCell = u.instances.filter(x => x.at[0] >= x0 && x.at[0] < x0 + C && x.at[2] >= z0 && x.at[2] < z0 + C);
+          assert.ok(inCell.length === 4 && inCell.every(x => x.world === U.flatKey(8)), `${at}: unbuilt cell ${c.i},${c.j} isn't a park`);
+        }
+      }
+      assert.equal(cover.size, win.cells.length * 4, `${at}: covered beyond its cells`);
+    }
+    // The rolling origin: a cell's instances in absolute voxels, the same in every window holding it.
+    const absOf = ({ win }) => {
+      const m = new Map();
+      for (const x of win.instances){
+        const a = [x.at[0] + win.offset[0], x.at[1], x.at[2] + win.offset[2]], k = `${Math.floor(a[0] / C)},${Math.floor(a[2] / C)}`;
+        if (!m.has(k)) m.set(k, []);
+        m.get(k).push(`${x.world}@${a}/${x.turn}/${x.scale}`);
+      }
+      return m;
+    };
+    const A = absOf(wins[0]), B = absOf(wins[1]), Cc = absOf(wins[2]);
+    let shared = 0;
+    for (const [k, list] of A) for (const other of [B, Cc]) if (other.has(k)){ shared++; assert.deepEqual(other.get(k), list, `${label}: cell ${k} moved with the origin`); }
+    assert.ok(shared > 40, `${label}: ${shared} cells shared`);
+    // And the walker's world answers a box the same in both (universeWorld over each window).
+    const wa = M.universeWorld(M.createUniverse(wins[0].built, wins[0].win.instances), wins[0].win.side);
+    const wb = M.universeWorld(M.createUniverse(wins[1].built, wins[1].win.instances), wins[1].win.side);
+    const d = [wins[0].win.offset[0] - wins[1].win.offset[0], 0, wins[0].win.offset[2] - wins[1].win.offset[2]], rand = seeded(seed);
+    let solid = 0;
+    for (let n = 0; n < 3000; n++){
+      // Absolute cells −2…2 on x and z are in both windows (centres 0,0 and 1,0, radius 4).
+      const lo = [(-2 + rand() * 5) * C, L.Y - 40 + rand() * 120, (-2 + rand() * 5) * C].map(Math.floor), s = [1 + Math.floor(rand() * 6), 1 + Math.floor(rand() * 6), 1 + Math.floor(rand() * 6)];
+      const la = lo.map((v, a) => v - wins[0].win.offset[a]), lb = la.map((v, a) => v + d[a]);
+      const ha = la.map((v, a) => v + s[a]), hb = lb.map((v, a) => v + s[a]), ga = wa.solid(la, ha);
+      assert.equal(wb.solid(lb, hb), ga, `${label}: the box at ${lo} answered differently in the two windows`);
+      solid += ga;
+    }
+    assert.ok(solid > 300 && solid < 2700, `${label}: ${solid} of 3,000 boxes solid`);
+
+    // Re-centring against its rule written out.
+    const win = wins[2].win, m = L.margin;
+    for (let n = 0; n < 4000; n++){
+      const eye = [rand() * win.side * 0.6, 300, rand() * win.side * 0.6], got = M.recentre(L, win, eye);
+      const cell = [win.origin[0] + Math.floor(eye[0] / C), win.origin[1] + Math.floor(eye[2] / C)];
+      const lo = [(win.centre[0] - win.origin[0]) * C - m, (win.centre[1] - win.origin[1]) * C - m];
+      const near = eye[0] >= lo[0] && eye[0] < lo[0] + C + 2 * m && eye[2] >= lo[1] && eye[2] < lo[1] + C + 2 * m;
+      assert.deepEqual(got, near ? win.centre : cell, `${label}: re-centring at ${eye}`);
+    }
+    const x0 = (win.centre[0] - win.origin[0]) * C;
+    assert.deepEqual(M.recentre(L, win, [x0 + C + m - 1, 0, (win.centre[1] - win.origin[1]) * C + 1]), win.centre, `${label}: the margin`);
+    assert.deepEqual(M.recentre(L, win, [x0 + C + m, 0, (win.centre[1] - win.origin[1]) * C + 1]), [win.centre[0] + 1, win.centre[1]], `${label}: past it`);
+    assert.deepEqual(M.cellAt(L, [-1, 7, 513]), [-1, 1], 'cellAt');
+  }
+
+  // The held worlds' drops.
+  const rand = seeded(77);
+  for (let n = 0; n < 400; n++){
+    const held = Array.from({ length: 1 + Math.floor(rand() * 20) }, (_, k) => ({ key: 'w' + k, bytes: 1 + Math.floor(rand() * 100), seen: Math.floor(rand() * 10) }));
+    const want = new Set(held.filter(() => rand() < 0.3).map(h => h.key)), budget = Math.floor(rand() * 1000);
+    const drop = M.worldsToDrop(held, want, budget), dropped = new Set(drop), total = held.reduce((a, h) => a + h.bytes, 0);
+    const left = held.filter(h => !dropped.has(h.key)), rest = left.reduce((a, h) => a + h.bytes, 0);
+    assert.equal(dropped.size, drop.length, 'a world dropped once');
+    for (const k of drop) assert.ok(!want.has(k), 'a wanted world dropped');
+    const coldLeft = left.filter(h => !want.has(h.key));
+    if (rest > budget) assert.equal(coldLeft.length, 0, 'over budget with an unwanted world kept');
+    if (total <= budget) assert.equal(drop.length, 0, 'dropped under budget');
+    if (drop.length){
+      const last = held.find(h => h.key === drop[drop.length - 1]);
+      assert.ok(rest + last.bytes > budget, 'dropped one too many');
+      const newest = Math.max(...drop.map(k => held.find(h => h.key === k).seen));
+      for (const h of coldLeft) assert.ok(h.seen >= newest, 'a newer world dropped before an older one');
+    }
+  }
+}
+test('the endless lattice: the plane\'s height, districts by brute force, tiles, the disc, windows covered and at Y, the rolling origin, re-centring, the held worlds', () => endlessSuite(U));
+
 /* ---- mutants ------------------------------------------------------------------------- */
 const MUTANTS = [
   ['toLocal: the flip on the wrong axis', 'out[f.P[i]] = f.fl[i] ? f.R - w : w;', 'out[i] = f.fl[i] ? f.R - w : w;'],
@@ -569,7 +797,7 @@ const MUTANTS = [
   ['plane: worlds a voxel high', "at: [p.x, Y - p.lift, p.z]", "at: [p.x, Y - p.lift + 1, p.z]"],
   ['plane: no flat ground under groundless worlds', 'if (p.grounded) feet.push(', 'feet.push('],
   ['plane: flat ground a voxel high', "instances.push({ world: flatKey(k), at: [x, Y - flatGround(k), z], turn: 0, scale: 0 });", "instances.push({ world: flatKey(k), at: [x, Y - flatGround(k) + 1, z], turn: 0, scale: 0 });"],
-  ['plane: flat tiles of one unit only', 'if (inside(x, z, s) && !meets(x, z, s)){', 'if (s === unit && inside(x, z, s) && !meets(x, z, s)){'],
+  ['plane: flat tiles of one unit only', 'if (inside(x, z, s) && !meets(x, z, s) &&', 'if (s === unit && inside(x, z, s) && !meets(x, z, s) &&'],
   ['plane: Y under the flat tiles', 'for (const [, , k] of squares) Y = Math.max(Y, flatGround(k));', ''],
   ['plane: Y under the worlds', 'for (const p of placed) Y = Math.max(Y, p.lift);', ''],
   ['flatGround: the cube\'s quarter', 'export const flatGround = k => 2 ** (k - 1);', 'export const flatGround = k => 2 ** (k - 2);'],
@@ -589,6 +817,30 @@ const MUTANTS = [
   ['holes: the first copy\'s only', 'if (!memo.has(inst.world)) memo.set(', 'if (memo.has(inst.world)) continue; else memo.set('],
   ['holes: y and z swapped', 'out.push([b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[1], b.hi[2]]);', 'out.push([b.lo[0], b.lo[1], b.lo[2], b.hi[0], b.hi[2], b.hi[1]]);'],
   ['tint: one hue', 'const kind = key.slice(0, key.indexOf(\':\')), base = TINT_KIND[kind] ?? TINT_KIND.file;', 'const kind = key.slice(0, key.indexOf(\':\')), base = TINT_KIND.file;'],
+  // The endless lattice (step 5).
+  ['plane: a given Y ignored', '    Y = fixedY;\n', '\n'],
+  ['plane: flatMax ignored', '!meets(x, z, s) && Math.log2(s) <= flatMax)', '!meets(x, z, s))'],
+  ['endless: Y without the kit at ×2', 'Y = Math.max(Y, 2 * grounds.kit);', 'Y = Math.max(Y, grounds.kit);'],
+  ['endless: Y without the files', 'if (b) Y = Math.max(Y, Math.floor(b.lo[1]));', 'if (b) Y = Math.max(Y, 0);'],
+  ['endless: a file of any width', 'fit = files.filter(f => 2 ** f.world.D <= C)', 'fit = files.filter(f => 2 ** f.world.D <= 4 * C)'],
+  ['districts: ties to the larger hash', '(d === best.d && h < best.h)', '(d === best.d && h > best.h)'],
+  ['districts: centres unjittered on z', 'cz = 2 * (J * G + (h >>> 8) % G) + 1;', 'cz = 2 * (J * G + h % G) + 1;'],
+  ['cells: no parks in districts', 'if (K.kind === \'park\' || h % L.park === 0) return null;', 'if (K.kind === \'park\') return null;'],
+  ['cells: turns off y', 'const turn = Y_TURNS[(h >>> 4) & 3],', 'const turn = (h >>> 4) & 3,'],
+  ['cells: any kind at ×2', "const scale = K.kind === 'kit' && ((h >>> 16) & 3) === 0 ? 1 : 0;", 'const scale = ((h >>> 16) & 3) === 0 ? 1 : 0;'],
+  ['cells: scatters by the district', 'wrapSeed(L.seed + (d.base + pick) % SCATTER_SEEDS)', 'wrapSeed(d.base + pick)'],
+  ['cells: no pool, a seed a cell', 'pick = (h >>> 8) % (K.pool ?? 1);', 'pick = (h >>> 8) % 60000;'],
+  ['disc: a square', 'if (d <= r * r + r) out.push(', 'if (true) out.push('],
+  ['window: the origin not rolled', 'origin = [centre[0] - r, centre[1] - r]', 'origin = [-r, -r]'],
+  ['window: unbuilt cells empty', 'instances.push({ world: fk, at: [x0 + a, L.Y - flatGround(L.flatK), z0 + b], turn: 0, scale: 0 });', ';'],
+  ['window: a wanted world twice', 'if (tile && !named.has(tile.world)){ named.add(tile.world); want.push(tile); }', 'if (tile){ named.add(tile.world); want.push(tile); }'],
+  ['window: z by i', 'z0 = (j - origin[1]) * C', 'z0 = (i - origin[0]) * C'],
+  ['window: the side a cell short', 'while (side < (2 * r + 1) * C) side *= 2;', 'while (side < 2 * r * C) side *= 2;'],
+  ['recentre: no margin', 'const C = L.cell, m = L.margin;', 'const C = L.cell, m = 0;'],
+  ['recentre: the cell from y', 'win.origin[1] + Math.floor(eye[2] / C)]', 'win.origin[1] + Math.floor(eye[1] / C)]'],
+  ['held: a wanted world dropped', 'const cold = held.filter(h => !want.has(h.key))', 'const cold = held.filter(h => true)'],
+  ['held: the newest dropped first', 'sort((a, b) => a.seen - b.seen ||', 'sort((a, b) => b.seen - a.seen ||'],
+  ['held: one too many', 'if (total <= budget) break;', 'if (total < 0) break;'],
 ];
 test('every mutant of universe-core.js is caught', async t => {
   const src = readFileSync(new URL('../universe-core.js', import.meta.url), 'utf8');
@@ -601,7 +853,7 @@ test('every mutant of universe-core.js is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace(/from '\.\/([a-z-]+\.js)'/g, (_, f) => `from '${href(f)}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [framesSuite, universeSuite, planeSuite, demoSuite, walkSuite]){
+      for (const suite of [framesSuite, universeSuite, planeSuite, demoSuite, walkSuite, endlessSuite]){
         try { suite(M); } catch (e){ caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);

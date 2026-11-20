@@ -28,6 +28,7 @@ import { createWorld, selectChunks, coverOf, childrenOf, keyOf, createStreamer, 
          createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH, chooseKinds, chunkFootprint,
          stampOf, createPaint, createTailer, selectForest, coverForest, forestKey } from '../stream-core.js';
 import { createUniverse } from '../universe-core.js';
+import * as U from '../universe-core.js';
 import { applyG, INV } from '../dag-core.js';
 import { aimAt, boxOf, createEditLog, createBlockTable, editedField, BREAK, place } from '../edit-core.js';
 import { buildClay, clayDesc } from '../clay-core.js';
@@ -2497,4 +2498,166 @@ const FOREST_MUTANTS = [
 ];
 const forestSuite = M => { forestCutSuite(M); forestCoverSuite(M); forestStreamSuite(M); };
 test('every mutant of the forest (cut, cover, streamer) is caught', t => roadMutants(t, forestSuite, FOREST_MUTANTS, 'forest'));
+
+/* ---- another universe, kept (setUniverse's `keep`, universe-plan step 5) -----------------
+   The endless lattice swaps its universe whenever the window re-centres or a world
+   lands, and must never flush. Held by hand:
+     - a world kept (same key, store, root, D) keeps every entry, the same objects;
+     - a world gone or changed under its key loses its entries at once, and its jobs
+       out and its results waiting: a result for the old world never lands in the new
+       one, even when the key comes back at once with another store;
+     - the revision stays, the pins are the new universe's tops, and it rests to the
+       new forest's leaves;
+   and in flight: windows of endless:1 (universe-core's endlessWindow, radius 2) flown
+   from cell 0,0 four cells over and back, worlds landing 40 frames after a window
+   first wants them, the eye in each window's coordinates (the rolling origin), every
+   frame held by frameChecker, every swap keeping its kept worlds' entries, never an
+   entry of a world the universe hasn't got, and resting to the leaves at the end. */
+const keepWorlds = () => {
+  const w = forestWorlds();
+  return { sphere: w.get('sphere'), blob: w.get('blob'), terrain: w.get('terrain'), ball: shapeWorld('sphere', 7), blob2: shapeWorld('blob', 7) };
+};
+function keepRest(st, runners, eye, frames = 300){
+  for (let i = 0; i < frames; i++){
+    st.update(eye);
+    for (let j; (j = st.nextJob());) st.complete(j, runners(j));
+    st.service();
+  }
+}
+function keepSuite(M){
+  const K = keepWorlds(), snaps = new Map(), runnerOf = new Map();
+  const runOn = (w, job) => {
+    if (!runnerOf.has(w)) runnerOf.set(w, createJobRunner(worldSnapshot(w.store, w.root, w.D, { counts: createCounts(w.store) })));
+    return runnerOf.get(w)(job);
+  };
+  const u1w = new Map([['sphere', K.sphere], ['blob', K.blob], ['terrain', K.terrain]]);
+  const u1 = createUniverse(u1w, [{ world: 'sphere', at: [0, 0, 0] }, { world: 'blob', at: [300, 0, 0], turn: 13 }, { world: 'terrain', at: [0, 0, 600] }]);
+  const eye = [150.37, 90.21, 300.53];
+  const st = M.createStreamer({ now: () => 0, keepRecords: false });
+  // Not a universe yet: keep is a fresh start.
+  const r0 = st.S.revision;
+  st.setUniverse(u1, { keep: true });
+  assert.equal(st.S.revision, r0 + 1, 'keep with no universe before: a new revision');
+  let worlds = u1w;
+  keepRest(st, j => runOn(worlds.get(j.world), j), eye);
+  const S = st.S, rev = S.revision, before = new Map(S.cache);
+  assert.ok([...before.values()].some(e => e.world === 'terrain') && [...before.values()].some(e => e.world === 'blob'), 'terrain and blob resident');
+  // A job for the terrain out, and one done and waiting: leave the eye, so the cut wants more.
+  const far = [600.13, 400.77, 900.29];
+  st.update(far);
+  const out = [];
+  for (let j; (j = st.nextJob());) out.push(j);
+  const tOut = out.filter(j => j.world === 'terrain');
+  assert.ok(tOut.length >= 2, `only ${tOut.length} terrain jobs out`);
+  const waiting = tOut[0], flying = tOut[1];
+  st.complete(waiting, runOn(K.terrain, waiting));
+  assert.ok(S.results.some(r => r.job === waiting), 'a terrain result waiting');
+  // The swap: the sphere moved (kept), the blob another store under its key (changed),
+  // the terrain gone and then back at once as another world, a ball new.
+  worlds = new Map([['sphere', K.sphere], ['blob', K.blob2], ['terrain', K.ball], ['ball', K.ball]]);
+  const u2 = createUniverse(worlds, [{ world: 'sphere', at: [512, 0, 0], turn: 41 }, { world: 'blob', at: [0, 0, 0] }, { world: 'terrain', at: [0, 0, 512] }, { world: 'ball', at: [512, 0, 512] }]);
+  st.setUniverse(u2, { keep: true });
+  assert.equal(S.revision, rev, 'keep: the revision stays');
+  for (const [k, e] of before){
+    if (e.world === 'sphere') assert.equal(S.cache.get(k), e, `keep: ${k} kept, the same entry`);
+    else assert.ok(!S.cache.has(k), `keep: ${k} of a world gone or changed still resident`);
+  }
+  for (const e of S.cache.values()) assert.equal(e.world, 'sphere', 'keep: only the kept world\'s entries');
+  let bytes = 0;
+  for (const e of S.cache.values()) bytes += e.bytes;
+  assert.equal(S.cacheBytes, bytes, 'keep: the bytes are the entries\'');
+  assert.ok(!S.results.some(r => r.job.world === 'terrain') && !S.pending.has(flying.key), 'keep: the old terrain\'s jobs forgotten');
+  assert.deepEqual([...S.pins].sort(), [...worlds.keys()].map(k => forestKey(k, keyOf(createWorld(worlds.get(k).store, worlds.get(k).root, worlds.get(k).D).top, 0, 0, 0))).sort(), 'keep: the new tops pinned');
+  // The old terrain's job lands now, into a key that's back with another world: dropped.
+  st.update(eye);
+  st.complete(flying, runOn(K.terrain, flying));
+  assert.ok(!S.results.some(r => r.job === flying), 'keep: a gone world\'s result taken');
+  // Rest: the new forest's leaves, every entry its own world's.
+  keepRest(st, j => runOn(worlds.get(j.world), j), eye);
+  assert.equal(st.frame.holes.length, 0, 'keep: at rest, no holes');
+  for (const [i, t] of st.sel.trees.entries())
+    assert.deepEqual(st.frame.trees[i].draw.map(d => d.key).sort(), t.sel.leaves.map(l => l.key).sort(), `keep: at rest, tree ${i} draws its leaves`);
+  for (const e of S.cache.values()){
+    const w = worlds.get(e.world);
+    assert.ok(w, `keep: ${e.key} of a world the universe hasn't got`);
+    assert.equal(e.root, w.root, `keep: ${e.key} built from another world's root`);
+    assert.equal(e.stamp[0], walkTo(w.store, w.root, w.D, e.lod, e.x, e.y, e.z), `keep: ${e.key}'s stamp isn't its world's node`);
+  }
+  // Without keep, a flush as before.
+  st.setUniverse(u2);
+  assert.ok(S.revision === rev + 1 && S.cache.size === 0, 'no keep: a new revision and an empty cache');
+}
+test('another universe kept: kept worlds keep their entries, gone and changed ones lose theirs and their jobs, one revision', () => keepSuite({ createStreamer }));
+
+test('a flight across endless windows: re-centred, worlds landing, the eye in each window\'s coordinates, no flush, every invariant', () => {
+  const L = { ...U.endlessOf(1, { grounds: { kit: 4, city: 8, dungeon: 48, scatter: 195 } }), radius: 2 };
+  // Stand-ins of each kind's depth: the planeOf layout asks D and ground only.
+  const stand = { 8: shapeWorld('sphere', 8), 9: shapeWorld('terrain', 9) };
+  const flat = buildClay(clayDesc({ D: 8, lump: 0, ground: true }));
+  const built = new Map([[U.flatKey(8), { store: flat.store, root: flat.root, D: 8, ground: 128 }]]), snaps = new Map(), firstWanted = new Map();
+  const snapOf = new Map();
+  const snapFor = w => { if (!snapOf.has(w.store)) snapOf.set(w.store, worldSnapshot(w.store, w.root, w.D, { counts: createCounts(w.store) })); return snapOf.get(w.store); };
+  snaps.set(U.flatKey(8), snapFor(built.get(U.flatKey(8))));
+  let win = null, swaps = 0, recentres = 0, landings = 0, f0 = 0;
+  const install = st => {
+    const u = createUniverse(built, win.instances);
+    const was = new Map(st.S.cache), rev = st.S.revision;
+    st.setUniverse(u, { keep: swaps > 0 });
+    swaps++;
+    if (swaps > 1){
+      assert.equal(st.S.revision, rev, `swap ${swaps}: a new revision`);
+      for (const [k, e] of was) if (u.worlds.has(e.world)) assert.equal(st.S.cache.get(k), e, `swap ${swaps}: ${k} not kept`);
+    }
+    for (const e of st.S.cache.values()) assert.ok(u.worlds.has(e.world), `swap ${swaps}: ${e.key} of a world it hasn't got`);
+  };
+  const C = L.cell, Y = L.Y;
+  // Absolute: from over cell 0,0 four cells along x and one along z, and back.
+  const A = [C * 0.5 + 0.37, Y + 260.21, C * 0.5 + 0.53], B = [C * 4.5 + 0.13, Y + 230.77, C * 1.5 + 0.29], wait = 3000, speed = 700;
+  const leg = Math.hypot(B[0] - A[0], B[1] - A[1], B[2] - A[2]) / speed * 1000;
+  const outPath = waitThen(wait, A, B, speed), backPath = waitThen(wait + leg + 1500, B, A, speed);
+  const path = t => t < wait + leg + 1500 ? outPath(t) : backPath(t);
+  const stopAt = wait + 2 * leg + 1500;
+  const sim = createSim({ universe: createUniverse(built, []), snaps });
+  const rebase = (f, st, abs) => {
+    if (!win){ win = U.endlessWindow(L, U.cellAt(L, abs), built); install(st); }
+    let local = abs.map((v, a) => v - win.offset[a]);
+    const centre = U.recentre(L, win, local);
+    // Worlds land 40 frames after a window first wants them.
+    let landed = false;
+    for (const t of win.want){
+      if (!firstWanted.has(t.world)) firstWanted.set(t.world, f);
+      if (!built.has(t.world) && f - firstWanted.get(t.world) >= 40){
+        const w = { ...stand[t.D], ground: L.grounds[t.kind] };
+        built.set(t.world, w); snaps.set(t.world, snapFor(w)); landed = true; landings++;
+      }
+    }
+    if (centre !== win.centre || landed){
+      if (centre !== win.centre) recentres++;
+      win = U.endlessWindow(L, centre, built);
+      install(st);
+      local = abs.map((v, a) => v - win.offset[a]);
+    }
+    return local;
+  };
+  const { log, st } = sim.fly({ cost: TEST_COST, path, rebase, frames: Math.ceil(stopAt / 16.7) + 900, jobScale: 2,
+                                check: frameChecker('endless', { noHolesAfterTop: false, coloured: false }) });
+  assert.ok(recentres >= 6, `only ${recentres} re-centres`);
+  assert.ok(landings >= 10, `only ${landings} worlds landed`);
+  const after = log.findIndex(r => r.t > stopAt + 1000);
+  assert.ok(converged(log.slice(after)) >= 0, 'no rest after the flight');
+  for (const [i, t] of st.sel.trees.entries())
+    assert.deepEqual(st.frame.trees[i].draw.map(d => d.key).sort(), t.sel.leaves.map(l => l.key).sort(), `tree ${i} at rest`);
+  // Back where it started: the window round cell 0,0 again.
+  assert.deepEqual(win.centre, [0, 0], 'back at cell 0,0');
+});
+const KEEP_MUTANTS = [
+  ['keep: a flush anyway', '    if (!old) reset();\n', '    reset();\n'],
+  ['keep: every world made again', 'worlds.set(k, was && was.store === w.store && was.root === w.root && was.D === w.D ? was : createWorld(w.store, w.root, w.D));', 'worlds.set(k, createWorld(w.store, w.root, w.D));'],
+  ['keep: a changed world kept', 'const gone = k => !worlds.has(k) || worlds.get(k) !== old.get(k);', 'const gone = k => !worlds.has(k);'],
+  ['keep: gone worlds\' entries kept', 'if (gone(e.world)){ dispose(e);', 'if (false){ dispose(e);'],
+  ['keep: gone worlds\' jobs kept', 'for (const [key, j] of S.pending) if (gone(j.world)) S.pending.delete(key);', ''],
+  ['keep: gone worlds\' results kept', 'S.results = S.results.filter(r => !gone(r.job.world));', ''],
+  ['keep: the old pins', '    S.pins = new Set();\n    for (const inst of u.instances){', '    if (!old) S.pins = new Set();\n    for (const inst of u.instances){'],
+];
+test('every mutant of the kept universe is caught', t => roadMutants(t, keepSuite, KEEP_MUTANTS, 'keep'));
 

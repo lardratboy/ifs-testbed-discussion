@@ -211,17 +211,20 @@ export const flatKey = k => 'flat:' + k;
            the unit)
    opts    cols; cell, the cell's side (default the largest world's); gap
            between cells (default 0, worlds touching when they fill their
-           cell); unit (FLAT_UNIT); flat (true: fill the plane)
+           cell); unit (FLAT_UNIT); flat (true: fill the plane); Y, a
+           plane's height given (it throws if a ground stands higher); flatMax,
+           the largest flat tile's k (the endless lattice's 8, step 5)
    Returns { instances (the tiles', then the flat ones), flats (the flat
    worlds' k, sorted), Y (the plane's height), size: [x, z] }. A grounded
    world must keep up up (keepsUp) and fill whole units; the cell and the gap
    must be whole units, so the fill comes out in tiles of 2^k ≥ unit with
    nothing left over. Each flat tile is the largest aligned square that
    meets no grounded world's footprint, a quadtree over the plane. */
-export function planeOf(worlds, tiles, { cols, cell = null, gap = 0, unit = FLAT_UNIT, flat = true } = {}){
+export function planeOf(worlds, tiles, { cols, cell = null, gap = 0, unit = FLAT_UNIT, flat = true, Y: fixedY = null, flatMax = Infinity } = {}){
   const map = worlds instanceof Map ? worlds : new Map(Object.entries(worlds));
   if (!Number.isInteger(cols) || cols < 1) throw new RangeError(`planeOf: cols ${cols}`);
   if (flat && unit < FLAT_UNIT) throw new RangeError(`planeOf: flat ground comes in tiles of ${FLAT_UNIT} or more (clay's smallest world), so the unit can't be ${unit}`);
+  if (flat && 2 ** flatMax < unit) throw new RangeError(`planeOf: flat tiles of at most 2^${flatMax} can't fill units of ${unit}`);
   const placed = tiles.map((t, n) => {
     const w = map.get(t.world);
     if (!w) throw new Error(`planeOf: tile ${n} names a world '${t.world}' it doesn't have`);
@@ -259,7 +262,7 @@ export function planeOf(worlds, tiles, { cols, cell = null, gap = 0, unit = FLAT
     const inside = (x, z, s) => x + s <= size[0] && z + s <= size[1];
     const fill = (x, z, s) => {
       if (x >= size[0] || z >= size[1]) return;
-      if (inside(x, z, s) && !meets(x, z, s)){ squares.push([x, z, Math.log2(s)]); return; }
+      if (inside(x, z, s) && !meets(x, z, s) && Math.log2(s) <= flatMax){ squares.push([x, z, Math.log2(s)]); return; }
       if (s === unit) return;         // under a grounded world: whole units, so never half
       const h = s / 2;
       fill(x, z, h); fill(x + h, z, h); fill(x, z + h, h); fill(x + h, z + h, h);
@@ -267,10 +270,16 @@ export function planeOf(worlds, tiles, { cols, cell = null, gap = 0, unit = FLAT
     fill(0, 0, S);
   }
   /* The plane's height: as low as every world's ground and every flat tile's
-     centre plane allow, so nothing sits below y = 0. */
+     centre plane allow, so nothing sits below y = 0. Or a height given
+     (`Y`, the endless lattice's, step 5), which must allow them: a cell laid
+     out alone must meet its neighbours, whatever's in them. */
   let Y = 0;
   for (const p of placed) Y = Math.max(Y, p.lift);
   for (const [, , k] of squares) Y = Math.max(Y, flatGround(k));
+  if (fixedY != null){
+    if (Y > fixedY) throw new RangeError(`planeOf: a ground at ${Y} above its cube's bottom won't stand on a plane at ${fixedY}`);
+    Y = fixedY;
+  }
   const instances = placed.map(p => ({ world: p.t.world, at: [p.x, Y - p.lift, p.z], turn: p.turn, scale: p.scale }));
   for (const [x, z, k] of squares) instances.push({ world: flatKey(k), at: [x, Y - flatGround(k), z], turn: 0, scale: 0 });
   return { instances, flats: [...new Set(squares.map(q => q[2]))].sort((a, b) => a - b), Y, size };
@@ -321,7 +330,7 @@ export function demoUniverse(seed = 1, files = []){
    0 and 1, where a world is seen close and its own colours are what matter,
    then 0.15 a lod to 0.45. */
 export const TINT_FROM = 2, TINT_MAX = 0.45;
-const TINT_KIND = { kit: [0.95, 0.55, 0.25], city: [0.3, 0.55, 0.95], scatter: [0.35, 0.85, 0.4], flat: [0.6, 0.6, 0.6], file: [0.75, 0.45, 0.9] };
+const TINT_KIND = { kit: [0.95, 0.55, 0.25], city: [0.3, 0.55, 0.95], scatter: [0.35, 0.85, 0.4], flat: [0.6, 0.6, 0.6], file: [0.75, 0.45, 0.9], dungeon: [0.85, 0.3, 0.3] };
 export function tintOf(key){
   const kind = key.slice(0, key.indexOf(':')), base = TINT_KIND[kind] ?? TINT_KIND.file;
   let h = 0;
@@ -330,3 +339,180 @@ export function tintOf(key){
   return base.map(v => Math.min(1, Math.max(0, v + j)));
 }
 export const tintAt = lod => lod < TINT_FROM ? 0 : Math.min(TINT_MAX, 0.15 * (lod - TINT_FROM + 1));
+
+/* ---- the endless lattice (step 5) -----------------------------------------------------
+   universe-plan step 5: "a lattice of worlds could support what seems like endless".
+   `endless:<seed>` has no list of worlds. The plane is cut into square CELLS of 512
+   (the city's, the scatter's and the dungeon's side, two D = 8 kits' or one at ×2),
+   numbered (i, j) over all the integers, and a cell's world is a function of
+   (seed, i, j) alone (cellOf), so the same seed makes the same universe whichever
+   way you fly in, for as long as you fly.
+
+   DISTRICTS, from a slow field: a jittered grid of district centres, one every
+   DISTRICT cells each way, each cell in the district of the nearest centre (integer
+   squared distances, ties by hash, so every engine agrees). A district has a kind
+   (kits, cities, dungeons, the scatter, a park, the shelf's files) and a base seed;
+   its cells draw their worlds from a POOL of a few seeds around the base, so a
+   district repeats its worlds, turned about y, and instancing earns its keep: a
+   world built once is drawn by every cell that names it. One cell in ten is a park.
+   The scatter, the costly one (0.9 s to build in Node, 35,000 nodes), has three
+   seeds in the whole universe.
+
+   THE PLANE'S HEIGHT is fixed for the whole lattice (endlessOf's Y): the highest
+   ground any cell could bring (each kind's datum, the kit's at ×2, a file's content
+   bottom, the flat tiles' centre plane), so a cell laid out alone always meets its
+   neighbours, and a world arriving never moves the others. Flat ground is one world,
+   flat:8, in tiles of 256 (planeOf's flatMax): a park is four of them.
+
+   THE WINDOW (endlessWindow) is what the page installs: the cells within `radius` of a
+   centre cell (a disc), laid out by planeOf one cell at a time, in coordinates whose
+   origin is the window's low corner cell, `radius` cells below the centre on x and z.
+   So every coordinate the page holds is under (2·radius + 1)·512 across, whatever
+   cell you're in: the eye's origin rolls with it (universe-plan §7 step 5), and the
+   walker's universeWorld, whose side stops at 2^22, always holds it. A cell whose
+   world isn't built yet is laid out as a park, and gets its world when it lands. The
+   window also lists the worlds it wants, nearest first: what to build next.
+
+   RE-CENTRING (recentre) waits until the eye is `margin` voxels past the centre
+   cell's edge, so an eye hovering on a border doesn't re-centre every frame. A new
+   centre moves the origin by whole cells, and the page shifts the eye, the walker and
+   everything else that holds a position by the same whole number of voxels: exact in
+   float64, so nothing on screen moves. `offset` is the origin in absolute voxels,
+   for the link (the eye a link holds is absolute).
+
+   THE WORLDS HELD (worldsToDrop): built worlds stay on the main thread under a byte
+   budget, every one the window wants kept, the rest dropped least recently wanted
+   first, so flying back finds them still built. The chunk workers hold only the
+   window's (stream-pool's updateUniverse). */
+export const ENDLESS = { cell: 512, radius: 4, district: 4, margin: 64, flatK: FLAT_MIN_D, park: 10 };
+/* What a district can be: its weight (out of the weights' sum), the world's depth,
+   and its pool (the seeds its cells draw from). A file district exists only when
+   the lattice has files (endlessOf). */
+export const ENDLESS_KINDS = [
+  { kind: 'kit', weight: 7, D: 8, pool: 3 },
+  { kind: 'city', weight: 6, D: 9, pool: 2 },
+  { kind: 'dungeon', weight: 3, D: 9, pool: 2, floors: 3 },
+  { kind: 'scatter', weight: 2, D: 9, pool: 1 },
+  { kind: 'park', weight: 1 },
+  { kind: 'file', weight: 4 },
+];
+const SEEDS = 0xffff, SCATTER_SEEDS = 3;
+const wrapSeed = s => (s - 1) % SEEDS + 1;
+const hash3 = (a, b, c) => hash(hash(a, b), c);
+
+/* The lattice: seed, the plane's Y, and what its cells draw from.
+     grounds  each kind's datum, from its own core (kitGround, cityGround,
+              dungeonGround, scatterGround at D = 9, which is the same for
+              every seed: the hills are a fixed shape)
+     files    the shelf's worlds it may draw too: [{ key, world: { store,
+              root, D } }]; one wider than a cell is left out */
+export function endlessOf(seed, { grounds, files = [] } = {}){
+  if (ENDLESS.district > 5) throw new RangeError('endless: districtOf searches the squares round a cell\'s own, which is enough only for districts of 5 cells or fewer');
+  if (!Number.isInteger(seed) || seed < 1 || seed > SEEDS) throw new RangeError(`endless: seed ${seed} is outside 1…${SEEDS}`);
+  const C = ENDLESS.cell, fit = files.filter(f => 2 ** f.world.D <= C);
+  for (const k of ['kit', 'city', 'dungeon', 'scatter'])
+    if (!Number.isInteger(grounds?.[k]) || grounds[k] < 0) throw new RangeError(`endless: no datum for the ${k}`);
+  // The highest any cell's ground could stand: the kit's at ×2 too, and each file's content bottom.
+  let Y = flatGround(ENDLESS.flatK);
+  for (const k of ['kit', 'city', 'dungeon', 'scatter']) Y = Math.max(Y, grounds[k]);
+  Y = Math.max(Y, 2 * grounds.kit);
+  for (const f of fit){ const b = worldBox(f.world); if (b) Y = Math.max(Y, Math.floor(b.lo[1])); }
+  const kinds = ENDLESS_KINDS.filter(k => k.kind !== 'file' || fit.length);
+  return { endless: true, seed, Y, grounds: { ...grounds }, files: fit.map(f => ({ key: f.key, D: f.world.D })), left: files.length - fit.length,
+           kinds, weight: kinds.reduce((a, k) => a + k.weight, 0), ...ENDLESS };
+}
+/* The district a cell is in: the nearest jittered centre, in doubled coordinates (a
+   centre and a cell's middle are both odd), ties to the smaller hash. The squares
+   round its own are enough while G ≤ 5: a centre sits at I·G + 0…G − 1 (+ ½), so its
+   own square's is at most (G − 1)·√2 away (√18 at G = 4) and one two squares off at
+   least G + 1 (5). The test's oracle searches three squares round. */
+export function districtOf(L, i, j){
+  const G = L.district, I0 = Math.floor(i / G), J0 = Math.floor(j / G);
+  let best = null;
+  for (let dJ = -1; dJ <= 1; dJ++) for (let dI = -1; dI <= 1; dI++){
+    const I = I0 + dI, J = J0 + dJ, h = hash3(L.seed, I, J);
+    const cx = 2 * (I * G + h % G) + 1, cz = 2 * (J * G + (h >>> 8) % G) + 1;
+    const d = (2 * i + 1 - cx) ** 2 + (2 * j + 1 - cz) ** 2;
+    if (!best || d < best.d || (d === best.d && h < best.h)) best = { I, J, h, d };
+  }
+  let pick = hash3(L.seed ^ 0x2545f491, best.I, best.J) % L.weight, K = L.kinds[0];
+  for (const k of L.kinds){ if (pick < k.weight){ K = k; break; } pick -= k.weight; }
+  return { I: best.I, J: best.J, kind: K, base: hash3(L.seed ^ 0x6a09e667, best.I, best.J) % SEEDS + 1 };
+}
+/* A cell's tile: { world (its key, as the page names the world), kind, seed, D,
+   turn, scale } for planeOf, or null for a park. Keys name everything that makes the
+   world (each kind has one depth here), so two cells naming one key draw one world. */
+export function cellOf(L, i, j){
+  const d = districtOf(L, i, j), K = d.kind, h = hash3(L.seed ^ 0x3c6ef372, i, j);
+  if (K.kind === 'park' || h % L.park === 0) return null;
+  const turn = Y_TURNS[(h >>> 4) & 3], pick = (h >>> 8) % (K.pool ?? 1);
+  if (K.kind === 'file'){
+    const f = L.files[(d.base + (h >>> 8)) % L.files.length];
+    return { world: f.key, kind: 'file', seed: null, D: f.D, turn, scale: 0 };
+  }
+  const seed = K.kind === 'scatter' ? wrapSeed(L.seed + (d.base + pick) % SCATTER_SEEDS) : wrapSeed(d.base + pick);
+  const scale = K.kind === 'kit' && ((h >>> 16) & 3) === 0 ? 1 : 0;
+  return { world: `${K.kind}:${seed}`, kind: K.kind, seed, D: K.D, turn, scale, ...(K.floors ? { floors: K.floors } : {}) };
+}
+// The datum of a tile's world, from the lattice (a file's is null: it stands on its content).
+export const groundOfTile = (L, t) => t.kind === 'file' ? null : L.grounds[t.kind];
+/* The cells within r of a centre, a disc (di² + dj² ≤ r² + r, so the axes reach r),
+   nearest first, then by j and i: a fixed order. */
+export function cellsAround(c, r){
+  const out = [];
+  for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++){
+    const d = di * di + dj * dj;
+    if (d <= r * r + r) out.push([c[0] + di, c[1] + dj, d]);
+  }
+  return out.sort((a, b) => a[2] - b[2] || a[1] - b[1] || a[0] - b[0]);
+}
+/* The window round `centre` (a cell, absolute). `worlds`: the built worlds, key →
+   { D, ground, store, root } as planeOf takes them (a world not in it is laid out
+   as a park, and wanted). Returns { centre, origin (the low corner's cell),
+   offset (the origin in absolute voxels), side (the power of two round the window,
+   for universeWorld, the far plane and the fog), instances (createUniverse's),
+   cells ([{ i, j, tile, built }], nearest first), want (the tiles of the worlds it
+   names, a world once, nearest first) }. */
+export function endlessWindow(L, centre, worlds){
+  const map = worlds instanceof Map ? worlds : new Map(Object.entries(worlds));
+  const r = L.radius, C = L.cell, origin = [centre[0] - r, centre[1] - r], F = 2 ** L.flatK, fk = flatKey(L.flatK);
+  const instances = [], cells = [], want = [], named = new Set();
+  for (const [i, j] of cellsAround(centre, r)){
+    const tile = cellOf(L, i, j), x0 = (i - origin[0]) * C, z0 = (j - origin[1]) * C, built = !!tile && map.has(tile.world);
+    if (tile && !named.has(tile.world)){ named.add(tile.world); want.push(tile); }
+    if (built){
+      const p = planeOf(map, [tile], { cols: 1, cell: C, Y: L.Y, flatMax: L.flatK });
+      for (const x of p.instances) instances.push({ world: x.world, at: [x.at[0] + x0, x.at[1], x.at[2] + z0], turn: x.turn, scale: x.scale });
+    } else {
+      for (let b = 0; b < C; b += F) for (let a = 0; a < C; a += F)
+        instances.push({ world: fk, at: [x0 + a, L.Y - flatGround(L.flatK), z0 + b], turn: 0, scale: 0 });
+    }
+    cells.push({ i, j, tile, built });
+  }
+  let side = 1;
+  while (side < (2 * r + 1) * C) side *= 2;
+  return { centre: centre.slice(), origin, offset: [origin[0] * C, 0, origin[1] * C], side, instances, cells, want };
+}
+// The cell an absolute point is in.
+export const cellAt = (L, p) => [Math.floor(p[0] / L.cell), Math.floor(p[2] / L.cell)];
+/* The window's centre for an eye at `eye` (the window's coordinates): the centre it
+   has, until the eye is more than `margin` past that cell's edge on x or z; then the
+   cell the eye is in. */
+export function recentre(L, win, eye){
+  const C = L.cell, m = L.margin;
+  const x0 = (win.centre[0] - win.origin[0]) * C, z0 = (win.centre[1] - win.origin[1]) * C;
+  if (eye[0] >= x0 - m && eye[0] < x0 + C + m && eye[2] >= z0 - m && eye[2] < z0 + C + m) return win.centre;
+  return [win.origin[0] + Math.floor(eye[0] / C), win.origin[1] + Math.floor(eye[2] / C)];
+}
+/* Which held worlds go: `held` [{ key, bytes, seen }] (seen: when a window last
+   wanted it), `want` the keys the window wants. Every wanted world stays; the
+   others go least recently seen first (ties by key) until the rest fit `budget`
+   bytes. */
+export function worldsToDrop(held, want, budget){
+  let total = 0;
+  for (const h of held) total += h.bytes;
+  const cold = held.filter(h => !want.has(h.key)).sort((a, b) => a.seen - b.seen || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const out = [];
+  for (const h of cold){ if (total <= budget) break; out.push(h.key); total -= h.bytes; }
+  return out;
+}
