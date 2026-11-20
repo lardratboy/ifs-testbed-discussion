@@ -130,6 +130,8 @@ function checkTick(Wd, A, before, log, what, rooms){
 function stateHash(M, A){
   let h = M.mix(A.t, A.N);
   for (const arr of [A.alive, A.size, A.pos, A.vel, A.epoch, A.until]) for (let i = 0; i < arr.length; i++) h = M.mix(h, arr[i]);
+  // The kinds' state (step 4): all at their spawn values in a population of fliers.
+  for (const arr of [A.kind, A.hold, A.heading, A.down, A.goal, A.speed, A.calm]) for (let i = 0; i < arr.length; i++) h = M.mix(h, arr[i]);
   return h;
 }
 
@@ -158,11 +160,13 @@ function leashAt(side, t){
   const u = t / 50;
   return [side / 2 + side * 0.6 * Math.cos(u), side * 0.85 + side * 0.25 * Math.sin(1.7 * u), side / 2 + side * 0.6 * Math.sin(u)].map(v => Math.round(v * ONE));
 }
-function flight(M, world, { N = 80, T = 200, seed = 5, order = 'ident', rooms = true, grid = true, check = null, between = null, fast = false } = {}){
+function flight(M, world, { N = 80, T = 200, seed = 5, order = 'ident', rooms = true, grid = true, check = null, between = null, fast = false, kinds = false } = {}){
   const A = M.createActors(N), side = world.side;
   for (let i = 0; i < N; i++){
     const crowd = i % 2 === 0;
     M.spawnNear(world, A, i, sizeOf(seed, i), seed, crowd ? [side / 2, side * 0.85, side / 2] : [side / 2, side / 2, side / 2], crowd ? 10 : side);
+    // Mixed (step 4): fliers, explorers and vehicles in one crowd, pushing each other.
+    if (kinds) A.kind[i] = i % 3;
   }
   const alive = A.alive.reduce((s, v) => s + v, 0);
   if (alive < N / 2) throw new Error(`only ${alive} of ${N} spawned`);
@@ -559,6 +563,206 @@ function regatherSuite(M){
   if (!A.alive[59]) throw new Error('the dead slot wasn\'t tried');
 }
 
+/* ---- kinds (step 4, asked for 2026-11-19) -------------------------------------------
+   Explorers that crawl along surfaces and vehicles that drive on the ground, held
+   to promises stated without the core's rules:
+   - every move the longest clear one on the dense twin, as a flier's, in a mixed
+     crowd on the four worlds, and the same bytes shuffled, rooms off, on the dense
+     probe and with the brute force's pushes;
+   - contact, exactly: an explorer that HOLDs touches its face (its box 1/256 that
+     way is in rock), and crawls along it, never into it; a vehicle on the ground
+     touches the ground. A vehicle turns one heading at a time, on its own beat;
+   - an explorer climbs a pillar to a point on top (walls, an edge rounded), and a
+     vehicle drives up a step of one and never up a wall of two;
+   - leashed, both come to a point far across flat ground, and unleashed don't;
+   - a population shifted with its world (the rolling origin) ticks to the bytes
+     it would have, shifted. */
+function contactCheck(Wd, A, prev, t, what){
+  for (let i = 0; i < A.N; i++){
+    if (!A.alive[i]) continue;
+    const k = A.kind[i];
+    if (k === 1 && A.hold[i] === 2){
+      const d = A.down[i], ax = d >> 1, s = d & 1 ? -1 : 1;
+      if ((A.heading[i] >> 1) === ax) throw new Error(`${what}: explorer ${i} crawls into its face (heading ${A.heading[i]}, down ${d})`);
+      if (!Wd.solid(...moveBox(A.pos, A.size, i, ax, s))) throw new Error(`${what}: explorer ${i} holds face ${d} and doesn't touch it`);
+    }
+    if (k === 2){
+      if (A.hold[i] && !Wd.solid(...moveBox(A.pos, A.size, i, 1, -1))) throw new Error(`${what}: vehicle ${i} is on the ground and doesn't touch it`);
+      const turn = ((A.heading[i] - prev[i] + 8) & 15) - 8;
+      if (Math.abs(turn) > 1) throw new Error(`${what}: vehicle ${i} turned ${turn} headings in a tick`);
+      if (turn && (t + i) % 4) throw new Error(`${what}: vehicle ${i} turned off its beat`);
+    }
+  }
+}
+function kindsSuite(M){
+  for (const W of worlds()){
+    const world = M.dagWorld(W.store, W.root, 8);
+    let prev = null, held = 0, grounded = 0;
+    const check = (A, before, log, t) => {
+      if (before){
+        checkTick(W.dense, A, before, log, `${W.name} kinds t=${t}`, true);
+        contactCheck(W.dense, A, prev, t, `${W.name} kinds t=${t}`);
+        for (let i = 0; i < A.N; i++) if (A.alive[i]){ held += A.kind[i] === 1 && A.hold[i] === 2; grounded += A.kind[i] === 2 && A.hold[i] === 1; }
+      }
+      prev = A.heading.slice();
+    };
+    const checked = flight(M, world, { check, kinds: true });
+    // Most of the time on something: the crowd is leashed past the ceiling, so not all.
+    if (held < 1500 || grounded < 1500) throw new Error(`${W.name}: explorers held a face ${held} times, vehicles were on the ground ${grounded} times, of about 5,000 each`);
+    const variants = {
+      shuffled: flight(M, world, { order: 'shuffled', kinds: true }),
+      'rooms off': flight(M, world, { rooms: false, kinds: true }),
+      'dense probe': flight(M, W.dense, { kinds: true }),
+      'brute-force pushes': flight(M, world, { grid: false, kinds: true }),
+    };
+    for (const [k, v] of Object.entries(variants)) if (v.hash !== checked.hash) throw new Error(`${W.name}: kinds, ${k} changed the bytes`);
+  }
+}
+// A D = 6 world from a voxel rule.
+function ruleWorld(rule){
+  const n = 64, occ = new Uint8Array(n ** 3);
+  for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) occ[x + n * (y + n * z)] = rule(x, y, z) ? 1 : 0;
+  const store = createStore(), { root } = store.fromDense(occ, n);
+  return { store, root, dense: denseWorld(occ, 6) };
+}
+const one = (M, kind, size, at) => {
+  const A = M.createActors(1);
+  for (let a = 0; a < 3; a++){ A.size[a] = size; A.pos[a] = at[a] * ONE; }
+  A.alive[0] = 1; A.kind[0] = kind; A.old.set(A.pos); A.down[0] = 3;
+  return A;
+};
+function climbSuite(M){
+  // A floor (y < 8) and a pillar 8 across and 16 tall: an explorer on the floor, the
+  // leash on the pillar's top. It must climb a wall and round the edge onto the top.
+  const P = ruleWorld((x, y, z) => y < 8 || (x >= 30 && x < 38 && z >= 28 && z < 36 && y < 24)), world = M.dagWorld(P.store, P.root, 6);
+  const A = one(M, 1, 3, [8, 9, 30]), params = { ...M.FLIER, seed: 7, leash: { at: [34 * ONE, 26 * ONE, 32 * ONE], radius: 1, shift: 4, max: 256 } };
+  let walls = 0, top = -1, prev = A.heading.slice();
+  for (let t = 0; t < 900 && top < 0; t++){
+    const before = A.pos.slice(), log = [];
+    M.tickActors(world, A, params, { log });
+    checkTick(P.dense, A, before, log, `climb t=${t}`, true);
+    contactCheck(P.dense, A, prev, t, `climb t=${t}`); prev = A.heading.slice();
+    if (A.hold[0] === 2 && (A.down[0] >> 1) !== 1) walls++;
+    const lo = A.pos.map(v => Math.floor(v / ONE));
+    if (A.hold[0] === 2 && A.down[0] === 3 && lo[1] === 24 && lo[0] + 3 > 30 && lo[0] < 38 && lo[2] + 3 > 28 && lo[2] < 36) top = t;
+  }
+  if (top < 0) throw new Error(`climb: the explorer never stood on the pillar (at ${[...A.pos].map(v => v / ONE)}, down ${A.down[0]}, hold ${A.hold[0]})`);
+  if (walls < 20) throw new Error(`climb: only ${walls} ticks on a wall`);
+  // Under a roof: a floor, a roof 6 above it and a wall closing them at x ≥ 56, the
+  // leash past the wall at the explorer's height. It crawls to the wall, climbs into
+  // the corner under the roof, and holds the roof's underside (down = +y) there.
+  const O = ruleWorld((x, y, z) => y < 8 || (y >= 14 && y < 16) || x >= 56);
+  const B = one(M, 1, 3, [20, 10, 30]), wo = M.dagWorld(O.store, O.root, 6), pb = { ...M.FLIER, seed: 2, leash: { at: [70 * ONE, 15 * ONE, 31 * ONE], radius: 1, shift: 4, max: 256 } };
+  let ceiling = 0; prev = B.heading.slice();
+  for (let t = 0; t < 900; t++){
+    const before = B.pos.slice(), log = [];
+    M.tickActors(wo, B, pb, { log });
+    checkTick(O.dense, B, before, log, `overhang t=${t}`, true);
+    contactCheck(O.dense, B, prev, t, `overhang t=${t}`); prev = B.heading.slice();
+    ceiling += B.hold[0] === 2 && B.down[0] === 2;
+  }
+  if (!ceiling) throw new Error('overhang: the explorer never held the roof\'s underside');
+  // Down a cliff: a plateau (x < 32, y < 24) above a floor, the leash out on the floor.
+  // It rounds the cliff's edge and crawls down its face (holding −x, heading −y) to the
+  // floor, rather than falling off: falling would get there too, and never hold the face.
+  const C = ruleWorld((x, y) => y < 8 || (x < 32 && y < 24)), wc = M.dagWorld(C.store, C.root, 6);
+  const E = one(M, 1, 3, [12, 25, 30]), pc = { ...M.FLIER, seed: 5, leash: { at: [52 * ONE, 9 * ONE, 31 * ONE], radius: 2, shift: 4, max: 256 } };
+  let face = 0, floor = -1; prev = E.heading.slice();
+  for (let t = 0; t < 900 && floor < 0; t++){
+    const before = E.pos.slice(), log = [];
+    M.tickActors(wc, E, pc, { log });
+    checkTick(C.dense, E, before, log, `cliff t=${t}`, true);
+    contactCheck(C.dense, E, prev, t, `cliff t=${t}`); prev = E.heading.slice();
+    face += E.hold[0] === 2 && E.down[0] === 1 && E.heading[0] === 3;
+    if (E.hold[0] === 2 && E.down[0] === 3 && Math.floor(E.pos[1] / ONE) === 8) floor = t;
+  }
+  if (floor < 0) throw new Error('cliff: the explorer never reached the floor');
+  if (face < 20) throw new Error(`cliff: the explorer held the cliff's face going down only ${face} ticks`);
+}
+function stepSuite(M){
+  // A floor (y < 8), a step of one at x ≥ 24 and a wall two above that at x ≥ 44.
+  const S = ruleWorld((x, y) => y < 8 || (x >= 24 && y < 9) || (x >= 44 && y < 11)), world = M.dagWorld(S.store, S.root, 6);
+  const A = one(M, 2, 3, [6, 12, 30]), params = { ...M.FLIER, seed: 4, leash: { at: [60 * ONE, 10 * ONE, 31 * ONE], radius: 2, shift: 4, max: 256 } };
+  let onStep = 0, onWall = 0, blocked = 0, firstBlock = -1, backed = 0, prev = A.heading.slice();
+  for (let t = 0; t < 1200; t++){
+    const before = A.pos.slice(), log = [];
+    M.tickActors(world, A, params, { log });
+    checkTick(S.dense, A, before, log, `step t=${t}`, true);
+    contactCheck(S.dense, A, prev, t, `step t=${t}`); prev = A.heading.slice();
+    const lo = A.pos.map(v => Math.floor(v / ONE));
+    if (A.hold[0] && lo[1] === 9 && lo[0] >= 24) onStep++;
+    if (lo[0] + 3 > 44 && lo[1] >= 11) onWall++;           // over the wall, on top of it
+    if (A.calm[0] === t + M.VEHICLE.backoff){ blocked++; if (blocked === 1) firstBlock = t; }
+    // After the first block, it backs off and turns away before the leash brings it back.
+    if (firstBlock >= 0 && t < firstBlock + M.VEHICLE.backoff) backed = Math.max(backed, 44 - (lo[0] + 3));
+  }
+  if (backed < 8) throw new Error(`step: blocked, the vehicle only backed ${backed} voxels off the wall`);
+  if (onStep < 60) throw new Error(`step: the vehicle was on the step only ${onStep} ticks`);
+  if (onWall) throw new Error(`step: the vehicle drove up the wall of two (${onWall} ticks)`);
+  if (!blocked) throw new Error('step: the vehicle was never stopped by the wall');
+}
+/* Ground kinds spawn over something: a shelf (y < 100, x < 128) in a D = 8 world, the
+   spawns centred over its edge. Every explorer and vehicle lands within SPAWN_DROP of
+   where it's put, so over the shelf; fliers spawn over the void too. */
+function groundSpawnSuite(M){
+  const S = createStore(), occ = new Uint8Array(256 ** 3);
+  for (let z = 0; z < 256; z++) for (let y = 0; y < 100; y++) occ.fill(1, 256 * (y + 256 * z), 128 + 256 * (y + 256 * z));
+  const { root } = S.fromDense(occ, 256), world = M.dagWorld(S, root, 8), Wd = denseWorld(occ, 8);
+  const A = M.createActors(90);
+  let over = [0, 0, 0], spawned = [0, 0, 0];
+  for (let i = 0; i < 90; i++){
+    A.kind[i] = i % 3;
+    if (!M.spawnNear(world, A, i, [4, 4, 4], 6, [128, 130, 128], 48, 32)) continue;
+    spawned[i % 3]++;
+    const [lo, hi] = moveBox(A.pos, A.size, i, 0, 0);
+    if (Wd.solid([lo[0], lo[1] - M.SPAWN_DROP, lo[2]], [hi[0], lo[1], hi[2]])) over[i % 3]++;
+  }
+  if (spawned.some(v => v < 28)) throw new Error(`ground spawns: only ${spawned} spawned`);
+  if (over[1] !== spawned[1] || over[2] !== spawned[2]) throw new Error(`ground spawns: ${over[1]} of ${spawned[1]} explorers and ${over[2]} of ${spawned[2]} vehicles over the shelf`);
+  if (over[0] > spawned[0] - 5) throw new Error(`ground spawns: ${over[0]} of ${spawned[0]} fliers over the shelf: the case can't tell`);
+}
+function kindLeashSuite(M){
+  const c = buildClay(clayDesc({ D: 10, lump: 0, ground: true })), world = M.dagWorld(c.store, c.root, 10), top = 512;
+  const at = [700, top + 6, 650];
+  for (const [kind, T] of [[1, 2400], [2, 1500]]){
+    const run = leash => {
+      const A = M.createActors(60);
+      for (let i = 0; i < 60; i++){ M.spawnNear(world, A, i, sizeOf(2, i), 2, [400, top + 10, 400], 40); A.kind[i] = kind; }
+      M.advanceFliers(world, A, T, { ...M.FLIER, leash: leash && { at: at.map(v => v * ONE), radius: 48, shift: 4, max: 256, inner: 16, innerShift: 2, innerMax: 192 } });
+      let near = 0;
+      for (let i = 0; i < 60; i++) if (A.alive[i] && [0, 2].every(a => Math.abs(A.pos[3 * i + a] / ONE + A.size[3 * i + a] / 2 - at[a]) < 48 + 24)) near++;
+      return near;
+    };
+    const on = run(true), off = run(false), what = M.KINDS[kind];
+    if (on < 54) throw new Error(`leash: only ${on} of 60 ${what}s came within reach`);
+    if (off > 3) throw new Error(`no leash: ${off} of 60 ${what}s went there anyway`);
+  }
+}
+function shiftSuite(M){
+  // The world a translation d of the four's clay: the same voxels at x + d.
+  const W = worlds()[3], base = M.dagWorld(W.store, W.root, 8), d = [96, 32, 160];
+  const moved = { D: 9, side: 512, solid: (lo, hi) => base.solid(lo.map((v, a) => v - d[a]), hi.map((v, a) => v - d[a])) };
+  const leash = t => ({ at: leashAt(256, t).map((v, a) => Math.round(v * 0.4 + 256 * 0.3 * ONE)), radius: 24, shift: 4, max: 256, inner: 8, innerShift: 2, innerMax: 96 });
+  const A = M.createActors(60);
+  for (let i = 0; i < 60; i++){ M.spawnNear(base, A, i, sizeOf(9, i), 9, [128, 140, 128], 60); A.kind[i] = i % 3; }
+  for (let t = 0; t < 60; t++) M.tickActors(base, A, { ...M.FLIER, seed: 9, leash: leash(t) });
+  const B = M.createActors(60);
+  for (const k of Object.keys(A)) if (ArrayBuffer.isView(A[k])) B[k].set(A[k]); else if (k !== 'roomWorld') B[k] = A[k];
+  M.shiftActors(B, d);
+  for (let i = 0; i < 60; i++) for (let a = 0; a < 3; a++){
+    if (B.pos[3 * i + a] !== A.pos[3 * i + a] + d[a] * ONE || B.old[3 * i + a] !== A.old[3 * i + a] + d[a] * ONE) throw new Error(`shift: actor ${i} isn't where it was, moved`);
+    if (A.room[6 * i] <= A.room[6 * i + 3] && (B.room[6 * i + a] !== A.room[6 * i + a] + d[a] || B.room[6 * i + 3 + a] !== A.room[6 * i + 3 + a] + d[a])) throw new Error(`shift: actor ${i}'s room didn't move with it`);
+  }
+  for (let t = 60; t < 260; t++){
+    const L = leash(t);
+    M.tickActors(base, A, { ...M.FLIER, seed: 9, leash: L });
+    M.tickActors(moved, B, { ...M.FLIER, seed: 9, leash: { ...L, at: L.at.map((v, a) => v + d[a] * ONE) } });
+  }
+  for (const k of ['alive', 'vel', 'epoch', 'until', 'hold', 'heading', 'down', 'goal', 'speed', 'calm'])
+    if (A[k].some((v, j) => B[k][j] !== v)) throw new Error(`shift: ${k} isn't the same after the shifted ticks`);
+  for (let j = 0; j < A.pos.length; j++) if (B.pos[j] !== A.pos[j] + d[j % 3] * ONE) throw new Error('shift: the shifted population didn\'t tick to the shifted bytes');
+}
+
 /* ---- the tests ------------------------------------------------------------------- */
 test('every move is the longest clear one, the same bytes five ways, on four worlds', () => movesSuite(core));
 test('the grid pushes as the brute force does, crowded and past D = 17', () => gridSuite(core));
@@ -572,6 +776,11 @@ test('regathering brings the far ones back and leaves the near ones be', () => r
 test('a fast forward gives the bytes of the ticks watched', () => forwardSuite(core));
 test('personal space: near the eye but never on it, spawns outside it', () => spaceSuite(core));
 test('trapped actors: sealed against a flood, shells, rescue, the changed box', () => trapSuite(core));
+test('kinds: explorers and vehicles, every move the longest clear one, in contact, the same bytes five ways', () => kindsSuite(core));
+test('kinds: an explorer climbs a pillar and holds a roof\'s underside; a vehicle drives up a step of one, never two', () => { climbSuite(core); stepSuite(core); });
+test('kinds: leashed, explorers and vehicles come across flat ground, and unleashed don\'t', () => kindLeashSuite(core));
+test('kinds: a population shifted with its world ticks to the shifted bytes', () => shiftSuite(core));
+test('kinds: explorers and vehicles spawn with something under them, fliers anywhere', () => groundSpawnSuite(core));
 
 /* Each mutant: [name, the text, what replaces it]. */
 const MUTANTS = [
@@ -601,6 +810,25 @@ const MUTANTS = [
   ['space: spawn inside it', 'if (away && away.inner > 0 && 2 * k < tries && gapTo', 'if (false && gapTo'],
   ['space: never spawn in a tunnel', 'if (away && away.inner > 0 && 2 * k < tries && gapTo', 'if (away && away.inner > 0 && gapTo'],
   ['spawn: into a sealed pocket', 'if (trap > 0){ const [lo, hi] = restBox(A, i); if (sealedAt(world, lo, hi, trap)) continue; }', ''],
+  // The kinds (step 4).
+  ['explorer: never climbs', 'if (mix(P.seed, i, t, 11) & 3){ const was = down;', 'if (false){ const was = down;'],
+  ['explorer: no edge rounded', 'else if (s === HOLD && m === want){ const was = down; down = head ^ 1; head = was; A.hold[i] = ROUND; }', ''],
+  ['explorer: presses away', 'const pw = sgn6(down) * X.press', 'const pw = -sgn6(down) * X.press'],
+  ['explorer: lands facing anywhere', 'A.down[i] = DOWN; A.heading[i] = along(DOWN, mix(P.seed, i, A.epoch[i], 7) & 3); }', 'A.down[i] = DOWN; }'],
+  ['explorer: away past the leash', 'if (over > best){ best = over; dir = 2 * a + (d < 0 ? 1 : 0); }', 'if (over > best){ best = over; dir = 2 * a + (d < 0 ? 0 : 1); }'],
+  ['explorer: never lands', 'if (m !== -X.fall) A.hold[i] = HOLD;', ''],
+  ['vehicle: steps two', 'const h = A.heading[i], sp = A.speed[i], up = V.step * ONE;', 'const h = A.heading[i], sp = A.speed[i], up = 2 * V.step * ONE;'],
+  ['vehicle: never steps', 'if (ground && !sweptHits(world, A, i, 1, up, rooms, stats)){', 'if (false){'],
+  ['vehicle: a step unlogged', 'moveAxis(world, A, i, 1, up, rooms, log, stats);\n        moveAxis', 'A.pos[p3 + 1] += up;\n        moveAxis'],
+  ['vehicle: no snap down', 'if (ground && drove){', 'if (false){'],
+  ['vehicle: turns every tick', 'if (off && (t + i) % V.turnEvery === 0)', 'if (off)'],
+  ['vehicle: the long way round', 'A.heading[i] = (A.heading[i] + Math.sign(off)) & 15;', 'A.heading[i] = (A.heading[i] - Math.sign(off)) & 15;'],
+  ['vehicle: no gravity', 'let vy = Math.max(-V.fall, A.vel[p3 + 1] - V.gravity), ground = 0;', 'let vy = 0, ground = 0;'],
+  ['vehicle: no back-off', 'if (t >= A.calm[i]){ const g', 'if (true){ const g'],
+  ['vehicle: away past the leash', '> L.radius * ONE ? headingTo(dx, dz) : -1;', '> L.radius * ONE ? headingTo(-dx, -dz) : -1;'],
+  ['shift: last tick stays', 'A.old[3 * i + a] += d[a] * ONE;', ''],
+  ['shift: the rooms stay', 'if (A.room[o] <= A.room[o + 3]) for', 'if (false) for'],
+  ['spawn: ground kinds anywhere', 'if (A.kind[i] && drop > 0 && 4 * k < 3 * tries', 'if (false && drop > 0 && 4 * k < 3 * tries'],
 ];
 test('every mutant of the core is caught', async t => {
   const src = readFileSync(new URL('../actor-core.js', import.meta.url), 'utf8');
@@ -615,7 +843,7 @@ test('every mutant of the core is caught', async t => {
       writeFileSync(file, src.replace(from, to).replace("from './dag-core.js'", `from '${dag}'`));
       const M = await import(pathToFileURL(file).href);
       let caught = null;
-      for (const suite of [movesSuite, gridSuite, spawnSuite, leashSuite, spaceSuite, regatherSuite, forwardSuite, trapSuite, () => editSuite(M)]){
+      for (const suite of [movesSuite, gridSuite, spawnSuite, leashSuite, spaceSuite, regatherSuite, forwardSuite, trapSuite, () => editSuite(M), kindsSuite, climbSuite, stepSuite, kindLeashSuite, shiftSuite, groundSpawnSuite]){
         try { suite(M); } catch (e) { caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);

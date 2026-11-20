@@ -132,3 +132,57 @@ test('an actor\'s body: a function of (seed, slot), its box R³', () => {
   assert.ok(kinds.size > 40, `only ${kinds.size} kinds of body in 200 actors`);
   assert.notDeepEqual(Array.from({ length: 20 }, (_, i) => B.actorBody(2, i).k), Array.from({ length: 20 }, (_, i) => B.actorBody(1, i).k), 'the seed picks the bodies');
 });
+
+/* Poses (actors-log step 4): an explorer's 24 (six faces held, four ways along each)
+   and a vehicle's 16, each a rotation, sending the body's front (+x) and feet (−y)
+   where the kind says, written out here from DIR6 and the HEADINGS table; a quarter
+   turn about y every four headings. Then the quaternions: every pose and every turn
+   there and back, and slerp's ends, middle and shorter way. */
+import { DIR6, HEADINGS, KIND } from '../actor-core.js';
+const apply = (M, v) => [0, 1, 2].map(r => M[3 * r] * v[0] + M[3 * r + 1] * v[1] + M[3 * r + 2] * v[2]);
+const close = (a, b, eps = 1e-9) => a.every((v, i) => Math.abs(v - b[i]) < eps);
+function isRotation(M){
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++){
+    const d = M[i] * M[j] + M[3 + i] * M[3 + j] + M[6 + i] * M[6 + j];
+    if (Math.abs(d - (i === j ? 1 : 0)) > 1e-9) return false;
+  }
+  const det = M[0] * (M[4] * M[8] - M[5] * M[7]) - M[1] * (M[3] * M[8] - M[5] * M[6]) + M[2] * (M[3] * M[7] - M[4] * M[6]);
+  return Math.abs(det - 1) < 1e-9;
+}
+test('poses: an explorer feet on its face and front the way it crawls, a vehicle upright facing its heading, each a rotation', () => {
+  const seen = new Set();
+  for (let down = 0; down < 6; down++) for (let heading = 0; heading < 6; heading++){
+    if (heading >> 1 === down >> 1) continue;
+    const M = B.poseOf(KIND.explorer, heading, down);
+    assert.ok(isRotation(M), `explorer ${heading}, ${down}: not a rotation`);
+    assert.ok(close(apply(M, [1, 0, 0]), DIR6[heading]), `explorer ${heading}, ${down}: its front isn't the way it crawls`);
+    assert.ok(close(apply(M, [0, -1, 0]), DIR6[down]), `explorer ${heading}, ${down}: its feet aren't on its face`);
+    seen.add(M.join());
+  }
+  assert.equal(seen.size, 24, 'the explorer\'s 24 poses are all different');
+  for (let h = 0; h < 16; h++){
+    const M = B.poseOf(KIND.vehicle, h, 3), f = [HEADINGS[2 * h], 0, HEADINGS[2 * h + 1]], n = Math.hypot(...f);
+    assert.ok(isRotation(M), `vehicle ${h}: not a rotation`);
+    assert.ok(close(apply(M, [1, 0, 0]), f.map(v => v / n)), `vehicle ${h}: its front isn't its heading`);
+    assert.ok(close(apply(M, [0, 1, 0]), [0, 1, 0]), `vehicle ${h}: not upright`);
+    if (h % 4 === 0) assert.ok(M.every(v => Math.abs(v - Math.round(v)) < 1e-12), `vehicle ${h}: a quarter heading isn't a quarter turn`);
+  }
+  assert.deepEqual(B.poseOf(KIND.flier, 5, 2), [1, 0, 0, 0, 1, 0, 0, 0, 1]);
+});
+test('quaternions: every pose and turn there and back; slerp from one end to the other, the shorter way', () => {
+  const all = [];
+  for (const e of B.TURNS) all.push(B.turnMap(e, 4).M);
+  for (let h = 0; h < 16; h++) all.push(B.poseOf(KIND.vehicle, h, 3));
+  for (let down = 0; down < 6; down++) for (let k = 0; k < 4; k++) all.push(B.poseOf(KIND.explorer, 2 * (((down >> 1) + 1 + (k >> 1)) % 3) + (k & 1), down));
+  for (const M of all){
+    const q = B.quatOf(M);
+    assert.ok(Math.abs(Math.hypot(...q) - 1) < 1e-12, 'a unit quaternion');
+    assert.ok(close(B.matOfQuat(q), M, 1e-9), `${M}: there and back is ${B.matOfQuat(q)}`);
+  }
+  const a = B.quatOf(B.poseOf(KIND.vehicle, 0, 3)), b = B.quatOf(B.poseOf(KIND.vehicle, 4, 3));
+  assert.ok(close(B.slerp(a, b, 0), a) && close(B.slerp(a, b, 1), b), 'slerp\'s ends');
+  // Halfway between heading 0 and 4 (a quarter turn) is heading 2's 45°.
+  assert.ok(close(B.matOfQuat(B.slerp(a, b, 0.5)), B.poseOf(KIND.vehicle, 2, 3), 1e-3), 'halfway is the heading between');
+  // −q is q's rotation: slerp goes the shorter way, so halfway to −b is halfway to b.
+  assert.ok(close(B.matOfQuat(B.slerp(a, b.map(v => -v), 0.5)), B.matOfQuat(B.slerp(a, b, 0.5)), 1e-9), 'the shorter way');
+});

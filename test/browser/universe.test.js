@@ -93,7 +93,10 @@ const UNIVERSE_MUTANTS = [
   ['the universe walked unturned', 'walk.world = openWorld(withHoles(universeWorld(W.universe, W.side).solid, holes), W.side);', 'walk.world = openWorld(withHoles(universeWorld({ ...W.universe, instances: W.universe.instances.map(x => ({ ...x, turn: 0 })) }, W.side).solid, holes), W.side);'],
   ['no doors in a universe', 'universeHoles(W.universe, (key, w) => doorsOf(w.colour))', '[]'],
   ['walking stopped by a universe', '  if (walk.on){ try { walkWorld(); } catch { setWalk(true); } }\n', '  if (walk.on) setWalk(false);\n'],
-  ['actors in a universe', "if (W.universe){ actors.note = 'no actors in a universe yet';", "if (false){ actors.note = 'no actors in a universe yet';"],
+  // Actors across worlds (actors-log step 4).
+  ['actors: the universe as a plain world', '  if (W.universe){\n    if (actors.worldOf !== W.universe){', '  if (false){\n    if (actors.worldOf !== W.universe){'],
+  ['actors: no crossings counted', '    if (W.universe) whereActors();\n', '\n'],
+  ['actors: the twin of fliers', 'for (let i = 0; i < n; i++){ A.kind[i] = kindOfSlot(i); spawnSlot(world, A, i, at); }', 'for (let i = 0; i < n; i++){ A.kind[i] = 0; spawnSlot(world, A, i, at); }'],
   ['the shelf world left out', '  if (!state.uniFiles.includes(W.id)) state.uniFiles.push(W.id);\n', '\n'],
 ];
 test('the universe test catches every mutant of the page', { skip, timeout: 1800000 }, async t => {
@@ -122,7 +125,7 @@ async function runEndless(file, opts = {}){
 test('the endless lattice: worlds built in workers, the origin rolling under a flight and a walk, no flush, the link, a seed, the budget', { skip, timeout: 600000 }, async t => {
   consoleErrors = [];
   const r = await runEndless(PAGE);
-  for (const k of ['opening', 'flight', 'origin', 'link', 'seed', 'walk', 'walk_probe', 'budget']) t.diagnostic(`${k}: ${JSON.stringify(r[k])}`);
+  for (const k of ['opening', 'flight', 'actors', 'origin', 'link', 'seed', 'walk', 'walk_probe', 'budget']) t.diagnostic(`${k}: ${JSON.stringify(r[k])}`);
   t.diagnostic(`${r.frames} frames, ${r.ms} ms`);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.violations, []);
@@ -131,6 +134,7 @@ test('the endless lattice: worlds built in workers, the origin rolling under a f
 });
 const ENDLESS_MUTANTS = [
   ['the walker not shifted', '    if (walk.w) walk.w.p[a] += d[a];\n', '\n'],
+  ['the actors not shifted', '  if (actors.A && actors.of === W) shiftActors(actors.A, d);\n', '\n'],
   ['the origin shifted the wrong way', 'shiftOrigin(E.win.offset.map((v, a) => v - win.offset[a]))', 'shiftOrigin(E.win.offset.map((v, a) => win.offset[a] - v))'],
   ['the link in the window\'s coordinates', "q.set('eye', absoluteEye().map(", "q.set('eye', cam.eye.map("],
   ['a new seed reads the eye as absolute', '  const abs = absoluteEye();\n', '  const abs = cam.eye.slice();\n'],
