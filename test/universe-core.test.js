@@ -36,6 +36,7 @@ import { childFrame, Y_TURNS, bakeScene } from '../scene-core.js';
 import * as WK from '../walk-core.js';
 import * as DG from '../dungeon-core.js';
 import { dagWorld } from '../actor-core.js';
+import * as AC from '../actor-core.js';
 import { buildKit, kitDesc, kitGround, KIT_GROUND_Y } from '../kit-core.js';
 import { buildCity, cityDesc, cityGround } from '../city-core.js';
 import { buildClay, clayDesc, clayVoxel } from '../clay-core.js';
@@ -554,6 +555,48 @@ function walkSuite(M){
   assert.ok(doors >= 2 * dungeon.holes.length, `only ${doors} boxes were doors (solid, and passed)`);
 }
 test('walking across worlds: the universe as the bake answers, a walker taking the bake\'s steps, the plane\'s borders flush, the dungeon\'s doors turned', () => walkSuite(U));
+
+/* ---- actors across worlds (actors-log step 4, asked for 2026-11-19) ---------------------
+   The plane of the walk test (the D = 8 kit and the D = 9 city on two cells, flat ground
+   round the kit), and a crowd of fliers, explorers and vehicles led across it by a leash
+   moving from the flat ground beside the kit into the city. (Not from inside the kit:
+   it's a maze to anything on the ground, actors.md §7, and the page's regather is what
+   fetches one stuck there.) The oracle is the bake again: the same population
+   ticked on universeWorld and on the instances baked into one DAG must be the same bytes
+   every 50 ticks (so compositeWorld's solid and room answer every kind's probes as the
+   bake does), never in the bake's rock, and the vehicles must have driven from flat ground
+   into the city, the explorers through two instances at least. */
+function actorsAcross(M){
+  const { plane: f } = walkFixture(), u = M.createUniverse(f.worlds, f.instances), C = M.universeWorld(u, f.side), B = f.bake;
+  const N = 60, Y = f.Y, from = [384, Y + 12, 128], to = [800, Y + 12, 256], T = 2400;
+  const make = world => {
+    const A = AC.createActors(N);
+    for (let i = 0; i < N; i++){ AC.spawnNear(world, A, i, [3 + i % 5, 3 + i % 5, 3 + i % 5], 4, from, 24, 32, 0); A.kind[i] = i % 3; }
+    return A;
+  };
+  const a = make(C), b = make(B);
+  const hash = A => { let h = A.t; for (const arr of [A.alive, A.pos, A.vel, A.hold, A.heading, A.down, A.goal, A.speed]) for (let i = 0; i < arr.length; i++) h = AC.mix(h, arr[i]); return h; };
+  if (hash(a) !== hash(b)) assert.fail('actors: the spawns differ between the universe and the bake');
+  const seen = [new Set(), new Set(), new Set()];
+  for (let t = 0; t < T; t++){
+    const k = Math.min(1, t / (0.8 * T)), at = from.map((v, i) => Math.round((v + (to[i] - v) * k) * AC.ONE));
+    const params = { ...AC.FLIER, seed: 4, leash: { at, radius: 48, shift: 4, max: 256, inner: 16, innerShift: 2, innerMax: 192 } };
+    AC.tickActors(C, a, params); AC.tickActors(B, b, params);
+    if (t % 50 === 49 && hash(a) !== hash(b)) assert.fail(`actors: tick ${t}, the universe's population isn't the bake's`);
+    for (let i = 0; i < N; i++){
+      if (!a.alive[i]) continue;
+      const [lo, hi] = AC.restBox(a, i);
+      if (B.solid(lo, hi)) assert.fail(`actors: tick ${t}, ${AC.KINDS[a.kind[i]]} ${i} is in the bake's rock at ${lo}`);
+      const j = M.instanceAt(u, [(lo[0] + hi[0]) >> 1, lo[1], (lo[2] + hi[2]) >> 1]);
+      if (j >= 0) seen[a.kind[i]].add(j);
+    }
+  }
+  const names = s => [...s].map(j => u.instances[j].world);
+  const vw = new Set(names(seen[2]).map(w => w.split(':')[0]));
+  assert.ok(vw.has('city') && vw.has('flat'), `actors: the vehicles went through ${names(seen[2])}`);
+  assert.ok(seen[1].size >= 2, `actors: the explorers went through ${names(seen[1])}`);
+}
+test('actors across worlds: fliers, explorers and vehicles on the universe as on the bake, the vehicles from flat ground into the city', () => actorsAcross(U));
 
 /* ---- the endless lattice (step 5) ------------------------------------------------------
    endlessOf, districtOf, cellOf, cellsAround, endlessWindow, recentre and worldsToDrop

@@ -290,3 +290,133 @@ The eye charges the nearest flier, re-aimed every half second, for 20 s. Overlap
 - **The numbers are a sim's, not an eye's.** 16 voxels and the stiffness want a try on screen. Both are one constant in the viewer (`SPACE`, and `innerShift` / `innerMax` in `actorLeash`).
 - **Against a wall** a flier can be pinned between the rock and an eye flying at it. It bounces a little, and the eye can reach it. The near plane (`actorClearance`) still keeps it drawn.
 - **Edit mode's aim** doesn't know about fliers. A block placed where one hovers traps it and rescue moves it, as before.
+
+## Step 4: explorers, vehicles, and actors across worlds (2026-11-19)
+
+You asked: *"Let's make actors be able to move between worlds and have a couple new kinds of actor behaviors, I'm thinking explorers that follow the edges of the world they are in, and vehicles. The shapes of these can continue to be based on specimen like the actors are now, just the behavior changes."*
+
+I asked two things back, and your answers decided them:
+- **"The edges of the world" means surfaces.** An explorer crawls along any solid face (floor, wall or ceiling), turns at corners and goes over edges, like an ant. The other readings were the border of the world's tile, or the rims of roofs and cliffs.
+- **Vehicles drive on the ground**, under gravity, steering by a heading. Not aircraft, and not both.
+
+So there are three kinds now: the flier, the explorer and the vehicle. All of them have the same bodies, and the panel's **kinds** control (`?kinds=fliers|explorers|vehicles|mixed`) picks which one each slot is. "Mixed" gives a third of each: slot i is kind i % 3. They also live in universes now. In the nine-tile demo and in the endless lattice, a flier flies, an explorer crawls and a vehicle drives from one world onto the next, with nothing at the border.
+
+![explorers on the caves' walls and ceiling, D = 10](images/actors-kinds-explorers-caves.png)
+![vehicles on one of the city's streets, D = 9](images/actors-kinds-vehicles-city.png)
+![vehicles crossing from the demo universe's flat ground onto city:1's road](images/actors-kinds-vehicles-universe.png)
+
+*(`node test/browser/actor-shots.mjs`, headless Chrome on the GPU. The leash keeps every one within 48 voxels of the eye, so they crowd the camera.)*
+
+### The explorer (actor-core's `explorerStep`)
+
+A voxel world is unusually good for this (actors.md §2's "climber"), because every face is axis-aligned. The face an explorer holds is one of six directions, `down`. The way it crawls is another, `heading`, at right angles to it. Each tick:
+
+| step | what happens |
+|---|---|
+| crawl | `crawl` (¼ voxel, 15 a second) along its heading, swept like any move |
+| a wall | if the crawl is cut short, what's ahead is a surface too. Three ticks in four (by hash) it **climbs**: down becomes the heading, and the heading points away from the old face. Otherwise it turns to run along the wall's foot |
+| press | otherwise it presses a voxel toward its face. If the press is cut short, that's contact: it **HOLDs** |
+| an edge | a press that goes the whole way found nothing under it: it went over an edge. So it **ROUNDs** it: the face it was crawling away from becomes its face, and the way on is its old face's direction. Next tick it crawls round and presses back onto the far side |
+| lost | a ROUND whose press finds nothing again **FALLs**, 1½ voxels a tick straight down, until it lands on its feet |
+
+It goes up walls, over roofs, along ceilings upside down, and down the far side. In a universe, the surface carries on into the next world wherever two worlds meet.
+
+**HOLD means contact, exactly**: the last move toward its face was cut short, so 1/256 voxel more would hit. The test holds every HOLD to that on a dense twin. Pushes from neighbours act before the crawl, and only along the face, never into it or off it, so the promise survives them.
+
+**The eye**: past the leash's box, it crawls toward the eye along whichever axis of its face is farthest over. Inside the personal space it crawls away. So it climbs whatever is between it and you. It can't fly, so when you outrun it, the regather fetches it, as it does a flier.
+
+### The vehicle (`vehicleStep`)
+
+| step | what happens |
+|---|---|
+| steer | each epoch (1.5–5 s) its goal is a heading within three steps of the current one (a hash), so it drives in long, gentle curves. Past the leash on x or z, the goal is the heading toward the eye. Inside the personal space, it's the heading away. It turns one step of 22.5° toward the goal every 4 ticks, the short way round |
+| speed | eases toward `cruise` (½ voxel a tick, 30 a second) by `accel`; half that in a sharp turn |
+| gravity | swept. A fall cut short lands it |
+| drive | its heading × its speed, x then z, swept. A move cut short on the ground tries a **step**: one voxel up, if that's clear and it can go on from up there, as the walker climbs a stair. After driving it **snaps down** up to a voxel, so it rolls down stairs instead of hopping off them |
+| blocked | it **backs off**: speed reversed at half, a goal about the opposite way, and 90 ticks of ignoring the eye (`calm`). Without the calm, the leash would steer it straight back into the wall. The result looks like a three-point turn |
+
+**The 16 headings are integers written out** (cos and sin × 256, rounded), never `Math.cos` in a tick. That's the dungeon's "integers only" rule, so a future GPU tick can match a JS one word for word. **On the ground means contact, exactly**, as an explorer's HOLD does, and the test holds it the same way.
+
+### Spawning a ground kind
+
+The first browser run caught this. The actors' test world is a floating block (`clay=12,64,block,0`), and explorers and vehicles spawned in the air above it were still falling after 120 ticks: the block is 2,000 voxels above the world's floor. So for the first three quarters of its tries, a ground kind only takes a place with something within `SPAWN_DROP` = 64 voxels below it (one probe: the box swept down). The last quarter take anywhere clear, so a world with nothing near the eye still gets its actors, falling. Fliers never ask. The regather and the rescue spawn through the same rule. Over the block, 96 of 100 explorers were on a surface within two seconds. Vehicles reached at most 63 of 100 on the ground at once, because they keep driving off the edge, which is what they should do there.
+
+### The pose (body-core's `poseOf`)
+
+The bodies are the same specimens (you asked to keep them). Only the behaviour changes, plus the pose it's drawn in:
+- an explorer is drawn with its feet (−y) on its face and its front (+x) the way it crawls;
+- a vehicle is drawn upright, facing its heading;
+- a flier keeps its slot's turn alone.
+
+The pose is a rotation of the body's box about its centre, on top of the slot's turn. Library bodies fill their R on every axis, so the box is a cube, and every quarter turn keeps it the same box. Collision is still the box's. Between quarters (a vehicle's 22.5° headings, and the easing), a corner of a body can poke outside the box by at most (√2 − 1)·R/2: 2.3 voxels for R = 11.
+
+The core turns at once, and the page eases the drawn pose toward it: a quaternion per slot, slerped with a time constant of 50 ms (`easePoses`). A new slot's first pose is taken at once, so a vehicle spawned facing west doesn't swing round from east. A fast forward takes every pose at once, too.
+
+### Across worlds
+
+- **The world is universeWorld** (universe-core, step 4 of the universe plan): the instances as children of an empty parent, each asked in its own world's frame. It's what the walker walks on, and it already answers `solid`, `room` and `fill`, which is everything actor-core asks. So the move needed no new collision code, only the page's wiring (`actorWorld`).
+- **The endless lattice** swaps its universe under one W. The population lives as long as the lattice does. When the origin rolls, `shiftOrigin` moves the actors along with everything else: actor-core's new `shiftActors` moves positions, last tick's positions and rooms by whole voxels. Nothing an actor decides depends on where it is, only on what's round it, so a population shifted with its world ticks to the shifted bytes (the test).
+- **A world landing** where a park was can put rock where an actor is. So when a new window has instances the last one hadn't (named by world and absolute corner, `instanceName`), the actors within that box are rescued, as after an edit (`universeChange`).
+- **Where they are**: twice a second, the HUD's actors line counts the worlds that hold an actor, and how often one has crossed from one instance to another (`whereActors`). An actor is in the instance whose cube holds the middle of its box's floor. A move of 128 voxels or more between two looks is a regather or a rescue, so it doesn't count as a crossing. In the shot above, after 11 s: 2 worlds, 145 crossings.
+- **Not a crossing in the shot, but true:** vehicles get stuck in the kit, a maze to anything on the ground (actors.md §7 found 20% of walkers stuck). The Node test leads its crowd across from the flat ground beside the kit, for that reason. The page's regather fetches anything you leave behind.
+
+### What it costs
+
+From a scratch sim (100 actors, boxes of 5, leashed to a point, ticks 300–1,200, one thread of the M2 Max):
+
+| world | kind | on something | ms a tick | probes an actor |
+|---|---|---:|---:|---:|
+| kit D=10 | explorer | 98% (47% on walls, 9% on ceilings) | 1.00 | 3.2 |
+| kit D=10 | vehicle | 97% | 1.70 | 6.6 |
+| hills D=9 | explorer | 97% | 1.86 | 4.2 |
+| hills D=9 | vehicle | 96% | 2.29 | 6.0 |
+| clay+ground D=9 | explorer | 90% (56% walls, 18% ceilings) | 1.21 | 3.3 |
+| clay+ground D=9 | vehicle | 99.6% | 1.21 | 4.2 |
+
+The page's HUD read 1.3–1.6 ms a tick for 100 (caves, city, the universe) while other tests were running. **An explorer or a vehicle costs 10–20 µs a tick, two to four times a flier**, because both always touch something, so the room cache rarely saves a probe (a walker's lesson, actors.md §4). A vehicle asks 4–7 probes a tick: gravity, x, z and the snap down, plus bisections on contact. At 100 that's under 2 ms on the main thread, and 1,000 would want the actor worker (§9 step 5).
+
+### The tests
+
+**Node.** [test/actor-core.test.js](../test/actor-core.test.js) gains these, all stated without the core's rules:
+
+| test | what it holds |
+|---|---|
+| kinds | a mixed crowd on the four D = 8 worlds: every move replayed on the dense twin (swept box clear, a short move would have hit with 1/256 more), every HOLD and every grounded tick touching, an explorer never crawling into its face, a vehicle turning one heading at a time on its own beat. The same bytes shuffled, with rooms off, on the dense probe and with the brute force's pushes |
+| climb | an explorer climbs a pillar onto its top; holds a roof's underside (down = +y) in the corner it climbs into; and goes down a cliff's face, holding it, to the floor |
+| step | a vehicle drives up a step of one, is stopped by a wall of two (never on top of it), and backs at least 8 voxels off it before the leash brings it back |
+| leash | 60 explorers and 60 vehicles leashed to a point 300 voxels across flat ground come within reach (≥ 54), and unleashed, ≤ 3 do |
+| shift | a population shifted with its world (a translated wrapper of the clay world) ticks 200 ticks to the shifted bytes, every array |
+| ground spawn | over a shelf's edge, every explorer and vehicle spawns over the shelf; fliers over the void too |
+
+**18 new mutants, all caught (44 in all)**: an explorer that never climbs, never rounds an edge, presses away, lands facing anywhere, steers away past the leash, or never lands; a vehicle that steps two, never steps, steps unlogged, never snaps down, turns every tick, turns the long way, has no gravity, doesn't back off, or steers away past the leash; a shift that forgets last tick or the rooms; a ground kind spawned anywhere.
+
+**Two survivors on the way, and what catches them now:**
+- **"no edge rounded"** survived the pillar. Without rounding, an explorer at the top of a wall falls, and falling lands it on the top anyway, because its press had already moved it a voxel over. Only going *down* tells them apart: rounding holds the cliff's face on the way down, and falling never does. Hence the cliff.
+- **"no back-off"** would have survived the step test as first written, which only counted blocks. Now the test measures how far the vehicle backs off.
+
+[test/body-core.test.js](../test/body-core.test.js): the explorer's 24 poses and the vehicle's 16 are rotations, sending the body's front and feet where DIR6 and HEADINGS say, a quarter heading is a quarter turn, and every pose and turn goes to a quaternion and back.
+
+[test/universe-core.test.js](../test/universe-core.test.js), **actors across worlds**: the walk test's plane (the D = 8 kit and the D = 9 city on two cells, with flat ground) and a crowd of 60 of all three kinds, led by a leash from the flat ground into the city over 40 s. The oracle is the bake again: the same population ticked on universeWorld and on the instances baked into one DAG must be the same bytes every 50 ticks, and never in the bake's rock. The vehicles must reach the city.
+
+**Browser.** `actorSelftest()` gains:
+- **poses**: the lopsided body as an explorer in all 24 quarter-turn poses and as a vehicle at the four quarter headings, against `rotateOcc` of the turn the pose makes of the slot's. 0 bad pixels in 26,213 covered;
+- **kinds**: explorers, vehicles and a mix in turn, over the block's top. 120 ticks with no box in rock, most of them on something, the frame they leave the same as the one before them byte for byte, the twin's bytes after a fast forward, the mix's kinds what the control says, and ≥ 80% drawn within a few degrees of their kind's pose;
+- `?kinds=mixed` from a link.
+
+`universeSelftest()` replaces "actors refused" with a crossing: a mixed crowd of 60 at the walk's corridor, the eye drifting from flat ground into city:1. No box in rock, the core's twin the page's bytes, 107 crossings in 2 worlds. `endlessSelftest()` rolls the origin under 60 actors (a cell's jump, then `endlessTick` with no tick between). Every actor's absolute place is unchanged, and so is last tick's; then 120 frames tick in the new window, never in rock.
+
+**Page mutants**, each caught:
+- `ACTOR_MUTANTS` (stream.test.js, 8): step 3's two, which were hand runs until now (a body turned untransposed; no rescue on a new root), plus a pose transposed, no pose drawn, the pose about the box's corner, the pose never eased, every slot a flier, a mix of two;
+- the universe's: the universe walked by actors as a plain world, no crossings counted, the twin made of fliers;
+- the endless lattice's: the actors not shifted.
+
+One of them, "the universe as a plain world", is caught by a TypeError (a plain dagWorld over a universe's null store), not by a message: it fails the run, as a mutant must, but a crash isn't a reason. Its predecessor, "actors in a universe", was caught the same way (universe-log.md step 3).
+
+### Open
+
+- **Vehicles in the kit.** It's a maze to them, as to walkers. The regather fetches the stuck ones, but they don't find streets on their own. That's navigation (computedags.md §7), or a spawn rule that picks streets.
+- **Vehicles on roofs.** A spawn takes the first floor under a place, so in the city some land on roofs and drive about up there, and off the edge. A rule that prefers the lowest floor, or the plane's height in a universe, would keep them on the streets.
+- **The explorer's climbing is 3 in 4 by hash.** It climbs most walls it meets, so explorers spend about half their time on walls in the kit and the clay. Say if they should keep to floors more, or follow walls' feet more, which is closer to "following edges" in the rim sense.
+- **They crowd the eye.** All three kinds are leashed within 48 voxels and pushed out of 16, as the fliers were. For vehicles on a street, a wider leash might read better.
+- **The speeds are guesses**: an explorer at 15 voxels a second, a vehicle at 30. Both are constants in actor-core (`EXPLORER`, `VEHICLE`).
+- **Bodies poke out of their box between quarters**, by up to 2.3 voxels at R = 11, mid-turn or at a vehicle's diagonal headings. Collision is still the box's.

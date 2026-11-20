@@ -420,15 +420,10 @@ test('the pool test catches every mutant of stream-pool.js and chunk-worker.js',
    paths; with them some are drawn; no box at rest in rock on any tick; the leash
    holds them near the eye; a population the core ticks alone gives the page's
    bytes; a lopsided body in all 24 turns lands where a CPU cast of rotateOcc
-   says; a flier under a block and one sealed in a room are rescued. Then
-   ?actors=100 from a link. */
-test('actors: the frame without them unchanged, drawn with them, leashed, the core\'s bytes', { skip, timeout: 300000 }, async t => {
-  consoleErrors.length = 0;
-  const s = browser.session;
-  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155` });
-  await s.waitFor(`window.__stream && window.__stream.world.id === 'clay'`, { timeout: 60000, label: 'the viewer to boot' });
-  const r = await s.evaluate('actorSelftest()');
-  t.diagnostic(JSON.stringify(r));
+   says; a flier under a block and one sealed in a room are rescued; (step 4)
+   explorers, vehicles and a mix the same way, and every quarter-turn pose where
+   rotateOcc puts it. Then ?actors=100 and ?kinds=mixed from a link. */
+const actorsHold = r => {
   for (const [path, p] of Object.entries(r.paths)){
     assert.ok(p.converged, `${path}: the view didn't converge`);
     assert.equal(p.differsAfter, 0, `${path}: the frame without actors isn't the one before them`);
@@ -444,19 +439,86 @@ test('actors: the frame without them unchanged, drawn with them, leashed, the co
   assert.equal(T.turns, 24);
   assert.equal(T.bad, 0, `a turned body isn't where rotateOcc puts it: ${JSON.stringify(T.first)}`);
   assert.ok(T.covered > 24 * 40 && T.edge < 0.2 * T.covered, `the turns' probe proves little (${JSON.stringify(T)})`);
+  // Poses (actors-log step 4): every quarter-turn pose a turn rotateOcc draws.
+  const Q = r.poses;
+  assert.equal(Q.noTurn, 0, 'a quarter-turn pose on a turn wasn\'t a turn');
+  assert.equal(Q.poses, 28);
+  assert.equal(Q.bad, 0, `a posed body isn't where rotateOcc puts it: ${JSON.stringify(Q.first)}`);
+  assert.ok(Q.covered > 28 * 40 && Q.edge < 0.2 * Q.covered, `the poses' probe proves little (${JSON.stringify(Q)})`);
+  // Kinds: explorers, vehicles and a mixed crowd, each clear of rock, mostly on something, leaving the frame as it was, the core's bytes.
+  for (const [mode, k] of Object.entries(r.kinds)){
+    assert.equal(k.rock, 0, `${mode}: an actor at rest in rock`);
+    assert.ok(k.alive >= 90, `${mode}: only ${k.alive} of 100 spawned`);
+    assert.equal(k.differsAfter, 0, `${mode}: the frame without them isn't the one before them`);
+    assert.ok(k.drawn > 0 && k.differsWith > 0, `${mode}: none drawn`);
+    // The most on something at once. The block floats, and a vehicle drives off its edge in a few seconds (63 of 100 at most, measured), so its bar is lower.
+    for (const kind of [1, 2]) if (k.byKind[kind]) assert.ok(k.placed[kind] >= (kind === 1 ? 0.6 : 0.4) * k.byKind[kind], `${mode}: only ${k.placed[kind]} of ${k.byKind[kind]} ${kind === 1 ? 'explorers on a surface' : 'vehicles on the ground'}`);
+    assert.ok(k.twin, `${mode}: the page's actors aren't the core's bytes`);
+    const want = { explorers: [0, k.alive, 0], vehicles: [0, 0, k.alive] }[mode];
+    if (want) assert.deepEqual(k.byKind, want, `${mode}: the kinds are ${k.byKind}`);
+    else assert.ok(k.byKind.every(c => c >= 30), `${mode}: the kinds are ${k.byKind}`);
+    assert.ok(k.posed > 20 && k.posedNear >= 0.8 * k.posed, `${mode}: only ${k.posedNear} of ${k.posed} drawn in their kind's pose`);
+  }
+  assert.equal(Object.keys(r.kinds).join(), 'explorers,vehicles,mixed');
   const P = r.trapped;
   assert.ok(P.ran && P.clearBefore && P.placedOver && P.shell === 26, `the trap probe didn't set up (${JSON.stringify(P)})`);
   assert.ok(P.rescued >= 2, `only ${P.rescued} rescued`);
   for (const [i, a] of P.after.entries()) assert.ok(a.alive && a.trap === null, `flier ${i} after the rescue: ${JSON.stringify(a)}`);
   assert.ok(P.outOfRoom && P.undone, `the sealed flier is still in its room, or the blocks weren't undone (${JSON.stringify(P)})`);
   assert.equal(r.glError, 0);
+};
+test('actors: the frame without them unchanged, drawn with them, leashed, the core\'s bytes', { skip, timeout: 300000 }, async t => {
+  consoleErrors.length = 0;
+  const s = browser.session;
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155` });
+  await s.waitFor(`window.__stream && window.__stream.world.id === 'clay'`, { timeout: 60000, label: 'the viewer to boot' });
+  const r = await s.evaluate('actorSelftest()');
+  t.diagnostic(JSON.stringify(r));
+  actorsHold(r);
 
   await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155&actors=100` });
   await s.waitFor(`window.__stream && window.__stream.world.id === 'clay' && window.__stream.actors.t > 30`, { timeout: 60000, label: 'actors from the link to tick' });
   const v = await s.evaluate(`({ a: window.__stream.actors, select: document.getElementById('actors').value, url: new URLSearchParams(location.search).get('actors') })`);
   t.diagnostic(JSON.stringify(v));
   assert.equal(v.a.n, 100); assert.ok(v.a.alive >= 90); assert.equal(v.select, '100'); assert.equal(v.url, '100');
+  // And a mix from the link: ?kinds=mixed, a third of each.
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155&actors=99&kinds=mixed` });
+  await s.waitFor(`window.__stream && window.__stream.world.id === 'clay' && window.__stream.actors.t > 30`, { timeout: 60000, label: 'a mix from the link to tick' });
+  const m = await s.evaluate(`({ a: window.__stream.actors, select: document.getElementById('actorKinds').value })`);
+  assert.equal(m.a.kinds, 'mixed'); assert.equal(m.select, 'mixed');
+  assert.ok(m.a.byKind.every(c => c >= 28), `a mix from the link: ${m.a.byKind}`);
   assert.deepEqual(consoleErrors, []);
+});
+
+/* Mutants of the actors' wiring in the page (each must fail actorSelftest; its text must
+   occur exactly once in the page): step 3's two, kept from a hand run, and step 4's. */
+const ACTOR_MUTANTS = [
+  ['a body turned untransposed', 'for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) TURN_GL[3 * c + r] = R[3 * r + c];', 'for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) TURN_GL[3 * c + r] = R[3 * c + r];'],
+  ['no rescue on a new root', 'const t0 = performance.now(), changed = diffBox(W.store, was.root, root, W.D);', 'const t0 = performance.now(), changed = null;'],
+  ['a pose transposed', 'TURN_GL[3 * col + r] = Q[3 * r] * R[col] + Q[3 * r + 1] * R[3 + col] + Q[3 * r + 2] * R[6 + col];', 'TURN_GL[3 * col + r] = Q[r] * R[col] + Q[3 + r] * R[3 + col] + Q[6 + r] * R[6 + col];'],
+  ['no pose drawn', 'if (A.kind[i] === KIND.flier || !actors.poses){', 'if (true){'],
+  ['the pose about the corner', 'c = [0, 1, 2].map(a => A.size[3 * i + a] / 2)', 'c = [0, 0, 0]'],
+  ['the pose never eased', 'q.set(actors.posed[i] ? slerp(q, want, k) : want);', 'q.set(actors.posed[i] ? q : want);'],
+  ['every slot a flier', "const kindOfSlot = i => actors.kinds === 'mixed' ? i % 3 : ACTOR_MODES.indexOf(actors.kinds);", 'const kindOfSlot = i => 0;'],
+  ['a mix of two', "const kindOfSlot = i => actors.kinds === 'mixed' ? i % 3 : ACTOR_MODES.indexOf(actors.kinds);", "const kindOfSlot = i => actors.kinds === 'mixed' ? i % 2 : ACTOR_MODES.indexOf(actors.kinds);"],
+];
+test('the actors test catches every mutant of the page', { skip, timeout: 1800000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of ACTOR_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-actors-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      let caught = null;
+      try {
+        await s.send('Page.navigate', { url: `${server.origin}/${file}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155` });
+        await s.waitFor(`window.__stream && window.__stream.world.id === 'clay'`, { timeout: 60000, label: `mutant ${name} to boot` });
+        actorsHold(await s.evaluate('actorSelftest()'));
+      } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
 });
 
 /* The HUD button (docs/hud-toggle.md): real keys and a real click, because the trap

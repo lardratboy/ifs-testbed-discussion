@@ -423,3 +423,7 @@ What holds it:
 - universe-core.test.js holds the flat ground 8 deep by clayVoxel and the DAG, and `FLAT_DEPTH` to shapes.mjs's `CRUST`. That test is now one of the suites the mutants run, with 2 more mutants (65 now): clay's 64 back, and a crust of 16.
 
 ![the demo plane's edge: the flat ground's crust beside the city's ground layer](images/universe-flat-crust.png)
+
+## After step 5: actors across worlds (2026-11-19)
+
+Q9's "entities moving between worlds" has begun. Actors are in universes now: the nine-tile demo and the endless lattice both. Their world is `universeWorld`, the walker's, so a flier, an explorer (new, crawls along surfaces) or a vehicle (new, drives on the ground) moves from one world onto the next with nothing at the border. `shiftOrigin` moves them when the origin rolls, and a world that lands where a park was rescues anyone its rock took. The refusal of step 3 ("no actors in a universe yet") is gone, and so is its page mutant, which a TypeError used to catch (above). The full account is [actors-log.md](actors-log.md) step 4.

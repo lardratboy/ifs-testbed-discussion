@@ -4,6 +4,8 @@
 
 *Since then: §9 steps 1 to 3 are built, following your answers in §10. That's [actor-core.js](../actor-core.js) with its oracle as a test, fliers in the stream viewer (`?actors=N`), and their bodies, specimens of R = 3 to 11 ([body-core.js](../body-core.js)). A flier an edit traps is spawned again nearby. What changed from the sketch is in [actors-log.md](actors-log.md).*
 
+*And since 2026-11-19 (actors-log step 4): two more kinds, **explorers** that crawl along any surface and **vehicles** that drive on the ground (`?kinds=`), with the same bodies, and all three move between the worlds of a universe.*
+
 *When this was written, nothing in the engine had changed. [experiments/actor-sketch.mjs](../experiments/actor-sketch.mjs) checks every move against a dense grid before it measures anything. Speculation is marked as such. §10 is questions.*
 
 ## The short version
@@ -184,7 +186,7 @@ Each step leaves the world, the streamer and today's frames alone:
 1. **`actor-core.js`, pure:** the sketch's motion, the grid and the hashes, with the oracle as `test/actor-core.test.js`. That's the dense replay, shuffle and rooms on and off, plus the mutants as a mutation check. **Done** ([actors-log.md](actors-log.md) step 1): with a box per actor, an easing wander, the leash and the fast forward from your answers, and 13 mutants made from the core's text.
 2. **Fliers in the stream viewer, `?actors=N`:** ticked on the main thread at small N, and drawn in the raster slot. With no actors the frame must stay byte for byte today's: a case in `stream.test.js`, like occlusion's rule. **Done** ([actors-log.md](actors-log.md) step 2): as boxes, with a leash, a regather, and a fast-forward button.
 3. **Bodies:** kit parts and specimens, turned, one buffer per type. **Done** ([actors-log.md](actors-log.md) step 3): 64 specimens of R = 3 to 11 that fill their R and are one piece, a fixed turn each, one buffer per body turned in the shader. With it, trapped fliers (under a block, or sealed in) are spawned again nearby.
-4. **Behaviours:** follow and flee the eye, then flock.
+4. **Behaviours:** follow and flee the eye, then flock. *Built differently* ([actors-log.md](actors-log.md) step 4, asked for 2026-11-19): kinds rather than moods. Explorers crawl along surfaces, vehicles drive on the ground, and all three kinds cross between a universe's worlds. Follow and flee are still only the leash and the personal space.
 5. **An actor worker** when N passes a few hundred. Workers already get every node and every tail, so it's the chunk worker's plumbing.
 6. **Walkers,** with claim-then-resolve, and navigation from computedags.md §7.
 
