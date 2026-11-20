@@ -15,7 +15,11 @@
        frame for frame; in the demo, flat ground onto a city's road and back, standing
        at the plane's height; a dungeon off the shelf with its secret doors as holes.
    Then mutants of the page's wiring (UNIVERSE_MUTANTS), each a copy that must fail
-   the selftest. STREAM_PAGE picks the page. */
+   the selftest. And the endless lattice (step 5), endlessSelftest(): its opening window
+   built in the world workers (three worlds against buildTile's bytes), a flight and a
+   walk across re-centres with the eye exactly where its steps put it and nothing
+   flushed, a frame unchanged by the origin, the link, a new seed, the budget; then its
+   own mutants (ENDLESS_MUTANTS). STREAM_PAGE picks the page. */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -85,7 +89,7 @@ const UNIVERSE_MUTANTS = [
   ['no tint', 'const a = state.tint ? tintAt(lod) : 0;', 'const a = 0;'],
   ['no instance in view', '    view.inView.add(P.index);\n', '\n'],
   ['walking refused in a universe', 'else if (on && W?.universe){ try { walkWorld(); }', 'else if (on && W?.universe){ on = false; try { walkWorld(); }'],
-  ['the walker\'s world the plain one', '  if (W.universe){\n    if (walk.of !== W){\n', '  if (false){\n    if (walk.of !== W){\n'],
+  ['the walker\'s world the plain one', '  if (W.universe){\n    // By the universe, not W', '  if (false){\n    // By the universe, not W'],
   ['the universe walked unturned', 'walk.world = openWorld(withHoles(universeWorld(W.universe, W.side).solid, holes), W.side);', 'walk.world = openWorld(withHoles(universeWorld({ ...W.universe, instances: W.universe.instances.map(x => ({ ...x, turn: 0 })) }, W.side).solid, holes), W.side);'],
   ['no doors in a universe', 'universeHoles(W.universe, (key, w) => doorsOf(w.colour))', '[]'],
   ['walking stopped by a universe', '  if (walk.on){ try { walkWorld(); } catch { setWalk(true); } }\n', '  if (walk.on) setWalk(false);\n'],
@@ -101,6 +105,52 @@ test('the universe test catches every mutant of the page', { skip, timeout: 1800
     try {
       let r = null, thrown = null;
       try { r = await run(file); } catch (e){ thrown = e; }
+      const caught = thrown ? thrown.message : r.ok ? null : (r.errors[0] ?? r.violations[0]);
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${String(caught).split('\n')[0].slice(0, 200)}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
+});
+
+/* ---- the endless lattice (step 5): endlessSelftest(), then its mutants ---------------- */
+async function runEndless(file, opts = {}){
+  const s = browser.session;
+  await s.send('Page.navigate', { url: `${server.origin}/${file}?${QUERY}` });
+  await s.waitFor(`typeof endlessSelftest === 'function' && window.__stream?.world?.id === 'kit:1'`, { timeout: 120000, label: `${file} to boot` });
+  return s.evaluate(`endlessSelftest(${JSON.stringify(opts)})`);
+}
+test('the endless lattice: worlds built in workers, the origin rolling under a flight and a walk, no flush, the link, a seed, the budget', { skip, timeout: 600000 }, async t => {
+  consoleErrors = [];
+  const r = await runEndless(PAGE);
+  for (const k of ['opening', 'flight', 'origin', 'link', 'seed', 'walk', 'walk_probe', 'budget']) t.diagnostic(`${k}: ${JSON.stringify(r[k])}`);
+  t.diagnostic(`${r.frames} frames, ${r.ms} ms`);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.violations, []);
+  assert.ok(r.ok);
+  assert.deepEqual(consoleErrors, []);
+});
+const ENDLESS_MUTANTS = [
+  ['the walker not shifted', '    if (walk.w) walk.w.p[a] += d[a];\n', '\n'],
+  ['the origin shifted the wrong way', 'shiftOrigin(E.win.offset.map((v, a) => v - win.offset[a]))', 'shiftOrigin(E.win.offset.map((v, a) => win.offset[a] - v))'],
+  ['the link in the window\'s coordinates', "q.set('eye', absoluteEye().map(", "q.set('eye', cam.eye.map("],
+  ['a new seed reads the eye as absolute', '  const abs = absoluteEye();\n', '  const abs = cam.eye.slice();\n'],
+  ['a flush every window', '    streamer.setUniverse(u, { keep: true });', '    streamer.setUniverse(u);'],
+  ['the pool told nothing', '    pool.updateUniverse(snaps);', '    ;'],
+  ['a world landing never drawn', 'if (E.win.want.some(t => t.world === tile.world)) E.landed = true;', ';'],
+  ['a new seed forgets its worlds', 'held: old ? old.held : new Map()', 'held: new Map()'],
+  ['the budget lets wanted worlds go', 'worldsToDrop([...E.held.values()].filter(h => !h.pinned), want, E.budget)', 'worldsToDrop([...E.held.values()].filter(h => !h.pinned), new Set(), E.budget)'],
+  ['the walker\'s world made once', '    if (walk.of !== W.universe){', '    if (!walk.of?.universe){'],
+];
+test('the endless test catches every mutant of the page', { skip, timeout: 1800000 }, async t => {
+  const src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of ENDLESS_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-endless-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      let r = null, thrown = null;
+      // Stopping at the first error: a mutant that never lands a world waits out every settle otherwise.
+      try { r = await runEndless(file, { bail: true }); } catch (e){ thrown = e; }
       const caught = thrown ? thrown.message : r.ok ? null : (r.errors[0] ?? r.violations[0]);
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${String(caught).split('\n')[0].slice(0, 200)}`);

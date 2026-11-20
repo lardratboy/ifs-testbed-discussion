@@ -621,12 +621,34 @@ export function createStreamer(options = {}){
      chunk is pinned, so every instance always has something to draw. It has
      no edits (setRoot and setStore throw) and no ray path: every chunk is
      records. A job names its world (`job.world`), whose snapshot the pool
-     holds by that key. */
-  function setUniverse(u){
+     holds by that key.
+
+     `keep` (universe-plan step 5, the endless lattice): another universe in place
+     of this one with no flush, for a window that moved or a world that landed. A
+     world under the same key with the same store, root and depth is the same
+     world, and keeps its entries, its jobs out and its results waiting; nothing
+     about a chunk depends on where its instances are, since entries are in their
+     world's own frame. Every other world's entries go at once (no instance can
+     draw them), and its jobs out are forgotten, so a result for it is dropped
+     when it lands (complete's pending check), even if the key comes back. The
+     revision stays, so the jobs kept still land. The cut and the queue are made
+     again at the next update: until then nothing is drawn, so call update first. */
+  function setUniverse(u, { keep = false } = {}){
     if (!u || !u.universe) throw new Error('setUniverse: not a universe (universe-core\'s createUniverse makes one)');
-    reset();
+    const old = keep && forest() ? S.world.worlds : null;
+    if (!old) reset();
     const worlds = new Map();
-    for (const [k, w] of u.worlds) worlds.set(k, createWorld(w.store, w.root, w.D));
+    for (const [k, w] of u.worlds){
+      const was = old?.get(k);
+      worlds.set(k, was && was.store === w.store && was.root === w.root && was.D === w.D ? was : createWorld(w.store, w.root, w.D));
+    }
+    if (old){
+      const gone = k => !worlds.has(k) || worlds.get(k) !== old.get(k);
+      for (const [key, e] of S.cache) if (gone(e.world)){ dispose(e); S.cache.delete(key); S.cacheBytes -= e.bytes; S.stats.evictions++; }
+      for (const [key, j] of S.pending) if (gone(j.world)) S.pending.delete(key);
+      S.results = S.results.filter(r => !gone(r.job.world));
+      for (const key of S.failures.keys()) if (gone(key.slice(0, key.indexOf('/')))) S.failures.delete(key);
+    }
     S.world = { universe: u, worlds }; S.sel = null; S.queue = [];
     S.pinned = null; S.paint = null;
     S.pins = new Set();

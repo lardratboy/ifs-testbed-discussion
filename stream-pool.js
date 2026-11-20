@@ -30,7 +30,9 @@
    world's gets its tails. A universe doesn't edit, so it has no tails. A plain
    world is the id null, so setWorld's messages are what they were. Each
    worker holds every world: fine for a fixed universe, and what layers
-   (universekit Q7) will improve. */
+   (universekit Q7) will improve. The endless lattice (step 5) changes its
+   universe as the eye moves, by updateUniverse: the worlds gained and a drop
+   for each lost, one revision. */
 import { createJobRunner } from './stream-core.js';
 import { colourOf } from './colours.js';
 
@@ -71,6 +73,29 @@ export class StreamPool {
     this.tails = [];
     this.runner = null; this.runners.clear();
     for (const s of this.slots) if (s.ready && !s.dead) this._sendWorld(s);
+  }
+  /* Another universe under the same revision (universe-plan step 5, the endless
+     lattice's windows): only what changed goes to the workers, a 'world' for each
+     snapshot new to them (a key new, or the same key with another snapshot) and a
+     'drop' for each key gone, so a window that moves sends the worlds it gained and
+     frees the ones it left, and a worker's runners for the rest stay. The streamer
+     (setUniverse's keep) has already forgotten every job of a world gone or changed,
+     and a job is posted after the messages here on the same port, so no worker is
+     asked for a world it has dropped. A slot not at this revision gets everything
+     from _sendWorld, as a restarted one does. */
+  updateUniverse(snaps){
+    if (!this.world?.snaps) throw new Error('StreamPool: updateUniverse needs a universe (setUniverse first)');
+    const old = this.world.snaps, next = new Map(snaps), { revision } = this.world;
+    const added = [...next].filter(([id, snap]) => old.get(id) !== snap), dropped = [...old.keys()].filter(id => !next.has(id));
+    this.world = { snaps: next, revision };
+    for (const id of dropped) this.runners.delete(id);
+    for (const [id] of added) this.runners.delete(id);
+    for (const s of this.slots){
+      if (!s.ready || s.dead || s.revision !== revision) continue;
+      for (const id of dropped) s.worker.postMessage({ type: 'drop', id, revision });
+      for (const [id, snap] of added) s.worker.postMessage({ type: 'world', id, snap, revision });
+    }
+    return { added: added.length, dropped: dropped.length };
   }
   /* What the streamer's publish hands the page: an edit's new nodes and colour
      ops. Called before any job can name the new root. A slot that isn't ready

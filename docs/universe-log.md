@@ -314,3 +314,98 @@ So walking a universe costs about what walking one world does. Each probe tests 
 ### Next
 
 Step 5: the lattice by hash. `universe:<seed>` without a fixed list, worlds built as the eye comes near and dropped when it leaves, the eye's origin rolling with it. The walker will need `universeWorld` to find its instances through a grid, and positions to become relative past 2^22.
+
+## Step 5: the endless lattice (2026-11-19)
+
+`?world=endless:1`, or "endless" at the bottom of the world menu. Fly in any direction for as long as you like: the cells round you are built as you come near, and the ones you leave are let go. The seed control works as for every seeded world, and keeps the eye where it is.
+
+**One change from the plan.** The plan gave the lattice `universe:<seed>`. That link is the nine-tile demo, and step 3's and step 4's tests and your old links open it, so the lattice has an id of its own, `endless:<seed>`, and the demo stays where it was.
+
+**What's built:**
+- **The lattice is a function** (universe-core's new section). The plane is cut into cells of 512, numbered (i, j) over all the integers, and `cellOf(L, i, j)` says which world a cell holds from the seed, i and j alone:
+  - **districts from a slow field** (`districtOf`): a jittered grid of district centres, one every 4 cells each way, each cell in the district of the nearest centre (integer squared distances, ties by hash, so every engine agrees);
+  - a district's kind by weight: kits 7, cities 6, dungeons 3, the scatter 2, a park 1, and the shelf's files 4 when there are any (question 4: "let it pick from the shelf too");
+  - **a pool of seeds a district**: its cells draw their worlds from three kits, two cities, two dungeons, so a district repeats its worlds, each turned about y at random. That's instancing earning its keep: one world built, many cells drawing it;
+  - one cell in ten is a park; one kit in four is at ×2 (which fills its cell);
+  - the scatter, the costly one (0.9 s to build in Node, 36,000 nodes), has three seeds in the whole universe.
+- **The plane's height is fixed for the whole lattice** (`endlessOf`): the highest ground any cell could bring, so a cell laid out alone always meets its neighbours, and a world arriving never moves the others. With the scatter that's 195, as in the demo.
+- **The dungeon has a datum now** (`dungeonGround`, 16 × floors): its slab's top, which every edge column reaches, so the D = 9 dungeon of three floors sits sunk into the plane with its roofless top floor open below you, like a ruin. The datum test holds it at every edge column of three dungeons.
+- **The window** (`endlessWindow`) is the cells within 4 of a centre cell, a disc of 69 cells, each laid out by `planeOf` alone (which takes a fixed `Y` and a largest flat tile, `flatMax`, now). Flat ground is one world, flat:8, in tiles of 256, so one 8-node world fills every gap of the endless plane. A cell whose world hasn't landed yet is a park until it does.
+- **The origin rolls** (universe-plan §7 step 5): a window's coordinates start at its low corner cell, 4 cells below its centre on x and z. When the eye goes more than 64 voxels past the centre cell's edge (`recentre`; the margin stops an eye on a border re-centring every frame), the window re-centres, and the page moves every position it holds by the same whole number of voxels (`shiftOrigin`: the eye, the walker, the orbit camera's note). Whole numbers are exact in float64, so nothing on screen moves, and no coordinate the page holds is ever more than 4,608 across, however far you fly. The walker's universeWorld, whose side stops at 2^22, always holds the window.
+- **The link holds the eye absolute** (`absoluteEye`), so a link made anywhere opens there.
+- **No flush, ever.** A window that moves, or a world that lands, is a new universe handed over in place:
+  - the streamer's `setUniverse(u, { keep: true })`: a world under the same key with the same store keeps every entry, its jobs out and its results waiting; every other world's entries go at once, and its jobs out are forgotten, so a result for it is dropped when it lands, even if the key comes back as another world;
+  - the pool's `updateUniverse(snaps)`: only the snapshots new to the workers go to them, and a `drop` for each world the window lost, under the same revision, so the workers keep their runners for the rest.
+- **Worlds are built in two world workers** (`world-worker.js`, driven by `endless-build.js`): each kind by its own core (`tile-worlds.js`'s `buildTile`, the same build as the page's own), nearest first, the queue being exactly what the window wants and nobody holds, so a cell you've flown past is never started. Without workers it builds on the page's thread, one world a task.
+- **Worlds held** (`worldsToDrop`): built worlds stay on the main thread under 96 MB (keys, counts and snapshot, about 48 bytes a node), every one the window wants kept and the rest let go least recently wanted first, so flying back finds them built. A new seed keeps them all: a key names everything that makes its world (`kit:5` is the D = 8 kit at seed 5 in any lattice).
+- **The far view**: the fog is the horizon's (0.7 × 4 cells), so the window's edge fades out rather than stopping; the far plane has no eye term, so a frame doesn't change when the origin does. The dungeon has a tint of its own (red).
+- **The HUD** has an endless line: the cell you're over and its district's kind, the window (built, parks, to come), the worlds held and their bytes, building and queued, and how often the origin has rolled.
+
+**What holds it:**
+- **`test/universe-core.test.js`**, 23 more mutants (63 now):
+  - the plane's height, each term the highest in turn (flat ground, each kind, the kit at ×2, a floating file);
+  - every cell's district against a brute force over the centres three squares round, written in floats (the core searches one round: with districts of 4 cells, the own square's centre is at most √18 away and a centre two squares off at least 5, which the core's comment works out and `endlessOf` refuses districts over 5);
+  - 6,400 cells either side of zero for two seeds: every tile its district's kind or a park, named as the page names it, turned about y, at ×2 only if a kit, three scatters at most, worlds repeating (under one a four tiles), parks 5–15%;
+  - the disc against a brute force;
+  - six windows (one half built, one at cell 40,000, −70,000): every cell once, nearest first, every 256 square of every cell under exactly one ground, flat ground under a file, every ground at Y, every cube inside [0, side), no overlaps, an unbuilt cell four flat tiles, the wanted worlds each once, nearest first;
+  - **the rolling origin**: a cell's instances in absolute voxels are the same in every window that holds it, and the walker's world answers 3,000 random boxes the same in two windows;
+  - re-centring against its rule written out, at the margin and a voxel past it; the held worlds' drops against theirs (400 random cases).
+- **`test/stream-core.test.js`**:
+  - **the kept universe by hand**: a kept world keeps every entry, the same objects; a world changed under its key and one gone lose theirs at once; a terrain job out and a terrain result waiting are both dropped, though the key comes straight back as another world; one revision; the new tops pinned; resting to the new forest's leaves; without `keep`, a flush as before;
+  - **a flight across endless windows** (radius 2 for speed): out four cells and back, worlds landing 40 frames after a window first wants them, the eye in each window's coordinates, every frame held by frameChecker, every swap keeping its kept worlds' entries and never holding an entry of a world it hasn't got, resting at the end (6+ re-centres, 10+ landings);
+  - **7 mutants** of the swap (`KEEP_MUTANTS`): a flush anyway, every world made again, a changed world kept, gone worlds' entries, jobs or results kept, the old pins.
+- **`endlessSelftest()`**, in `test/browser/universe.test.js`, about 17 s, every frame held to `invariants()` (which now also refuses an entry of a world the universe hasn't got):
+  - endless:1 through the menu's road: every cell of the opening window built in the world workers and drawn, every ground at 195, and a kit, a city and a dungeon from the workers the same keys and root as `buildTile` makes on the page;
+  - a flight of 700 frames by dyadic steps across x and z: re-centred 4 times, the absolute eye exactly the steps' sum every frame, one revision throughout, every entry still resident the same object;
+  - **a frame unchanged by the origin**: the same absolute eye, looking down, with windows centred on two different cells, byte for byte in colour and in distance;
+  - the link absolute, and the lattice opened at it from clay with the eye kept, centred on its cell;
+  - a new seed keeping the eye and every world it held;
+  - walking across a re-centre at a run, over two parks side by side: on the plane every frame, moving on under half a voxel a frame, and the walker's world afterwards the window's (4,000 boxes against a world made afresh);
+  - a budget of 0: every world the window doesn't want let go, none it does.
+- **Then 10 mutants of the page's wiring** (`ENDLESS_MUTANTS`): the walker not shifted, the origin shifted the wrong way, the link in the window's coordinates, a new seed reading the eye as absolute, a flush every window, the pool told nothing, a world landing never drawn, a new seed forgetting its worlds, the budget letting wanted worlds go, the walker's world made once.
+
+### Numbers
+
+In Node, seed 1 (`endlessOf` with the cores' own datums):
+- **40,000 cells** (200 × 200): kits 13,280, cities 11,596, dungeons 5,508, the scatter 3,728, parks 5,888. They draw on **5,179 distinct worlds** (2,750 kits, 1,637 cities, 789 dungeons, 3 scatters), so a world is drawn by about 7 cells on average.
+- **A window** is 69 cells, 13 to 19 worlds, and 141 to 168 instances with every world built (a kit at ×1 is one instance and three flat tiles).
+- **Moving one cell along x** brings 1.7 worlds the window hasn't seen, on average over 40 moves.
+- **Builds**: a kit 3–23 ms (about 1,000 nodes), a dungeon 60–90 ms (1,200), the scatter 0.9 s (36,000). A city was 27–56 ms in step 3's numbers.
+
+In the page, the M2 Max's GPU in headless Chrome, two world workers:
+- **The opening window**: 64 cells built (5 parks) in 1.37 s from nothing, 19 worlds, 147 instances.
+- **The opening view** (1200 × 750, `?hud=1`): 247 leaves, 251 chunks resident (41 MB), 189 drawn, 3.23 million cubes, raster 7.9 ms, the cut 0.70 ms and the cover 0.50 ms.
+- **The selftest's flight**: 700 frames, 4 re-centres, 22 worlds held at the end.
+- **The held worlds**: 76 after the whole selftest (about 4.4 MB for 18 at the opening). A budget of 0 let 57 go and kept the 19 the window wanted.
+
+### What went wrong on the way
+
+- **I thought the district search needed the squares two round, and it doesn't.** A centre two squares off can beat its neighbours only when √2·(G − 1) > G + 1, which needs districts of 6 or more cells. With 4, the 3 × 3 search is exact. The oracle (searching three round, in floats) agrees on every cell it checks, and `endlessOf` refuses districts over 5.
+- **Three of step 3's page mutants stopped matching.** Two now occurred twice, because the endless code had the same line (a snapshot's colour, walking carried on after an install). One no longer occurred, because the walker's world is now keyed by the universe, not W. The new lines are written differently, and the third mutant follows the moved line.
+- **The walker's world was keyed by W**, and the endless lattice keeps one W while its universe changes underneath. Keyed by W, a walker would have kept the first window's world after the origin rolled. It's keyed by `W.universe` now.
+  - A walk over two parks can't tell the two windows apart: a window one cell over answers the same there.
+  - So the selftest also asks the walker's world 4,000 boxes all over the window, against a world made fresh from the universe on screen. The mutant that keeps the old world is caught by that.
+- **The first walk ran out of frames.** At 12 voxels a second it covered 180 in 900 frames. It now runs (21 a second), over a single border and past the margin.
+- **One mutant made the selftest take ten minutes.** "A world landing never drawn" waits out every 90-second settle. The mutants now stop at their first error (`bail`).
+
+### What you'll see
+
+![endless:1 from 1,500 up: kits, a dungeon district and a scatter on one plane](images/endless-above.png)
+
+![endless:1's opening view: a park, a dungeon district sunk into the plane, the scatter and kits beyond](images/endless-opening.png)
+
+- **Worlds arrive as you fly.** A cell at the window's edge, about 2,000 voxels off, is flat ground until its world lands, a fraction of a second for a kit or a city and about a second for a scatter. Fly faster than they build and you'll see flat ground near you for a moment.
+- **The fog is thicker than in the other worlds**: its distance is 0.7 of the horizon (about 1,430 voxels), so the window's edge fades out rather than stopping. Say if it's too much. The horizon could be wider (radius 5) for about 40% more instances.
+- **The dungeons are ruins in the ground.** The top floor is roofless, so you look down into its rooms from the plane, and walking in, you go down.
+- **The scatter's hills stand up from their neighbours**, as in the demo ("steps and all").
+- **The HUD's endless line** names the cell you're over and its district's kind, says how much of the window is built, and counts the worlds held, building and queued, and how often the origin has rolled.
+- **A link holds the absolute eye**, so it opens where you were. Like any link, it can't hold the shelf's files, so a lattice with files reopens without them.
+
+### Next
+
+All five of the plan's steps are built. What comes after them is yours to pick (universe-plan §7):
+- **layers** (Q7): worlds of several seeds sharing parts;
+- **entities moving between worlds** (Q9);
+- **a universe in a file** (the parked `SCNE` section);
+- **overlaps**;
+- **bigger worlds in the lattice**, such as the caves or a city at D = 10, which need cells of 1,024 or worlds spanning several cells.
