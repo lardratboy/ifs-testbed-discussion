@@ -16,11 +16,11 @@ import { expandChunk } from '../chunk-core.js';
 // y = c = R / 2 is the plane, and the ground is the 64 layers under it (since
 // 2026-11-13: it was everything under it). Everything is worked out here from
 // the sides alone.
-function stamp(D, lump, shape, ground){
+function stamp(D, lump, shape, ground, depth = 64){
   const R = 2 ** D, c = R / 2, occ = new Uint8Array(R * R * R);
   for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
     let v = 0;
-    if (ground && y < c && y >= c - 64) v = 2;
+    if (ground && y < c && y >= c - depth) v = 2;
     else if (lump && shape === 'block'){
       const bottom = ground ? c : c - lump / 2;
       if (x >= c - lump / 2 && x < c + lump / 2 && z >= c - lump / 2 && z < c + lump / 2 && y >= bottom && y < bottom + lump) v = 1;
@@ -39,14 +39,17 @@ for (const lump of [0, 64]) for (const shape of ['ball', 'block']) for (const gr
   if (!lump && shape === 'block') continue;   // no lump, no shape
   CASES.push({ lump, shape, ground });
 }
+// The slab other depths (the universes' flat ground is 8): one voxel, the crust, one off the grid, and a ball pressed through it.
+for (const depth of [1, 8, 13]) CASES.push({ lump: 0, shape: 'ball', ground: true, depth });
+CASES.push({ lump: 64, shape: 'ball', ground: true, depth: 3 });
 
 test('every clay world equals a dense stamp at D = 7 and 8, voxel by voxel', () => {
   // At D = 7 the slab reaches the floor; D = 8 has air under it, and its bottom
   // off the grid above level 6, which buildClay's own slab builder must get right.
-  for (const D of [7, 8]) for (const { lump, shape, ground } of CASES){
+  for (const D of [7, 8]) for (const { lump, shape, ground, depth } of CASES){
     if (D === 8 && !ground) continue;
     // clayDesc refuses D < 8, which isn't this test's business: the rule doesn't care.
-    const d = { kind: 'clay', D, lump, shape, ground }, occ = stamp(D, lump, shape, ground), R = 2 ** D;
+    const d = { kind: 'clay', D, lump, shape, ground, ...(depth ? { depth } : {}) }, occ = stamp(D, lump, shape, ground, depth), R = 2 ** D;
     const { store, root } = buildClay(d);
     let solid = 0;
     for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
@@ -62,8 +65,8 @@ test('every clay world equals a dense stamp at D = 7 and 8, voxel by voxel', () 
 test('the cell test never contradicts a voxel inside it (D = 8, every level)', () => {
   // The dense test sees the result; this sees the claims along the way. A cell
   // said to be all-solid or all-empty must be, or fromField would quietly fill it.
-  for (const { lump, shape, ground } of CASES){
-    const d = clayDesc({ D: 8, lump, shape, ground }), cell = clayCell(d), R = 256;
+  for (const { lump, shape, ground, depth } of CASES){
+    const d = clayDesc({ D: 8, lump, shape, ground, depth }), cell = clayCell(d), R = 256;
     for (let k = 1; k <= 8; k++){
       const s = 2 ** k, n = R / s;
       for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){
@@ -156,4 +159,8 @@ test('the descriptor and the permalink', () => {
   assert.deepEqual(clayFromParam('16'), clayDesc({ D: 16 }));
   for (const bad of [{ D: 7 }, { D: CLAY_LIMITS.D[1] + 1 }, { D: 12.5 }, { lump: 100 }, { lump: -64 }, { shape: 'torus' }, { D: 8, lump: 256 }])
     assert.throws(() => clayDesc(bad), /clay:/, JSON.stringify(bad));
+  // The slab's depth: left out at 64, so every descriptor before it is the same object.
+  assert.deepEqual(clayDesc({ lump: 0, ground: true, depth: 64 }), clayDesc({ lump: 0, ground: true }), 'depth 64 is the default, left out');
+  assert.equal(clayDesc({ D: 8, lump: 0, ground: true, depth: 8 }).depth, 8);
+  for (const depth of [0, -8, 2.5, 129]) assert.throws(() => clayDesc({ D: 8, lump: 0, ground: true, depth }), /clay:/, `depth ${depth}`);
 });

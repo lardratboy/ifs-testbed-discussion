@@ -353,7 +353,7 @@ import { caveDesc } from './cave-core.js';
 import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS, GROUND_DEPTH } from './clay-core.js';
 import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, dungeonGround, planFromTable, secretDoors, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
 import { buildCity, cityPlan, cityDesc, cityGround, TYPE_NAMES as CITY_TYPES, TOWER_NAMES as CITY_TOWERS, DISTRICT_NAMES as CITY_DISTRICTS } from './city-core.js';
-import { createUniverse, planeOf, flatGround, flatKey, toLocal, dirToLocal, boxToUniverse, turnMatrix, instanceAt, demoUniverse, tintOf, tintAt, universeWorld, universeHoles,
+import { createUniverse, planeOf, flatGround, flatKey, flatDesc, toLocal, dirToLocal, boxToUniverse, turnMatrix, instanceAt, demoUniverse, tintOf, tintAt, universeWorld, universeHoles,
          endlessOf, endlessWindow, recentre, cellAt, cellOf, districtOf, worldsToDrop, ENDLESS, ENDLESS_KINDS } from './universe-core.js';
 import { tileGrounds, buildTile } from './tile-worlds.js';
 import { TileBuilder } from './endless-build.js';
@@ -2311,7 +2311,7 @@ function installUniverse({ id, label = null, worlds, tiles = null, cols = 3, ins
   if (!instances){
     plane = planeOf(worlds, tiles, { cols });
     for (const k of plane.flats){
-      const d = clayDesc({ D: k, lump: 0, ground: true }), f = buildClay(d);
+      const d = flatDesc(k), f = buildClay(d);
       worlds.set(flatKey(k), { store: f.store, root: f.root, D: k, ground: flatGround(k), colour: d, label: `flat ground, ${2 ** k}²` });
     }
     instances = plane.instances;
@@ -2406,7 +2406,7 @@ async function buildEndless(){
   const E = { L, held: old ? old.held : new Map(), failed: old ? old.failed : new Map(), tick: old ? old.tick : 0, recentres: 0, installs: 0, built: 0, buildMs: 0, landed: false,
               fog: 0.7 * L.radius * L.cell, budget: old ? old.budget : ENDLESS_BUDGET, win: null, t0: performance.now() };
   if (!E.held.has(flatKey(L.flatK))){
-    const d = clayDesc({ D: L.flatK, lump: 0, ground: true }), f = buildClay(d);
+    const d = flatDesc(L.flatK), f = buildClay(d);
     holdWorld(E, flatKey(L.flatK), { store: f.store, root: f.root, D: L.flatK, ground: flatGround(L.flatK), colour: d, label: `flat ground, ${2 ** L.flatK}²`, pinned: true });
   }
   for (const { key, f, world } of files) if (!E.held.has(key)) holdWorld(E, key, { ...world, ground: null, colour: f.colour, label: f.name, pinned: true });
@@ -5508,7 +5508,7 @@ window.poolSelftest = async function poolSelftest(opts = {}){
                           ['city:1', { store: cityW.store, root: cityW.root, D: 9, ground: cityGround(cd), colour: cd }]]);
   const plane = planeOf(worlds, [{ world: 'kit:1' }, { world: 'city:1' }, { world: 'kit:1', turn: 41 }], { cols: 3 });
   for (const k of plane.flats){
-    const d = clayDesc({ D: k, lump: 0, ground: true }), w = buildClay(d);
+    const d = flatDesc(k), w = buildClay(d);
     worlds.set(flatKey(k), { store: w.store, root: w.root, D: k, ground: flatGround(k), colour: d });
   }
   const u = createUniverse(worlds, plane.instances);
