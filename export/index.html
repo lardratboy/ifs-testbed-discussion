@@ -139,6 +139,7 @@
       <option value="1">1 m</option>
     </select>
   </div>
+  <div class="row"><span class="label">normals</span><label><input id="normals" type="checkbox" checked> in the file (off: about a third smaller, and glTF readers make flat normals themselves)</label></div>
   <div class="row"><span class="label">the model</span><span id="size">–</span></div>
   <div class="row"><button id="save" type="button" class="main" disabled>save .glb</button></div>
   <div id="status"></div>
@@ -160,14 +161,15 @@ const KEY = 'vdag-to-glb';
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch {}
 const choose = (sel, v) => { if (v != null && [...sel.options].some(o => o.value === String(v))) sel.value = String(v); };
-choose($('rule'), saved.rule); choose($('limit'), saved.limit ?? 1000000); choose($('voxel'), saved.voxel ?? 0.01); choose($('bits'), saved.bits);
+choose($('rule'), saved.rule); choose($('limit'), saved.limit ?? 16000000); choose($('voxel'), saved.voxel ?? 0.01); choose($('bits'), saved.bits);
 // Before the menu, colour was a checkbox: on is the world's, off is none.
 choose($('colour'), typeof saved.colour === 'boolean' ? (saved.colour ? 'world' : 'none') : saved.colour);
 if (typeof saved.merge === 'boolean') $('merge').checked = saved.merge;
+if (typeof saved.normals === 'boolean') $('normals').checked = saved.normals;
 const bitsShown = () => { $('bits').disabled = $('colour').value !== 'world'; };
 bitsShown();
-const settings = () => ({ rule: $('rule').value, colour: $('colour').value, bits: +$('bits').value, merge: $('merge').checked, maxQuads: +$('limit').value, voxel: +$('voxel').value });
-const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ rule: $('rule').value, colour: $('colour').value, bits: +$('bits').value, merge: $('merge').checked, limit: +$('limit').value, voxel: +$('voxel').value })); } catch {} };
+const settings = () => ({ rule: $('rule').value, colour: $('colour').value, bits: +$('bits').value, merge: $('merge').checked, maxQuads: +$('limit').value, voxel: +$('voxel').value, normals: $('normals').checked });
+const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ rule: $('rule').value, colour: $('colour').value, bits: +$('bits').value, merge: $('merge').checked, limit: +$('limit').value, voxel: +$('voxel').value, normals: $('normals').checked })); } catch {} };
 // 32,768 chunks is about a minute of jobs; past it a lod is reported over whatever its quads.
 const MAX_CHUNKS = 32768;
 
@@ -243,7 +245,7 @@ function draw(){
       const m = S.meshes.get(lod), across = fmt(2 ** (w.D - lod));
       if (m){
         const cls = `lod${S.shown === lod ? ' shown' : ''}`;
-        rows.push(`<tr class="${cls}" data-lod="${lod}"><td>${lod}</td><td>${across}</td><td>${fmt(m.quads)}</td><td>${fmt(m.faces)}</td><td>${mb(binBytesOf(m.quads, m.coloured))}</td><td>${fmt(Math.round(m.ms))}</td></tr>`);
+        rows.push(`<tr class="${cls}" data-lod="${lod}"><td>${lod}</td><td>${across}</td><td>${fmt(m.quads)}</td><td>${fmt(m.faces)}</td><td>${mb(binBytesOf(m.quads, m.coloured, s.normals))}</td><td>${fmt(Math.round(m.ms))}</td></tr>`);
       } else if (S.building?.lod === lod){
         const pc = S.building.total ? ` ${Math.floor(100 * S.building.done / S.building.total)}%` : '';
         rows.push(`<tr class="lod off"><td>${lod}</td><td>${across}</td><td class="note" colspan="4">making${pc}…</td></tr>`);
@@ -278,10 +280,11 @@ $('lods').addEventListener('click', e => {
 });
 $('world').addEventListener('change', () => { S.world = +$('world').value; framed = false; start(); });
 for (const id of ['rule', 'colour', 'bits', 'merge', 'limit']) $(id).addEventListener('change', () => { bitsShown(); remember(); if (S.file) start(); });
-$('voxel').addEventListener('change', () => { remember(); draw(); });
+// The size and the normals change only the file: no rebuild.
+for (const id of ['voxel', 'normals']) $(id).addEventListener('change', () => { remember(); draw(); });
 
 // What a save writes: the same for the worker and for __export.glb.
-const glbOpts = () => ({ name: nameOf(), voxel: settings().voxel, extras: { source: S.file.name } });
+const glbOpts = () => ({ name: nameOf(), voxel: settings().voxel, normals: settings().normals, extras: { source: S.file.name } });
 const glbOf = lod => writeGlb(S.meshes.get(lod), glbOpts());
 /* The save, in a worker of its own: the quads are cloned to it (the view and
    the table keep theirs), and the .glb comes back as a Blob, which may be

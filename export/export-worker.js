@@ -27,8 +27,8 @@ let last = 0;
 const throttled = m => { const now = performance.now(); if (now - last >= 100){ last = now; post(m); } };
 
 const FOLD = 256e6;
-function write({ mesh, name, voxel, extras }){
-  const t = performance.now(), { total, parts } = glbParts(mesh, { name, voxel, extras });
+function write({ mesh, name, voxel, normals, extras }){
+  const t = performance.now(), { total, parts } = glbParts(mesh, { name, voxel, normals, extras });
   let blob = new Blob([]), batch = [], held = 0, done = 0;
   for (const p of parts){
     batch.push(p); held += p.length; done += p.length;

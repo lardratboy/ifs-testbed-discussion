@@ -129,7 +129,7 @@ function referenceFaces(w, lod, rule, field){
 
 /* ---- reading a .glb back -------------------------------------------------------------
    Faces as a Map key → word; throws at anything the file promises and breaks. */
-function readBack(bytes, { D, lod, voxel, bits = 6, gamut = false }){
+function readBack(bytes, { D, lod, voxel, bits = 6, gamut = false, normals = true }){
   const b = Buffer.from(bytes), dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   assert.equal(dv.getUint32(0, true), 0x46546c67, 'magic'); assert.equal(dv.getUint32(4, true), 2, 'version');
   assert.equal(dv.getUint32(8, true), bytes.length, 'total length');
@@ -153,7 +153,9 @@ function readBack(bytes, { D, lod, voxel, bits = 6, gamut = false }){
     assert.ok(T, `component type ${a.componentType}`); assert.equal(v.byteLength, a.count * k * T.BYTES_PER_ELEMENT, 'views tight');
     return new T(BIN.buffer.slice(BIN.byteOffset + v.byteOffset, BIN.byteOffset + v.byteOffset + v.byteLength));
   };
-  const pos = raw(pr.attributes.POSITION), nor = raw(pr.attributes.NORMAL), idx = raw(pr.indices), A = J.accessors[pr.attributes.POSITION];
+  assert.equal('NORMAL' in pr.attributes, normals, `NORMAL ${normals ? 'there' : 'left out'}`);
+  assert.equal(J.bufferViews.length, Object.keys(pr.attributes).length + 1, 'a view an attribute, and the indices');
+  const pos = raw(pr.attributes.POSITION), nor = normals ? raw(pr.attributes.NORMAL) : null, idx = raw(pr.indices), A = J.accessors[pr.attributes.POSITION];
   const vertices = pos.length / 3;
   assert.equal(J.accessors[pr.indices].componentType, vertices > 65536 ? 5125 : 5123, 'uint16 indices exactly when they fit');
   for (let a = 0; a < 3; a++){
@@ -184,7 +186,7 @@ function readBack(bytes, { D, lod, voxel, bits = 6, gamut = false }){
       corners.push(...p);
       const e1 = p[1].map((v, a) => v - p[0][a]), e2 = p[2].map((v, a) => v - p[0][a]);
       normals.push([e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]);
-      for (let k = 0; k < 3; k++){
+      for (let k = 0; k < 3 && nor; k++){
         const vi = idx[6 * q + 3 * tr + k];
         const n = [nor[3 * vi], nor[3 * vi + 1], nor[3 * vi + 2]], len = Math.hypot(...normals[tr]);
         assert.ok(sameVec(n, normals[tr].map(v => v / len)), 'NORMAL is the winding\'s');
@@ -253,6 +255,14 @@ async function suite(core, quick = false){
         sameFaces(back.faces, want, !!field, what);
         quads[merge] = m.quads;
         if (!merge) assert.equal(m.quads, m.faces, `${what}: unmerged is a quad a face`);
+        // Without NORMAL: the same faces and colours, the size binBytesOf says.
+        if (!merge && lod === core.coarsestLod(D)){
+          const bare = core.writeGlb(m, { name: 'test', voxel: V, normals: false });
+          sameFaces(readBack(bare, { D, lod, voxel: V, bits, gamut, normals: false }).faces, want, !!field, `${what}, no normals`);
+          const jl = new DataView(bare.buffer).getUint32(12, true);
+          assert.equal(bare.length, 28 + jl + core.binBytesOf(m.quads, m.coloured, false), `${what}, no normals: the size`);
+          assert.equal(bytes.length - bare.length, 48 * m.quads + (new DataView(bytes.buffer).getUint32(12, true) - jl), `${what}: NORMAL is 48 bytes a quad`);
+        }
         // A few quads a slice, and one: the same file.
         for (const slice of lod === 0 ? [1, 5, 1000] : [7])
           assert.ok(Buffer.compare(Buffer.from(core.writeGlb(m, { name: 'test', voxel: V, slice })), Buffer.from(bytes)) === 0, `${what}: written ${slice} quads at a time`);
@@ -408,6 +418,9 @@ const MUTANTS = [
   ['a slice\'s indices count from its own first quad', 'const i = 6 * (q - q0), v = 4 * q;', 'const i = 6 * (q - q0), v = 4 * (q - q0);'],
   ['every slice the first', 'const a = make(mesh, q, Math.min(Q, q + step));', 'const a = make(mesh, 0, Math.min(Q, step));'],
   ['past 4 GB allowed', 'if (total > MAX_GLB) throw', 'if (total > 2 * MAX_GLB) throw'],
+  ['normals always written', '...(normals ? [[12 * n, normalsOf]] : []),', '[12 * n, normalsOf],'],
+  ['NORMAL named without its view', 'if (normals){ attributes.NORMAL = accessors.length;', 'if (true){ attributes.NORMAL = accessors.length;'],
+  ['the size forgets the normals', "- (normals ? 0 : 12)", "- (normals ? 0 : 0)"],
 ];
 test('mutants of export-core.js are caught', async () => {
   const src = readFileSync(CORE, 'utf8'), escaped = [];

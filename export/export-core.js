@@ -337,7 +337,7 @@ export function vertexArrays(mesh){
 /* ---- the .glb ---------------------------------------------------------------------------
    Its size, before it's written (the page's table): the binary chunk exactly,
    plus ~1.5 KB of JSON. */
-export const binBytesOf = (quads, coloured) => quads * (4 * (coloured ? 32 : 24) + (wideOf(quads) ? 24 : 12));
+export const binBytesOf = (quads, coloured, normals = true) => quads * (4 * ((coloured ? 32 : 24) - (normals ? 0 : 12)) + (wideOf(quads) ? 24 : 12));
 
 /* Where the node puts the cells: `voxel` metres a voxel. */
 export function placementOf(mesh, voxel = 0.01){
@@ -351,27 +351,32 @@ export function placementOf(mesh, voxel = 0.01){
    attribute's view `slice` quads at a time). A 16-million-quad file is
    2.4 GB, so the page's worker folds the parts into a Blob as they come and
    never holds the file in one buffer (docs/export.md §2); writeGlb joins
-   them, for Node and the tests. The bytes don't depend on `slice`. */
+   them, for Node and the tests. The bytes don't depend on `slice`.
+
+   `normals: false` leaves NORMAL out (asked for 2026-11-20, docs/export.md
+   §8): glTF says a primitive without it gets flat normals from its reader,
+   and with four vertices a quad flat is the only kind there is, so the
+   file means the same, 12 bytes a vertex smaller (2.4 GB to 1.66 GB at 16
+   million coloured quads). Whether a reader does as the spec says is the
+   reader's; Blender 4.0.1 does (§8). */
 const pad4 = n => (n + 3) & ~3;
 const COLOUR_NAME = m => m.gamut ? 'gamut' : m.bits ? `${m.bits} bits` : 'none';
-export function glbParts(mesh, { name = 'world', voxel = 0.01, extras = {}, slice = SLICE } = {}){
+export function glbParts(mesh, { name = 'world', voxel = 0.01, extras = {}, slice = SLICE, normals = true } = {}){
   if (!mesh.quads) throw new Error('writeGlb: the mesh has no quads');
   if (!(voxel > 0 && Number.isFinite(voxel))) throw new Error(`writeGlb: a voxel must be a positive size in metres, not ${voxel}`);
   const n = 4 * mesh.quads, Q = mesh.quads, wide = wideOf(Q);
   // Each view: its byte length and the function making a slice of it.
-  const views = [[12 * n, positionsOf], [12 * n, normalsOf], ...(mesh.coloured ? [[8 * n, coloursOf]] : []), [(wide ? 4 : 2) * 6 * Q, indicesOf]];
+  const views = [[12 * n, positionsOf], ...(normals ? [[12 * n, normalsOf]] : []), ...(mesh.coloured ? [[8 * n, coloursOf]] : []), [(wide ? 4 : 2) * 6 * Q, indicesOf]];
   const bufferViews = [];
   let length = 0;
   for (const [i, [bytes]] of views.entries()){
     bufferViews.push({ buffer: 0, byteOffset: length, byteLength: bytes, target: i === views.length - 1 ? 34963 : 34962 });
     length += pad4(bytes);
   }
-  const b = mesh.box, accessors = [
-    { bufferView: 0, componentType: 5126, count: n, type: 'VEC3', min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] },
-    { bufferView: 1, componentType: 5126, count: n, type: 'VEC3' },
-  ];
-  const attributes = { POSITION: 0, NORMAL: 1 };
-  if (mesh.coloured){ attributes.COLOR_0 = accessors.length; accessors.push({ bufferView: 2, componentType: 5123, normalized: true, count: n, type: 'VEC4' }); }
+  const b = mesh.box, accessors = [{ bufferView: 0, componentType: 5126, count: n, type: 'VEC3', min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] }];
+  const attributes = { POSITION: 0 };
+  if (normals){ attributes.NORMAL = accessors.length; accessors.push({ bufferView: accessors.length, componentType: 5126, count: n, type: 'VEC3' }); }
+  if (mesh.coloured){ attributes.COLOR_0 = accessors.length; accessors.push({ bufferView: accessors.length, componentType: 5123, normalized: true, count: n, type: 'VEC4' }); }
   const indexAccessor = accessors.length;
   accessors.push({ bufferView: views.length - 1, componentType: wide ? 5125 : 5123, count: 6 * Q, type: 'SCALAR' });
   const at = placementOf(mesh, voxel), title = String(name);
@@ -380,7 +385,7 @@ export function glbParts(mesh, { name = 'world', voxel = 0.01, extras = {}, slic
     scene: 0,
     scenes: [{ name: title, nodes: [0] }],
     nodes: [{ name: title, mesh: 0, translation: at.translation, scale: [at.scale, at.scale, at.scale],
-              extras: { D: mesh.D, lod: mesh.lod, lodRule: mesh.lodRule, voxel, merged: mesh.merged, colour: COLOUR_NAME(mesh), ...extras } }],
+              extras: { D: mesh.D, lod: mesh.lod, lodRule: mesh.lodRule, voxel, merged: mesh.merged, colour: COLOUR_NAME(mesh), normals, ...extras } }],
     meshes: [{ name: title, primitives: [{ attributes, indices: indexAccessor, material: 0, mode: 4 }] }],
     materials: [{ name: mesh.coloured ? 'voxels' : 'voxels (no colour)',
                   pbrMetallicRoughness: { baseColorFactor: mesh.coloured ? [1, 1, 1, 1] : [GREY, GREY, GREY, 1], metallicFactor: 0, roughnessFactor: 1 } }],

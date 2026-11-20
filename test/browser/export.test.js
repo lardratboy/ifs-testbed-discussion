@@ -87,7 +87,7 @@ async function expected(file, { world = 0, rule = 'shadow', colour = 'world', bi
   }
   return { name: w.name, meshes: out, over };
 }
-const glbOf = (m, name, file, voxel = 0.01) => Buffer.from(writeGlb(m, { name, voxel, extras: { source: file } }));
+const glbOf = (m, name, file, voxel = 0.01, normals = true) => Buffer.from(writeGlb(m, { name, voxel, normals, extras: { source: file } }));
 
 async function pick(s, path){
   const { root } = await s.send('DOM.getDocument', { depth: 0 }), { nodeId } = await s.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#files' });
@@ -163,6 +163,18 @@ async function drive(s, page, { wait = 60000 } = {}){
     assert.equal(st.shown, 2, 'the size keeps the lod');
     assert.ok(Buffer.compare(Buffer.from(await s.evaluate('__export.glb(2)'), 'base64'), glbOf(sphere.meshes[0], sphere.name, 'two shapes.vdag', 1)) === 0, 'a voxel of 1 m');
     assert.match(st.size, /m × .* m × .* m/);
+    // Normals left out: the same, without NORMAL; no rebuild.
+    await setControl(s, 'normals', false);
+    st = await state(s);
+    assert.equal(st.shown, 2, 'the normals keep the lod');
+    assert.ok(Buffer.compare(Buffer.from(await s.evaluate('__export.glb(2)'), 'base64'), glbOf(sphere.meshes[0], sphere.name, 'two shapes.vdag', 1, false)) === 0, 'no normals');
+    await s.evaluate(`(document.getElementById('save').click(), true)`);
+    await s.waitFor('__export.idle()', { timeout: wait, label: 'the save without normals' });
+    // Chrome writes it over the first save, of the same name: wait for the file to change.
+    const bareBytes = glbOf(sphere.meshes[0], sphere.name, 'two shapes.vdag', 1, false);
+    for (let i = 0; i < 100 && !(existsSync(saved) && readFileSync(saved).length === bareBytes.length && !readdirSync(downloads).some(f => f.endsWith('.crdownload'))); i++) await new Promise(r => setTimeout(r, 100));
+    assert.ok(Buffer.compare(readFileSync(saved), bareBytes) === 0, 'the download without normals is Node\'s bytes');
+    await setControl(s, 'normals', true);
 
     // 5. The mouse: a left drag orbits as camera-core's orbit does.
     const box = await s.evaluate(`(() => { const r = document.getElementById('gl').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, document.getElementById('gl').clientHeight]; })()`);
@@ -200,11 +212,12 @@ async function drive(s, page, { wait = 60000 } = {}){
     await settled(s, 'merged', wait);
     await sameAs(s, await expected('two shapes.vdag', { world: 1, rule: 'any', colour: 'none', merge: true }), 'two shapes.vdag', 'merged');
 
-    // 8. The settings are kept across a reload.
+    // 8. The settings are kept across a reload (normals off, so a forgotten one shows).
+    await setControl(s, 'normals', false);
     await s.send('Page.reload', {});
     await s.waitFor('!!window.__export', { timeout: 30000, label: 'the page to boot after the reload' });
-    const controls = `['rule', 'colour', 'bits', 'merge', 'limit', 'voxel'].map(id => { const c = document.getElementById(id); return c.type === 'checkbox' ? c.checked : c.value; })`;
-    assert.deepEqual(await s.evaluate(controls), ['any', 'none', '6', true, '1000000', '0.01'], 'settings kept');
+    const controls = `['rule', 'colour', 'bits', 'merge', 'limit', 'voxel', 'normals'].map(id => { const c = document.getElementById(id); return c.type === 'checkbox' ? c.checked : c.value; })`;
+    assert.deepEqual(await s.evaluate(controls), ['any', 'none', '6', true, '16000000', '0.01', false], 'settings kept, the limit 16 million by default');
     // A setting from before the colour menu: the checkbox's true is the world's colour, false none.
     for (const [old, want] of [[true, 'world'], [false, 'none']]){
       await s.evaluate(`(localStorage.setItem('vdag-to-glb', JSON.stringify({ rule: 'any', colour: ${old}, merge: true, limit: 1000000, voxel: 0.01 })), true)`);
@@ -212,7 +225,7 @@ async function drive(s, page, { wait = 60000 } = {}){
       await s.waitFor('!!window.__export', { timeout: 30000, label: 'the page to boot with an old setting' });
       assert.equal((await s.evaluate(controls))[1], want, `the old checkbox's ${old} is ${want}`);
     }
-    for (const [id, v] of [['rule', 'shadow'], ['colour', 'world'], ['merge', false]]) await setControl(s, id, v);
+    for (const [id, v] of [['rule', 'shadow'], ['colour', 'world'], ['merge', false], ['normals', true]]) await setControl(s, id, v);
 
     // 9. A limit: the D = 9 ball's lod 0 is over 250,000 quads, dropped on the page.
     await setControl(s, 'limit', 250000);
@@ -306,11 +319,14 @@ test('a big save is Node\'s bytes', { skip, timeout: 300000 }, async () => {
 const EXPORT_MUTANTS = [
   ['the world menu ignored', 'w.postMessage({ file: S.file, world: S.world,', 'w.postMessage({ file: S.file, world: 0,'],
   ['colour always the world\'s', 'colour: s.colour, bits: s.bits, merge: s.merge,', "colour: 'world', bits: s.bits, merge: s.merge,"],
+  ['normals ignored', 'normals: settings().normals,', 'normals: true,'],
+  ['the normals forgotten', "$('normals').checked = saved.normals;", "void saved.normals;"],
+  ['the old default limit', 'saved.limit ?? 16000000', 'saved.limit ?? 1000000'],
   ['bits ignored', 'bits: s.bits, merge: s.merge, maxQuads', 'bits: 6, merge: s.merge, maxQuads'],
   ['the old checkbox read as none', "(saved.colour ? 'world' : 'none')", "(saved.colour ? 'none' : 'none')"],
   ['the gamut drawn grey', 'else if (uColour == 1) vC', 'else if (uColour == 9) vC'],
   ['the colour menu forgotten', "choose($('colour'), typeof saved.colour", "void ($('colour'), typeof saved.colour"],
-  ['the size ignored', 'voxel: settings().voxel, extras: { source: S.file.name }', 'voxel: 0.01, extras: { source: S.file.name }'],
+  ['the size ignored', 'voxel: settings().voxel, normals', 'voxel: 0.01, normals'],
   ['no source in the file', 'extras: { source: S.file.name }', 'extras: {}'],
   ['a row picks nothing', 'S.pick = +tr.dataset.lod; show(S.pick);', 'S.pick = +tr.dataset.lod; show(S.shown);'],
   ['each lod replaces the one picked', 'if (S.pick == null) show(data.mesh.lod);', 'show(data.mesh.lod);'],
