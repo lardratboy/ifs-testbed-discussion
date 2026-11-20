@@ -1,8 +1,13 @@
 /* export/index.html, the .vdag viewer and .glb exporter (docs/export.md), by its
    real controls: the file input (DevTools' setFileInputFiles), a drop (a
-   DragEvent carrying a File), the world, rule, colour, limit and size menus,
-   a click on a lod's row, the save button (its download caught on disk), the
-   real mouse on the view, and the settings kept across a reload.
+   DragEvent carrying a File), the world, rule, colour, bits, limit and size
+   menus, a click on a lod's row, the save button (its download caught on
+   disk, written by the save's worker), the real mouse on the view, and the
+   settings kept across a reload (an old checkbox setting read as the menu).
+   A world with no colour opens in gamut; an 8-bit baked file saves at eight
+   bits when asked. Then, on its own, a big save: a D = 10 sphere's lod 0,
+   3.2 million quads and 480 MB, more than one of the writer's slices and
+   Blob folds, still Node's bytes.
 
    Every .glb the page makes must be the bytes export-core.js makes in Node
    from the same file read by readVdag with the same settings, which
@@ -49,6 +54,9 @@ before(async () => {
   await put('big ball.vdag', [shapeWorld('sphere', 9)]);
   const b = solidBaked(7, 4);
   await put('baked.vdag', [{ keys: b.store.snapshot().keys, root: b.root, D: 7, name: 'baked (D = 7)', colour: { kind: 'baked', skin: b.skin, words: b.words, bits: 6 } }]);
+  await put('baked8.vdag', [{ keys: b.store.snapshot().keys, root: b.root, D: 7, name: 'baked8 (D = 7)', colour: { kind: 'baked', skin: b.skin, words: b.words, bits: 8 } }]);
+  await put('plain.vdag', [{ ...shapeWorld('torus', 7), name: 'plain (D = 7)', colour: null }]);
+  await put('huge ball.vdag', [shapeWorld('sphere', 10)]);
   writeFileSync(join(dir, 'damaged.vdag'), FILES['two shapes.vdag'].subarray(0, 300));
   server = await serveStatic();
   browser = await launchChrome(chrome);
@@ -66,13 +74,14 @@ after(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-/* What Node makes of a file and settings: each lod's mesh, coarse to fine, to the limit. */
-async function expected(file, { world = 0, rule = 'shadow', colour = true, merge = false, maxQuads = 1e6 } = {}){
+/* What Node makes of a file and settings: each lod's mesh, coarse to fine, to the limit.
+   colour: 'world' (the world's, gamut where it has none), 'gamut' or 'none'. */
+async function expected(file, { world = 0, rule = 'shadow', colour = 'world', bits = 6, merge = false, maxQuads = 1e6 } = {}){
   const w = (await readVdag(FILES[file], { colourOf })).worlds[world], store = storeView({ keys: w.keys }), counts = createCounts(store);
-  const field = colour && w.colour ? colourOf(w.colour, { store, counts, D: w.D }) : null, out = [];
+  const field = colour === 'world' && w.colour ? colourOf(w.colour, { store, counts, D: w.D }) : null, gamut = !field && colour !== 'none', out = [];
   let over = null;
   for (let lod = coarsestLod(w.D); lod >= 0; lod--){
-    const m = surfaceMesh({ store, root: w.root, D: w.D, counts }, { lod, lodRule: rule, colour: field, merge, maxQuads, maxChunks: 32768 });
+    const m = surfaceMesh({ store, root: w.root, D: w.D, counts }, { lod, lodRule: rule, colour: field, bits, gamut, merge, maxQuads, maxChunks: 32768 });
     if (m.over){ over = lod; break; }
     out.push(m);
   }
@@ -93,6 +102,8 @@ async function drop(s, name){
     return true;
   })()`);
 }
+// Lit pixels whose channels differ: a gamut's hues, where grey has none.
+const hues = s => s.evaluate('__export.hues()');
 const setControl = (s, id, v) => s.evaluate(`(() => { const c = document.getElementById('${id}'); if (c.type === 'checkbox') c.checked = ${JSON.stringify(v)}; else c.value = ${JSON.stringify(String(v))}; c.dispatchEvent(new Event('change')); return true; })()`);
 const state = s => s.evaluate('__export.state()');
 async function settled(s, label, wait){
@@ -174,19 +185,34 @@ async function drive(s, page, { wait = 60000 } = {}){
     await setControl(s, 'rule', 'any');
     await settled(s, 'the any rule', wait);
     await sameAs(s, await expected('two shapes.vdag', { world: 1, rule: 'any' }), 'two shapes.vdag', 'the any rule');
-    await setControl(s, 'colour', false);
-    await settled(s, 'no colour', wait);
-    await sameAs(s, await expected('two shapes.vdag', { world: 1, rule: 'any', colour: false }), 'two shapes.vdag', 'no colour');
+    await setControl(s, 'colour', 'gamut');
+    st = await settled(s, 'gamut', wait);
+    await sameAs(s, await expected('two shapes.vdag', { world: 1, rule: 'any', colour: 'gamut' }), 'two shapes.vdag', 'gamut');
+    assert.ok(st.lods.every(l => l.gamut && l.coloured && l.bits === null), 'gamut asked for, gamut made');
+    assert.ok(await hues(s) > 2000, 'the view draws the gamut\'s hues');
+    assert.equal(await s.evaluate(`document.getElementById('bits').disabled`), true, 'bits mean nothing to the gamut');
+    await setControl(s, 'colour', 'none');
+    st = await settled(s, 'no colour', wait);
+    await sameAs(s, await expected('two shapes.vdag', { world: 1, rule: 'any', colour: 'none' }), 'two shapes.vdag', 'no colour');
+    assert.ok(st.lods.every(l => !l.coloured), 'none asked for, grey');
+    assert.equal(await hues(s), 0, 'grey has no hues');
     await setControl(s, 'merge', true);
     await settled(s, 'merged', wait);
-    await sameAs(s, await expected('two shapes.vdag', { world: 1, rule: 'any', colour: false, merge: true }), 'two shapes.vdag', 'merged');
+    await sameAs(s, await expected('two shapes.vdag', { world: 1, rule: 'any', colour: 'none', merge: true }), 'two shapes.vdag', 'merged');
 
     // 8. The settings are kept across a reload.
     await s.send('Page.reload', {});
     await s.waitFor('!!window.__export', { timeout: 30000, label: 'the page to boot after the reload' });
-    assert.deepEqual(await s.evaluate(`['rule', 'colour', 'merge', 'limit', 'voxel'].map(id => { const c = document.getElementById(id); return c.type === 'checkbox' ? c.checked : c.value; })`),
-                     ['any', false, true, '1000000', '0.01'], 'settings kept');
-    for (const [id, v] of [['rule', 'shadow'], ['colour', true], ['merge', false]]) await setControl(s, id, v);
+    const controls = `['rule', 'colour', 'bits', 'merge', 'limit', 'voxel'].map(id => { const c = document.getElementById(id); return c.type === 'checkbox' ? c.checked : c.value; })`;
+    assert.deepEqual(await s.evaluate(controls), ['any', 'none', '6', true, '1000000', '0.01'], 'settings kept');
+    // A setting from before the colour menu: the checkbox's true is the world's colour, false none.
+    for (const [old, want] of [[true, 'world'], [false, 'none']]){
+      await s.evaluate(`(localStorage.setItem('vdag-to-glb', JSON.stringify({ rule: 'any', colour: ${old}, merge: true, limit: 1000000, voxel: 0.01 })), true)`);
+      await s.send('Page.reload', {});
+      await s.waitFor('!!window.__export', { timeout: 30000, label: 'the page to boot with an old setting' });
+      assert.equal((await s.evaluate(controls))[1], want, `the old checkbox's ${old} is ${want}`);
+    }
+    for (const [id, v] of [['rule', 'shadow'], ['colour', 'world'], ['merge', false]]) await setControl(s, id, v);
 
     // 9. A limit: the D = 9 ball's lod 0 is over 250,000 quads, dropped on the page.
     await setControl(s, 'limit', 250000);
@@ -212,6 +238,25 @@ async function drive(s, page, { wait = 60000 } = {}){
     assert.equal(st.worlds[0].colourStatus, 'baked');
     await sameAs(s, await expected('baked.vdag'), 'baked.vdag', 'the baked file');
 
+    // 10b. Eight bits: an 8-bit baked file's own words at lod 0.
+    await setControl(s, 'bits', 8);
+    await pick(s, join(dir, 'baked8.vdag'));
+    st = await settled(s, 'the 8-bit baked file at eight bits', wait);
+    assert.ok(st.lods.every(l => l.bits === 8), 'eight bits asked for, eight made');
+    await sameAs(s, await expected('baked8.vdag', { bits: 8 }), 'baked8.vdag', 'the 8-bit baked file at eight bits');
+    await setControl(s, 'bits', 6);
+    await settled(s, 'the 8-bit baked file at six bits', wait);
+    await sameAs(s, await expected('baked8.vdag'), 'baked8.vdag', 'the 8-bit baked file at six bits');
+
+    // 10c. A world with no colour opens in gamut, as the viewer draws it.
+    await pick(s, join(dir, 'plain.vdag'));
+    st = await settled(s, 'the colourless file', wait);
+    assert.equal(st.worlds[0].colourStatus, 'none');
+    assert.ok(st.lods.every(l => l.gamut), 'no colour: gamut');
+    await sameAs(s, await expected('plain.vdag'), 'plain.vdag', 'the colourless file');
+    assert.ok(await hues(s) > 2000, 'drawn in the gamut\'s hues');
+    assert.match(st.size, /colour gamut/);
+
     // 11. A damaged file says so, and shows nothing.
     await pick(s, join(dir, 'damaged.vdag'));
     st = await settled(s, 'the damaged file', wait);
@@ -227,12 +272,45 @@ test('the export page, by its controls, makes Node\'s bytes', { skip, timeout: 3
   await drive(browser.session, PAGE);
 });
 
+/* A big save: 3.2 million quads, 480 MB, so the writer goes more than one
+   slice (2^18 quads) and folds its Blob more than once (256 MB); the
+   download must be Node's bytes. */
+test('a big save is Node\'s bytes', { skip, timeout: 300000 }, async () => {
+  const s = browser.session, downloads = mkdtempSync(join(tmpdir(), 'export-big-'));
+  try {
+    await s.send('Page.navigate', { url: `${server.origin}/${PAGE}` });
+    await s.waitFor('!!window.__export', { timeout: 30000, label: 'the export page to boot' });
+    await s.evaluate(`(localStorage.setItem('vdag-to-glb', JSON.stringify({ limit: 4000000 })), true)`);
+    await s.send('Page.reload', {});
+    await s.waitFor('!!window.__export', { timeout: 30000, label: 'the export page to boot again' });
+    await s.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+    await pick(s, join(dir, 'huge ball.vdag'));
+    const st = await settled(s, 'the D = 10 ball', 240000);
+    assert.equal(st.error, null);
+    const want = await expected('huge ball.vdag', { maxQuads: 4e6 }), m = want.meshes.at(-1);
+    assert.equal(m.lod, 0); assert.ok(m.quads > 3e6, `lod 0 is ${m.quads} quads`);
+    assert.equal(st.shown, 0); assert.equal(st.drawn, 6 * m.quads, 'every quad drawn');
+    await s.evaluate(`(document.getElementById('save').click(), true)`);
+    await s.waitFor('__export.idle()', { timeout: 240000, label: 'the big save' });
+    const saved = join(downloads, 'sphere-d10-lod0.glb');
+    for (let i = 0; i < 600 && !(existsSync(saved) && !readdirSync(downloads).some(f => f.endsWith('.crdownload'))); i++) await new Promise(r => setTimeout(r, 100));
+    const bytes = glbOf(m, want.name, 'huge ball.vdag');
+    assert.ok(bytes.length > 256e6 * 1.5, `${bytes.length} bytes: more than one fold`);
+    assert.ok(Buffer.compare(readFileSync(saved), bytes) === 0, 'the big download is Node\'s bytes');
+    assert.match((await state(s)).status, /^saved sphere-d10-lod0\.glb/);
+  } finally { rmSync(downloads, { recursive: true, force: true }); }
+});
+
 /* Each mutant is one string of the page replaced (its text must occur exactly once),
    written beside it as export/mutant-export-page-<k>.html (gitignored) and removed after. */
 const EXPORT_MUTANTS = [
   ['the world menu ignored', 'w.postMessage({ file: S.file, world: S.world,', 'w.postMessage({ file: S.file, world: 0,'],
-  ['colour always on', 'colour: s.colour, merge: s.merge,', 'colour: true, merge: s.merge,'],
-  ['the size ignored', 'voxel: s.voxel, extras: { source: S.file.name }', 'voxel: 0.01, extras: { source: S.file.name }'],
+  ['colour always the world\'s', 'colour: s.colour, bits: s.bits, merge: s.merge,', "colour: 'world', bits: s.bits, merge: s.merge,"],
+  ['bits ignored', 'bits: s.bits, merge: s.merge, maxQuads', 'bits: 6, merge: s.merge, maxQuads'],
+  ['the old checkbox read as none', "(saved.colour ? 'world' : 'none')", "(saved.colour ? 'none' : 'none')"],
+  ['the gamut drawn grey', 'else if (uColour == 1) vC', 'else if (uColour == 9) vC'],
+  ['the colour menu forgotten', "choose($('colour'), typeof saved.colour", "void ($('colour'), typeof saved.colour"],
+  ['the size ignored', 'voxel: settings().voxel, extras: { source: S.file.name }', 'voxel: 0.01, extras: { source: S.file.name }'],
   ['no source in the file', 'extras: { source: S.file.name }', 'extras: {}'],
   ['a row picks nothing', 'S.pick = +tr.dataset.lod; show(S.pick);', 'S.pick = +tr.dataset.lod; show(S.shown);'],
   ['each lod replaces the one picked', 'if (S.pick == null) show(data.mesh.lod);', 'show(data.mesh.lod);'],
@@ -240,7 +318,8 @@ const EXPORT_MUTANTS = [
   ['the rule forgotten', "choose($('rule'), saved.rule);", ''],
   ['the drag orbits upside down', "if (drag.mode === 'orbit') cam = orbit(cam, radius, dx, dy, h);", "if (drag.mode === 'orbit') cam = orbit(cam, radius, dx, -dy, h);"],
   ['the limit ignored', 'maxQuads: s.maxQuads, maxChunks: MAX_CHUNKS', 'maxQuads: 1e9, maxChunks: MAX_CHUNKS'],
-  ['half the triangles drawn', 'count = va.indices.length; indexType', 'count = va.indices.length / 2; indexType'],
+  ['half the quads drawn', 'const instances = count / 6;', 'const instances = count / 12;'],
+  ['the save writes the shown lod\'s neighbour', 'w.postMessage({ write: { mesh: m, ...glbOpts() } });', 'w.postMessage({ write: { mesh: S.meshes.get(m.lod - 1) ?? m, ...glbOpts() } });'],
 ];
 test('the export test catches every mutant of the page\'s wiring', { skip, timeout: 1200000 }, async t => {
   const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
