@@ -116,6 +116,17 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.scatter.nodes, 35295, 'not the nodes Node builds (buildScatter, pruned)');
   assert.ok(r.scatter.threads > 0 && !r.scatter.fellBack, `the scatter world was built on the main thread: ${r.scatter.fellBack}`);
   assert.ok(r.phases.some(p => p.phase === 'switch to scatter'), 'no scatter phase');
+  // The math world (docs/math-world.md) built in the same workers, and the
+  // world Node builds (math-core.test.js's PIN_D9): 4 objects at D = 9. Then
+  // recoloured from its panel: the same build, the colour alone new.
+  t.diagnostic(`math: ${JSON.stringify(r.math)}`);
+  assert.equal(r.math.objects, 4);
+  assert.deepEqual([r.math.voxels, r.math.nodes], [2444105, 15945], 'not the world Node builds (buildMath, D = 9, seed 1)');
+  assert.ok(r.math.threads > 0 && !r.math.fellBack, `the math world was built on the main thread: ${r.math.fellBack}`);
+  assert.ok(r.math.ctlShown && /4 objects of 4 shapes/.test(r.math.said), `the math panel: ${r.math.said}`);
+  assert.equal(r.math.url, '2,32,128', 'the link holds ?math=');
+  assert.deepEqual(r.math.recolour, { reused: true, sameRoot: true, sameStore: true, repeat: 1 });
+  assert.ok(r.phases.some(p => p.phase === 'math recoloured'), 'no recolour phase');
   // The lattice world (docs/lattice3d-plan.md): a build at R = 64 asked
   // for and superseded before it landed, then R = 11 built in workers and
   // equal to Node's (lattice-core.test.js builds it the same way).

@@ -47,6 +47,12 @@
    kit from all of them. A new seed, libraries, ground or share builds
    no ornaments at all.
 
+   The math world (math-core.js, docs/math-world.md) is the scatter's
+   shape without pass A: one worker builds the ground, the others each
+   place a share of the cells (math-core's dealCells: the biggest first, to
+   whoever has the least R³ so far), every part straight to the assembler,
+   merged ground first, then the builders in order.
+
    Without workers (or if one fails) it falls back to buildScatter,
    buildLattice or buildCaves on the main thread, which is the same world,
    much slower.
@@ -56,6 +62,7 @@ import { scatterLayout, pickUnique, moreUntil, assignCells, buildScatter } from 
 import * as lattice from './lattice-core.js';
 import * as caves from './cave-core.js';
 import { buildKit, ornamentRanges } from './kit-core.js';
+import * as math from './math-core.js';
 
 const abortError = () => new DOMException('the build was superseded', 'AbortError');
 export const isAbort = e => e && e.name === 'AbortError';
@@ -98,8 +105,8 @@ function assembled(r){
 }
 
 export async function buildScatterInWorkers(desc, { workers = 4, onPhase = () => {}, signal = null } = {}){
-  const isLattice = desc.kind === 'lattice', isCaves = desc.kind === 'caves';
-  const fallback = () => isCaves ? cavesOnMainThread(desc)
+  const isLattice = desc.kind === 'lattice', isCaves = desc.kind === 'caves', isMath = desc.kind === 'math';
+  const fallback = () => isCaves ? cavesOnMainThread(desc) : isMath ? math.buildMath(desc, { onPhase })
     : isLattice ? lattice.buildLattice(desc, { onPhase }) : buildScatter(desc, { onPhase });
   if (signal?.aborted) throw abortError();
   if (!workers) return { ...fallback(), threads: 0 };
@@ -117,6 +124,7 @@ export async function buildScatterInWorkers(desc, { workers = 4, onPhase = () =>
     await wait(Promise.all([...pool, asm].map(p => p.ready)));
     await wait(Promise.all(pool.map(p => connect(asm, p))));
     return isCaves ? await cavesInWorkers(desc, pool, asm, { t0, wait, onPhase })
+      : isMath ? await mathInWorkers(desc, pool, asm, { t0, wait, onPhase })
       : isLattice ? await latticeInWorkers(desc, pool, asm, { t0, wait, onPhase })
       : await scatterInWorkers(desc, pool, asm, { t0, wait, onPhase });
   } catch (e){
@@ -167,6 +175,26 @@ async function scatterInWorkers(desc, pool, asm, { t0, wait, onPhase }){
   const r = await wait(asm.ask({ type: 'finish' }));
   return { ...assembled(r), D: desc.D, layout, prints, picked, skipped: picked[N - 1] + 1 - N,
            threads: pool.length - 1, ms: { passA: tA - t0, passB: tB - tA, assemble: r.ms, total: performance.now() - t0 } };
+}
+
+/* The math world: the ground on one worker while the others place their
+   shares of the cells, each part to the assembler. Progress a cell at a
+   time: one object at R = 128 is 30–750 ms (math-sketch.mjs). */
+async function mathInWorkers(desc, pool, asm, { t0, wait, onPhase }){
+  const layout = math.mathLayout(desc), N = layout.cells.length, [groundW, ...builders] = pool, shares = math.dealCells(layout, builders.length);
+  onPhase(`ground and ${N} objects on ${builders.length} threads`, 0);
+  await wait(asm.ask({ type: 'assemble', desc, order: ['ground', ...builders.map((_, k) => k)] }));
+  const placedBy = builders.map(() => 0), tick = () => {
+    const d = placedBy.reduce((a, b) => a + b, 0);
+    onPhase(`placed ${d} of ${N} objects`, 0.95 * d / N);
+  };
+  await wait(Promise.all([groundW.ask({ type: 'ground', desc, tag: 'ground' }),
+    ...builders.map((b, k) => b.ask({ type: 'place', desc, jobs: math.cellJobs(layout, shares[k]), tag: k }, [], d => { placedBy[k] = d; tick(); }))]));
+  const tB = performance.now();
+  onPhase('grafting and pruning', 0.95);
+  const r = await wait(asm.ask({ type: 'finish' }));
+  return { ...assembled(r), D: desc.D, layout, threads: pool.length,
+           ms: { place: tB - t0, assemble: r.ms, total: performance.now() - t0 } };
 }
 
 /* The lattice: pass A as the scatter's (random axes only), then pass B on

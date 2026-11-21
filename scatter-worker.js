@@ -52,6 +52,11 @@
      kit-assemble { desc, ranges }  the kit composed from every range, in
                                order, pruned (assembleKit): its keys.
 
+   A math descriptor (desc.kind === 'math', math-core.js) asks for the
+   ground and `place` (each job a cell: its object voxelized, rested and
+   cut into blocks) as the scatter does, with no prints; the assembler
+   merges with math-core's mergePart and grafts at its B.
+
    Keys go back as transferable buffers. Everything this does is
    scatter-core.js's, lattice-core.js's or dag-core.js's, which Node
    tests; this file only moves messages. */
@@ -60,6 +65,7 @@ import { groundOf, fingerprintRange, placeRange, scatterLayout, mergePart, TABLE
 import * as lattice from './lattice-core.js';
 import * as caves from './cave-core.js';
 import { buildOrnamentRange, assembleKit } from './kit-core.js';
+import * as math from './math-core.js';
 
 const occs = new Map();
 let toAsm = null, asm = null;
@@ -78,6 +84,7 @@ function landed(tag, part){
     if (t === 'ground') asm.groundRoot = asm.store.importKeys(p.keys)[p.root];
     else if (asm.isCaves) caves.mergeCavePart(asm.store, asm.blocks, p);
     else if (asm.isLattice) lattice.mergePart(asm.store, asm.layout, asm.table, asm.blocks, p);
+    else if (asm.isMath) math.mergePart(asm.store, asm.layout, asm.table, asm.blocks, p);
     else mergePart(asm.store, asm.layout, asm.prints, asm.table, asm.blocks, p);
     asm.ms.merge += performance.now() - t0;
   }
@@ -89,7 +96,7 @@ function finish(){
   if (asm.next < asm.order.length) return;          // parts still on their way
   let t0 = performance.now();
   const grafted = asm.isCaves ? caves.assembleCaves(store, desc, blocks)
-                              : store.graft(asm.groundRoot, desc.D, Math.log2(asm.isLattice ? desc.B : desc.R), blocks);
+                              : store.graft(asm.groundRoot, desc.D, Math.log2(asm.isLattice || asm.isMath ? desc.B : desc.R), blocks);
   ms.graft = performance.now() - t0; t0 = performance.now();
   const { keys, map } = prune(store.snapshot().keys, [grafted]);
   ms.prune = performance.now() - t0;
@@ -100,7 +107,7 @@ function finish(){
 
 self.onmessage = ({ data, ports }) => {
   try {
-    const { desc } = data, isLattice = desc?.kind === 'lattice', isCaves = desc?.kind === 'caves';
+    const { desc } = data, isLattice = desc?.kind === 'lattice', isCaves = desc?.kind === 'caves', isMath = desc?.kind === 'math';
     if (data.type === 'port'){
       toAsm = ports[0];
       self.postMessage({ id: data.id });
@@ -112,9 +119,9 @@ self.onmessage = ({ data, ports }) => {
       };
       self.postMessage({ id: data.id });
     } else if (data.type === 'assemble'){
-      const layout = isCaves ? null : isLattice ? lattice.latticeLayout(desc) : scatterLayout(desc);
-      asm = { desc, isLattice, isCaves, layout, order: data.order, prints: data.prints, next: 0, landed: new Map(), store: createStore(), blocks: [],
-              table: new Int32Array(isCaves ? 0 : TABLE_WORDS * layout.cells.length), groundRoot: EMPTY, finish: null, ms: { merge: 0 } };
+      const layout = isCaves ? null : isMath ? math.mathLayout(desc) : isLattice ? lattice.latticeLayout(desc) : scatterLayout(desc);
+      asm = { desc, isLattice, isCaves, isMath, layout, order: data.order, prints: data.prints, next: 0, landed: new Map(), store: createStore(), blocks: [],
+              table: new Int32Array(isCaves ? 0 : (isMath ? math.TABLE_WORDS : TABLE_WORDS) * layout.cells.length), groundRoot: EMPTY, finish: null, ms: { merge: 0 } };
       self.postMessage({ id: data.id });
       for (const [tag, part] of early){ early.delete(tag); landed(tag, part); }
     } else if (data.type === 'finish'){
@@ -143,12 +150,14 @@ self.onmessage = ({ data, ports }) => {
       self.postMessage({ id: data.id, prints });
     } else if (data.type === 'place'){
       const store = createStore(), blocks = [], placed = [], tick = ticker(data.id), ground = isLattice ? null : groundOf(desc);
-      for (let j = 0; j < data.jobs.length; j += BATCH){
-        const jobs = data.jobs.slice(j, j + BATCH);
-        const part = isLattice ? lattice.placeRange(desc, jobs, store, occs) : placeRange(desc, jobs, store, occs, ground);
+      // A math object is one job's worth of work on its own (up to 0.75 s), so a batch is one.
+      const batch = isMath ? 1 : BATCH;
+      for (let j = 0; j < data.jobs.length; j += batch){
+        const jobs = data.jobs.slice(j, j + batch);
+        const part = isMath ? math.placeRange(desc, jobs, store, ground) : isLattice ? lattice.placeRange(desc, jobs, store, occs) : placeRange(desc, jobs, store, occs, ground);
         for (const b of part.blocks) blocks.push(b);
         for (const p of part.placed) placed.push(p);
-        tick(Math.min(data.jobs.length, j + BATCH));
+        tick(Math.min(data.jobs.length, j + batch));
       }
       const { keys } = store.snapshot();
       // A lattice's pass B comes in slices; the last one says so.

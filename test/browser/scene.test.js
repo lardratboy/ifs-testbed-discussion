@@ -179,16 +179,16 @@ function holdTool(r){
   assert.ok(r.twice.sameVoxels && r.bigTwice.sameVoxels, 'the file that holds a node twice should be the sphere it was');
   // Over the limit, the import waits for B (step 5): the first file's twice-held node is found then.
   assert.deepEqual({ lazy: r.twice.lazy, bigLazy: r.bigTwice.lazy, lazyAfter: r.bigTwice.lazyAfter }, { lazy: false, bigLazy: true, lazyAfter: false }, `a node twice: ${JSON.stringify(r.bigTwice)}`);
-  // Views made real at B (step 5): a file over the limit, the scatter, the lattice and the caves.
+  // Views made real at B (step 5): a file over the limit, the scatter, the lattice, the caves and the math world.
   const real = { kind: 'scene', why: null, button: true, picker: true, lazy: true, importing: true, enteredAtOnce: false, entered: true, real: true,
                  sameWorld: true, sameRoot: true, streamerStore: true, kept: true, lazyAfter: false };
-  for (const [k, nodes] of [['big', 1464], ['scatter', 35295], ['lattice', 3184], ['caves', 83692]]){
+  for (const [k, nodes] of [['big', 1464], ['scatter', 35295], ['lattice', 3184], ['caves', 83692], ['math', 15945]]){
     const x = r[k];
     assert.deepEqual(Object.fromEntries(Object.keys(real).map(f => [f, x[f]])), real, `${k} made real at B: ${JSON.stringify(x)}`);
     assert.equal(x.nodes, nodes, `${k}: the real store's nodes`);
     assert.ok(x.realMs >= 0, `${k}: realMs`);
   }
-  for (const k of ['big', 'scatter', 'caves']){
+  for (const k of ['big', 'scatter', 'caves', 'math']){
     const x = r[k];
     assert.ok(Array.isArray(x.aim) && x.dropped && x.flipped && x.changed && x.failed === 0 && x.undone, `a drop into ${k} made real: ${JSON.stringify(x)}`);
   }
