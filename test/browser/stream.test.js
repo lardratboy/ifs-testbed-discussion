@@ -110,10 +110,10 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   // the same world Node builds (scatter-core.test.js): 16 specimens at D = 9.
   t.diagnostic(`scatter: ${JSON.stringify(r.scatter)}`);
   assert.equal(r.scatter.specimens, 16);
-  assert.equal(r.scatter.voxels, 2916229, 'not the voxels Node builds (buildScatter, D = 9, seed 1)');
+  assert.equal(r.scatter.voxels, 1343365, 'not the voxels Node builds (buildScatter, D = 9, seed 1)');
   // Pruned since 2026-11-03 (31,157 nodes before): the assembler worker's
   // prune, the same count as buildScatter's pruneWorld.
-  assert.equal(r.scatter.nodes, 35295, 'not the nodes Node builds (buildScatter, pruned)');
+  assert.equal(r.scatter.nodes, 31748, 'not the nodes Node builds (buildScatter, pruned)');
   assert.ok(r.scatter.threads > 0 && !r.scatter.fellBack, `the scatter world was built on the main thread: ${r.scatter.fellBack}`);
   assert.ok(r.phases.some(p => p.phase === 'switch to scatter'), 'no scatter phase');
   // The math world (docs/math-world.md) built in the same workers, and the
@@ -121,7 +121,7 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   // recoloured from its panel: the same build, the colour alone new.
   t.diagnostic(`math: ${JSON.stringify(r.math)}`);
   assert.equal(r.math.objects, 4);
-  assert.deepEqual([r.math.voxels, r.math.nodes], [2857437, 21109], 'not the world Node builds (buildMath, D = 9, seed 1)');
+  assert.deepEqual([r.math.voxels, r.math.nodes], [1284573, 17252], 'not the world Node builds (buildMath, D = 9, seed 1)');
   assert.ok(r.math.threads > 0 && !r.math.fellBack, `the math world was built on the main thread: ${r.math.fellBack}`);
   assert.ok(r.math.ctlShown && /4 objects of 4 shapes/.test(r.math.said), `the math panel: ${r.math.said}`);
   assert.equal(r.math.url, '1,32,128', 'the link holds ?math=');

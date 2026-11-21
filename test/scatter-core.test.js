@@ -15,6 +15,8 @@
    - the merge: a world placed in 3 stores and merged by importKeys equals
      the one placed in 1 (import one into the other's store: equal
      content must come out as the equal id);
+   - the crust closed: no step between neighbouring columns deeper than
+     CRUST (2 since 2026-11-20), hills and terrain, D = 9 to 12;
    - the ground in column parts (docs/math-world.md §8 question 5): every
      part built in a store of its own, merged and grafted, against the
      dense crust by root id at D = 6, 7 and 8 (and the whole build's root
@@ -91,6 +93,27 @@ test('the world equals the dense ground with every specimen stamped in', { timeo
   }
 });
 
+/* The crust is closed (CRUST = 2 since 2026-11-20): no column stands more than
+   CRUST above a face neighbour, so the side of every step is solid and no slit
+   opens into the hollow under the crust. Read off groundOf's top at every column,
+   the hills and the terrain, D = 9 to 12 (steps of 1 and 2 at most: the slope in
+   voxels is the shape's, the same at every depth). */
+test('the crust is closed: no step between neighbouring columns deeper than CRUST', { timeout: 300000 }, t => {
+  for (const ground of ['hills', 'terrain']) for (const D of [9, 10, 11, 12]){
+    const g = groundOf(scatterDesc({ D, ground })), side = 2 ** D;
+    let prev = new Int32Array(side), cur = new Int32Array(side), step = 0;
+    for (let z = 0; z < side; z++){
+      for (let x = 0; x < side; x++){
+        cur[x] = g.top(x, z);
+        if (x) step = Math.max(step, Math.abs(cur[x] - cur[x - 1]));
+        if (z) step = Math.max(step, Math.abs(cur[x] - prev[x]));
+      }
+      [prev, cur] = [cur, prev];
+    }
+    assert.ok(step <= CRUST, `${ground} D = ${D}: a step of ${step}, deeper than the crust's ${CRUST}`);
+    t.diagnostic(`${ground} D = ${D}: steps of ${step} at most`);
+  }
+});
 test('placement: nothing buried, every specimen standing, no boxes meeting, proper turns, all unique', { timeout: 300000 }, () => {
   const desc = scatterDesc({ D: 10, seed: 5 }), w = buildScatter(desc), side = 2 ** desc.D, N = w.layout.cells.length;
   const ground = SHAPES.find(s => s.name === desc.ground), p = i => (2 * i + 1) / side - 1;
