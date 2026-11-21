@@ -6044,7 +6044,10 @@ window.endlessSelftest = async function endlessSelftest(opts = {}){
             if (a !== fresh(lo, hi) && !n++) err(`walking: the walker's world says ${a} at ${lo}, the universe on screen ${!a}`);
           }
           report.walk_probe = { solid };
-          if (solid < 400) err(`walking: only ${solid} of 4,000 probes solid`); }
+          // A floor, so the probes are known to meet the worlds: 400 until the math world
+          // joined the lattice (2026-11-20), when endless:1's window became another and 315
+          // of its probes were solid.
+          if (solid < 200) err(`walking: only ${solid} of 4,000 probes solid`); }
         report.walk = { row, frames, recentres: W.endless.recentres - r0, at: last };
         if (W.endless.recentres - r0 < 1) err('the walk crossed no re-centre');
         if (!last || last[0] < goal) err(`the walk stopped at ${last}, short of ${goal}`);

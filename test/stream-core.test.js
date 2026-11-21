@@ -2590,7 +2590,7 @@ function keepSuite(M){
 test('another universe kept: kept worlds keep their entries, gone and changed ones lose theirs and their jobs, one revision', () => keepSuite({ createStreamer }));
 
 test('a flight across endless windows: re-centred, worlds landing, the eye in each window\'s coordinates, no flush, every invariant', () => {
-  const L = { ...U.endlessOf(1, { grounds: { kit: 4, city: 8, dungeon: 48, scatter: 195 } }), radius: 2 };
+  const L = { ...U.endlessOf(1, { grounds: { kit: 4, city: 8, dungeon: 48, scatter: 195, math: 195 } }), radius: 2 };
   // Stand-ins of each kind's depth: the planeOf layout asks D and ground only.
   const stand = { 8: shapeWorld('sphere', 8), 9: shapeWorld('terrain', 9) };
   const flat = buildClay(U.flatDesc(8));
