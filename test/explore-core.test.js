@@ -14,7 +14,14 @@
      against every occupied cell, the chunks by the walk to their level and
      chunk-core's chunkNode, and the stamp by chunkNode at the six
      neighbours;
-   - relatives by reachability over the walk's edges, both ways.
+   - relatives by reachability over the walk's edges, both ways;
+   - the class graph (docs/explore.md §8 Q2) by the store's own transform
+     (held to a dense transform in dag-core.test.js), in an interning store
+     the keys are imported into: every member turned back by its pose is one
+     node, the representative, and each of the rep's children is the label's
+     turn of the child class's rep, with no smaller element doing the same;
+     the rest (members, places, refs, parents, references, relatives) by
+     brute force over those labels.
 
    On random blobs at D = 5 to 7, a world of one tile repeated (every node
    shared to the hilt) and the D = 8 kit (turned copies). Then **mutants of
@@ -25,7 +32,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createStore, createCounts, createClasses, storeView, OH48, EMPTY, FIRST_NODE } from '../dag-core.js';
+import { createStore, createCounts, createClasses, storeView, OH48, EMPTY, FULL, FIRST_NODE, INV } from '../dag-core.js';
 import { chunkNode, nodeAt, CHUNK_LEVELS } from '../chunk-core.js';
 import { kitDesc, buildKit } from '../kit-core.js';
 import { mulberry } from './baked-worlds.js';
@@ -124,6 +131,8 @@ function checkWorld(core, w, what, { quick = false } = {}){
     for (const id of ids) assert.equal(A.cls[id], C.cls(id), `${what}: node ${id}'s class`);
     assert.equal(A.levelClasses[k], new Set(ids.map(id => C.cls(id))).size, `${what}: level ${k}'s classes`);
   }
+  // 3b. The class graph: poses, stabilizers, and the SSVDAG node of each class, turned by the store.
+  checkClasses(core, w, A, O, C, what, quick);
   // 4. The range a budget allows: the lowest level whose range fits, every level above it in.
   for (const budget of [{ nodes: 1, edges: 0 }, { nodes: 40, edges: 1e9 }, { nodes: 1e9, edges: 60 }, { nodes: 300, edges: 900 }, { nodes: 1e9, edges: 1e9 }]){
     const fits = lo => { let n = 0, e = 0; for (let k = lo; k <= D; k++){ n += A.levelNodes[k]; if (k > lo) e += A.levelEdges[k]; } return n <= budget.nodes && e <= budget.edges; };
@@ -218,6 +227,10 @@ function checkWorld(core, w, what, { quick = false } = {}){
     assert.deepEqual([...c.xyz], want.map(([x, y, z]) => x | y << 10 | z << 20), `${what}: lod ${lod}'s surface cells, in Morton order`);
     assert.deepEqual([...c.ids], want.map(v => v[3]), `${what}: lod ${lod}'s surface cells' nodes`);
     assert.deepEqual([...c.morton], O.cells[lod].map(([x, y, z]) => x | y << 10 | z << 20), `${what}: lod ${lod}'s cells in Morton order`);
+    want.forEach(([x, y, z], i) => assert.equal(core.cellIndex(c, x, y, z), i, `${what}: lod ${lod}'s surface cell ${i} found`));
+    const onSurface = new Set(want.map(([x, y, z]) => `${x},${y},${z}`));
+    for (const [x, y, z] of O.cells[lod]) if (!onSurface.has(`${x},${y},${z}`)) assert.equal(core.cellIndex(c, x, y, z), -1, `${what}: lod ${lod}'s buried (${x}, ${y}, ${z}) not found`);
+    if (s > 1) assert.equal(core.cellIndex(c, s, 0, 0), -1, `${what}: lod ${lod}: outside not found`);
     // 10. A ray's first cell, against the slab test on every occupied cell.
     // (on worlds of at most 300,000 cells at the lod: the brute force is every cell a ray)
     const list = O.cells[lod];
@@ -242,6 +255,10 @@ function checkWorld(core, w, what, { quick = false } = {}){
       if (hit) assert.ok(Math.abs(hit.t - bt) < 1e-9 * (1 + bt), `${what}: the ray's t`);
     }
   }
+  // 10b. The pyramid's lods: every lod in [lo, D] that fits, no other.
+  for (const lo of [0, Math.max(0, D - 3)])
+    for (const layer of [core.PYRAMID_LAYER, 300, 1])
+      assert.deepEqual(layer === core.PYRAMID_LAYER ? core.pyramidLods(A, lo) : core.pyramidLods(A, lo, layer), [...Array(D + 1).keys()].filter(k => k >= lo && 2 ** (D - k) <= core.MAX_SIDE && O.cells[k].length <= layer), `${what}: the pyramid's lods from ${lo}, ${layer} cells a layer`);
   // 11. Chunks and their copies, and the stamp.
   for (let lod = 0; lod <= D; lod++){
     const L = Math.min(D, lod + CHUNK_LEVELS), ch = core.chunksAt(A, keys, lod);
@@ -261,7 +278,119 @@ function checkWorld(core, w, what, { quick = false } = {}){
     if (ch.total > 1) assert.ok(core.chunksAt(A, keys, lod, ch.total - 1).over, `${what}: lod ${lod}: over the limit says so`);
   }
 }
+function checkClasses(core, w, A, O, C, what, quick){
+  const { D, keys } = w, reached = [...O.places.keys()];
+  for (const id of reached){
+    assert.equal(A.pose[id], C.pose(id), `${what}: node ${id}'s pose`);
+    assert.equal(A.stab[A.cls[id]], C.stabOrder(C.cls(id)), `${what}: node ${id}'s stabilizer`);
+  }
+  // Each class's representative, from every member: one node.
+  const S2 = createStore(), map = S2.importKeys(keys), repNode = new Map(), byClass = new Map();
+  for (const id of reached){
+    const r = S2.transform(map[id], INV[A.pose[id]]), c = A.cls[id];
+    if (repNode.has(c)) assert.equal(r, repNode.get(c), `${what}: class ${c}'s members turn back to one rep`);
+    else repNode.set(c, r);
+    (byClass.get(c) ?? byClass.set(c, []).get(c)).push(id);
+  }
+  // Its children: the label's turn of the child class's rep, the least that is.
+  for (const [c, r] of repNode){
+    for (let o = 0; o < 8; o++){
+      const ch = r < FIRST_NODE ? EMPTY : S2.child(r, o), cc = A.ckids[8 * c + o], e = A.cpose[8 * c + o];
+      if (ch === EMPTY){ assert.equal(cc, -1, `${what}: class ${c}'s octant ${o} empty`); continue; }
+      assert.ok(cc >= 0 && repNode.has(cc), `${what}: class ${c}'s octant ${o} names a class`);
+      assert.equal(S2.transform(repNode.get(cc), e), ch, `${what}: class ${c}'s octant ${o}: pose ${e} turns class ${cc}'s rep into the child`);
+      for (let g = 0; g < e; g++) assert.notEqual(S2.transform(repNode.get(cc), g), ch, `${what}: class ${c}'s octant ${o}: ${g} < ${e} does it too`);
+    }
+  }
+  const G = core.classGraph(A), at = new Map([...A.order].map((id, i) => [id, i]));
+  // Members, reps, places.
+  for (const [c, ids] of byClass){
+    const sorted = ids.slice().sort((a, b) => at.get(a) - at.get(b));
+    assert.equal(G.rep[c], sorted[0], `${what}: class ${c}'s rep is its first member`);
+    assert.equal(G.members[c], ids.length, `${what}: class ${c}'s members`);
+    assert.deepEqual([...G.memberIds.subarray(G.memberStart[c], G.memberStart[c + 1])], sorted, `${what}: class ${c}'s members in order`);
+    assert.equal(G.places[c], ids.reduce((s, id) => s + O.places.get(id), 0), `${what}: class ${c}'s places`);
+  }
+  for (const id of reached) assert.equal(G.isRep[id], +(G.rep[A.cls[id]] === id), `${what}: node ${id} a rep`);
+  assert.deepEqual([...G.reps], [...A.order].filter(id => G.isRep[id]).map(id => A.cls[id]), `${what}: the classes in order`);
+  // References, refs, parents by brute force over the labels.
+  const refs = new Map(), parents = new Map(), pairs = new Map(), poses = new Float64Array(48);
+  for (const c of repNode.keys()) for (let o = 0; o < 8; o++){
+    const cc = A.ckids[8 * c + o];
+    if (cc < 0) continue;
+    refs.set(cc, (refs.get(cc) ?? 0) + 1); poses[A.cpose[8 * c + o]]++;
+    (parents.get(cc) ?? parents.set(cc, new Set()).get(cc)).add(c);
+    const key = `${c},${cc},${A.cpose[8 * c + o]}`;
+    pairs.set(key, (pairs.get(key) ?? 0) + 1);
+  }
+  for (const c of repNode.keys()){
+    assert.equal(G.refs[c], refs.get(c) ?? 0, `${what}: class ${c}'s refs`);
+    assert.equal(G.parents[c], parents.get(c)?.size ?? 0, `${what}: class ${c}'s parents`);
+  }
+  assert.deepEqual([...G.poseCount], [...poses], `${what}: slots by pose`);
+  const lvl = c => A.level[G.rep[c]];
+  for (const [lo, hi] of [[0, D], [1, D], [Math.max(0, D - 3), D - 1]]){
+    const E = core.classEdgesOf(A, G, lo, hi), got = new Map();
+    for (let e = 0; e < E.count; e++) got.set(`${A.cls[E.pairs[2 * e]]},${A.cls[E.pairs[2 * e + 1]]},${E.poses[e]}`, E.slots[e]);
+    assert.ok([...Array(E.count).keys()].every(e => G.isRep[E.pairs[2 * e]] && G.isRep[E.pairs[2 * e + 1]]), `${what}: references join reps`);
+    assert.deepEqual(got, new Map([...pairs].filter(([k]) => { const l = lvl(+k.split(',')[0]); return l > lo && l <= hi; })), `${what}: class references in [${lo}, ${hi}]`);
+  }
+  // Layouts of the reps alone.
+  const lo = Math.max(0, D - 4), place = core.layoutOf(A, { mode: 'place', lo, hi: D, only: G.isRep }), grid = core.layoutOf(A, { mode: 'grid', lo, hi: D, only: G.isRep });
+  for (const id of reached) assert.equal(place[4 * id + 3], +(G.isRep[id] && A.level[id] >= lo), `${what}: node ${id} laid out as a class`);
+  for (let k = lo; k <= D; k++){
+    const ids = [...A.order].filter(id => A.level[id] === k && G.isRep[id]), cells = new Set(ids.map(id => `${grid[4 * id].toFixed(5)},${grid[4 * id + 2].toFixed(5)}`));
+    assert.equal(cells.size, ids.length, `${what}: level ${k}'s class grid, a cell a class`);
+    if (ids.length > 1) assert.ok(Math.abs(Math.abs(grid[4 * ids[0]] - grid[4 * ids[1]]) + Math.abs(grid[4 * ids[0] + 2] - grid[4 * ids[1] + 2]) - 2 / Math.ceil(Math.sqrt(ids.length))) < 1e-6, `${what}: level ${k}'s class grid as wide as its classes`);
+  }
+  // Relatives, by reachability over the class references.
+  const down = new Map(), up = new Map();
+  for (const k of pairs.keys()){ const [a, b] = k.split(',').map(Number); (down.get(a) ?? down.set(a, new Set()).get(a)).add(b); (up.get(b) ?? up.set(b, new Set()).get(b)).add(a); }
+  const reach = (from, next) => { const out = new Set(), stack = [from]; while (stack.length) for (const n of next.get(stack.pop()) ?? []) if (!out.has(n)){ out.add(n); stack.push(n); } return out; };
+  const classes = [...repNode.keys()], rand = mulberry(classes.length + 3);
+  const copied = classes.filter(c => byClass.get(c).length > 1).slice(0, 20);
+  assert.ok(copied.length, `${what}: the oracle: a class of several copies`);
+  for (const t of [A.cls[w.root], ...copied, ...Array.from({ length: quick ? 6 : 20 }, () => classes[Math.floor(rand() * classes.length)])]){
+    const R = core.classRelativesOf(A, G, t), desc = reach(t, down), anc = reach(t, up);
+    for (const c of classes){
+      const f = R.flags[G.rep[c]];
+      assert.equal(!!(f & 1), c === t, `${what}: class ${t}: ${c} is it`);
+      assert.equal(!!(f & 16), desc.has(c), `${what}: class ${t}: ${c} a descendant`);
+      assert.equal(!!(f & 8), anc.has(c), `${what}: class ${t}: ${c} an ancestor`);
+      assert.equal(!!(f & 2), parents.get(t)?.has(c) ?? false, `${what}: class ${t}: ${c} a parent`);
+      assert.equal(!!(f & 4), down.get(t)?.has(c) ?? false, `${what}: class ${t}: ${c} a child`);
+    }
+    assert.deepEqual(R.parents, [...G.reps].filter(c => parents.get(t)?.has(c)).map(c => G.rep[c]), `${what}: class ${t}'s parents in order`);
+    assert.deepEqual(R.children, [...Array(8).keys()].filter(o => A.ckids[8 * t + o] >= 0).map(o => ({ octant: o, cls: A.ckids[8 * t + o], id: G.rep[A.ckids[8 * t + o]], pose: A.cpose[8 * t + o] })), `${what}: class ${t}'s children`);
+    // Its places: each member's in turn.
+    const members = byClass.get(t).sort((a, b) => at.get(a) - at.get(b)), cellsOf = members.map(m => O.cells[O.level(m)].filter(c => c[3] === m));
+    for (const max of [1, 7, 5000]){
+      const P = core.classPlacesOf(A, keys, G, t, max), want = [], who = [];
+      members.forEach((m, j) => { for (const c of cellsOf[j]){ if (who.length >= max) break; want.push(c[0] << O.level(m), c[1] << O.level(m), c[2] << O.level(m)); who.push(m); } });
+      assert.equal(P.total, G.places[t], `${what}: class ${t}'s places`);
+      assert.deepEqual([[...P.list], [...P.who]], [want, who], `${what}: class ${t}'s first ${max} places`);
+    }
+  }
+}
 function suite(core, quick = false){
+  // The 48 poses' names and handedness: every name once, half of them mirrors, a mirror's
+  // parity the permutation's parity times its minus signs'.
+  const names = new Set();
+  for (let e = 0; e < 48; e++){
+    const n = core.poseName(e), axes = n.replace(/−/g, '').split(','), minus = (n.match(/−/g) ?? []).length;
+    names.add(n);
+    const perm = axes.map(a => 'xyz'.indexOf(a)), inversions = perm.reduce((n, v, i) => n + perm.slice(i + 1).filter(u => u < v).length, 0);
+    assert.equal(core.poseDet(e), (inversions + minus) % 2 ? -1 : 1, `pose ${e} (${n})'s handedness`);
+  }
+  assert.equal(names.size, 48, 'every pose named once');
+  assert.equal(core.poseName(0), 'x,y,z', 'the identity');
+  // The pyramid's lods and layers.
+  for (let lo = 0; lo <= 6; lo++) for (let hi = lo; hi <= lo + 12; hi++) for (let k = lo; k <= hi; k++){
+    const [sc, off] = core.layerOf(k, lo, hi), bottom = off - sc, top = off + sc;
+    assert.ok(sc > 0 && top < core.graphY(k, lo, hi) && bottom > 1, `layer ${k} of [${lo}, ${hi}]: under its dots, over the world`);
+    if (k > lo) assert.ok(bottom > core.graphY(k - 1, lo, hi), `layer ${k} of [${lo}, ${hi}]: over the level below's dots`);
+  }
+
   // Morton order on corners, against interleaved bits.
   const rand = mulberry(7);
   for (let i = 0; i < 4000; i++){
@@ -327,6 +456,22 @@ const MUTANTS = [
   ['the ray starts at its origin', 'const c = [0, 1, 2].map(a => Math.min(s - 1, Math.max(0, Math.floor(o[a] + d[a] * t0))));', 'const c = [0, 1, 2].map(a => Math.min(s - 1, Math.max(0, Math.floor(o[a]))));'],
   ['every chunk its own', 'else first[i] = f;', 'else first[i] = i;'],
   ['chunks a level low', 'L = Math.min(D, lod + CHUNK_LEVELS)', 'L = Math.min(D, lod + CHUNK_LEVELS - 1)'],
+  // The class graph (§8 Q2), the poses, the tooltip's search and the pyramid.
+  ['a class\'s octants in the member\'s frame', 'o2 = OCT[ti * 8 + o];', 'o2 = o;'],
+  ['a label not normalized', 'cpose[8 * c + o2] = C.normPose(cc, MUL[ti * 48 + C.pose(ch)]);', 'cpose[8 * c + o2] = MUL[ti * 48 + C.pose(ch)];'],
+  ['a label composed the wrong way round', 'C.normPose(cc, MUL[ti * 48 + C.pose(ch)])', 'C.normPose(cc, MUL[C.pose(ch) * 48 + ti])'],
+  ['a label from the pose, not its inverse', 'const ti = INV[pose[id]], at', 'const ti = pose[id], at'],
+  ['a class\'s rep its last member', 'if (rep[c] < 0){ rep[c] = id; isRep[id] = 1; reps.push(c); }', 'if (rep[c] < 0){ reps.push(c); } isRep[rep[c]] = 0; rep[c] = id; isRep[id] = 1;'],
+  ['a class parent counted a slot', 'if (!parent) parents[cc]++;', 'parents[cc]++;'],
+  ['class references by class, not pose', 'if (A.ckids[8 * c + j] === cc){ parent = true; if (A.cpose[8 * c + j] === e) pair = true; }', 'if (A.ckids[8 * c + j] === cc){ parent = true; pair = true; }'],
+  ['class references miss the last octant', "if (A.ckids[8 * c + j] === cc && A.cpose[8 * c + j] === p) s++;", "if (j < 7 && A.ckids[8 * c + j] === cc && A.cpose[8 * c + j] === p) s++;"],
+  ['class descendants only the children', 'for (let o = 0; o < 8; o++){ const cc = A.ckids[8 * c + o]; if (cc >= 0) mark[cc] |= 16; }', ''],
+  ['class ancestors only the parents', 'else if (cc >= 0 && mark[cc] & 8) anc = true;', 'else if (false) anc = true;'],
+  ['a class\'s places its rep\'s alone', 'i < G.memberStart[c + 1] && got < n; i++){', 'i < G.memberStart[c] + 1 && got < n; i++){'],
+  ['a mirror\'s sign dropped', "applyG([1, 2, 3], e).map(v => (v < 0 ? '−' : '') + AXIS[Math.abs(v) - 1])", "applyG([1, 2, 3], e).map(v => AXIS[Math.abs(v) - 1])"],
+  ['the cell search one short', 'let lo = 0, hi = c.shown - 1;', 'let lo = 0, hi = c.shown - 2;'],
+  ['a layer on its dots', 'top = graphY(k, lo, hi) - 0.12 * gap;', 'top = graphY(k, lo, hi) + 0.12 * gap;'],
+  ['the pyramid past its budget', 'if (2 ** (A.D - k) <= MAX_SIDE && A.levelCells[k] <= layer) out.push(k);', 'if (2 ** (A.D - k) <= MAX_SIDE) out.push(k);'],
 ];
 test('mutants of explore-core.js are caught', async () => {
   const src = readFileSync(CORE, 'utf8'), escaped = [];
