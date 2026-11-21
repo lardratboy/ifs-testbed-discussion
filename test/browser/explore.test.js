@@ -13,8 +13,14 @@
    cell's node and path, for the ray the page's camera makes at the pixel
    clicked (rayCell run here); the chunk holding it and its stamp; the chunk's
    job, expandChunk's counts and words run here; the colours the worker gives
-   (cellMean at a node's places, as written here). So this holds the worker,
-   the wiring and the menus, not the arithmetic.
+   (cellMean at a node's places, as written here). Since the answers
+   (docs/explore.md §8): the class graph's dots, references and poses
+   (classGraph, classEdgesOf), a class picked by a real click and walked by
+   its buttons (classRelativesOf, classPlacesOf); the tooltip by a real Ctrl
+   key and pointer (a class, then a pyramid cell with its word, cellAttr run
+   here); the pyramid's layers (pyramidLods, cellsAt) and a real click on one
+   of them, for the page's own ray squashed into it. So this holds the
+   worker, the wiring and the menus, not the arithmetic.
 
    Then mutants of the page's wiring (EXPLORE_MUTANTS), each a copy written
    beside it as explore/mutant-explore-page-<k>.html (gitignored), which the
@@ -28,13 +34,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
 import { createStore, createCounts, storeView } from '../../dag-core.js';
-import { CHUNK_LEVELS, cellMean, expandChunk } from '../../chunk-core.js';
+import { CHUNK_LEVELS, cellMean, cellAttr, expandChunk } from '../../chunk-core.js';
 import { rgb8 } from '../../attr-core.js';
 import { writeVdag, readVdag } from '../../vdag-core.js';
 import { colourOf } from '../../colours.js';
 import { kitDesc, buildKit } from '../../kit-core.js';
 import { SHAPES, fieldOf } from '../../experiments/shapes.mjs';
-import { analyse, graphRange, edgesOf, cellsAt, chunksAt, placesOf, relativesOf, pathTo, rayCell, stampWith, MAX_SIDE, CELL_BUDGET, CHUNK_BUDGET } from '../../explore/explore-core.js';
+import { analyse, graphRange, edgesOf, cellsAt, chunksAt, placesOf, relativesOf, pathTo, rayCell, stampWith, MAX_SIDE, CELL_BUDGET, CHUNK_BUDGET,
+         classGraph, classEdgesOf, classRelativesOf, classPlacesOf, pyramidLods } from '../../explore/explore-core.js';
 import { solidBaked } from '../baked-worlds.js';
 
 const chrome = findChrome();
@@ -111,6 +118,14 @@ async function click(s, x, y){
   await s.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: l + x, y: t + y, button: 'left', buttons: 0, clickCount: 1 });
 }
 const nodeButton = (s, id) => s.evaluate(`(document.querySelector('#sel [data-node="${id}"]').click(), true)`);
+const classButton = (s, c) => s.evaluate(`(document.querySelector('#sel [data-cls="${c}"]').click(), true)`);
+// Ctrl down or up, as a real key; and the pointer moved, with Ctrl held or not.
+const ctrl = (s, down) => s.send('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17, modifiers: down ? 2 : 0 });
+async function hover(s, x, y, held){
+  const [l, t] = await s.evaluate('__explore.canvasBox()');
+  await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: l + x, y: t + y, button: 'none', buttons: 0, modifiers: held ? 2 : 0 });
+}
+const word6 = w => [(w >>> 2 & 63) * 255 / 63, (w >>> 10 & 63) * 255 / 63, (w >>> 18 & 63) * 255 / 63].map(Math.round);
 
 // The page's numbers for a world against Node's.
 async function sameWorld(s, E, what){
@@ -190,6 +205,50 @@ async function drive(s, page, { wait = 60000 } = {}){
     assert.equal(await s.evaluate(`__explore.nodeField(${n})`), sphere.meanAt(n, A.px[n], A.py[n], A.pz[n]), `node ${n}'s colour`);
   }
 
+  // 4b. The class graph (§8 Q2): a dot a class, references by (class, pose), every number Node's.
+  await setControl(s, 'nodeColour', 'members');
+  await setControl(s, 'layout', 'class');
+  st = await state(s);
+  const G = classGraph(A), glo = st.graph.lo, CE = classEdgesOf(A, G, glo, A.D);
+  assert.equal(st.sel, null, 'a node picked is let go in the class graph');
+  assert.deepEqual(st.classes, { shown: G.levelStart[A.D + 1] - G.levelStart[glo], edges: CE.count, poses: [...CE.poses] }, 'the class graph');
+  assert.ok(st.classes.shown < A.levelStart[A.D + 1] - A.levelStart[glo], 'the oracle: classes fewer than nodes');
+  assert.equal(st.graph.nodes, st.classes.shown, 'the graph is the classes');
+  assert.equal(st.drawn.nodes, st.classes.shown, 'a dot a class');
+  assert.equal(st.drawn.edges, CE.count, 'every class reference drawn');
+  assert.ok(!(await s.evaluate(`document.getElementById('posesBox').hidden`)), 'the 48 shown');
+  // The root's dot by a real click: its class.
+  const rp = await s.evaluate(`__explore.screenOf(${A.root})`);
+  await click(s, rp[0], rp[1]);
+  st = await state(s);
+  let cls = A.cls[A.root];
+  assert.deepEqual(st.sel && [st.sel.kind, st.sel.cls], ['class', cls], 'a click on a dot picks its class');
+  assert.deepEqual(st.sel.children, classRelativesOf(A, G, cls).children, 'the root class\'s children and their poses');
+  // Down by the class buttons to a class with more than one copy here.
+  while (G.members[cls] < 2 && A.level[G.rep[cls]] > 0){
+    const kids = classRelativesOf(A, G, cls).children;
+    cls = kids.reduce((b, c) => G.places[c.cls] > G.places[b.cls] ? c : b).cls;
+    await classButton(s, cls);
+  }
+  st = await state(s);
+  const CP = classPlacesOf(A, sphere.w.keys, G, cls), CR = classRelativesOf(A, G, cls);
+  assert.ok(G.members[cls] > 1, 'the oracle: a class of turned copies');
+  assert.deepEqual(st.sel, { kind: 'class', cls, members: [...G.memberIds.subarray(G.memberStart[cls], G.memberStart[cls + 1])], places: CP.total, boxed: CP.list.length / 3, who: [...CP.who], parents: CR.parents, children: CR.children }, 'the class picked');
+  assert.equal(st.boxes, CP.list.length / 3, 'a box a place of each copy');
+  // 4c. The tooltip (§8 Q5): the pointer over the class's dot, then Ctrl; gone with Ctrl.
+  const cp = await s.evaluate(`__explore.screenOf(${G.rep[cls]})`);
+  await hover(s, cp[0], cp[1], false);
+  assert.equal((await state(s)).tip, null, 'no tooltip without Ctrl');
+  await ctrl(s, true);
+  await s.waitFor('__explore.state().tip !== null', { timeout: wait, interval: 20, label: 'the tooltip' });
+  st = await state(s);
+  assert.ok(st.tip.startsWith(`class ${cls} level ${A.level[G.rep[cls]]}`) && st.tip.includes(`copies here ${G.members[cls]}`), `the class's tooltip: ${st.tip}`);
+  await ctrl(s, false);
+  assert.equal((await state(s)).tip, null, 'Ctrl let go, the tooltip goes');
+  await setControl(s, 'layout', 'place');
+  assert.equal((await state(s)).sel, null, 'a class picked is let go in the node graph');
+  await setControl(s, 'nodeColour', 'field');
+
   // 5. Esc lets go.
   await s.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await s.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -229,6 +288,49 @@ async function drive(s, page, { wait = 60000 } = {}){
     assert.equal(st.drawn.job, j.count, `the ${rule} job's records drawn`);
   }
 
+  // 7b. The colour pyramid (§8 Q4) from level 2: a layer a lod, each its surface cells with words.
+  await setControl(s, 'showPyramid', true);
+  await s.evaluate(`(document.querySelector('#levels tr[data-level="2"]').click(), true)`);
+  await s.waitFor('__explore.state().pyramid?.lo === 2 && __explore.idle()', { timeout: wait, interval: 20, label: 'the pyramid' });
+  st = await state(s);
+  const lods = pyramidLods(A, 2);
+  assert.deepEqual(st.pyramid, { lo: 2, lods, shown: lods.map(k => cellsAt(A, sphere.w.keys, k).shown), words: lods.map(() => true) }, 'the pyramid\'s layers');
+  assert.equal(st.drawn.pyramid, st.pyramid.shown.reduce((a, b) => a + b, 0), 'every layer\'s cubes drawn');
+  // A real click on a cell of the second layer: the nearest of every layer's and the world's first cell, for the page's rays.
+  await s.evaluate('(__explore.frame(), true)');
+  // A pixel whose ray meets two or more of them, so the nearest has to be chosen.
+  const k2 = lods[1], c2 = cellsAt(A, sphere.w.keys, k2);
+  let px2, py2, best = null;
+  for (let i = 0; i < c2.shown && !best; i += Math.max(1, c2.shown >> 5)){
+    const m = c2.xyz[i], q = await s.evaluate(`__explore.layerCellOf(${k2}, ${m & 1023}, ${m >> 10 & 1023}, ${m >> 20})`);
+    if (!q) continue;
+    px2 = Math.round(q[0]); py2 = Math.round(q[1]);
+    const hits = [];
+    for (const k of lods){
+      const r = await s.evaluate(`__explore.layerRay(${px2}, ${py2}, ${k})`), h = rayCell(sphere.store, A.root, A.D, k, r.o, r.d);
+      if (h) hits.push({ h, k, layer: true });
+    }
+    const wr = await s.evaluate(`__explore.cellRay(${px2}, ${py2})`), wh = rayCell(sphere.store, A.root, A.D, wr.lod, wr.o, wr.d);
+    if (wh) hits.push({ h: wh, k: wr.lod, layer: false });
+    const near = hits.reduce((b, x) => !b || x.h.t < b.h.t ? x : b, null);
+    if (hits.length >= 2 && near.layer) best = near;
+  }
+  assert.ok(best, 'the oracle: a pixel meeting a layer first and something else behind it');
+  await click(s, px2, py2);
+  st = await state(s);
+  assert.deepEqual(st.sel && [st.sel.kind, st.sel.lod, st.sel.x, st.sel.y, st.sel.z, st.sel.id, st.sel.layer], ['cell', best.k, best.h.x, best.h.y, best.h.z, best.h.id, true], 'the pyramid cell the ray meets');
+  assert.deepEqual(st.sel.path, pathTo(sphere.w.keys, A.root, A.D, best.k, best.h.x, best.h.y, best.h.z), 'its path');
+  // Ctrl over it: its node and its word, the worker's cellAttr.
+  await hover(s, px2, py2, true);
+  await s.waitFor('__explore.state().tip !== null', { timeout: wait, interval: 20, label: 'the cell\'s tooltip' });
+  st = await state(s);
+  const cs = 2 ** best.k, wd = word6(cellAttr(sphere.store, sphere.counts, sphere.field, best.h.id, best.k, 1, best.h.x * cs, best.h.y * cs, best.h.z * cs));
+  assert.ok(st.tip.startsWith(`cell (${best.h.x}, ${best.h.y}, ${best.h.z}) at lod ${best.k} (pyramid)`) && st.tip.includes(`node #${best.h.id}`) && st.tip.includes(wd.join(', ')), `the cell's tooltip: ${st.tip}, want ${wd}`);
+  await hover(s, px2, py2, false);
+  assert.equal((await state(s)).tip, null, 'moved without Ctrl, the tooltip goes');
+  await setControl(s, 'showPyramid', false);
+  assert.equal((await state(s)).drawn.pyramid, 0, 'the pyramid off');
+
   // 8. The second world by its menu.
   await setControl(s, 'world', 1);
   await s.waitFor('__explore.state().world === 1 && __explore.idle()', { timeout: wait, interval: 50, label: 'the torus' });
@@ -262,8 +364,8 @@ async function drive(s, page, { wait = 60000 } = {}){
   await setControl(s, 'layout', 'grid'); await setControl(s, 'cellColour', 'identity'); await setControl(s, 'showOrder', true);
   await s.send('Page.reload', {});
   await s.waitFor('!!window.__explore', { timeout: 30000, label: 'the explorer after a reload' });
-  const controls = `['layout', 'nodeColour', 'cellColour', 'rule', 'showGraph', 'showChunks', 'showOrder'].map(id => { const c = document.getElementById(id); return c.type === 'checkbox' ? c.checked : c.value; })`;
-  assert.deepEqual(await s.evaluate(controls), ['grid', 'field', 'identity', 'any', false, true, true], 'settings kept');
+  const controls = `['layout', 'nodeColour', 'cellColour', 'rule', 'showGraph', 'showChunks', 'showOrder', 'showPyramid'].map(id => { const c = document.getElementById(id); return c.type === 'checkbox' ? c.checked : c.value; })`;
+  assert.deepEqual(await s.evaluate(controls), ['grid', 'field', 'identity', 'any', false, true, true, false], 'settings kept');
   assert.deepEqual(consoleErrors, [], 'no console errors');
 }
 
@@ -278,13 +380,26 @@ const EXPLORE_MUTANTS = [
   ['a removal keeps the index', 'else { if (i < S.current) S.current--; fileList(); }', 'else { fileList(); }'],
   ['the coarsest lod by default', "String(lods.find(k => A.levelCells[k] <= 1e6) ?? lods.at(-1))", 'String(lods.at(-1))'],
   ['references from level 0 always', 'S.edges = edgesOf(A, S.keys, S.lo, A.D);', 'S.edges = edgesOf(A, S.keys, 0, A.D);'],
-  ['the click\'s ray not in cells', 'o.map(v => (v + 1) * half), d.map(v => v * half));', 'o.map(v => v * half), d.map(v => v * half));'],
+  ['the click\'s ray not in cells', 'o.map(v => (v + 1) * half), d.map(v => v * half)), S.cells.lod, false);', 'o.map(v => v * half), d.map(v => v * half)), S.cells.lod, false);'],
   ['the chunk\'s z from y', 'cz = Math.floor(hit.z / span);', 'cz = Math.floor(hit.y / span);'],
   ['the stamp at the cell\'s lod', 'stamp: stampWith(S.view, S.A.root, D, clod, cx, cy, cz)', 'stamp: stampWith(S.view, S.A.root, D, lod, cx, cy, cz)'],
   ['the job\'s rule ignored', "rule: $('rule').value });", "rule: 'shadow' });"],
   ['one colour asked for', 'const list = sel.places.list.slice(0, 3 * 32);', 'const list = sel.places.list.slice(0, 3);'],
   ['a click is a drag', 'Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4', 'Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 0'],
   ['settings forgotten', 'const remember = () => { try { localStorage.setItem(KEY,', "const remember = () => { try { localStorage.setItem('elsewhere',"],
+  // Since the answers (§8).
+  ['a dot picks its node in the class graph', "return classMode() ? { kind: 'class', cls: A.cls[best], id: best }", "return false ? { kind: 'class', cls: A.cls[best], id: best }"],
+  ['the class graph draws every node', 'if (G){ ids = ids.filter(id => G.isRep[id]);', 'if (G){'],
+  ['a class picked is kept in the node graph', "if (S.sel && (S.sel.kind === 'class' || (S.sel.kind === 'node' && classMode()))) select(null);", 'if (false) select(null);'],
+  ['a class\'s places its rep\'s alone', 'sel.places = classPlacesOf(A, S.keys, S.G, sel.cls, PLACE_LIST);', 'sel.places = placesOf(A, S.keys, S.G.rep[sel.cls], PLACE_LIST); sel.places.who = new Uint32Array(sel.places.list.length / 3).fill(S.G.rep[sel.cls]);'],
+  ['the pyramid from level 0', 'for (const lod of pyramidLods(A, S.lo)){', 'for (const lod of pyramidLods(A, 0)){'],
+  ['the pyramid not asked again for a new range', '  if (S.sel) select(S.sel);\n  quiet(pyramid());\n', '  if (S.sel) select(S.sel);\n'],
+  ['a layer\'s ray not unsquashed', 'nearest(rayCell(S.view, A.root, A.D, c.lod, [o[0] + 1, (o[1] - off) / sc + 1', 'nearest(rayCell(S.view, A.root, A.D, c.lod, [o[0] + 1, (o[1] - off) + 1'],
+  ['the nearer of world and layer not asked', 'if (hit && (!near || hit.t < near.hit.t)) near =', 'if (hit && !near) near ='],
+  ['Ctrl pressed over a still pointer', "addEventListener('keydown', e => { if (e.key === 'Control' && pointer) tipSoon(); });", ''],
+  ['the tooltip outlives Ctrl', "addEventListener('keyup', e => { if (e.key === 'Control') hideTip(); });", ''],
+  ['the tooltip without Ctrl', 'if (e.ctrlKey && !drag) tipSoon(); else if (!e.ctrlKey) hideTip();', 'if (!drag) tipSoon();'],
+  ['the tooltip\'s word off the world\'s list', "c = layer ? S.pyr.layers.find(l => l.lod === lod) : S.cells,", 'c = S.cells,'],
 ];
 test('mutants of the explorer\'s wiring are caught', { skip, timeout: 1800000 }, async () => {
   const src = readFileSync(join(REPO_ROOT, PAGE), 'utf8'), escaped = [];

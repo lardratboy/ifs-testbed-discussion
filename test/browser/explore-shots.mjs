@@ -5,6 +5,9 @@
 
      node test/browser/explore-shots.mjs [outdir]
 
+   Since §8's answers (§9 there): the kit's class graph, a class's copies boxed by
+   pose, a Ctrl tooltip, and the caves' colour pyramid.
+
    Prints what each step showed. ~30 s on the GPU. */
 import { writeFileSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -78,7 +81,39 @@ try {
   await shot('kit-chunks');
   await set('showChunks', false); await set('lod', 6); await idle(); await set('showOrder', true);
   await shot('kit-order');
-  await set('showOrder', false); await set('showGraph', true); await set('nodeColour', 'field');
+  // The class graph (§9.1): from level 3 up, a class with the most copies picked, its copies boxed by pose; then a tooltip.
+  await set('showOrder', false); await set('showGraph', true); await set('lod', 3); await idle();
+  await s.evaluate(`(document.querySelectorAll('#levels tr[data-level="3"]')[0].click(), true)`);
+  await set('layout', 'class'); await set('nodeColour', 'members');
+  await s.evaluate('(__explore.frame(), true)');
+  await shot('kit-classes');
+  await s.evaluate(`(document.getElementById('posesBox').scrollIntoView(), true)`);
+  await shot('kit-poses');
+  await s.evaluate(`(document.querySelector('aside').scrollTop = 0, true)`);
+  const target = await s.evaluate(`__explore.mostCopies(4)`);
+  if (target){
+    await s.evaluate(`(() => { const b = document.createElement('button'); b.dataset.cls = ${target.cls}; document.getElementById('sel').append(b); b.click(); return true; })()`);
+    await shot('kit-class-copies');
+    const q = await s.evaluate(`__explore.screenOf(${target.rep})`);
+    const [l, t] = await s.evaluate('__explore.canvasBox()');
+    await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: l + q[0], y: t + q[1], button: 'none', buttons: 0, modifiers: 2 });
+    await s.waitFor('__explore.state().tip !== null', { timeout: 10000, label: 'the tooltip' });
+    await shot('kit-tip');
+    await s.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: l + q[0], y: t + q[1], button: 'none', buttons: 0, modifiers: 0 });
+  }
+  await s.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await set('layout', 'place'); await set('nodeColour', 'field');
+  // The colour pyramid (§9.2) of the caves, the references off.
+  await s.evaluate(`(document.querySelector('[data-file="1"]').click(), true)`);
+  await s.waitFor('__explore.state().current === 1 && __explore.idle()', { timeout: 120000, label: 'the caves' });
+  await set('showRefs', false); await set('showPyramid', true); await idle();
+  await s.evaluate('(__explore.frame(), true)');
+  await shot('caves-pyramid');
+  await set('showGraph', false); await set('showWorld', false);
+  await shot('caves-pyramid-alone');
+  await set('showGraph', true); await set('showWorld', true); await set('showRefs', true); await set('showPyramid', false);
+  await s.evaluate(`(document.querySelector('[data-file="0"]').click(), true)`);
+  await s.waitFor('__explore.state().current === 0 && __explore.idle()', { timeout: 120000, label: 'the kit again' });
   await s.evaluate(`(document.querySelector('[data-file="1"]').click(), true)`);
   await s.waitFor('__explore.state().current === 1 && __explore.idle() && __explore.nodeField(__explore.state().root) !== null', { timeout: 120000, label: 'the caves' });
   await shot('caves');
