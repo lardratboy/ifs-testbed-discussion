@@ -14,12 +14,21 @@
      pairs and the two pairs the first fingerprint merged;
    - the merge: a world placed in 3 stores and merged by importKeys equals
      the one placed in 1 (import one into the other's store: equal
-     content must come out as the equal id). */
+     content must come out as the equal id);
+   - the ground in column parts (docs/math-world.md §8 question 5): every
+     part built in a store of its own, merged and grafted, against the
+     dense crust by root id at D = 6, 7 and 8 (and the whole build's root
+     at 9 and 10), on the hills and on terrain; then mutants of its text
+     (mutant-scatter-<k>.js beside the core, gitignored, removed after),
+     each of which that check must catch. */
 import { test } from 'node:test';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createStore, createClasses, OH48, applyG } from '../dag-core.js';
 import { createSpecimenCore, sampleRecipe, binaryLevels } from '../specimen-core.js';
 import { SHAPES, denseShape, crustOf, CRUST } from '../experiments/shapes.mjs';
+import * as CORE from '../scatter-core.js';
 import { buildScatter, scatterDesc, groundOf, scatterLayout, fingerprint, rotateOcc, PROPER, TABLE_WORDS, pickUnique } from '../scatter-core.js';
 
 const core = createSpecimenCore(), R = 64, levels = binaryLevels(6);
@@ -130,4 +139,48 @@ test('placed in 3 stores and merged, the world is the one placed in 1', { timeou
   const map = one.store.importKeys(three.store.snapshot().keys);
   assert.equal(map[three.root], one.root);
   assert.equal(scatterLayout(desc).cells.length, 16);
+});
+
+/* ---- the ground in column parts ----------------------------------------------- */
+const denseCrust = new Map();
+function groundSuite(M, depths = [6, 7, 8]){
+  for (const ground of ['hills', 'terrain']) for (const D of depths){
+    const desc = scatterDesc({ D, ground }), side = 2 ** D, key = ground + D;
+    if (!denseCrust.has(key)) denseCrust.set(key, denseShape(crustOf(SHAPES.find(s => s.name === ground), D, CRUST), side).occ);
+    const { store, root } = M.groundInParts(desc), want = store.fromDense(denseCrust.get(key), side).root;
+    if (root !== want) throw new Error(`${ground} D = ${D}: the parts' root ${root}, the dense crust's ${want}`);
+    for (const job of M.groundParts(desc).jobs) if (job.px >= 8 || job.pz >= 8) throw new Error('a part off the grid');
+  }
+}
+test('the ground in column parts is the dense crust, and the whole build', () => {
+  groundSuite(CORE);
+  for (const D of [9, 10]){
+    const desc = scatterDesc({ D }), { store, root } = CORE.groundInParts(desc);
+    assert.equal(root, store.fromField(D, groundOf(desc).field).root, `D = ${D}`);
+    assert.equal(CORE.groundParts(desc).jobs.length, 64);
+  }
+});
+const GROUND_MUTANTS = [
+  ['part off its corner', 'x + (job.px << (L - k))', 'x + (job.pz << (L - k))'],
+  ['one layer a column', 'for (let py = 0; py < 2 ** (desc.D - L); py++){\n    const { root } = store.fromField(L, (k, x, y, z) => field(', 'for (let py = 0; py < 1; py++){\n    const { root } = store.fromField(L, (k, x, y, z) => field('],
+  ['grafted a level up', 'store.graft(EMPTY, desc.D, groundPartLevel(desc), blocks)', 'store.graft(EMPTY, desc.D, groundPartLevel(desc) + 1, blocks)'],
+  ['a part a column short', 'for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) jobs.push({ px: x, pz: z });', 'for (let z = 0; z < n; z++) for (let x = 1; x < n; x++) jobs.push({ px: x, pz: z });'],
+  ['ids unmapped', 'node: map[b.node] });\n}\nexport const assembleGround', 'node: b.node });\n}\nexport const assembleGround'],
+];
+test('every mutant of the ground in parts is caught', async t => {
+  const src = readFileSync(new URL('../scatter-core.js', import.meta.url), 'utf8');
+  const file = k => fileURLToPath(new URL(`../mutant-scatter-${k}.js`, import.meta.url));
+  try {
+    for (const [k, [name, from, to]] of GROUND_MUTANTS.entries()){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in scatter-core.js`);
+      writeFileSync(file(k), src.replace(from, to));
+      const M = await import(new URL(`../mutant-scatter-${k}.js`, import.meta.url).href);
+      let caught = null;
+      try { groundSuite(M); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
+    }
+  } finally {
+    for (let k = 0; k < GROUND_MUTANTS.length; k++) rmSync(file(k), { force: true });
+  }
 });

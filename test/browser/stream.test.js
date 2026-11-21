@@ -116,6 +116,17 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.equal(r.scatter.nodes, 35295, 'not the nodes Node builds (buildScatter, pruned)');
   assert.ok(r.scatter.threads > 0 && !r.scatter.fellBack, `the scatter world was built on the main thread: ${r.scatter.fellBack}`);
   assert.ok(r.phases.some(p => p.phase === 'switch to scatter'), 'no scatter phase');
+  // The math world (docs/math-world.md) built in the same workers, and the
+  // world Node builds (math-core.test.js's PIN_D9): 4 objects at D = 9. Then
+  // recoloured from its panel: the same build, the colour alone new.
+  t.diagnostic(`math: ${JSON.stringify(r.math)}`);
+  assert.equal(r.math.objects, 4);
+  assert.deepEqual([r.math.voxels, r.math.nodes], [2857437, 21109], 'not the world Node builds (buildMath, D = 9, seed 1)');
+  assert.ok(r.math.threads > 0 && !r.math.fellBack, `the math world was built on the main thread: ${r.math.fellBack}`);
+  assert.ok(r.math.ctlShown && /4 objects of 4 shapes/.test(r.math.said), `the math panel: ${r.math.said}`);
+  assert.equal(r.math.url, '2,32,128', 'the link holds ?math=');
+  assert.deepEqual(r.math.recolour, { reused: true, sameRoot: true, sameStore: true, repeat: 1 });
+  assert.ok(r.phases.some(p => p.phase === 'math recoloured'), 'no recolour phase');
   // The lattice world (docs/lattice3d-plan.md): a build at R = 64 asked
   // for and superseded before it landed, then R = 11 built in workers and
   // equal to Node's (lattice-core.test.js builds it the same way).
@@ -236,6 +247,34 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
 
 /* The wireframe (docs/wireframe.md). The page holds its lines to a projection of the
    records, and its count to the records; see wireSelftest. */
+/* Every shape the same in Chrome as in Node (docs/math-world.md §9.1): the D = 11
+   math world (100 objects, all 45 shapes) built in the page's workers, by the
+   ground's column parts and one queue, must be buildMath's world in Node, row for row
+   of the table (shape, R, yaw, corner, voxels) and by voxels and nodes. Chrome's Math
+   and Node's differ in the last bit (atan2), and Costa's surface once put 3 voxels
+   of 66,790 elsewhere in Chrome: a fit read off points near its ends, and points on
+   its planes of symmetry on the box's half-cell boundaries. The D = 9 pin holds four
+   shapes; this holds them all. */
+test('the math world at D = 11 is Node\'s, object by object: every shape the same in Chrome', { skip, timeout: 300000 }, async () => {
+  const { buildMath, mathDesc, TABLE_WORDS, MATH_SHAPES } = await import(join(REPO_ROOT, 'math-core.js'));
+  const { createCounts } = await import(join(REPO_ROOT, 'dag-core.js'));
+  const w = buildMath(mathDesc({ D: 11 })), node = { table: Array.from(w.table), voxels: createCounts(w.store).of(w.root), nodes: w.nodes };
+  const page = await browser.session.evaluate(`(async () => {
+    const B = await import('/scatter-build.js'), M = await import('/math-core.js'), { createCounts } = await import('/dag-core.js');
+    const w = await B.buildScatterInWorkers(M.mathDesc({ D: 11 }), { workers: 4 });
+    return { table: Array.from(w.table), voxels: createCounts(w.store).of(w.root), nodes: w.nodes, threads: w.threads, fellBack: w.fellBack ?? null };
+  })()`);
+  assert.ok(page.threads > 0 && !page.fellBack, `built on the main thread: ${page.fellBack}`);
+  const off = [];
+  for (let c = 0; c < node.table.length / TABLE_WORDS; c++){
+    const a = node.table.slice(TABLE_WORDS * c, TABLE_WORDS * (c + 1)), b = page.table.slice(TABLE_WORDS * c, TABLE_WORDS * (c + 1));
+    if (a.join() !== b.join()) off.push(`cell ${c} (${MATH_SHAPES[a[0]].name}): Node ${a}, Chrome ${b}`);
+  }
+  assert.deepEqual(off, []);
+  assert.equal(new Set(Array.from({ length: node.table.length / TABLE_WORDS }, (_, c) => node.table[TABLE_WORDS * c])).size, MATH_SHAPES.length, 'every shape in the world');
+  assert.deepEqual([page.voxels, page.nodes], [node.voxels, node.nodes]);
+});
+
 test('the wireframe: every line where the records say, the count, the frame unchanged', { skip, timeout: 300000 }, async t => {
   consoleErrors.length = 0;
   const s = browser.session;

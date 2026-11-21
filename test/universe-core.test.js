@@ -42,6 +42,8 @@ import { buildCity, cityDesc, cityGround } from '../city-core.js';
 import { buildClay, clayDesc, clayVoxel } from '../clay-core.js';
 import * as U from '../universe-core.js';
 import { SHAPES, fieldOf, CRUST } from '../experiments/shapes.mjs';
+import { buildMath, mathDesc, mathGround, TABLE_WORDS as MATH_WORDS } from '../math-core.js';
+import { buildTile, tileGrounds } from '../tile-worlds.js';
 
 // −0 and 0 are one number here (a flip of zero is −0, and assert.equal is Object.is).
 const z0 = x => x + 0;
@@ -379,6 +381,33 @@ test('the datums: the kit, the city and the dungeon solid under theirs at every 
   assert.equal(kitGround(kitDesc({ D: 8, ground: false })), null, 'a kit without its ground has none');
   assert.equal(KIT_GROUND_Y, 4);
 });
+/* The math world in the endless lattice (docs/math-world.md §8 question 6): its datum
+   is the scatter's rule on the same hills, so read off its own DAG the same way (its
+   cells' margin keeps every object off the edge), equal to the scatter's at D = 9 and
+   to tileGrounds'; and a math tile is buildMath's world, its colour the world's own
+   descriptor with the table. */
+test('the math world as a tile: its datum off its DAG, the scatter\'s; buildTile is buildMath', () => {
+  for (const seed of [1, 2]){
+    const desc = mathDesc({ D: 9, seed }), w = buildMath(desc), dw = dagWorld(w.store, w.root, 9), g = groundOf(desc);
+    let low = Infinity;
+    edgeColumns(9, (x, z) => {
+      let y = 511;
+      while (y >= 0 && !dw.solid([x, y, z], [x + 1, y + 1, z + 1])) y--;
+      assert.equal(y, g.top(x, z), `seed ${seed}: the edge at ${x},${z} is the ground's`);
+      low = Math.min(low, y);
+    });
+    assert.equal(mathGround(desc), low + 1, `seed ${seed}'s datum`);
+    assert.equal(mathGround(desc), scatterGround(scatterDesc({ D: 9, seed })), `seed ${seed}: the scatter's datum`);
+    const tile = buildTile({ kind: 'math', seed, D: 9 }), map = w.store.importKeys(tile.store.snapshot().keys);
+    assert.equal(map[tile.root], w.root, `seed ${seed}: the tile is buildMath's world`);
+    assert.deepEqual([tile.colour.kind, tile.colour.seed, tile.colour.D, tile.ground], ['math', seed, 9, mathGround(desc)]);
+    assert.deepEqual(tile.colour.table, w.table);
+    assert.equal(tile.colour.table.length, MATH_WORDS * 4, 'four objects at D = 9');
+  }
+  const G = tileGrounds(U.ENDLESS_KINDS);
+  assert.equal(G.math, G.scatter);
+  assert.deepEqual(Object.keys(G).sort(), [...U.GROUNDED].sort(), 'a datum for every grounded kind');
+});
 test('the datums: the scatter at one above its lowest edge top, read off the DAG, steps and all', t => {
   for (const seed of [1, 3]){
     const desc = scatterDesc({ D: 9, seed }), w = buildScatter(desc), dw = dagWorld(w.store, w.root, 9), g = groundOf(desc);
@@ -619,7 +648,7 @@ test('actors across worlds: fliers, explorers and vehicles on the universe as on
        theirs.
    The worlds are stand-ins of the right depth and datum (the real kit and city, a
    terrain at D = 9 for the dungeon and the scatter), since planeOf asks only that. */
-const GROUNDS = { kit: kitGround(kitDesc({ D: 8 })), city: cityGround(cityDesc({ D: 9 })), dungeon: DG.dungeonGround(DG.dungeonDesc({ D: 9, floors: 3 })), scatter: 195 };
+const GROUNDS = { kit: kitGround(kitDesc({ D: 8 })), city: cityGround(cityDesc({ D: 9 })), dungeon: DG.dungeonGround(DG.dungeonDesc({ D: 9, floors: 3 })), scatter: 195, math: 195 };
 const TERRAIN9 = shapeWorld('terrain', 9);
 // A file whose content floats: the lopsided 16³ baked 200 up a D = 8 cube.
 const FLOATER = (() => { const store = createStore(); return { store, root: bakeScene(store, EMPTY, 8, [{ world: LOP, at: [40, 200, 40], turn: 0, scale: 0 }]), D: 8 }; })();
@@ -652,10 +681,12 @@ function hashOf(a, b, c){
 }
 function endlessSuite(M){
   // The plane's height: each term the highest in turn.
-  const base = { kit: 4, city: 8, dungeon: 48, scatter: 100 };
+  const base = { kit: 4, city: 8, dungeon: 48, scatter: 100, math: 100 };
   assert.equal(M.endlessOf(1, { grounds: base }).Y, 128, 'flat ground\'s centre plane the highest');
   assert.equal(M.endlessOf(1, { grounds: { ...base, scatter: 195 } }).Y, 195, 'the scatter\'s');
   assert.equal(M.endlessOf(1, { grounds: { ...base, dungeon: 150 } }).Y, 150, 'the dungeon\'s');
+  assert.equal(M.endlessOf(1, { grounds: { ...base, math: 170 } }).Y, 170, 'the math world\'s');
+  assert.throws(() => M.endlessOf(1, { grounds: { kit: 4, city: 8, dungeon: 48, scatter: 100 } }), /datum for the math/);
   assert.equal(M.endlessOf(1, { grounds: { ...base, city: 140 } }).Y, 140, 'the city\'s');
   assert.equal(M.endlessOf(1, { grounds: { ...base, kit: 90 } }).Y, 180, 'the kit\'s at ×2');
   assert.equal(M.endlessOf(1, { grounds: base, files: [{ key: 'file:9', world: FLOATER }] }).Y, 200, 'a file\'s content bottom');
@@ -697,7 +728,7 @@ function endlessSuite(M){
       if (w) assert.deepEqual([w.D, w.kind], [t.D, t.kind], `${label}: ${t.world} the same world wherever it's named`);
       else worlds.set(t.world, t);
     }
-    for (const k of ['kit', 'city', 'dungeon', 'scatter', 'park', ...(files.length ? ['file'] : [])]) assert.ok(kinds.get(k) > 0, `${label}: no ${k} in 6,400 cells`);
+    for (const k of ['kit', 'city', 'dungeon', 'scatter', 'math', 'park', ...(files.length ? ['file'] : [])]) assert.ok(kinds.get(k) > 0, `${label}: no ${k} in 6,400 cells`);
     assert.ok([...kinds.keys()].every(k => k === 'park' || L.kinds.some(x => x.kind === k)), `${label}: a kind it doesn't have`);
     assert.ok(parksIn / cellsIn > 0.05 && parksIn / cellsIn < 0.15, `${label}: ${parksIn} of ${cellsIn} cells in built districts are parks`);
     assert.ok(worlds.size < tiles / 4, `${label}: ${worlds.size} worlds for ${tiles} tiles: they should repeat`);
@@ -866,6 +897,8 @@ const MUTANTS = [
   // The endless lattice (step 5).
   ['plane: a given Y ignored', '    Y = fixedY;\n', '\n'],
   ['plane: flatMax ignored', '!meets(x, z, s) && Math.log2(s) <= flatMax)', '!meets(x, z, s))'],
+  ['endless: the math world\'s datum unasked', "export const GROUNDED = ['kit', 'city', 'dungeon', 'scatter', 'math'];", "export const GROUNDED = ['kit', 'city', 'dungeon', 'scatter'];"],
+  ['endless: no math districts', "  { kind: 'math', weight: 2, D: 9, pool: 2 },\n", ''],
   ['endless: Y without the kit at ×2', 'Y = Math.max(Y, 2 * grounds.kit);', 'Y = Math.max(Y, grounds.kit);'],
   ['endless: Y without the files', 'if (b) Y = Math.max(Y, Math.floor(b.lo[1]));', 'if (b) Y = Math.max(Y, 0);'],
   ['endless: a file of any width', 'fit = files.filter(f => 2 ** f.world.D <= C)', 'fit = files.filter(f => 2 ** f.world.D <= 4 * C)'],
