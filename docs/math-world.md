@@ -4,7 +4,7 @@ Asked for on 2026-11-20:
 
 > I think we should add a new world type, this one is similar to the specimen on hills only I want famous math surfaces and interesting solids, they can be rendered into voxels at (32 to 128)^3 and placed on a hills crust. The coloring for the surfaces can be simple gamut or like the kits cyclic gamuts (gamut repeats over the unit cube of the object.
 
-`?world=math:<seed>` in the stream viewer, "math: famous surfaces and solids on hills" in the world menu (its own group, "mathematics"). D = 9 to 12; D = 11 by default (100 objects).
+`?world=math:<seed>` in the stream viewer, "math: famous surfaces and solids on hills" in the world menu (its own group, "mathematics"). D = 9 to 12; D = 11 by default (100 objects), coloured by one plain gamut an object by default (§10).
 
 ![The D = 11 world, seed 1, a gamut per unit cube](images/math-world-d11.png)
 
@@ -61,7 +61,7 @@ A surface's or curve's raw formula is the textbook one; `fitted` turns it so its
 
 ## 4. The world
 
-`mathDesc({ seed, D, pitch: 192, rMin: 32, rMax: 128, margin: 4, ground: 'hills', repeat: 2 })`.
+`mathDesc({ seed, D, pitch: 192, rMin: 32, rMax: 128, margin: 4, ground: 'hills', repeat: 1 })` (`repeat: 2` until §10).
 
 - **Cells of 192** across the hills, one object a cell: D = 9 holds 4, 10 holds 25, 11 holds 100, 12 holds 441. A cell holds the largest object with 28 voxels to spare each side at most, so the field reads as objects with room between, not a crowd.
 - **A deck**: every shape once in a hashed order, then every shape again in another, so each appears ⌊N/45⌋ or ⌈N/45⌉ times and no seed leaves one out. D = 11's 100 cells show all 45.
@@ -86,8 +86,8 @@ One object (`node experiments/math-sketch.mjs --print`): at R = 128 most take 15
 
 The ground is the hills' own colour. Inside an object's box above the ground, the colour is the gamut of the point's place in the **object's own frame**, turned with it, and lifted as the kit's is (40 + 215·t a channel, so no corner is black). The panel's colour control is `repeat`:
 
-- **1, one gamut over each object's cube**: red along its x, green up, blue along its z.
-- **2, a gamut per unit cube** (the default): the kit's cyclic gamut, a sawtooth, with the object's cube as the frame. The object's frame is (−1, 1)³, so this is one gamut per unit cube of it, eight to the object, which is how I read "gamut repeats over the unit cube of the object".
+- **1, one gamut over each object's cube** (the default since §10): red along its x, green up, blue along its z.
+- **2, a gamut per unit cube** (the default until §10): the kit's cyclic gamut, a sawtooth, with the object's cube as the frame. The object's frame is (−1, 1)³, so this is one gamut per unit cube of it, eight to the object, which is how I read "gamut repeats over the unit cube of the object".
 - **4, cyclic ×4**: 64 to the object.
 
 ![The same view, one gamut over each object's cube](images/math-world-d11-gamut.png)
@@ -239,4 +239,10 @@ The tests: `universe-core.test.js` reads the math world's datum off its own DAG 
 The math world's "before" is the first catalogue and "after" the 45 with their sizes, which cost more in Node (35 s to 46 s on one thread), so the ground's share of the gain is if anything larger than the table says. The scatter's world is the same before and after (177,899,945 voxels, 1,816,613 nodes at D = 12), so its row is the ground alone: its pass A still runs on 4 workers while one starts the ground, and the rest join after pass B.
 
 **Chrome against Node.** Measuring this found the page's D = 11 math world 4 voxels off Node's (D = 12: 11 voxels and a node), all of it Costa's surface: Chrome's `Math.atan2` and Node's differ by an ulp here and there, up to 9e-15 in Costa's coordinates. Two ways that moved voxels: its fit was read off its extreme points, which lie near its ends where ζ divides by a θ1 near zero, so the whole surface moved a hair; and points on its planes of symmetry, which should be exactly 0, came out as ±1e-16, on the box's half-cell boundaries. Now Costa's fit is given (the clip's cylinder about 0), and every surface and curve sample is snapped to 2⁻²⁰ of a voxel before it's placed, so an exact value stays exact in both engines. The new `stream.test.js` test (the D = 11 world, all 45 shapes, in the page's workers against `buildMath` row for row) passes, and with the fix undone it fails on cells 20 and 72, Costa's.
+
+## 10. The default colour: one gamut an object (2026-11-20)
+
+> I think I would like to change the default color field for our math objects to be gamut with 0 repeats, the user can choose the other afterwards if they wish
+
+Read as the gamut not repeated: `repeat` 1, one gamut over each object's cube (red along its x, green up, blue along its z), which the panel already listed first. `MATH_DEFAULTS.repeat` is 1, so a link with no `?math=` and the world menu both open in it; the panel's other two (a gamut per unit cube, cyclic ×4) are a choice away, and the build isn't redone for them (§5). Nothing in the voxels moved: the pins are the same. `streamSelftest` now recolours from 1 to 2 (it recoloured from 2 to 1), and the link it reads is `1,32,128`.
 

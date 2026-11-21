@@ -124,8 +124,8 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.deepEqual([r.math.voxels, r.math.nodes], [2857437, 21109], 'not the world Node builds (buildMath, D = 9, seed 1)');
   assert.ok(r.math.threads > 0 && !r.math.fellBack, `the math world was built on the main thread: ${r.math.fellBack}`);
   assert.ok(r.math.ctlShown && /4 objects of 4 shapes/.test(r.math.said), `the math panel: ${r.math.said}`);
-  assert.equal(r.math.url, '2,32,128', 'the link holds ?math=');
-  assert.deepEqual(r.math.recolour, { reused: true, sameRoot: true, sameStore: true, repeat: 1 });
+  assert.equal(r.math.url, '1,32,128', 'the link holds ?math=');
+  assert.deepEqual(r.math.recolour, { reused: true, sameRoot: true, sameStore: true, repeat: 2 });
   assert.ok(r.phases.some(p => p.phase === 'math recoloured'), 'no recolour phase');
   // The lattice world (docs/lattice3d-plan.md): a build at R = 64 asked
   // for and superseded before it landed, then R = 11 built in workers and
