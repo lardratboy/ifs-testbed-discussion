@@ -35,7 +35,7 @@ shapes.forEach((s, n) => {
   const yaw = s.axial ? 0 : 300, R = RP, { occ } = voxelize(s, R, yaw), [c, sn] = yawOf(yaw);
   const at = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < R && y < R && z < R && occ[x + R * (y + R * z)];
   const az = 0.65, el = 0.42, f = [-Math.cos(el) * Math.sin(az), -Math.sin(el), -Math.cos(el) * Math.cos(az)];
-  const rt = [Math.cos(az), 0, -Math.sin(az)], upv = [f[1] * rt[2] - f[2] * rt[1], f[2] * rt[0] - f[0] * rt[2], f[0] * rt[1] - f[1] * rt[0]];
+  const rt = [Math.cos(az), 0, -Math.sin(az)], upv = [rt[1] * f[2] - rt[2] * f[1], rt[2] * f[0] - rt[0] * f[2], rt[0] * f[1] - rt[1] * f[0]];   // rt × f: up (f × rt put y down, and every picture upside down until 2026-11-20)
   const ctr = R / 2, dist = 2 * R, eye = [ctr - f[0] * dist, ctr - f[1] * dist, ctr - f[2] * dist], half = 0.95 * R;
   const ox = (n % COLS) * TILE, oy = Math.floor(n / COLS) * TILE, light = [0.5, 0.8, 0.3];
   for (let py = 0; py < TILE; py++) for (let px = 0; px < TILE; px++){

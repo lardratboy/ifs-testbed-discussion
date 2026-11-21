@@ -182,7 +182,7 @@ function holdTool(r){
   // Views made real at B (step 5): a file over the limit, the scatter, the lattice, the caves and the math world.
   const real = { kind: 'scene', why: null, button: true, picker: true, lazy: true, importing: true, enteredAtOnce: false, entered: true, real: true,
                  sameWorld: true, sameRoot: true, streamerStore: true, kept: true, lazyAfter: false };
-  for (const [k, nodes] of [['big', 1464], ['scatter', 35295], ['lattice', 3184], ['caves', 83692], ['math', 15945]]){
+  for (const [k, nodes] of [['big', 1464], ['scatter', 35295], ['lattice', 3184], ['caves', 83692], ['math', 21109]]){
     const x = r[k];
     assert.deepEqual(Object.fromEntries(Object.keys(real).map(f => [f, x[f]])), real, `${k} made real at B: ${JSON.stringify(x)}`);
     assert.equal(x.nodes, nodes, `${k}: the real store's nodes`);

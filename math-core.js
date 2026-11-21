@@ -17,7 +17,8 @@
      z, one object a cell. The objects come from a deck: every shape once
      in a hashed order, then every shape again in another, so each shape
      appears ⌊N/S⌋ or ⌈N/S⌉ times and no seed leaves one out. Each cell
-     hashes its object's R in [rMin, rMax], its yaw (a 4,096th of a turn,
+     hashes its object's R in its own size range within [rMin, rMax]
+     (sizeRange), its yaw (a 4,096th of a turn,
      or a quarter turn for an `axial` shape) and its box's place in the
      cell, `margin` voxels at least from the cell's edge;
    - the PLACEMENT (placeRange): voxelize, rest on the ground, cut into
@@ -125,9 +126,15 @@ export function fitted(shape, d){
   if (FITS.has(key)) return FITS.get(key);
   let paths, dims = null;
   if (shape.kind === 'surface'){
-    const [nu, nv] = shape.grid, g = new Float64Array(3 * (nu + 1) * (nv + 1)), o = [0, 0, 0];
-    for (let j = 0, k = 0; j <= nv; j++) for (let i = 0; i <= nu; i++, k += 3){ shape.at(i / nu, j / nv, o); g[k] = o[0]; g[k + 1] = o[1]; g[k + 2] = o[2]; }
-    paths = [g]; dims = [nu + 1, nv + 1];
+    // One grid a patch (`patches`, 1 if not said: the Calabi–Yau section has 25).
+    const [nu, nv] = shape.grid, o = [0, 0, 0];
+    paths = [];
+    for (let q = 0; q < (shape.patches ?? 1); q++){
+      const g = new Float64Array(3 * (nu + 1) * (nv + 1));
+      for (let j = 0, k = 0; j <= nv; j++) for (let i = 0; i <= nu; i++, k += 3){ shape.at(i / nu, j / nv, o, q); g[k] = o[0]; g[k + 1] = o[1]; g[k + 2] = o[2]; }
+      paths.push(g);
+    }
+    dims = [nu + 1, nv + 1];
   } else paths = shape.paths(d).map(p => Float64Array.from(p));
   const up = shape.up ?? 1;
   for (const p of paths) for (let k = 0; k < p.length; k += 3){
@@ -135,11 +142,22 @@ export function fitted(shape, d){
     if (up === 2){ p[k + 1] = z; p[k + 2] = -y; } else if (up === 0){ p[k] = y; p[k + 1] = x; p[k + 2] = -z; }
   }
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (const p of paths) for (let k = 0; k < p.length; k += 3) for (let a = 0; a < 3; a++){ lo[a] = Math.min(lo[a], p[k + a]); hi[a] = Math.max(hi[a], p[k + a]); }
-  const c = lo.map((v, a) => (v + hi[a]) / 2);
+  // A surface's point that isn't drawn is NaN (Costa's surface out past its
+  // clip, toward its ends at infinity): left out of the fit, and every grid
+  // quad with such a corner is left out of the voxels.
+  for (const p of paths) for (let k = 0; k < p.length; k += 3) if (p[k] === p[k]) for (let a = 0; a < 3; a++){ lo[a] = Math.min(lo[a], p[k + a]); hi[a] = Math.max(hi[a], p[k + a]); }
+  /* A shape may give its fit (`fit: { c, ext }`, after the turn to y up)
+     rather than have it read off its points. Costa's surface does: its
+     extreme points lie at its clip, near its ends, where ζ divides by a θ1
+     near zero and Chrome's last bits and Node's differ (Math's functions
+     aren't the same to the ulp in both), so a fit read off them moved every
+     point a hair, and 3 of 66,790 voxels with it (the page's D = 11 world
+     against buildMath's). */
+  const c = shape.fit ? shape.fit.c.slice() : lo.map((v, a) => (v + hi[a]) / 2);
   let ext = (hi[1] - lo[1]) / 2;
-  if (shape.axial) ext = Math.max(ext, (hi[0] - lo[0]) / 2, (hi[2] - lo[2]) / 2);
-  else for (const p of paths) for (let k = 0; k < p.length; k += 3) ext = Math.max(ext, Math.hypot(p[k] - c[0], p[k + 2] - c[2]));
+  if (shape.fit) ext = shape.fit.ext;
+  else if (shape.axial) ext = Math.max(ext, (hi[0] - lo[0]) / 2, (hi[2] - lo[2]) / 2);
+  else for (const p of paths) for (let k = 0; k < p.length; k += 3) if (p[k] === p[k]) ext = Math.max(ext, Math.hypot(p[k] - c[0], p[k + 2] - c[2]));
   // The shell's or the tube's reach in the frame at the smallest R it can be
   // drawn at (MATH_LIMITS: 32, where a shell of 1.1 voxels is 2.2/32 of the
   // frame and a tube of 1.2 is 2.4/32; above that they shrink or hold), plus
@@ -193,10 +211,18 @@ export function voxelize(shape, R, yaw, { pad = 0, skip = true, cells = false } 
   } else {
     const { paths, dims, tube } = fitted(shape, d), rho = shape.kind === 'curve' ? Math.max(TUBE_MIN, tube * R / 2) : SHELL(R);
     const seen = seenCells = new Uint32Array(Math.ceil((2 * S) ** 3 / 32)), balls = ballsOf(rho), S2 = 2 * S, half = R / 2;
-    // A point of the object's frame into the padded box's voxel coordinates.
+    /* A point of the object's frame into the padded box's voxel coordinates,
+       SNAPPED to 2^-20 of a voxel. Chrome's Math and Node's differ in the
+       last bit here and there (atan2, for one), and a symmetric surface puts
+       points exactly on its planes of symmetry, which are half-cell
+       boundaries of the box: Costa's at 0 came out as ±1e-16 by engine, and
+       a ball moved (1 voxel of 66,555 between the page's D = 11 world and
+       buildMath's). Snapped, an exact value stays exact in both engines; a
+       value only differs if it lies within 1e-14 or so of a snap's midpoint. */
+    const snapV = v => Math.round(v * 1048576) / 1048576;
     const toBox = p => { const V = new Float64Array(p.length);
       for (let k = 0; k < p.length; k += 3){ const x = p[k], z = p[k + 2];
-        V[k] = (c * x + s * z + 1) * half + pad; V[k + 1] = (p[k + 1] + 1) * half + pad; V[k + 2] = (-s * x + c * z + 1) * half + pad; }
+        V[k] = snapV((c * x + s * z + 1) * half + pad); V[k + 1] = snapV((p[k + 1] + 1) * half + pad); V[k + 2] = snapV((-s * x + c * z + 1) * half + pad); }
       return V; };
     const put = (x, y, z) => {
       const kx = Math.floor(2 * x), ky = Math.floor(2 * y), kz = Math.floor(2 * z);
@@ -212,11 +238,15 @@ export function voxelize(shape, R, yaw, { pad = 0, skip = true, cells = false } 
         if (!occ[n]){ occ[n] = 1; voxels++; }
       }
     };
-    if (dims){
-      const [nu, nv] = dims, V = toBox(paths[0]), at = (i, j) => 3 * (i + nu * j);
+    if (dims) for (const path of paths){
+      const [nu, nv] = dims, V = toBox(path), at = (i, j) => 3 * (i + nu * j);
       const d2 = (a, b) => Math.hypot(V[a] - V[b], V[a + 1] - V[b + 1], V[a + 2] - V[b + 2]);
       for (let j = 0; j + 1 < nv; j++) for (let i = 0; i + 1 < nu; i++){
         const A = at(i, j), B = at(i + 1, j), C = at(i, j + 1), E = at(i + 1, j + 1);
+        // A quad with an undrawn corner is left out. Said, not needed: its
+        // steps would be NaN and its loops never run (a mutant without
+        // this line survived the suite: the same voxels).
+        if (V[A] !== V[A] || V[B] !== V[B] || V[C] !== V[C] || V[E] !== V[E]) continue;
         const n = Math.max(1, Math.ceil(Math.max(d2(A, B), d2(C, E), d2(A, C), d2(B, E)) / STEP));
         for (let b = 0; b <= n; b++){ const v = b / n;
           for (let a = 0; a <= n; a++){ const u = a / n, w0 = (1 - u) * (1 - v), w1 = u * (1 - v), w2 = (1 - u) * v, w3 = u * v;
@@ -287,13 +317,22 @@ function deckOf(S, key){
   for (let k = S - 1; k > 0; k--){ const r = hash32(key, k) % (k + 1), t = a[k]; a[k] = a[r]; a[r] = t; }
   return a;
 }
+/* The sizes an object is drawn at (asked for 2026-11-20: "size should follow
+   shape"): its own range (math-shapes.js's `size`) within the world's, or,
+   when they don't meet, the world's end nearer to it (a knot that wants 96 and
+   more, in a world of 32 to 64, is 64). */
+export function sizeRange(shape, rMin, rMax){
+  const [a, b] = shape.size ?? [rMin, rMax], lo = Math.max(a, rMin), hi = Math.min(b, rMax);
+  if (lo <= hi) return [lo, hi];
+  return b < rMin ? [rMin, rMin] : [rMax, rMax];
+}
 export function mathLayout(desc){
   const { seed, D, pitch, rMin, rMax, margin } = desc, side = 2 ** D, n = Math.floor(side / pitch), S = MATH_SHAPES.length, cells = [];
   let deck = null;
   for (let c = 0; c < n * n; c++){
     if (c % S === 0) deck = deckOf(S, hash32(seed, 0x6d617468 + c / S));
     const i = c % n, j = (c - i) / n, h = hash32(hash32(i, seed * 0x9e3779b1), j * 977 + 13);
-    const shape = deck[c % S], R = rMin + hash32(h, 1) % (rMax - rMin + 1), span = pitch - R - 2 * margin + 1;
+    const shape = deck[c % S], [lo, hi] = sizeRange(MATH_SHAPES[shape], rMin, rMax), R = lo + hash32(h, 1) % (hi - lo + 1), span = pitch - R - 2 * margin + 1;
     const yaw = MATH_SHAPES[shape].axial ? (YAW_STEPS / 4) * (hash32(h, 2) & 3) : hash32(h, 2) % YAW_STEPS;
     cells.push({ i, j, shape, R, yaw, x0: i * pitch + margin + hash32(h, 3) % span, z0: j * pitch + margin + hash32(h, 4) % span });
   }
