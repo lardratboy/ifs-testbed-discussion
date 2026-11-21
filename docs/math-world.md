@@ -73,12 +73,12 @@ What it costs, measured on an idle machine. On one thread in Node (`buildMath`):
 
 | D | objects | nodes | voxels | ground | placing | total |
 |---|---|---|---|---|---|---|
-| 9 | 4 | 21,109 | 2,857,437 | 0.14 s | 0.77 s | 0.9 s |
-| 10 | 25 | 78,092 | 10,781,899 | 0.6 s | 2.3 s | 3.0 s |
-| 11 | 100 | 257,897 | 43,687,201 | 2.5 s | 8.4 s | 10.9 s |
-| 12 | 441 | 865,507 | 178,797,649 | 9.7 s | 36.4 s | 46.3 s |
+| 9 | 4 | 17,252 | 1,284,573 | 0.14 s | 0.77 s | 0.9 s |
+| 10 | 25 | 65,604 | 4,490,443 | 0.6 s | 2.3 s | 3.0 s |
+| 11 | 100 | 216,505 | 18,521,377 | 2.5 s | 8.4 s | 10.9 s |
+| 12 | 441 | 738,158 | 78,134,353 | 9.7 s | 36.4 s | 46.3 s |
 
-The 45 shapes and their sizes since §9 (the first catalogue was 15,945 nodes and 2,444,105 voxels at D = 9, 35.4 s at D = 12: placing costs more now because the big objects are the slow ones, and they're the ones drawn big). In the page (Chrome, 9 threads): §9.5.
+Nodes and voxels with the ground's crust 2 deep (§11; the times are from §9's crust of 8, and the ground is no slower to build thin). The 45 shapes and their sizes since §9 (the first catalogue was 15,945 nodes and 2,444,105 voxels at D = 9, 35.4 s at D = 12: placing costs more now because the big objects are the slow ones, and they're the ones drawn big). In the page (Chrome, 9 threads): §9.5.
 
 One object (`node experiments/math-sketch.mjs --print`): at R = 128 most take 15–150 ms; the triply periodic sheets ~200 ms (one f a voxel of a 130³ grid); the Mandelbulb 0.8 s (ten iterations of a power-8 map, inside a ball that skips half the box). Under 30 ms each at R = 64.
 
@@ -119,7 +119,7 @@ The colour isn't in the voxels, so changing it rebuilds nothing: `buildWorld` re
 
 And since §9: `stream.test.js` builds the D = 11 world (all 45 shapes) in the page's workers and holds it to `buildMath` row for row (§9.5); `scatter-core.test.js` holds the ground's column parts to the dense crust, with 5 mutants; `universe-core.test.js` holds the math tile (§9.4).
 
-In the browser: `streamSelftest` builds `math:1` at D = 9 in the workers and holds it to Node's pin (2,857,437 voxels, 21,109 nodes since §9; 2,444,105 and 15,945 at first), with every frame held to the streamer's invariants; then it recolours from the panel, which must reuse the build (same root, same store). `fileSelftest` writes it to a file and opens it back to the same frame, raster and ray. `toolSelftest` makes it real at `B` and drops a sphere into it and undoes it.
+In the browser: `streamSelftest` builds `math:1` at D = 9 in the workers and holds it to Node's pin (1,284,573 voxels, 17,252 nodes since §11; 2,857,437 and 21,109 at §9, 2,444,105 and 15,945 at first), with every frame held to the streamer's invariants; then it recolours from the panel, which must reuse the build (same root, same store). `fileSelftest` writes it to a file and opens it back to the same frame, raster and ray. `toolSelftest` makes it real at `B` and drops a sphere into it and undoes it.
 
 ## 8. Questions
 
@@ -245,4 +245,21 @@ The math world's "before" is the first catalogue and "after" the 45 with their s
 > I think I would like to change the default color field for our math objects to be gamut with 0 repeats, the user can choose the other afterwards if they wish
 
 Read as the gamut not repeated: `repeat` 1, one gamut over each object's cube (red along its x, green up, blue along its z), which the panel already listed first. `MATH_DEFAULTS.repeat` is 1, so a link with no `?math=` and the world menu both open in it; the panel's other two (a gamut per unit cube, cyclic ×4) are a choice away, and the build isn't redone for them (§5). Nothing in the voxels moved: the pins are the same. `streamSelftest` now recolours from 1 to 2 (it recoloured from 2 to 1), and the link it reads is `1,32,128`.
+
+## 11. The hills 2 deep (2026-11-20)
+
+> I think we need to change the default crust thicknes to 2. nobody can dig on these worlds and the numbers are just hiding the real voxel count for objects, the hills just dominate the counts
+
+`CRUST` (shapes.mjs) is 2, so the hills under the objects are 2 voxels a column: 2·side² in all, a quarter of what 8 made. It is the scatter's ground too, and the stream viewer's terrain and hills, and the universes' flat ground follows it (`FLAT_DEPTH` = 2). The surface is the same, so every object stands where it stood; only the rock under the top two voxels is gone. The counts, the world and how much of it is the objects:
+
+| D | world at 8 | world at 2 | the ground at 2 | the objects |
+|---|---|---|---|---|
+| 9 | 2,857,437 | 1,284,573 | 524,288 | 760,285 (59%, 27% at 8) |
+| 10 | 10,781,899 | 4,490,443 | 2,097,152 | 2,393,291 (53%) |
+| 11 | 43,687,201 | 18,521,377 | 8,388,608 | 10,132,769 (55%) |
+| 12 | 178,797,649 | 78,134,353 | 33,554,432 | 44,579,921 (57%) |
+
+**Still closed.** A crust only 2 deep would open a slit into the hollow under it wherever a column stands more than 2 above a neighbour. None does: the hills step 1 at most between face neighbours and the terrain 2, at every depth from 9 to 12 (the slope in voxels is the shape's own, the same at any D). `scatter-core.test.js` now holds that. Where the hollow does show is a universe tile's edge standing above the plane (a hills world meets the plane at its lowest edge, steps and all): there, steps of 3 to 8 that were closed are open now.
+
+The pins moved: the D = 9 math world 1,284,573 voxels and 17,252 nodes, the D = 9 scatter 1,343,365 and 31,748 (`stream.test.js`, the page's `fileSelftest` and `toolSelftest`, `math-core.test.js`). The log of the crust's depths is [clay-log.md](clay-log.md) §7.
 

@@ -182,7 +182,7 @@ function holdTool(r){
   // Views made real at B (step 5): a file over the limit, the scatter, the lattice, the caves and the math world.
   const real = { kind: 'scene', why: null, button: true, picker: true, lazy: true, importing: true, enteredAtOnce: false, entered: true, real: true,
                  sameWorld: true, sameRoot: true, streamerStore: true, kept: true, lazyAfter: false };
-  for (const [k, nodes] of [['big', 1464], ['scatter', 35295], ['lattice', 3184], ['caves', 83692], ['math', 21109]]){
+  for (const [k, nodes] of [['big', 1464], ['scatter', 31748], ['lattice', 3184], ['caves', 83692], ['math', 17252]]){
     const x = r[k];
     assert.deepEqual(Object.fromEntries(Object.keys(real).map(f => [f, x[f]])), real, `${k} made real at B: ${JSON.stringify(x)}`);
     assert.equal(x.nodes, nodes, `${k}: the real store's nodes`);
@@ -199,7 +199,7 @@ function holdTool(r){
   assert.ok(Array.isArray(g.aim) && g.stands && g.dropped && g.flipped && g.changed && g.failed === 0 && g.undone, `a sphere dropped on flat ground at D = 20: ${JSON.stringify(g)}`);
   // The same scatter off the shelf is a named file under the limit, made real at install.
   const sf = r.scatterFile;
-  assert.deepEqual({ kind: sf.kind, why: sf.why, entered: sf.entered, sameRoot: sf.sameRoot, sameNodes: sf.sameNodes, nodes: sf.nodes }, { kind: 'scene', why: null, entered: true, sameRoot: true, sameNodes: true, nodes: 35295 }, `the scatter off the shelf: ${JSON.stringify(sf)}`);
+  assert.deepEqual({ kind: sf.kind, why: sf.why, entered: sf.entered, sameRoot: sf.sameRoot, sameNodes: sf.sameNodes, nodes: sf.nodes }, { kind: 'scene', why: null, entered: true, sameRoot: true, sameNodes: true, nodes: 31748 }, `the scatter off the shelf: ${JSON.stringify(sf)}`);
 }
 test('toolSelftest: rows and named files take worlds, and the scatter, lattice, caves and large files once B makes them real; baked, colourless and renumbered files say why not', { skip, timeout: 300000 }, async t => {
   consoleErrors.length = 0;

@@ -417,11 +417,11 @@ test('the datums: the scatter at one above its lowest edge top, read off the DAG
       while (y >= 0 && !dw.solid([x, y, z], [x + 1, y + 1, z + 1])) y--;
       assert.equal(y, g.top(x, z), `seed ${seed}: the edge at ${x},${z} is the ground's, not a specimen's`);
       low = Math.min(low, y);
-      if (y > low + 8) steps++;
+      if (y > low + CRUST) steps++;
     });
     const datum = scatterGround(desc);
     assert.equal(datum, low + 1, `seed ${seed}`);
-    t.diagnostic(`scatter seed ${seed}: datum ${datum}, ${steps} edge columns stand more than the crust's 8 above the lowest`);
+    t.diagnostic(`scatter seed ${seed}: datum ${datum}, ${steps} edge columns stand more than the crust's ${CRUST} above the lowest`);
   }
 });
 
@@ -922,7 +922,7 @@ const MUTANTS = [
   ['held: one too many', 'if (total <= budget) break;', 'if (total < 0) break;'],
   // The flat ground the hills' crust deep (asked for 2026-11-19).
   ['flat: clay\'s 64 deep', 'export const flatDesc = k => clayDesc({ D: k, lump: 0, ground: true, depth: FLAT_DEPTH });', 'export const flatDesc = k => clayDesc({ D: k, lump: 0, ground: true });'],
-  ['flat: a crust of 16', 'FLAT_DEPTH = 8;', 'FLAT_DEPTH = 16;'],
+  ['flat: a crust of 16', 'FLAT_DEPTH = 2;', 'FLAT_DEPTH = 16;'],
 ];
 test('every mutant of universe-core.js is caught', async t => {
   const src = readFileSync(new URL('../universe-core.js', import.meta.url), 'utf8');

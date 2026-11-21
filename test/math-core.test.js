@@ -431,7 +431,7 @@ test('the D = 9 world is pinned', () => {
   const w = CORE.buildMath(CORE.mathDesc({ D: 9 })), c = createCounts(w.store);
   assert.deepEqual([c.of(w.root), w.nodes], PIN_D9);
 });
-export const PIN_D9 = [2857437, 21109];
+export const PIN_D9 = [1284573, 17252];
 
 /* Each mutant: [name, the text, what replaces it]. */
 const MUTANTS = [
