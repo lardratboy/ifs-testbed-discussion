@@ -44,6 +44,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
 
 **The colour fields explainer** (2026-11-10): `colorfields-explainer.html`, colour followed top to bottom: a world's name for its colour (the descriptor), the field it turns into, the wrappers edits and drops put over it, `cellAttr`'s reduction to one word a cube, baked fields by rank, stamps and colour revisions, the road across threads, both paths to the GPU, and files. Each step runs live on the real cores. See [colorfields-explainer.md](colorfields-explainer.md).
 
+**The locked lod** (2026-11-20): the stream viewer's lod rule menu takes `locked`, with a slider: every chunk drawn at one lod, near or far, within max chunks; the cut's `lock` option (stream-core `splitsAt`), the cells shadow's, moved live with no reload. See [lod-locked.md](lod-locked.md).
+
 **Lod acne** (a discussion, 2026-11-09): the small holes you saw on the stylized barbarian. The adaptive lod rule thins one-voxel content at coarse lods, and a coarse cell is drawn 2–7 px wide, so a dropped cell is a visible hole. Measured per lod and rule (the barbarian's files are hollow; the closed knight has no holes), with the dials that hide or remove it and the fixes that need code. `--hollow` builds are dropped (they double it for 12% of the file). See [lodacne.md](lodacne.md); numbers in [lodacne-results.md](lodacne-results.md) (`node experiments/lod-acne.mjs`).
 
 **The wireframe** (2026-11-06): `T` or a button draws every triangle as lines, with a count in the lower left. A traced chunk has no triangles, so it shows as the box its ray pass is stencilled to. The count separates what's exposed from what's sent, about one in six on a test block. See [wireframe.md](wireframe.md).

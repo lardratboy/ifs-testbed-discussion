@@ -637,3 +637,83 @@ test('the HUD button: hidden by default, the button and H, the link, benches ope
 
   assert.deepEqual(consoleErrors, []);
 });
+
+/* The locked lod (stream-core §1, LOCKED; asked for 2026-11-20): the lod rule's
+   menu takes `locked`, which shows a slider of lods from 0 to the world's top. On a
+   D = 9 sphere (top 3) through the page's own controls: shadow to locked keeps the
+   streamer (no reload, the same revision) and converges with every leaf at the lock
+   (2 by default); the slider moves it to 0 and to 3, live, the link following; any
+   other rule reloads and hides it; a link with ?rule=locked&lock=1 opens locked at 1.
+   Then mutants of the page's wiring. */
+async function lockInput(s, { wait = 60000 } = {}){
+  const open = async q => {
+    await s.send('Page.navigate', { url: `${server.origin}/${s.page ?? PAGE}?world=shape:sphere&depth=9&workers=2&hud=1&eye=256,300,-260&yaw=0&pitch=-0.6${q}` });
+    await s.waitFor(`window.__stream && window.__stream.world.id === 'shape:sphere' && window.__stream.resident > 0`, { timeout: 60000, label: 'the viewer to boot' });
+  };
+  const st = () => s.evaluate(`(() => { const v = window.__stream, q = new URLSearchParams(location.search);
+    return { rule: v.state.rule, lock: v.cut.lock, lods: v.cut.lods, capped: v.cut.capped, revision: v.revision, missing: v.missing,
+             shown: !document.getElementById('lockCtl').hidden, max: document.getElementById('lock').max, says: document.getElementById('lockV').textContent,
+             url: [q.get('rule'), q.get('lock')] }; })()`);
+  const settle = label => s.waitFor(`window.__stream.missing === 0 && window.__stream.pending === 0`, { timeout: wait, label });
+  const pick = rule => s.evaluate(`(() => { const e = document.getElementById('rule'); e.value = '${rule}'; e.dispatchEvent(new Event('change')); return true; })()`);
+  const slide = v => s.evaluate(`(() => { const e = document.getElementById('lock'); e.value = '${v}'; e.dispatchEvent(new Event('input')); return true; })()`);
+  await open('');
+  await settle('shadow to converge');
+  let r = await st();
+  assert.deepEqual([r.rule, r.lock, r.shown, r.url[0]], ['shadow', null, false, null], 'shadow, unlocked, no slider');
+  const rev = r.revision;
+  await pick('locked');
+  // __stream is the HUD's copy, refreshed a few times a second: wait for it to say so.
+  await s.waitFor(`window.__stream.state.rule === 'locked' && window.__stream.cut.lock === 2`, { timeout: 10000, label: 'the cut locked at 2' });
+  await settle('locked at 2 to converge');
+  r = await st();
+  assert.deepEqual([r.rule, r.lock, r.shown, r.max, r.says, r.url], ['locked', 2, true, '3', '2', ['locked', '2']], 'locked: the slider, at 2, its top 3, the link');
+  assert.equal(r.revision, rev, 'shadow to locked reloaded the world');
+  assert.deepEqual([r.lods, r.capped], [[2], 0], 'every leaf at the lock');
+  for (const lock of [0, 3, 1]){
+    await slide(lock);
+    await s.waitFor(`window.__stream.cut.lock === ${lock}`, { timeout: 10000, label: `the cut locked at ${lock}` });
+    await settle(`locked at ${lock} to converge`);
+    r = await st();
+    assert.deepEqual([r.lock, r.lods, r.capped, r.url[1], r.says], [lock, [lock], 0, String(lock), String(lock)], `the slider at ${lock}`);
+    assert.equal(r.revision, rev, `the slider at ${lock} reloaded the world`);
+  }
+  await pick('any');
+  await s.waitFor(`window.__stream.state.rule === 'any' && window.__stream.cut.lock === null`, { timeout: 30000, label: 'the rule any' });
+  await settle('any to converge');
+  r = await st();
+  assert.deepEqual([r.rule, r.lock, r.shown, r.url], ['any', null, false, ['any', null]], 'any: unlocked, no slider, the link');
+  assert.notEqual(r.revision, rev, 'another rule for the cells must reload');
+  await open('&rule=locked&lock=1');
+  await settle('a locked link to converge');
+  r = await st();
+  assert.deepEqual([r.rule, r.lock, r.lods, r.shown, r.says], ['locked', 1, [1], true, '1'], 'a link opens locked');
+}
+test('the locked lod: the rule menu, its slider, live, the link', { skip, timeout: 300000 }, async () => {
+  consoleErrors.length = 0;
+  await lockInput(browser.session);
+});
+const LOCK_PAGE_MUTANTS = [
+  ['the lock never reaches the cut', "lodRuleOf: lod => lod === 0 ? 'any' : cellRule(state.rule), lock: lockOf(),", "lodRuleOf: lod => lod === 0 ? 'any' : cellRule(state.rule),"],
+  ['the slider moves nothing', "state.lock = +$('lock').value; showLock(); streamer.setOptions({ lock: lockOf() });", "state.lock = +$('lock').value; showLock();"],
+  ['locked reloads', 'if (cellRule(state.rule) !== was) loadWorld(false); else dirty = true;', 'loadWorld(false);'],
+  ['the slider never shown', "$('lockCtl').hidden = state.rule !== 'locked';", "$('lockCtl').hidden = true;"],
+  ['the slider\'s top fixed', 'return Math.max(0, W.D - 6);\n}', 'return 14;\n}'],
+  ['the link forgets the lock', "if (state.rule === 'locked') q.set('lock', String(state.lock)); else q.delete('lock');", "q.delete('lock');"],
+];
+test('the locked lod test catches every mutant of the page', { skip, timeout: 1800000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of LOCK_PAGE_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-lock-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      s.page = file;
+      let caught = null;
+      try { await lockInput(s, { wait: 20000 }); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
+    } finally { s.page = null; rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
+});
+
