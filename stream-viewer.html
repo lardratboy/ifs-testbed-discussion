@@ -5562,8 +5562,8 @@ window.streamSelftest = async function streamSelftest(opts = {}){
   report.math = { objects: W.math.layout.cells.length, threads: W.math.threads, fellBack: W.math.fellBack || null, nodes: W.nodes, voxels: W.voxels,
                   ctlShown: !$('mathCtl').hidden, said: $('mathInfo').textContent, buildMs: Math.round(W.buildMs), url: new URLSearchParams(location.search).get('math') };
   { const root = W.root, store = W.store;
-    $('mathRepeat').value = '1'; $('mathRepeat').dispatchEvent(new Event('change'));
-    for (let i = 0; i < 400 && !(W.math?.desc.repeat === 1); i++) await sleep(25);
+    $('mathRepeat').value = '2'; $('mathRepeat').dispatchEvent(new Event('change'));
+    for (let i = 0; i < 400 && !(W.math?.desc.repeat === 2); i++) await sleep(25);
     await run('math recoloured', { until: isConverged });
     report.math.recolour = { reused: !!W.math.reused, sameRoot: W.root === root, sameStore: W.store === store, repeat: W.colour.repeat }; }
   state.math = savedMath;
