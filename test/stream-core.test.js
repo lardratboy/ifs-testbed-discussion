@@ -70,7 +70,7 @@ function prep(w){
 }
 
 /* ---- the brute-force cut ---------------------------------------------------- */
-function bruteLeaves(store, root, D, eye, K, minLod){
+function bruteLeaves(store, root, D, eye, K, minLod, lock = null){
   const top = Math.max(0, D - 6), out = new Set();
   const nodeOf = (lod, x, y, z) => {
     let id = root;
@@ -83,6 +83,8 @@ function bruteLeaves(store, root, D, eye, K, minLod){
   const split = (lod, x, y, z) => {
     const S = 64 * 2 ** lod;
     const gap = (v, lo) => Math.max(lo - v, 0, v - (lo + S));
+    // Locked: split every chunk above the lock, wherever it is (stream-core §1, LOCKED).
+    if (lock != null) return lod > lock;
     return lod > minLod && Math.hypot(gap(eye[0], x * S), gap(eye[1], y * S), gap(eye[2], z * S)) < K * S;
   };
   for (let lod = top; lod >= 0; lod--){
@@ -430,6 +432,19 @@ function walkTo(store, root, D, lod, x, y, z){
 /* One checker for every simulated frame. `evicted` is everything disposed
    during the frame; the cut's leaves are the same in update() and in
    service(), so a wanted leaf must never be among them. */
+/* A locked cut (stream-core §1, LOCKED), as the page's invariants() hold it: every
+   leaf of a tree at lod min(lock, its top), or coarser only where the cap refused
+   a split (that tree's `capped`), never finer. */
+function checkLocked(sel, lock, forest, at){
+  const trees = forest ? sel.trees.map(t => ({ sel: t.sel, top: t.world.top, name: `tree ${t.index}` })) : [{ sel, top: sel.world.top, name: 'the cut' }];
+  for (const t of trees){
+    const want = Math.min(lock, t.top);
+    for (const c of t.sel.leaves){
+      assert.ok(c.lod >= want, `${at}: ${t.name}'s ${c.key} at lod ${c.lod}, finer than the lock's ${want}`);
+      if (!t.sel.capped) assert.equal(c.lod, want, `${at}: ${t.name}'s ${c.key} at lod ${c.lod} with nothing capped, not the lock's ${want}`);
+    }
+  }
+}
 function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, noHolesAfterTop = false, coloured = true, oneRoot = null } = {}){
   let topSeen = false, frames = 0, replaced = 0, switches0 = null, flips = null;
   const gens = new Map();
@@ -442,6 +457,7 @@ function frameChecker(label, { uploadBytes = Infinity, cacheBytes = Infinity, no
     // its residency the cache's keys of its world.
     if (fz) checkForestCover(sel, new Set(S.cache.keys()), fr, at);
     else checkCover(sel, new Set(S.cache.keys()), fr, at);
+    if (sel && S.cfg.lock != null) checkLocked(sel, S.cfg.lock, fz, at);
     if (row.installs > 1) assert.ok(row.upload <= uploadBytes, `${at}: uploaded ${row.upload} > ${uploadBytes}`);
     // An edit's held results don't count: see stream-core §3.
     assert.ok(row.pending - row.held <= S.cfg.resultLimit, `${at}: ${row.pending - row.held} jobs out, limit ${S.cfg.resultLimit}`);
@@ -2327,6 +2343,75 @@ const FOREST = [
   { world: 'blob', at: [-600, 20, 10], turn: 44, scale: 2 }, { world: 'terrain', at: [0, -600, 300], turn: 41, scale: -1 },
 ];
 const FOREST_EYES = [[130.37, 61.21, 90.53], [431.9, 120.17, 300.61], [-90.71, 350.3, -150.9], [1700.13, 900.77, 1300.29]];
+
+/* ---- the locked cut (stream-core §1, LOCKED; asked for 2026-11-20) -------------
+   A lock is "split above it, wherever": the brute force with its split rule
+   replaced, on the cut test's worlds and eyes, at locks from 0 to past the top;
+   the cap refusing the farthest; one identity instance of a universe the plain
+   cut key for key, and every tree of the forest at the lock. Then mutants. */
+function lockSuite(M){
+  for (const w of [shapeWorld('sphere', 10), shapeWorld('terrain', 10), rowWorld(SEED_ROW, 5)]){
+    const { world, counts } = prep(w), top = Math.max(0, w.D - 6);
+    for (const eye of EYES(w.D)) for (const lock of [0, 1, 3, top, top + 2]){
+      const sel = M.selectChunks(world, eye, { detail: 2, maxChunks: Infinity, lock }), label = `${w.label} eye ${eye.map(Math.round)} lock ${lock}`;
+      assert.deepEqual(sel.leaves.map(l => l.key).sort(), [...bruteLeaves(w.store, w.root, w.D, eye, 2, 0, lock)].sort(), label);
+      assert.ok(sel.leaves.every(l => l.lod === Math.min(lock, top)), `${label}: a leaf off the lock`);
+      assert.equal(sel.leaves.reduce((a, l) => a + counts.of(l.id), 0), counts.of(w.root), `${label}: voxels`);
+      // The distance and the detail don't enter.
+      assert.deepEqual(M.selectChunks(world, eye, { detail: 0.5, maxChunks: Infinity, lock, minLod: 3 }).leaves.map(l => l.key), sel.leaves.map(l => l.key), `${label}: detail or minLod mattered`);
+    }
+  }
+  // The cap: never passed, the farthest splits refused, nothing finer than the lock.
+  { const w = shapeWorld('sphere', 10), { world } = prep(w), eye = EYES(w.D)[1];
+    const sel = M.selectChunks(world, eye, { detail: 2, maxChunks: 60, lock: 0 });
+    assert.ok(sel.leaves.length <= 60 && sel.capped > 0, `capped: ${sel.leaves.length} leaves, ${sel.capped} refused`);
+    assert.ok(sel.leaves.every(l => l.lod >= 0) && sel.leaves.some(l => l.lod === 0) && sel.leaves.some(l => l.lod > 0), 'a capped lock: some at it, some coarser');
+    // Uncapped, the same eye's cut is all at the lock (the order splits are taken in is the plain cut's, held there).
+    assert.ok(M.selectChunks(world, eye, { maxChunks: Infinity, lock: 0 }).leaves.every(l => l.lod === 0)); }
+  // A universe: one identity instance is the plain cut; every tree of the forest at the lock.
+  const worlds = forestWorlds();
+  for (const [k, w] of worlds){
+    const one = createUniverse(worlds, [{ world: k, at: [0, 0, 0] }]), world = createWorld(w.store, w.root, w.D);
+    for (const lock of [0, 2]){
+      const eye = EYES(w.D)[2], a = M.selectChunks(world, eye, { maxChunks: Infinity, lock }), f = M.selectForest(one, eye, { maxChunks: Infinity, lock });
+      assert.deepEqual(f.trees[0].sel.leaves.map(l => l.key), a.leaves.map(l => l.key), `${k} lock ${lock}: the forest's tree`);
+    }
+  }
+  const u = createUniverse(worlds, FOREST);
+  for (const eye of FOREST_EYES) for (const lock of [0, 1]){
+    const f = M.selectForest(u, eye, { maxChunks: Infinity, lock });
+    checkLocked(f, lock, true, `forest eye ${eye.map(Math.round)} lock ${lock}`);
+  }
+}
+test('the locked cut: every chunk at the lock, the brute force, the cap, a universe', () => lockSuite({ selectChunks, selectForest }));
+/* A flight with the lock moved under it (the page's slider: setOptions, no flush),
+   every frame held to frameChecker, the locked rule among them. */
+test('a locked flight: the lock moved mid-flight, no flush, every invariant, converged at each lock', () => {
+  const w = shapeWorld('sphere', 9), { world, snap } = prep(w), s = 2 ** w.D;
+  const sim = createSim({ world, snap, memo: prep(w).memo });
+  const locks = [[0, 2], [1500, 0], [7500, 3], [9000, 1]], seen = new Map(), check = frameChecker(`${w.label} locked`);
+  let rev = null;
+  const { log } = sim.fly({ cost: TEST_COST, path: waitThen(1000, [s * 0.3, s * 0.6, s * 0.2], [s * 0.7, s * 0.55, s * 0.8], 0.1 * s), frames: 660, options: { lock: 2 },
+    check: (row, ctx) => {
+      const t = row.t;
+      rev ??= ctx.st.revision;
+      assert.equal(ctx.st.revision, rev, `frame at ${t}: the lock flushed the streamer`);
+      check(row, ctx);
+      if (row.drawn && ctx.st.sel.leaves.every(l => ctx.st.S.cache.has(l.key))) seen.set(ctx.st.S.cfg.lock, true);
+      // The slider moves between frames: the next frame's cut is the new lock's.
+      const lock = locks.filter(([at]) => t >= at).pop()[1];
+      if (ctx.st.S.cfg.lock !== lock) ctx.st.setOptions({ lock });
+    } });
+  assert.ok(log.length >= 660);
+  assert.deepEqual([...seen.keys()].sort(), [0, 1, 2, 3], `converged at locks ${[...seen.keys()]}`);
+});
+const LOCK_MUTANTS = [
+  ['lock: ignored', 'lock == null ? c.lod > minLod && c.dist < detail * c.size : c.lod > lock;', 'c.lod > minLod && c.dist < detail * c.size;'],
+  ['lock: one finer', ': c.lod > lock;', ': c.lod >= lock;'],
+  ['lock: still by distance', ': c.lod > lock;', ': c.lod > lock && c.dist < detail * c.size;'],
+  ['lock: the forest unlocked', 'const forestRule = { detail, minLod, lock };', 'const forestRule = { detail, minLod, lock: null };'],
+];
+test('every mutant of the locked cut is caught', t => roadMutants(t, lockSuite, LOCK_MUTANTS, 'lock'));
 
 function forestCutSuite(M){
   const worlds = forestWorlds(), u = createUniverse(worlds, FOREST);
