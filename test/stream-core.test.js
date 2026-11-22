@@ -25,7 +25,7 @@ import { pathToFileURL } from 'node:url';
 import { createStore, createCounts, createClasses, OH48, EMPTY, FIRST_NODE } from '../dag-core.js';
 import { expandChunk } from '../chunk-core.js';
 import { createWorld, selectChunks, coverOf, childrenOf, keyOf, createStreamer, worldSnapshot,
-         createJobRunner, clearance, SIDES, DEFAULTS, MEAN_DEPTH, chooseKinds, chunkFootprint,
+         createJobRunner, clearance, solidDepth, SIDES, DEFAULTS, MEAN_DEPTH, chooseKinds, chunkFootprint,
          stampOf, createPaint, createTailer, selectForest, coverForest, forestKey } from '../stream-core.js';
 import { createUniverse } from '../universe-core.js';
 import * as U from '../universe-core.js';
@@ -338,6 +338,46 @@ test('clearance: the nearest voxel exactly, or a lower bound when the budget run
       assert.ok(full.exact && Math.abs(full.d - truth) < 1e-9, `${w.label} eye ${eye}: ${full.d}, want ${truth}`);
       assert.ok(cut.d <= truth + 1e-9, `${w.label}: a budgeted answer above the truth`);
     }
+  }
+});
+
+/* How deep in rock the eye is (solidDepth, the fly speed's scale inside a solid):
+   against a brute force over every empty voxel of a dense world and the world's
+   walls. 0 in air and outside; exact with the budget, never above it without. Half
+   the eyes are put in solid voxels, since that's what it's for, and a world with a
+   solid block of 24³ has whole solid nodes for it to skip. */
+test('solidDepth: the nearest air or wall exactly, 0 in air, a lower bound on a budget', () => {
+  let rnd = 7;
+  const r = () => (rnd = (rnd * 1103515245 + 12345) >>> 0) / 4294967296;
+  const block = (() => {
+    const D = 6, R = 64, occ = new Uint8Array(R ** 3);
+    for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+      occ[x + R * (y + R * z)] = (x >= 4 && x < 60 && y < 40 && z >= 8 && z < 64) || (x % 7 === 0 && z % 5 === 0) ? 1 : 0;
+    const store = createStore(), { root } = store.fromDense(occ, R);
+    return { label: 'block', store, root, D };
+  })();
+  for (const w of [shapeWorld('terrain', 6), shapeWorld('gyroid', 6), rowWorld(SEED_ROW, 3), block]){
+    const R = 2 ** w.D, occ = w.store.expand(w.root, w.D), air = [], rock = [];
+    for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) (occ[x + R * (y + R * z)] ? rock : air).push([x, y, z]);
+    const world = { store: w.store, root: w.root, D: w.D };
+    let inRock = 0, deep = 0;
+    for (let i = 0; i < 80; i++){
+      const v = rock.length && i % 2 ? rock[Math.floor(r() * rock.length)] : null;
+      const eye = v ? v.map(c => c + 0.05 + 0.9 * r()) : [(r() * 1.4 - 0.2) * R, (r() * 1.4 - 0.2) * R, (r() * 1.4 - 0.2) * R];
+      if (i === 2) eye[0] = R / 2;
+      const outside = eye.some(c => c <= 0 || c >= R);
+      let truth = outside ? 0 : Math.min(...eye, ...eye.map(c => R - c));
+      for (const [x, y, z] of air){
+        const g = (c, lo) => Math.max(lo - c, 0, c - lo - 1);
+        truth = Math.min(truth, Math.hypot(g(eye[0], x), g(eye[1], y), g(eye[2], z)));
+      }
+      const full = solidDepth(world, eye, 1e9), cut = solidDepth(world, eye, 3);
+      assert.ok(full.exact && Math.abs(full.d - truth) < 1e-9, `${w.label} eye ${eye}: ${full.d}, want ${truth}`);
+      assert.ok(cut.d <= truth + 1e-9, `${w.label}: a budgeted answer above the truth`);
+      if (truth > 0) inRock++; if (truth > 2) deep++;
+    }
+    assert.ok(inRock >= 20, `${w.label}: only ${inRock} eyes in rock`);
+    if (w === block) assert.ok(deep >= 5, `the block: only ${deep} eyes deep in it`);
   }
 });
 

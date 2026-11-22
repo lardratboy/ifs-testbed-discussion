@@ -6,7 +6,7 @@
      - instances against the same placements baked into one DAG, at lod 0: turned,
        mirrored and off the chunk grid, the words and the shading byte for byte and the
        distances within a hair; at ×2, the words differing only on edges;
-     - the clearance and the picks against the bake's, the HUD's "you are in", copies
+     - the clearance, the depth in rock (the fly speed's, 2026-11-21), the pick past it (the orbit camera's) and the picks against the bake's, the HUD's "you are in", copies
        sharing chunks, occlusion changing nothing at rest, the wireframe turned;
      - the demo, universe:1, through the menu's road: 21 instances of 7 worlds, every
        ground at the plane's height, converged, all in view, the tint, what it refuses;
@@ -74,6 +74,8 @@ test('the page draws a universe: instances as their bake, one as the plain world
 
 /* Each must fail the selftest, and its text must occur exactly once in the page. */
 const UNIVERSE_MUTANTS = [
+  ['the centre in rock about the rock', 'return pickUniverse(o, d, { tMin: out });', 'return hit;'],
+  ['the depth in rock unturned', 'solidDepth(W.worlds.get(inst.world), toLocal(inst.frame, cam.eye), 2048)', 'solidDepth(W.worlds.get(inst.world), cam.eye, 2048)'],
   ['no turn', "vec3 q = ${turned ? 'uTurn * p' : 'p'};", "vec3 q = ${turned ? 'p' : 'p'};"],
   ['the normal not turned', "vNormal = ${turned ? 'uTurn * NORMAL[face] / uScale' : 'NORMAL[face]'};", "vNormal = ${turned ? 'NORMAL[face]' : 'NORMAL[face]'};"],
   ['a mirror\'s winding kept', 'gl.frontFace(P.mirrored ? gl.CW : gl.CCW);', 'gl.frontFace(gl.CCW);'],
@@ -82,7 +84,7 @@ const UNIVERSE_MUTANTS = [
   ['the origin in the universe', 'gl.uniform3f(U.uOrigin, origin[0], origin[1], origin[2]);', 'gl.uniform3f(U.uOrigin, rel[0], rel[1], rel[2]);'],
   ['clearance in the universe\'s frame', 'clearanceOf(W.worlds.get(inst.world), toLocal(inst.frame, eye), 2048).d * inst.frame.k', 'clearanceOf(W.worlds.get(inst.world), eye, 2048).d * inst.frame.k'],
   ['clearance unscaled', 'toLocal(inst.frame, eye), 2048).d * inst.frame.k);', 'toLocal(inst.frame, eye), 2048).d);'],
-  ['a pick\'s direction unturned', 'toLocal(inst.frame, o), dirToLocal(inst.frame, d));', 'toLocal(inst.frame, o), d);'],
+  ['a pick\'s direction unturned', 'toLocal(inst.frame, o), dirToLocal(inst.frame, d), { tMin });', 'toLocal(inst.frame, o), d, { tMin });'],
   ['copies counted from 0', 'copy: copies.indexOf(u.instances[i]) + 1,', 'copy: copies.indexOf(u.instances[i]),'],
   ['no colour to the workers', 'worldSnapshot(w.store, w.root, w.D, { counts, colour: w.colour ?? null })', 'worldSnapshot(w.store, w.root, w.D, { counts, colour: null })'],
   ['the scatter groundless', "ground: scatterGround(desc), colour: { kind: 'scatter'", "ground: null, colour: { kind: 'scatter'"],

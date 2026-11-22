@@ -214,7 +214,7 @@ const CAMERA_MUTANTS = [
   ['the world tool\'s drags all orbit', 'else cameraBy(p.look, e.clientX - p.lx, e.clientY - p.ly);', "else cameraBy('orbit', e.clientX - p.lx, e.clientY - p.ly);"],
   ['a middle click in the world tool opens a box', "else if (p.button === 'left' && !p.grab) sceneClick(p.shift);", 'else if (!p.grab) sceneClick(p.shift);'],
   ['two fingers pan apart', 'if (before && after){ const g = camera.pinchOf(before, after); dollyBy(g.log);', 'if (before && after){ const g = camera.pinchOf(before, after); dollyBy(-g.log);'],
-  ['the target picked under the pointer\'s first press, not the view', 'pick(W.store, W.edit ? W.edit.log.root : W.root, W.D, cam.eye, fwd())', 'pick(W.store, W.edit ? W.edit.log.root : W.root, W.D, cam.eye, pointerRay([innerWidth / 3, innerHeight / 3]).d)'],
+  ['the target picked under the pointer\'s first press, not the view', 'const o = cam.eye, d = fwd();', 'const o = cam.eye, d = pointerRay([innerWidth / 3, innerHeight / 3]).d;'],
 ];
 test('the camera test catches every mutant of the page\'s wiring', { skip, timeout: 900000 }, async t => {
   const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
