@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore, createCounts, EMPTY, FULL, FIRST_NODE, isFull, COUNT_EXACT_LEVEL } from '../dag-core.js';
-import { place, pick, breakTarget, placeTarget, boxOf, enclosesEye, reachOf, aimAt, aimInAir, boxEdges, createRepeat, PALETTE, MAX_BLOCK_LEVEL, createBlockTable, editedField, createEditLog, replay, OP_WORDS, BREAK } from '../edit-core.js';
+import { place, pick, leaveSolid, breakTarget, placeTarget, boxOf, enclosesEye, reachOf, aimAt, aimInAir, boxEdges, createRepeat, PALETTE, MAX_BLOCK_LEVEL, createBlockTable, editedField, createEditLog, replay, OP_WORDS, BREAK } from '../edit-core.js';
 import { expandChunk, keepCount } from '../chunk-core.js';
 import { worldSnapshot, createJobRunner } from '../stream-core.js';
 import { buildClay, clayDesc } from '../clay-core.js';
@@ -99,7 +99,7 @@ function solidVoxels(occ, R){
   for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++) if (occ[x + R * (y + R * z)]) out.push([x, y, z]);
   return out;
 }
-function bruteFloat(voxels, o, d, tMax = Infinity){
+function bruteFloat(voxels, o, d, tMax = Infinity, tMin = 0){
   let best = null, bestT = Infinity;
   for (const v of voxels){
     let tin = -Infinity, tout = Infinity, axis = -1, skip = false;
@@ -109,8 +109,8 @@ function bruteFloat(voxels, o, d, tMax = Infinity){
       if (near > tin){ tin = near; axis = a; }
       tout = Math.min(tout, far);
     }
-    if (skip || !(tin < tout) || tout <= 0 || tin > tMax) continue;
-    if (tin < bestT){ bestT = tin; best = { x: v[0], y: v[1], z: v[2], axis: tin < 0 ? -1 : axis }; }
+    if (skip || !(tin < tout) || tout <= tMin || tin > tMax) continue;
+    if (tin < bestT){ bestT = tin; best = { x: v[0], y: v[1], z: v[2], axis: tin < tMin ? -1 : axis, t: Math.max(tin, tMin) }; }
   }
   return best;
 }
@@ -149,6 +149,68 @@ test('pick equals a brute force over every voxel, on random rays', () => {
     if (p){ hits++; if (p.axis < 0) inside++; }
   }
   assert.ok(hits > 300 && inside > 50, `the rays should do something: ${hits} hits, ${inside} from inside`);
+});
+
+/* tMin and leaveSolid (2026-11-21, the orbit camera in rock, docs/camera.md §7).
+   leaveSolid's oracle in its own words: of the places the ray spends a positive
+   length out of rock (an empty voxel, or outside the world's box), the first it's
+   in; 0 if it starts outside. pick past it is the brute force with tMin. A world
+   of blobs and one with a solid slab 16 deep under a pillar and blobs, whose
+   solid nodes leaveSolid skips whole. */
+function slabWorld(D){
+  const R = 2 ** D, occ = blobs(D, 7, 12);
+  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+    if (y < 16 || (x >= 10 && x < 13 && z >= 4 && z < 9 && y < 22)) occ[x + R * (y + R * z)] = 1;
+  return occ;
+}
+function bruteLeave(occ, R, o, d){
+  const piece = (lo, S) => {
+    let tin = -Infinity, tout = Infinity;
+    for (let a = 0; a < 3; a++){
+      if (d[a] === 0){ if (o[a] < lo[a] || o[a] >= lo[a] + S) return null; continue; }
+      const t0 = (lo[a] - o[a]) / d[a], t1 = (lo[a] + S - o[a]) / d[a];
+      tin = Math.max(tin, Math.min(t0, t1)); tout = Math.min(tout, Math.max(t0, t1));
+    }
+    return tin < tout && tout > 0 ? [tin, tout] : null;
+  };
+  const world = piece([0, 0, 0], R);
+  if (!world || world[0] > 0) return 0;
+  let best = world[1];
+  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+    if (occ[x + R * (y + R * z)]) continue;
+    const p = piece([x, y, z], 1);
+    if (p) best = Math.min(best, Math.max(p[0], 0));
+  }
+  return best;
+}
+test('leaveSolid and pick past it equal brute forces, from inside rock and out', () => {
+  for (const [name, D, occ] of [['blobs', 5, blobs(5, 3)], ['slab', 5, slabWorld(5)]]){
+    const R = 2 ** D, store = createStore(), { root } = store.fromDense(occ, R), voxels = solidVoxels(occ, R), rand = mulberry(31);
+    let inRock = 0, past = 0, deep = 0, heldAt = 0;
+    for (let i = 0; i < 1500; i++){
+      // Half the eyes in a solid voxel, the rest anywhere round the world.
+      const v = i % 2 ? voxels[Math.floor(rand() * voxels.length)] : null;
+      const o = v ? v.map(c => c + 0.05 + 0.9 * rand()) : [rand() * R * 1.6 - R * 0.3, rand() * R * 1.6 - R * 0.3, rand() * R * 1.6 - R * 0.3];
+      const d = [rand() - 0.5, rand() - 0.5, rand() - 0.5];
+      if (i % 50 === 7) d[i % 3] = 0;
+      const t = leaveSolid(store, root, D, o, d), want = bruteLeave(occ, R, o, d);
+      assert.ok(Math.abs(t - want) < 1e-9, `${name} ray ${o} ${d}: leaveSolid ${t}, the oracle ${want}`);
+      const p = pick(store, root, D, o, d, { tMin: t }), q = bruteFloat(voxels, o, d, Infinity, t);
+      same(p, q, `${name} ray ${o} ${d} past ${t}`);
+      if (p) assert.ok(Math.abs(p.t - q.t) < 1e-9, `${name}: pick past ${t} at ${p.t}, the oracle ${q.t}`);
+      // Any tMin, so a voxel holding the ray at tMin is met too (axis −1, hit at tMin).
+      const m = rand() * R, pm = pick(store, root, D, o, d, { tMin: m }), qm = bruteFloat(voxels, o, d, Infinity, m);
+      same(pm, qm, `${name} ray ${o} ${d} past ${m}`);
+      if (pm) assert.ok(Math.abs(pm.t - qm.t) < 1e-9, `${name}: pick past ${m} at ${pm.t}, the oracle ${qm.t}`);
+      if (pm && pm.axis < 0 && pm.t > 0) heldAt++;
+      if (t > 0){ inRock++; if (p) past++; if (t > 3) deep++; }
+    }
+    assert.ok(inRock > 500 && past > 50, `${name}: the rays should do something: ${inRock} in rock, ${past} hits past it`);
+    assert.ok(heldAt > 20, `${name}: only ${heldAt} rays held at tMin`);
+    if (name === 'slab') assert.ok(deep > 100, `the slab: only ${deep} rays more than 3 deep`);
+  }
+  assert.equal(leaveSolid(createStore(), EMPTY, 4, [3, 3, 3], [1, 0, 0]), 0, 'an empty world');
+  assert.equal(leaveSolid(createStore(), EMPTY, 4, [3, 3, 3], [0, 0, 0]), null, 'no direction');
 });
 
 test('pick equals exact arithmetic on integer rays: ties, edges and corners', () => {

@@ -19,7 +19,15 @@
      - an eye moved by something else takes the walker with it;
      - the dungeon's secret doors are holes;
      - C again flies: W then moves the eye along the view, pitch and all, and
-       the link forgets.
+       the link forgets;
+     - flying in rock (2026-11-21): the fly speed's scale is how deep the eye is
+       (stream-core's solidDepth, worked out here on the same dungeon built in
+       Node), not the clearance's 0, which held the keys at their floor of 2
+       voxels a second anywhere inside a solid; the HUD says so. And a right drag
+       there pans about what the middle of the view shows, past the rock: the
+       radius the raster's own distance at the middle pixel and edit-core's pick
+       past leaveSolid in Node, the pan camera-core's, not about the half voxel
+       the pick from inside the rock gave.
    Then mutants of the page's wiring (WALK_MUTANTS), each a copy that must
    fail the run. STREAM_PAGE picks the page. */
 import { test, before, after } from 'node:test';
@@ -27,6 +35,10 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
+import { buildDungeon, dungeonDesc } from '../../dungeon-core.js';
+import { solidDepth } from '../../stream-core.js';
+import { pick, leaveSolid } from '../../edit-core.js';
+import * as camera from '../../camera-core.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -146,6 +158,48 @@ async function walkInput(s, { wait = 30000 } = {}){
     const b = await st(), d = b.eye.map((v, i) => v - a.eye[i]), f = [Math.cos(a.pitch) * Math.sin(a.yaw), Math.sin(a.pitch), Math.cos(a.pitch) * Math.cos(a.yaw)];
     const l = Math.hypot(...d), along = (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / (l || 1);
     assert.ok(l > 0 && along > 0.999, `flying, W moved the eye by ${d} (${along} along the view)`); }
+  // Flying in rock: the eye put at the deepest of a grid of points in the dungeon's rock,
+  // the speed min(side / 3, max(2, depth)) times alt-wheel's (1 here).
+  { const deep = deepRock();
+    await ev(`__walk.eyeTo(${JSON.stringify(deep.eye)})`);
+    await until(`(() => { const c = __camera.state(); return c.eye[0] === ${deep.eye[0]} && c.clear === 0 && c.depth > 0; })()`, 'the eye in rock');
+    const c = await ev('__camera.state()'), want = Math.min(512 / 3, Math.max(2, deep.d)) * c.speed;
+    assert.ok(Math.abs(c.depth - deep.d) < 1e-9, `in rock at ${deep.eye}: the page's depth ${c.depth}, Node's ${deep.d}`);
+    assert.ok(Math.abs(c.fly - want) < 1e-9 && c.fly > 2 * c.speed, `in rock ${deep.d} deep, the fly speed ${c.fly}, want ${want}`);
+    await until(`/in rock, [0-9.]+ deep/.test(document.getElementById('hud').textContent)`, 'the HUD to say the eye is in rock');
+    // A right drag in rock: looking where Node says a wall lies past the rock.
+    await ev(`(() => { __edit.look(${JSON.stringify(deep.eye)}, ${deep.yaw}, ${deep.pitch}); return true; })()`);
+    await until(`window.__stream.cut && window.__stream.missing === 0 && window.__stream.pending === 0 && window.__stream.holes === 0`, 'the view in rock to settle');
+    const centre = await ev('__camera.centre()'), a = await ev('__camera.state()');
+    await mouse('mouseMoved', 500, 340);
+    await mouse('mousePressed', 500, 340, 'right', 2);
+    for (let i = 1; i <= 4; i++) await mouse('mouseMoved', 500 - 10 * i, 340 + 8 * i, 'right', 2);
+    await mouse('mouseReleased', 460, 372, 'right', 0);
+    const b = await ev('__camera.state()'), panned = camera.pan(a, b.radius, -40, 32, a.height);
+    assert.ok(Math.abs(b.radius - deep.past) < 1e-9, `in rock, the pan's radius ${b.radius}, Node's pick past the rock ${deep.past}`);
+    assert.ok(Math.abs(b.radius - centre) <= 0.75, `in rock, the pan's radius ${b.radius}, the raster's distance at the middle pixel ${centre}`);
+    for (let k = 0; k < 3; k++) assert.ok(Math.abs(b.eye[k] - panned.eye[k]) < 1e-9 * Math.max(1, Math.hypot(...panned.eye)), `in rock, a right drag took the eye to ${b.eye}, camera-core's pan ${panned.eye}`); }
+}
+// The page's world (dungeon:1 at D = 9, 3 floors), built here, and its deepest rock on a grid.
+let deepMemo = null;
+function deepRock(){
+  if (deepMemo) return deepMemo;
+  const b = buildDungeon(dungeonDesc({ D: 9, seed: 1, floors: 3 })), world = { store: b.store, root: b.root, D: 9 };
+  let best = { d: 0, eye: null };
+  for (let x = 8; x < 512; x += 16) for (let y = 2; y < 48; y += 4) for (let z = 8; z < 512; z += 16){
+    const eye = [x + 0.5, y + 0.5, z + 0.5], { d, exact } = solidDepth(world, eye, 1e7);
+    if (exact && d > best.d) best = { d, eye };
+  }
+  assert.ok(best.d >= 4, `the dungeon's deepest rock on the grid is ${best.d} deep`);
+  // A heading from there whose view meets a wall past the rock, 8 to 200 away, by edit-core.
+  const f = (yaw, pitch) => [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)];
+  for (let i = 0; i < 64 && best.past === undefined; i++){
+    const yaw = i * Math.PI / 8 + 0.1, pitch = -0.15 * (i >> 4), d = f(yaw, pitch);
+    const out = leaveSolid(b.store, b.root, 9, best.eye, d), hit = pick(b.store, b.root, 9, best.eye, d, { tMin: out });
+    if (hit && hit.t > 8 && hit.t < 200 && hit.t - out > 4) Object.assign(best, { yaw, pitch, past: hit.t });
+  }
+  assert.ok(best.past !== undefined, 'no heading from the deep rock sees a wall past it');
+  return deepMemo = best;
 }
 
 test('walking: C, the fall, W, space, the look, no dolly, the lock, following the eye, and back to flying', { skip, timeout: 300000 }, async () => {
@@ -169,6 +223,9 @@ const WALK_MUTANTS = [
   ['no secret doors', 'const holes = doorsOf(W.colour) ?? [];', 'const holes = [];'],
   ['a run doesn\'t climb', '{ move: wishOf(cam.yaw, fw, st), sprint, jump, climb: sprint }', '{ move: wishOf(cam.yaw, fw, st), sprint, jump }'],
   ['no lock', "&& document.pointerLockElement !== canvas) canvas.requestPointerLock?.();", '&& false) canvas.requestPointerLock?.();'],
+  ['rock flies at the floor', 'const flyScale = () => view.clear > 0 ? view.clear : depthHere();', 'const flyScale = () => view.clear;'],
+  ['no depth in rock', 'view.depth = view.clear > 0 ? 0 : depthHere();', 'view.depth = 0;'],
+  ['a pan in rock about the rock', 'return pick(W.store, root, W.D, o, d, { tMin: leaveSolid(W.store, root, W.D, o, d) ?? 0 });', 'return hit;'],
 ];
 test('the walk test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
   const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
