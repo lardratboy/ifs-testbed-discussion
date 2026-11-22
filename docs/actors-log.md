@@ -417,6 +417,42 @@ One of them, "the universe as a plain world", is caught by a TypeError (a plain 
 - **Vehicles in the kit.** It's a maze to them, as to walkers. The regather fetches the stuck ones, but they don't find streets on their own. That's navigation (computedags.md §7), or a spawn rule that picks streets.
 - **Vehicles on roofs.** A spawn takes the first floor under a place, so in the city some land on roofs and drive about up there, and off the edge. A rule that prefers the lowest floor, or the plane's height in a universe, would keep them on the streets.
 - **The explorer's climbing is 3 in 4 by hash.** It climbs most walls it meets, so explorers spend about half their time on walls in the kit and the clay. Say if they should keep to floors more, or follow walls' feet more, which is closer to "following edges" in the rim sense.
-- **They crowd the eye.** All three kinds are leashed within 48 voxels and pushed out of 16, as the fliers were. For vehicles on a street, a wider leash might read better.
+- ~~**They crowd the eye.**~~ Done: see "More room" below (LEASH 96, SPACE 32).
 - **The speeds are guesses**: an explorer at 15 voxels a second, a vehicle at 30. Both are constants in actor-core (`EXPLORER`, `VEHICLE`).
 - **Bodies poke out of their box between quarters**, by up to 2.3 voxels at R = 11, mid-turn or at a vehicle's diagonal headings. Collision is still the box's.
+
+## More room (2026-11-21)
+
+Asked for: *"the actors are crowding the player's view too often. Let's make them stay within a few dozen chunks but don't crowd the player's view: stay about a half a chunk away on average."*
+
+Read as two numbers in the viewer, with actor-core unchanged:
+
+- **LEASH 48 → 96**: no pull inside a box of 192 voxels round the eye, 3 × 3 × 3 = 27 chunks of 64 ("a few dozen chunks"). The regather is still 16 × LEASH, so 1,536 voxels now, and spawns are within LEASH of the eye, so a fresh population is spread over the wider box too.
+- **SPACE 16 → 32**: the push away from the eye starts half a chunk out, with the same stiffness (shift 2, cap 192: full strength 3 voxels inside it). Explorers and vehicles read the same leash (`steerAlong`, `steerTo`), so all three kinds keep the new distance.
+
+What it does, by `node experiments/actor-room.mjs` (~20 s): clay's flat ground at D = 10, 100 actors of each kind, the eye 40 above the ground looking 0.3 down, still or flying along z at 30 voxels a second, sampled from 10 to 30 s. The distance is from the eye to an actor's centre. "In view" means within 0.6 rad of the view's direction.
+
+| leash, space | kind | eye | mean | median | nearest | in view | in view, < 32 |
+|---|---|---|---|---|---|---|---|
+| 48, 16 | fliers | still | 59 | 61 | 17 | 6.8% | 0.6% |
+| 48, 16 | fliers | flying | 77 | 76 | 37 | 0% | 0% |
+| 48, 16 | explorers | still | 52 | 52 | 35 | 6.6% | 0% |
+| 48, 16 | vehicles | still | 51 | 50 | 35 | 8.2% | 0% |
+| **96, 32** | fliers | still | 105 | 107 | 34 | 4.2% | 0% |
+| **96, 32** | fliers | flying | 135 | 135 | 65 | 0% | 0% |
+| **96, 32** | explorers | still | 87 | 89 | 37 | 18.5% | 0% |
+| **96, 32** | vehicles | still | 80 | 81 | 37 | 14.6% | 0% |
+
+Reading it:
+
+- **The wander leaves them at the leash's face, not spread through the box.** A goal is held for 64 to 191 ticks at up to half a voxel a tick, which is farther than the box is wide, so a flier runs to the edge and is held there by the pull. So the mean distance follows LEASH more than SPACE. "Half a chunk" is the nearest any of them comes, not where they usually are.
+- **More ground kinds "in view" isn't crowding.** With a wider leash more of them are on the ground ahead, 80 to 90 voxels off, where the camera, looking down, sees them. None comes within 32 in view.
+- **Flying, they trail behind.** The leash pulls from behind, so none is in the cone ahead. Explorers crawl at 15 voxels a second, slower than this eye, and fall back to the regather.
+
+The page's tests read `LEASH` and `SPACE` by name: `actorSelftest`'s leash check counts fliers within LEASH + 24, and the twins regather with LEASH, so they hold the new numbers as they held the old.
+
+### Open
+
+- **"On average" isn't what a leash does.** If what you want is a population *usually* half a chunk off, rather than *never nearer* than that, it needs a preferred distance (a pull toward a shell, not a box with no pull inside), which actor-core doesn't have yet. With 100 of them on a shell of 32, though, the view would be fuller than it is now.
+- **Both are one constant** in stream-viewer.html (`LEASH`, `SPACE`). 128 would be a box of 4³ = 64 chunks.
+

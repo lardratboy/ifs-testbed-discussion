@@ -490,7 +490,7 @@ const actorsHold = r => {
     assert.ok(k.alive >= 90, `${mode}: only ${k.alive} of 100 spawned`);
     assert.equal(k.differsAfter, 0, `${mode}: the frame without them isn't the one before them`);
     assert.ok(k.drawn > 0 && k.differsWith > 0, `${mode}: none drawn`);
-    // The most on something at once. The block floats, and a vehicle drives off its edge in a few seconds (63 of 100 at most, measured), so its bar is lower.
+    // The most on something at once. The block floats, and a vehicle drives off its edge in a few seconds (63 of 100 at most on the old block of 64; 100 on the 256, 2026-11-21), so its bar is lower.
     for (const kind of [1, 2]) if (k.byKind[kind]) assert.ok(k.placed[kind] >= (kind === 1 ? 0.6 : 0.4) * k.byKind[kind], `${mode}: only ${k.placed[kind]} of ${k.byKind[kind]} ${kind === 1 ? 'explorers on a surface' : 'vehicles on the ground'}`);
     assert.ok(k.twin, `${mode}: the page's actors aren't the core's bytes`);
     const want = { explorers: [0, k.alive, 0], vehicles: [0, 0, k.alive] }[mode];
@@ -506,22 +506,27 @@ const actorsHold = r => {
   assert.ok(P.outOfRoom && P.undone, `the sealed flier is still in its room, or the blocks weren't undone (${JSON.stringify(P)})`);
   assert.equal(r.glError, 0);
 };
+/* The actors' world: a floating block of 256 in clay at D = 12, the eye 24 over its
+   top corner on the diagonal, looking at it. 256 so the ground kinds have something
+   under most of the leash's box (LEASH 96 since 2026-11-21: a block of 64, the old
+   fixture, was under a ninth of it, and most explorers spawned over nothing and fell). */
+const ACTOR_QUERY = 'world=clay&clay=12,256,block,0&workers=2&eye=2200,2200,2200&yaw=-2.356&pitch=-0.6155';
 test('actors: the frame without them unchanged, drawn with them, leashed, the core\'s bytes', { skip, timeout: 300000 }, async t => {
   consoleErrors.length = 0;
   const s = browser.session;
-  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155` });
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?${ACTOR_QUERY}` });
   await s.waitFor(`window.__stream && window.__stream.world.id === 'clay'`, { timeout: 60000, label: 'the viewer to boot' });
   const r = await s.evaluate('actorSelftest()');
   t.diagnostic(JSON.stringify(r));
   actorsHold(r);
 
-  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155&actors=100` });
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?${ACTOR_QUERY}&actors=100` });
   await s.waitFor(`window.__stream && window.__stream.world.id === 'clay' && window.__stream.actors.t > 30`, { timeout: 60000, label: 'actors from the link to tick' });
   const v = await s.evaluate(`({ a: window.__stream.actors, select: document.getElementById('actors').value, url: new URLSearchParams(location.search).get('actors') })`);
   t.diagnostic(JSON.stringify(v));
   assert.equal(v.a.n, 100); assert.ok(v.a.alive >= 90); assert.equal(v.select, '100'); assert.equal(v.url, '100');
   // And a mix from the link: ?kinds=mixed, a third of each.
-  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155&actors=99&kinds=mixed` });
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?${ACTOR_QUERY}&actors=99&kinds=mixed` });
   await s.waitFor(`window.__stream && window.__stream.world.id === 'clay' && window.__stream.actors.t > 30`, { timeout: 60000, label: 'a mix from the link to tick' });
   const m = await s.evaluate(`({ a: window.__stream.actors, select: document.getElementById('actorKinds').value })`);
   assert.equal(m.a.kinds, 'mixed'); assert.equal(m.select, 'mixed');
@@ -550,7 +555,7 @@ test('the actors test catches every mutant of the page', { skip, timeout: 180000
     try {
       let caught = null;
       try {
-        await s.send('Page.navigate', { url: `${server.origin}/${file}?world=clay&clay=12,64,block,0&workers=2&eye=2110,2110,2110&yaw=-2.356&pitch=-0.6155` });
+        await s.send('Page.navigate', { url: `${server.origin}/${file}?${ACTOR_QUERY}` });
         await s.waitFor(`window.__stream && window.__stream.world.id === 'clay'`, { timeout: 60000, label: `mutant ${name} to boot` });
         actorsHold(await s.evaluate('actorSelftest()'));
       } catch (e){ caught = e; }
