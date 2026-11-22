@@ -4601,6 +4601,15 @@ function setBuilding(text, fraction, fresh = false){
    than they fly, a simulated eye overlapped 78 to 111 actor-ticks in 20 s
    without it and none with it (docs/actors-log.md, step 3b). Spawns and
    rescues avoid it too when they can.
+   **Wider, and further off** (asked for 2026-11-21: "crowding the player's
+   view too often … stay within a few dozen chunks … about half a chunk
+   away"): LEASH 48 → 96, a box of 3 × 3 × 3 chunks round the eye, and
+   SPACE 16 → 32, half a chunk. The wander carries a flier to the leash's
+   face and leaves it there, so they sit near the box's edge, not spread
+   through it: with the eye still over flat ground (100 fliers, 20 s,
+   docs/actors-log.md "More room") the mean distance went from 59 voxels to 105,
+   the nearest from 17 to 34, and the share in a 0.6 rad cone ahead from 6.8%
+   to 4.2%, none of them nearer than 32 (0.6% before).
 
    **Bodies (step 3)**: slot i is a block-showroom specimen of R = 3 to 11,
    turned one of 24 ways, both from hashes of the slot (body-core's
@@ -4635,7 +4644,7 @@ function setBuilding(text, fraction, fresh = false){
    within the cubes that are new are rescued, as after an edit. The HUD
    counts the worlds that hold one and how often one has crossed between
    instances (`whereActors`). */
-const TICK_MS = 1000 / 60, LEASH = 48, SPACE = 16, ACTORS_MAX = 4096;
+const TICK_MS = 1000 / 60, LEASH = 96, SPACE = 32, ACTORS_MAX = 4096;
 const ACTOR_MODES = ['fliers', 'explorers', 'vehicles', 'mixed'];
 const actors = {
   n: Math.max(0, Math.min(ACTORS_MAX, Math.floor(+params.get('actors') || 0))), seed: 1,
@@ -7938,7 +7947,8 @@ window.actorSelftest = async function actorSelftest({ n = 100 } = {}){
     // spawn on it (actor-core's drop rule). A vehicle drives off its edge in a few seconds and
     // falls, as it should, so "on something" is the most there were at once.
     setPath('off');
-    cam.eye = [W.side / 2 + 0.5, W.side / 2 + 72, W.side / 2 + 0.5]; cam.yaw = 0.6; cam.pitch = -0.9;
+    // 72 over the top of the test's block of 256 (stream.test.js's ACTOR_QUERY), over its middle.
+    cam.eye = [W.side / 2 + 0.5, W.side / 2 + 128 + 72, W.side / 2 + 0.5]; cam.yaw = 0.6; cam.pitch = -0.9;
     setActors(0); report.kindsConverged = await settle();
     for (const mode of ['explorers', 'vehicles', 'mixed']){
       setActorKinds(mode);
