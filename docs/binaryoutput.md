@@ -237,7 +237,7 @@ Today colour isn't stored at all. Each world *names* a field in its descriptor, 
 
 Reading this:
 
-- **The more a world shares, the worse baked colour looks next to its graph.** The row and the kit are the extreme: sharing that made the graph tiny can't touch per-place words. This is the same thing step 6 found on the GPU, when the ray path's advantage fell from 86× to 1.7× ([hereandnow.md](../hereandnow.md)).
+- **The more a world shares, the worse baked colour looks next to its graph.** The row and the kit are the extreme: sharing that made the graph tiny can't touch per-place words. This is the same thing step 6 found on the GPU, when the ray path's advantage fell from 86× to 1.7× ([hereandnow.md](hereandnow.md)).
 - **Surfaces save a lot.** Only 0.6–1.2% of solid voxels show on the solid worlds. Words for every solid voxel would be 1.15 GB for the sphere rather than 7 MB.
 - **Smooth colour gzips well.** 0.05–0.09 bytes a shown voxel on the gyroid and terrain, against 4 raw. Random-looking colour doesn't (2.06 on the R = 32 lattice).
 
@@ -308,7 +308,7 @@ For most worlds, the descriptor is already the smallest possible file: the kit's
 
 1. **Time, on the expensive worlds.** A 128³ lattice comes back about 45× faster. On the kit it saves nothing you'd notice.
 2. **Permanence.** A descriptor only means something with the code that reads it. CLAUDE.md warns that adding one draw "moves every later choice", so a descriptor from today might build a different kit next month. A file's shape stays put.
-3. **Worlds with no descriptor.** Anything edited, imported or voxelized from a mesh can only exist as a file. There's none yet, but that's §6 phase 4 of [ifsandwhats.md](../ifsandwhats.md).
+3. **Worlds with no descriptor.** Anything edited, imported or voxelized from a mesh can only exist as a file. There's none yet, but that's §6 phase 4 of [ifsandwhats.md](ifsandwhats.md).
 
 Three traps to design around:
 

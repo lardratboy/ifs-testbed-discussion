@@ -1,6 +1,6 @@
 # Step 5: the ray path
 
-Step 5 of [ifsandwhats.md §8.5](../ifsandwhats.md): "ray path for the far field and porous content. The same DAG and the same worker jobs, emitting brick pages instead of instance records." Step 4 ([stream-findings.md](stream-findings.md)) measured why: a view of the densest porous row is 15M cubes and 103 MB of records, and the raster path can't keep up with it. A page of the same chunk is at most a 2 KB brick grid plus its 8³ bricks, and a ray pays per pixel, not per voxel.
+Step 5 of [ifsandwhats.md §8.5](ifsandwhats.md): "ray path for the far field and porous content. The same DAG and the same worker jobs, emitting brick pages instead of instance records." Step 4 ([stream-findings.md](stream-findings.md)) measured why: a view of the densest porous row is 15M cubes and 103 MB of records, and the raster path can't keep up with it. A page of the same chunk is at most a 2 KB brick grid plus its 8³ bricks, and a ray pays per pixel, not per voxel.
 
 ## Your answers so far (2026-10-10)
 

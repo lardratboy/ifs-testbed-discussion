@@ -1,6 +1,6 @@
 # Step 2 plan: the hash-cons experiment
 
-Step 2 of [ifsandwhats.md §11](../ifsandwhats.md) (and §8.5 step 2): hash-cons real binary content, count how much deduplication gives with and without Oh edge labels, and measure brick fill at 8³ and 16³. The aim is to answer Q16 (brick size), put a size on Q10 (chunk size) and see how much block-showroom's symmetry work buys as compression.
+Step 2 of [ifsandwhats.md §11](ifsandwhats.md) (and §8.5 step 2): hash-cons real binary content, count how much deduplication gives with and without Oh edge labels, and measure brick fill at 8³ and 16³. The aim is to answer Q16 (brick size), put a size on Q10 (chunk size) and see how much block-showroom's symmetry work buys as compression.
 
 ## Decisions (2026-10-09)
 

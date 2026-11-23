@@ -6,7 +6,7 @@
 
 block-showroom lays procedural bimoblock specimens on an endless 2D lattice. It builds one specimen per cell and draws each one as a single mesh. This plan rebuilds that lattice **inside this repository, on the engine steps 2–6 made**: the DAG (`dag-core.js`), chunk records (`chunk-core.js`), the streamer (`stream-core.js`), the ray path and the attribute word. block-showroom is used only for **parts and reference**. Its generator is ported into a pure module here, its recipe logic and its rig/floor/inspector ideas are copied, and its own code serves only as the oracle the port is checked against. Nothing here imports `../block-showroom` at run time.
 
-This reopens [ifsandwhats.md](../ifsandwhats.md) §11 Q12 ("is the showroom lattice itself a streaming test case?"). It was answered "differently" in step 4, because big single worlds made better first tests. A lattice tests what those worlds don't:
+This reopens [ifsandwhats.md](ifsandwhats.md) §11 Q12 ("is the showroom lattice itself a streaming test case?"). It was answered "differently" in step 4, because big single worlds made better first tests. A lattice tests what those worlds don't:
 
 - a world with **no root**;
 - content that **arrives in pieces** and can't be built top-down;
@@ -110,7 +110,7 @@ A specimen fills the low octant of its cell, so across any cell boundary, one si
    - simulated time to fill after a teleport, and the fastest walk with no holes, per R and horizon.
 
    It measures job times, so **run it on an idle machine**.
-10. Notes: this plan, `docs/lattice-log.md`, `docs/lattice-findings.md`, and updates to `docs/README.md`, CLAUDE.md, and [ifsandwhats.md](../ifsandwhats.md) (§8.5 as a new step, §11 Q12 reopened).
+10. Notes: this plan, `docs/lattice-log.md`, `docs/lattice-findings.md`, and updates to `docs/README.md`, CLAUDE.md, and [ifsandwhats.md](ifsandwhats.md) (§8.5 as a new step, §11 Q12 reopened).
 
 ## Phases
 

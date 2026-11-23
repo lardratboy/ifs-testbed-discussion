@@ -1,6 +1,6 @@
 # Step 3: `expand(chunk, lod)` into instance records
 
-Step 3 of [ifsandwhats.md §8.5](../ifsandwhats.md): turn a chunk of the DAG into compact instance records, drawn by an instanced-cube shader that rebuilds each cube's centre from the record. The golden test: the same occupancy through block-showroom's `instanceArrays` and through `expand` gives identical expanded meshes.
+Step 3 of [ifsandwhats.md §8.5](ifsandwhats.md): turn a chunk of the DAG into compact instance records, drawn by an instanced-cube shader that rebuilds each cube's centre from the record. The golden test: the same occupancy through block-showroom's `instanceArrays` and through `expand` gives identical expanded meshes.
 
 §8.5 was written in base 3 (81³ chunks, 20-bit index). Under binary it becomes §10.3's row: **64³ chunks, an 18-bit index, a 30-bit record.**
 

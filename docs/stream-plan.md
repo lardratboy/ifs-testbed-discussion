@@ -1,6 +1,6 @@
 # Step 4: the chunk virtualiser
 
-Step 4 of [ifsandwhats.md §8.5](../ifsandwhats.md): "the 3D clipmap over `GenerationPool` and `Virtualiser`, with the existing byte and upload budgets and the keep-old-while-waiting fallback". Step 3 made a chunk into records ([expand-findings.md](expand-findings.md)), and step 3b decided which coarse cells a lod draws ([coverage-findings.md](coverage-findings.md)). This step decides **which chunks exist right now**: which `(chunk, lod)` pairs the camera wants, which ones the workers expand next, which ones stay on the GPU, and what is drawn while a wanted chunk is still on its way.
+Step 4 of [ifsandwhats.md §8.5](ifsandwhats.md): "the 3D clipmap over `GenerationPool` and `Virtualiser`, with the existing byte and upload budgets and the keep-old-while-waiting fallback". Step 3 made a chunk into records ([expand-findings.md](expand-findings.md)), and step 3b decided which coarse cells a lod draws ([coverage-findings.md](coverage-findings.md)). This step decides **which chunks exist right now**: which `(chunk, lod)` pairs the camera wants, which ones the workers expand next, which ones stay on the GPU, and what is drawn while a wanted chunk is still on its way.
 
 §6 phase 3 already set the test: *"force a tiny cache on the IFS rows: the image should degrade gracefully, never show holes, and recover."*
 

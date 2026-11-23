@@ -1,6 +1,6 @@
 # Plan: port the contact sheet to radix 4
 
-Step 1 of [ifsandwhats.md §11](../ifsandwhats.md): port the testbed to radix 4 (two binary levels per testbed level), keep every contact-sheet axis working, and keep `classifyCPU` in lockstep with the shader.
+Step 1 of [ifsandwhats.md §11](ifsandwhats.md): port the testbed to radix 4 (two binary levels per testbed level), keep every contact-sheet axis working, and keep `classifyCPU` in lockstep with the shader.
 
 The tool is **radix 4 per testbed level**, not radix 2, because a 4³ node keeps the testbed's axes alive. It has four Oh orbits, which gives the shells axis, and the Td split, which gives the Td axis. A single 2³ level has one orbit, and its only invariant rules are "all" and "none" (ifsandwhats.md §10.2).
 

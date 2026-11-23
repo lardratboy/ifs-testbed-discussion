@@ -200,7 +200,7 @@ Reading this:
 
 | where | what it costs | what you get | the catch |
 |---|---|---|---|
-| **in the shader** (fragment clip, [ifsandwhats.md §9.4](../ifsandwhats.md)) | a few ALU ops a pixel; no jobs | a cut you can drag at 60 Hz | **Raster chunks don't hold buried voxels.** They were never emitted, so a clip through a solid shows a hollow shell, not a cut face. The ray path's pages hold every kept cell, so they could cut truly. Nothing real changes: no collision, no save |
+| **in the shader** (fragment clip, [ifsandwhats.md §9.4](ifsandwhats.md)) | a few ALU ops a pixel; no jobs | a cut you can drag at 60 Hz | **Raster chunks don't hold buried voxels.** They were never emitted, so a clip through a solid shows a hollow shell, not a cut face. The ray path's pages hold every kept cell, so they could cut truly. Nothing real changes: no collision, no save |
 | **in the chunk job** (an op list applied on expansion) | the graph stays still | no store growth | The cut, the counts, the neighbours and `clearance` all still read the old world, so empty chunks stay empty and carved ones still draw |
 | **in the graph** (this doc) | a new root, then jobs | a real world: LOD, seams, colour means, the ray path, `clearance`, files | The jobs (§3) |
 

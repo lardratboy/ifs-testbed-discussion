@@ -268,11 +268,11 @@ block-showroom has already built, tested and measured most of the **CPU half** o
 
 | block-showroom piece | What it already does | Its role in the streaming engine |
 |---|---|---|
-| `createBimoblockCore()` ([bimoblock-core.js](../block-showroom/src/core/bimoblock-core.js)) | a pure factory with no DOM or THREE, shared by the worker, the main thread and the Node tests | the shape for every **source** and for the **DAG codec**: pure, deterministic, testable without a browser |
-| `GenerationPool` ([generation.js](../block-showroom/src/lattice/generation.js)) | bounded module workers, nearest-first jobs, revision tokens that discard stale results, two-strike failure, a `?workers=0` fallback, `INSTALL_MS` / `UPLOAD_BYTES` per-frame admission, `RESULT_BYTES` reservation through `job.estimate`, transferable buffers | the **loader** from §4. The job changes from `build(i, j)` to `expand(chunk, lod)`. `isDemanded()` is the CPU-side version of the feedback buffer |
-| `Virtualiser` ([virtualiser.js](../block-showroom/src/scene/virtualiser.js)) | LRU by `seenTick`, count and byte budgets, never evicts anything visible or focused, keys that carry an epoch so invalidation needs no bookkeeping | the **page cache**. Keys become `chunk address @ lod @ source epoch` |
-| upload metering in [layout.js](../block-showroom/src/scene/layout.js) | first draws are capped per frame, and the previous representation is kept while a new one waits | this is the **VT fallback rule** from §5.2, already working |
-| `instanceArrays()` + `InstancedSpecimen` ([instancing.js](../block-showroom/src/scene/instancing.js)) | 6 B/voxel on the CPU and 14 B on the GPU, face masks applied in the vertex shader, four render modes over one buffer | the **raster page format** (§8.2) |
+| `createBimoblockCore()` ([bimoblock-core.js](../../block-showroom/src/core/bimoblock-core.js)) | a pure factory with no DOM or THREE, shared by the worker, the main thread and the Node tests | the shape for every **source** and for the **DAG codec**: pure, deterministic, testable without a browser |
+| `GenerationPool` ([generation.js](../../block-showroom/src/lattice/generation.js)) | bounded module workers, nearest-first jobs, revision tokens that discard stale results, two-strike failure, a `?workers=0` fallback, `INSTALL_MS` / `UPLOAD_BYTES` per-frame admission, `RESULT_BYTES` reservation through `job.estimate`, transferable buffers | the **loader** from §4. The job changes from `build(i, j)` to `expand(chunk, lod)`. `isDemanded()` is the CPU-side version of the feedback buffer |
+| `Virtualiser` ([virtualiser.js](../../block-showroom/src/scene/virtualiser.js)) | LRU by `seenTick`, count and byte budgets, never evicts anything visible or focused, keys that carry an epoch so invalidation needs no bookkeeping | the **page cache**. Keys become `chunk address @ lod @ source epoch` |
+| upload metering in [layout.js](../../block-showroom/src/scene/layout.js) | first draws are capped per frame, and the previous representation is kept while a new one waits | this is the **VT fallback rule** from §5.2, already working |
+| `instanceArrays()` + `InstancedSpecimen` ([instancing.js](../../block-showroom/src/scene/instancing.js)) | 6 B/voxel on the CPU and 14 B on the GPU, face masks applied in the vertex shader, four render modes over one buffer | the **raster page format** (§8.2) |
 | `siteTier()` LOD proxy | keeps a coarse cell if enough children are occupied, with the threshold picked to preserve expected coverage `1 − (1 − p)³` | a working, coverage-preserving answer to the binary-LOD bloat in §5.4, at least for raster |
 | tests: golden FNV hashes, a CPU model of the vertex shader, headless-Chrome pixel tests, the `Perf` ring buffer and `showroomPerformance()` | — | the **regression harness** for every phase. The testbed's `classifyCPU` becomes one more oracle |
 | buildless ES modules + import map, `refactorplan.md` phases | — | the template for phase 0 (splitting the testbed) |
@@ -349,7 +349,7 @@ stratum-showroom answers three questions the earlier sections left open. How do 
 
 ### 9.1 The tiled-2D layout as the page format
 
-Stratum's mode 1 ("Tiled 2D", `worldFromTiers` in [common.js](../stratum-showroom/src/shaders/common.js)) flattens a 3D tier by laying its z-slices out as a grid of 2D tiles. It then repeats that at the next tier inside each tile:
+Stratum's mode 1 ("Tiled 2D", `worldFromTiers` in [common.js](../../stratum-showroom/src/shaders/common.js)) flattens a 3D tier by laying its z-slices out as a grid of 2D tiles. It then repeats that at the next tier inside each tile:
 
 ```
 fx = (z % ZCOLS) · D + x        fy = ⌊z / ZCOLS⌋ · D + y        (D = 16, ZCOLS = 4 in stratum)
@@ -387,7 +387,7 @@ Stratum's mode 2 ("Atlas 3D") is a useful companion: coarse cells laid flat, eac
 
 ### 9.2 WebGPU ingest: arbitrary data as a voxel source
 
-Stratum's compute pass ([compute.js](../stratum-showroom/src/shaders/compute.js), [Extractor.js](../stratum-showroom/src/gpu/Extractor.js)) is a GPU voxelizer in all but name:
+Stratum's compute pass ([compute.js](../../stratum-showroom/src/shaders/compute.js), [Extractor.js](../../stratum-showroom/src/gpu/Extractor.js)) is a GPU voxelizer in all but name:
 
 ```
 bytes (15 formats, chunked 128 MB windows) → normalize to u32 → companding curve
@@ -401,13 +401,13 @@ Every stage maps onto something we need:
 - **The bit table is occupancy, and the count table is coverage.** The count gives §5.4 exactly what it asked for: how much of a coarse node is occupied, measured directly from the source rather than guessed.
 - **Workgroup-local compaction plus indirect draw** means the GPU decides how many points exist and draws them without a CPU readback. The same pattern compacts "non-resident node requested" entries into a feedback list (§5.2), or emits instance records (§8.2) entirely on the GPU.
 - **The radix again (§8.3):** stratum's tiers are base 16 (4-bit nibbles). For us the quantizer should target 3^L directly. A happy coincidence: **3^15 = 14,348,907 < 2^24**. So stratum's existing 2^24-bit table (16 MB) holds a dense 243³ region, five base-3 levels and three 81³ chunks per axis, in one ingest pass. Larger sources sweep 243³ windows.
-- **The domain selector** (`scrubOffset` + `scrubWindowMB`, [00-MEDIA-BRIEF.md](../stratum-showroom/docs/00-MEDIA-BRIEF.md) §2) is the idea that a source exposes *which subset is active*. That's the source-side half of a residency request. File slices map to HTTP range requests, video to frame windows, and procedural sources to parameter ranges.
+- **The domain selector** (`scrubOffset` + `scrubWindowMB`, [00-MEDIA-BRIEF.md](../../stratum-showroom/docs/00-MEDIA-BRIEF.md) §2) is the idea that a source exposes *which subset is active*. That's the source-side half of a residency request. File slices map to HTTP range requests, video to frame windows, and procedural sources to parameter ranges.
 
 So stratum is effectively **source #2** after the IFS: point clouds, scans, raw binaries, images and video, voxelized on the GPU into bricks that then flow into the same cache.
 
 ### 9.3 Through-zoom: already here, and it should scale
 
-The testbed's `PushThroughCamera` already uses stratum's through-zoom: clamped dolly excess becomes forward translation of the target. [filledgap.md](../stratum-showroom/docs/filledgap.md) §1 adds two things worth adopting:
+The testbed's `PushThroughCamera` already uses stratum's through-zoom: clamped dolly excess becomes forward translation of the target. [filledgap.md](../../stratum-showroom/docs/filledgap.md) §1 adds two things worth adopting:
 
 - **The ratchet unwind** (track `camPushed`, unwind before growing the radius), so a zoom in-and-out round trip returns you to where you started.
 - **Derive the threshold from scene scale** (`sceneRadius · 0.05`) and keep it at least 10× the near plane.

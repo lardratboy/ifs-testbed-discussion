@@ -1,6 +1,6 @@
 # Notes on the testbed work
 
-Eight pieces of [ifsandwhats.md §8.5 / §11](../ifsandwhats.md) so far:
+Eight pieces of [ifsandwhats.md §8.5 / §11](ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
 2. **The hash-cons experiment** (merged as PR #2, extended in step 2b with simple shapes and the testbed rows), in [Step 2](#step-2-the-hash-cons-experiment).
@@ -98,7 +98,7 @@ Parked (2026-10-10), not started: **the lattice viewer**, block-showroom's *endl
 
 # Step 1: the radix-4 port
 
-Step 1 of [ifsandwhats.md §11](../ifsandwhats.md): port the tower contact sheet from base 3 to radix 4 (two binary levels per testbed level), keep every axis working, and keep `classifyCPU` in lockstep with the shader.
+Step 1 of [ifsandwhats.md §11](ifsandwhats.md): port the tower contact sheet from base 3 to radix 4 (two binary levels per testbed level), keep every axis working, and keep `classifyCPU` in lockstep with the shader.
 
 The port is [sol-v4-tower-contact-sheet.html](../sol-v4-tower-contact-sheet.html). [sol-v3-tower-contact-sheet.html](../sol-v3-tower-contact-sheet.html) is byte-for-byte unchanged, because ifsandwhats.md cites its line numbers.
 
