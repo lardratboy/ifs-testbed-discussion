@@ -79,7 +79,7 @@ Your first `?bench` (2026-11-01) answered `EXT_disjoint_timer_query_webgl2 is no
 
 - it draws the converged view back to back for ~300 ms, forcing the GPU to finish with a 1-pixel `readPixels` every 4 draws;
 - it does that for each pass alone (`raster`, `ray`) and both together, and subtracts a clear-only draw, so the clear and the sync drop out;
-- it reports `submitMs`, the JS time spent issuing one view's calls, so a frame bound by submission rather than by the GPU shows up ([webgpuquest.md](../webgpuquest.md) §2 asked about that).
+- it reports `submitMs`, the JS time spent issuing one view's calls, so a frame bound by submission rather than by the GPU shows up ([webgpuquest.md](webgpuquest.md) §2 asked about that).
 
 It measures whichever of CPU and GPU is slower, which is what a frame costs, not the GPU alone. Headless Chrome's SwiftShader *does* have the extension, so the two clocks could be compared on the same views: raster only 2,128 ms (wall) against 2,057 (timer), and ray only 164.9 against 165.2. **The fallback reads within 3–4% of the GPU clock.** `ray.test.js` now runs the bench on both clocks, and the wall clock must report every mode, a positive `submitMs`, and a positive time for each pass.
 

@@ -1,6 +1,6 @@
 # ifs-testbed-discussion
 
-The IFS tower contact sheet and the design discussion around turning it into a streaming voxel engine. `ifsandwhats.md` is the living design doc; its §11 tracks every open question.
+The IFS tower contact sheet and the design discussion around turning it into a streaming voxel engine. `docs/ifsandwhats.md` is the living design doc; its §11 tracks every open question.
 
 - `index.html`: **the front page** (2026-11-22): a card for every page with a line on what it does, the stream viewer first (with links into its worlds), then apps, films, explainers, testbeds. No scripts. Its thumbnails are `index/*.jpg` (640 wide; not in `docs/`, which isn't deployed, so nothing on it links there), made by `node test/browser/index-shots.mjs [outdir] [filter]` (~2.5 min, headless Chrome on the GPU; explore/ and export/ load `worlds/kit-d10.vdag` and `worlds/scene/knight-d10.vdag` if present; destroy/'s is its own shot). A new page needs a card and a line in that script.
 - `sol-v3-tower-contact-sheet.html`: the **base-3** testbed. **Do not edit it.** ifsandwhats.md cites its line numbers.

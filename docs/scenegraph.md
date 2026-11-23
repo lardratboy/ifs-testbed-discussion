@@ -164,7 +164,7 @@ SCNE   JSON: { root: <world index>, placements: [
 
 - **Old readers skip it** (vdag-core's rule: new bytes, new section). They see a shelf of worlds, which is the right fallback.
 - **Embed or reference.** Embedded children share nodes with everything else in the file (eight kits in one file were 4× smaller than eight files). A reference names a world outside the file by descriptor or file name, with its print, so a stale or wrong child is caught as colour is today. The file is outside input, so a reference never fetches anything. It's resolved against what you've opened, or it shows as missing.
-- **A scene that contains itself.** A world whose placement points back at an ancestor is infinite. The reader should refuse it. But that's exactly what an IFS is: the testbed's cyclic rules are this, cut off at a depth ([ifsandwhats.md](../ifsandwhats.md) §4). So "refuse it" is a choice for now, not a law.
+- **A scene that contains itself.** A world whose placement points back at an ancestor is infinite. The reader should refuse it. But that's exactly what an IFS is: the testbed's cyclic rules are this, cut off at a depth ([ifsandwhats.md](ifsandwhats.md) §4). So "refuse it" is a choice for now, not a law.
 - **Export as baked.** A static, aligned scene can always be written as one world, with §3.1's cost if it isn't aligned.
 - **Edited worlds** still can't be exported (CLAUDE.md: `fileExport` is off while there are edits). A scene with an edited child inherits that until §11.8 step 9 of realtimecsg.
 

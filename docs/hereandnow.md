@@ -34,13 +34,13 @@ From that follows the architecture (§4): every source *produces nodes on reques
 | Decision | When | Where it's argued |
 |---|---|---|
 | **Binary throughout** (2×2×2), content included; base 3 dropped (Q5, Q17) | 2026-10-08 | ifsandwhats §10 |
-| Testbed ported to **radix 4 with Morton digits** (Q18) | 2026-10-09 | [docs/radix4-addressing.md](docs/radix4-addressing.md) |
-| **8³ bricks** (Q16), because attributes decide the size, and **crisp** attributes (nearest-sampled, no filter apron) | 2026-10-09 | [docs/hashcons-findings.md](docs/hashcons-findings.md) |
-| **64³ chunks, 4-byte record** (18-bit Morton cell, 6-bit face mask, 6-bit Oh pose) (Q10) | step 3 | [docs/expand-findings.md](docs/expand-findings.md) |
-| ***adaptive*** is the rule for coarse lods (Q6). Per-axis adaptive is deferred; dust and partial coverage are parked | 2026-10-10 | [docs/coverage-findings.md](docs/coverage-findings.md) |
-| **Raster first, ray for far and porous content**, split by `rayLod` (Q9); the viewer defaults to raster only | 2026-10-10 | [docs/ray-findings.md](docs/ray-findings.md) |
-| **One 32-bit attribute word per voxel**: RGB 6:6:6 plus 14 reserved bits, layout A (RGBA8 bytes), **shown voxels only**, coarse colour = count-weighted mean (Q13) | 2026-10-10 | [docs/attributes-q13.md](docs/attributes-q13.md) |
-| **Lattice viewer parked** ("worth doing one day, but that day isn't today") | 2026-10-10 | [docs/lattice-plan.md](docs/lattice-plan.md) |
+| Testbed ported to **radix 4 with Morton digits** (Q18) | 2026-10-09 | [docs/radix4-addressing.md](radix4-addressing.md) |
+| **8³ bricks** (Q16), because attributes decide the size, and **crisp** attributes (nearest-sampled, no filter apron) | 2026-10-09 | [docs/hashcons-findings.md](hashcons-findings.md) |
+| **64³ chunks, 4-byte record** (18-bit Morton cell, 6-bit face mask, 6-bit Oh pose) (Q10) | step 3 | [docs/expand-findings.md](expand-findings.md) |
+| ***adaptive*** is the rule for coarse lods (Q6). Per-axis adaptive is deferred; dust and partial coverage are parked | 2026-10-10 | [docs/coverage-findings.md](coverage-findings.md) |
+| **Raster first, ray for far and porous content**, split by `rayLod` (Q9); the viewer defaults to raster only | 2026-10-10 | [docs/ray-findings.md](ray-findings.md) |
+| **One 32-bit attribute word per voxel**: RGB 6:6:6 plus 14 reserved bits, layout A (RGBA8 bytes), **shown voxels only**, coarse colour = count-weighted mean (Q13) | 2026-10-10 | [docs/attributes-q13.md](attributes-q13.md) |
+| **Lattice viewer parked** ("worth doing one day, but that day isn't today") | 2026-10-10 | [docs/lattice-plan.md](lattice-plan.md) |
 
 Still only **proposed**, with no call from you yet: a WebGPU core with WebGL2 as the fallback (Q1, Q15); static before editable (Q4); the half-space automaton as both source and modifier (Q7); procedural detail below data (Q8); attribute images that are lossless (Q14).
 
@@ -52,20 +52,20 @@ Still only **proposed**, with no call from you yet: a WebGPU core with WebGL2 as
 
 **The question:** can the base-3 contact sheet go binary without losing its axes, so that the lab and the engine share one radix and one oracle?
 
-**What was built:** [sol-v4-tower-contact-sheet.html](sol-v4-tower-contact-sheet.html). Each testbed level is 4×4×4, which is two binary levels. A digit is `8·octant(q>>1) + octant(q&1)`, so **byte k of a 64-bit rule is octant k's octree mask**. That one fact made every later step cheaper. v3 is untouched, because ifsandwhats cites its line numbers.
+**What was built:** [sol-v4-tower-contact-sheet.html](../sol-v4-tower-contact-sheet.html). Each testbed level is 4×4×4, which is two binary levels. A digit is `8·octant(q>>1) + octant(q&1)`, so **byte k of a 64-bit rule is octant k's octree mask**. That one fact made every later step cheaper. v3 is untouched, because ifsandwhats cites its line numbers.
 
 **What it found:**
 - All six axes carry over. Shells become 8/24/24/8 and still give 15 rows. The polyhedra use `S' = 4S − A·e` and stay exact at any depth.
 - Lockstep was proven three ways: CPU invariants, a GPU classify probe (315M cells, 0 mismatches) and a GPU trace probe (5.1M rays, 0 bad).
-- **A real tracer bug, inherited from v3**: re-deriving the cell from `floor(o + t·d)` stalls rays. At radix 4 that would have truncated 34% of rays at L = 7. The cell is now carried as an integer ([docs/tracer-cell-carry.md](docs/tracer-cell-carry.md)).
+- **A real tracer bug, inherited from v3**: re-deriving the cell from `floor(o + t·d)` stalls rays. At radix 4 that would have truncated 34% of rays at L = 7. The cell is now carried as an integer ([docs/tracer-cell-carry.md](tracer-cell-carry.md)).
 
-**Left open** ([docs/follow-ups.md](docs/follow-ups.md)): backport the fix to v3? Show the other 112 Td pairs?
+**Left open** ([docs/follow-ups.md](follow-ups.md)): backport the fix to v3? Show the other 112 Td pairs?
 
 ### Step 2 / 2b: the hash-cons experiment (PRs #2, #3)
 
 **The question:** how much does deduplication buy, how much more do Oh-labelled edges (SSVDAG with all 48 symmetries) buy, and which brick size wins?
 
-**What was built:** [dag-core.js](dag-core.js), a pure, hash-consed binary DAG with Oh classes and a census. It was run on 306 block-showroom specimens, then (2b) on eight smooth shapes and all 194 sol-v4 rows, built straight from their automata.
+**What was built:** [dag-core.js](../dag-core.js), a pure, hash-consed binary DAG with Oh classes and a census. It was run on 306 block-showroom specimens, then (2b) on eight smooth shapes and all 194 sol-v4 rows, built straight from their automata.
 
 **What it found:**
 - **Symmetry pays almost exactly |G| as compression.** Oh-folded specimens shrink 39× at R = 256 (Td 20×). SSVDAG's 8 mirrors cap at 8× and can't see rotations.
@@ -80,7 +80,7 @@ Still only **proposed**, with no call from you yet: a WebGPU core with WebGL2 as
 
 **The question:** can a DAG chunk become block-showroom's instance format, made much smaller?
 
-**What was built:** [chunk-core.js](chunk-core.js) `expandChunk` turns a 64³ chunk at any lod into 4-byte records, and [chunk-viewer.html](chunk-viewer.html) draws them as instanced cubes in raw WebGL2, decoding the centre in the vertex shader.
+**What was built:** [chunk-core.js](../chunk-core.js) `expandChunk` turns a 64³ chunk at any lod into 4-byte records, and [chunk-viewer.html](../chunk-viewer.html) draws them as instanced cubes in raw WebGL2, decoding the centre in the vertex shader.
 
 **What it found:**
 - block-showroom's own `expandInstances` gives **byte-identical meshes** from its record and from ours. The GPU decode matches the CPU's exactly.
@@ -109,12 +109,12 @@ Still only **proposed**, with no call from you yet: a WebGPU core with WebGL2 as
 
 **The question:** which (chunk, lod) pairs exist right now, and how do they arrive without holes?
 
-**What was built:** [stream-core.js](stream-core.js), the pure streamer:
+**What was built:** [stream-core.js](../stream-core.js), the pure streamer:
 - a distance-refined cut of the chunk octree (the §8.4 clipmap);
 - `coverOf`: the finest *complete* resident set, so a region keeps its old version until the new one is whole;
 - block-showroom's job order, budgets and LRU.
 
-[stream-pool.js](stream-pool.js) and [chunk-worker.js](chunk-worker.js) do the threading. [stream-viewer.html](stream-viewer.html) flies through testbed rows (65,536³) and shapes built top-down by `fromField` (4,096³). Lod boundaries get a **seam tail** so they can't crack. A virtual-clock simulator ([experiments/stream-sim.mjs](experiments/stream-sim.mjs)) runs the real streamer on simulated workers.
+[stream-pool.js](../stream-pool.js) and [chunk-worker.js](../chunk-worker.js) do the threading. [stream-viewer.html](../stream-viewer.html) flies through testbed rows (65,536³) and shapes built top-down by `fromField` (4,096³). Lod boundaries get a **seam tail** so they can't crack. A virtual-clock simulator ([experiments/stream-sim.mjs](../experiments/stream-sim.mjs)) runs the real streamer on simulated workers.
 
 **What it found:**
 - **§6's tiny-cache test passes**: with a 1-byte cache the view degrades and recovers, with **0 holes**.
@@ -128,8 +128,8 @@ Still only **proposed**, with no call from you yet: a WebGPU core with WebGL2 as
 **The question:** can the same streamer and DAG feed a ray caster for the far field and porous content?
 
 **What was built:**
-- [ray-core.js](ray-core.js): chunks at lod ≥ `rayLod` become **pages** (an 8³ grid of brick slots plus 8³ bricks), and bricks are **deduplicated by DAG node** in a GPU atlas;
-- [ray-glsl.js](ray-glsl.js): one full-screen pass marches the cover tree and composites with the raster by depth;
+- [ray-core.js](../ray-core.js): chunks at lod ≥ `rayLod` become **pages** (an 8³ grid of brick slots plus 8³ bricks), and bricks are **deduplicated by DAG node** in a GPU atlas;
+- [ray-glsl.js](../ray-glsl.js): one full-screen pass marches the cover tree and composites with the raster by depth;
 - `classifyPagesCPU` / `traceCPU`: the CPU twins.
 
 **What it found:**
@@ -151,8 +151,8 @@ At 4 B, **attributes outweigh occupancy everywhere**, so where they are stored n
 **The question:** put Q13's word on screen, on both paths, at every lod.
 
 **What was built:**
-- [attr-core.js](attr-core.js): the word's layout;
-- [colours.js](colours.js): each world *names* a colour field, and a descriptor travels instead of a function;
+- [attr-core.js](../attr-core.js): the word's layout;
+- [colours.js](../colours.js): each world *names* a colour field, and a descriptor travels instead of a function;
 - `expandChunk`'s `colour` / `meanDepth`: the word of a coarse cell is the count-weighted mean, descending 1 level and then sampling;
 - one word per raster record;
 - for ray pages, a run per brick (a shown mask, then the words) in a global heap.
@@ -169,7 +169,7 @@ Rebuild block-showroom's endless 2D lattice on this engine. It would test what t
 
 The key insight in the plan: **a far block can be drawn exactly from a 32³ count grid per specimen**, because `expandChunk` at lod L only reads counts down to L − 1. So the far field needs summaries, not DAGs.
 
-Nothing is built. Four questions for you sit at the end of [docs/lattice-plan.md](docs/lattice-plan.md): dropping tier gaps, binary R ≥ 64 only, horizon against speed, and pose 0 in the far field.
+Nothing is built. Four questions for you sit at the end of [docs/lattice-plan.md](lattice-plan.md): dropping tier gaps, binary R ≥ 64 only, horizon against speed, and pose 0 in the far field.
 
 ---
 
@@ -209,13 +209,13 @@ The thinking has shifted a few times. In order:
 
 These are the things only you can unblock, most useful first:
 
-1. **Run `stream-viewer.html?bench`** on your machine (`npm run serve`). It converges four raster/ray splits and reports GPU ms per pass, which sets the default `rayLod`. The three most telling views are listed in [docs/ray-findings.md](docs/ray-findings.md) question 1.
+1. **Run `stream-viewer.html?bench`** on your machine (`npm run serve`). It converges four raster/ray splits and reports GPU ms per pass, which sets the default `rayLod`. The three most telling views are listed in [docs/ray-findings.md](ray-findings.md) question 1.
 2. **Q2: what "massive" means.** Voxels per view, view distance, frame budget, memory budget. Every default (detail K, `maxChunks`, cache and heap sizes, `rayLod`) is a guess until this exists. There's now plenty to set it against: 0.3–15M cubes and 1–200 MB a view; 90–1,500 chunk jobs a second on 4 workers.
 3. **Q1 / Q15: WebGPU or not.** It's proposed but has never been decided, and everything so far is WebGL2. Feedback buffers, `firstLeadingBit` / `countOneBits` and GPU-side record emission all want WebGPU. The longer the WebGL2 code grows, the more a port costs.
 4. Small yes/no asks scattered through the findings:
-   - backport the tracer fix to v3 ([follow-ups.md](docs/follow-ups.md));
-   - per-face instances for smooth chunks ([expand-findings.md](docs/expand-findings.md));
-   - a heap budget in the streamer and sparse-brick masks ([attrs-findings.md](docs/attrs-findings.md));
+   - backport the tracer fix to v3 ([follow-ups.md](follow-ups.md));
+   - per-face instances for smooth chunks ([expand-findings.md](expand-findings.md));
+   - a heap budget in the streamer and sparse-brick masks ([attrs-findings.md](attrs-findings.md));
    - the lattice viewer's four questions, if it's ever unparked.
 
 ## Candidate next steps
@@ -237,6 +237,6 @@ These need no input from you beyond "go":
 ## Reading map
 
 - **The design and its question ledger:** [ifsandwhats.md](ifsandwhats.md) (Revisions 1–12 at the top, §11 at the bottom).
-- **Every step's notes:** [docs/README.md](docs/README.md). Each step has a `-plan`, `-log`, `-findings` (start there) and a generated `-results` file.
-- **Commands and rules:** [CLAUDE.md](CLAUDE.md).
-- **Every number with the command that produced it:** [docs/measurements.md](docs/measurements.md) (step 1) and each step's `-results.md`.
+- **Every step's notes:** [docs/README.md](README.md). Each step has a `-plan`, `-log`, `-findings` (start there) and a generated `-results` file.
+- **Commands and rules:** [CLAUDE.md](../CLAUDE.md).
+- **Every number with the command that produced it:** [docs/measurements.md](measurements.md) (step 1) and each step's `-results.md`.

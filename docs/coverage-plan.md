@@ -1,6 +1,6 @@
 # Step 3b: coverage-preserving LOD (Q6)
 
-Step 3 measured what the "any" rule does at coarse lods ([expand-findings.md](expand-findings.md) §4): solid smooth shapes keep their volume within 2–19% at lod 2, but porous specimens bloat 1.2–6.8× and fill in solid. A clipmap's outer rings are all coarse lods, so this has to be settled before the virtualiser (step 4). It's the second of step 3's "Questions this raises", and Q6 in [ifsandwhats.md §11](../ifsandwhats.md).
+Step 3 measured what the "any" rule does at coarse lods ([expand-findings.md](expand-findings.md) §4): solid smooth shapes keep their volume within 2–19% at lod 2, but porous specimens bloat 1.2–6.8× and fill in solid. A clipmap's outer rings are all coarse lods, so this has to be settled before the virtualiser (step 4). It's the second of step 3's "Questions this raises", and Q6 in [ifsandwhats.md §11](ifsandwhats.md).
 
 block-showroom already has an answer for its own tier LOD: `siteTier()` (`src/core/bimoblock-core.js`). It counts the occupied voxels in each macro cell. Then it picks one threshold for the whole specimen, the largest one that still keeps about `1 − (1 − p)³` of the macro cells, where `p` is the specimen's density. `1 − (1 − p)³` is the chance that a ray crossing three fine cells of density `p` hits one. So `siteTier` preserves **opacity along a ray**, not volume.
 

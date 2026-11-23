@@ -270,7 +270,7 @@ Apple's GPUs render in tiles and keep a pass's attachments in fast memory until 
 - **Stay forward, with a short light list.** The sun, the fill and the torch in hand need no G-buffer: three more lines in `GLSL_SHADE`. It stops at a handful of lights, and SSAO keeps its traps. If the torch in hand is all the lighting you want, this is the cheapest way to have it.
 - **Bake light into the colour** (dungeon-log §8 Q3's "cheapest real thing"): a falloff from each torch in `dungeonColour`. No renderer change at all. Unshadowed like a deferred light, fixed forever, and it spends the colour's 6 bits a channel on both jobs.
 - **Flood-filled light in the job** (§7.3). The voxel-native answer for static light. A different project from this one, and compatible with it.
-- **WebGPU.** Nothing here needs it. It would add tile culling in a compute pass, which thousands of lights might one day want. The earlier conclusion stands: rendering needs nothing it offers ([webgpuquest.md](../webgpuquest.md)).
+- **WebGPU.** Nothing here needs it. It would add tile culling in a compute pass, which thousands of lights might one day want. The earlier conclusion stands: rendering needs nothing it offers ([webgpuquest.md](webgpuquest.md)).
 
 ## 11. A build order
 

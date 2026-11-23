@@ -136,7 +136,7 @@ That spike is roughly a step's worth of work (a page, a WGSL kernel with a scan,
 
 ## The first measurement (2026-11-01)
 
-Your first `?bench`, on Safari 27 with an Apple GPU, used the wall-clock fallback, because Safari has no GPU timer extension. The canvas was 2560 × 871. The view was seed row #42.0 from inside ([docs/ray-findings.md](docs/ray-findings.md), "Your GPU so far"):
+Your first `?bench`, on Safari 27 with an Apple GPU, used the wall-clock fallback, because Safari has no GPU timer extension. The canvas was 2560 × 871. The view was seed row #42.0 from inside ([docs/ray-findings.md](ray-findings.md), "Your GPU so far"):
 
 - **Raster: 397K cubes in 2.1–2.6 ms. Ray: 8.5–8.8 ms.** Both fit well inside a 60 Hz frame (16.7 ms). Raster is ~4× faster here.
 - **Submission is 0.22 ms for 98 draws, ~2 µs a draw.** Even the 1,000-draw views would spend ~2 ms issuing calls. So §2's "2–5× cheaper submission" could save a millisecond or two a frame at most. **That argument for WebGPU is gone.**
