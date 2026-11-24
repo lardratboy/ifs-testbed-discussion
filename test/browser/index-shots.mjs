@@ -19,8 +19,9 @@ const filter = process.argv[3] || '';
 mkdirSync(out, { recursive: true });
 
 // [name, url, ms to wait after load, a world file for the page's #files (gitignored: skipped if missing)]
-// The arena opens on its settings dialog and only builds behind a click
-// that asks for the pointer lock, so its picture is its own shots.mjs's.
+// The arena's picture is its own shots.mjs's blast (a rocket mid-explosion
+// needs the page driven by __destroy, and a fixed wait would show the card),
+// so run destroy/test/browser/shots.mjs first when the arena changes.
 const COPIES = [['destroy', 'destroy/images/destroy-blast.jpg']];
 const PAGES = [
   ['stream-viewer', 'stream-viewer.html?world=city:1', 20000],
