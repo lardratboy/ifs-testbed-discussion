@@ -424,3 +424,121 @@ Your note, the same day: `--enable-gpu --headless=new` stops headless Chrome fal
 - **This script: 54 s**, against 40 minutes. The drops' readings are the same numbers (the bake, the nodes and the memo never were the GPU's), and the corner reads 60 fps.
 - §5.4's first two traps were SwiftShader's. The script keeps their workarounds, since `TESTBED_GL=software` still needs them.
 - Times in older notes marked headless or SwiftShader are software times.
+
+## 6. Large drops, in steps (2026-11-24)
+
+Your report: dropping a large world (the D = 12 scatter) on flat ground at D = 20 took so long that the browser offered to wait or kill the page. You suggested breaking the stamp into several async jobs.
+
+### 6.1 Where the time went
+
+Measured in Node on the same cores, the D = 12 scatter (1,688,222 nodes) dropped on D = 20 flat ground, off the grid by (13, 0, 7):
+
+| stage | time |
+|---|---|
+| import (prune, then 1.7 million interns) | 0.4 s |
+| turn (a quarter about y) | 1.6 s |
+| paint | 7 ms |
+| **place (`placeRoot`)** | **100 s** |
+
+Two more drops at other offsets took 102 s and 108 s. The place was nearly all of it. At each parent node it asked whether the child had anything in the node's box and whether it filled it. Each answer was a walk down the child from the smallest node holding the box. Off the grid, every parent node is cut, and the place memo (keyed on the corner relative to the child) hit only for repeats.
+
+Slicing that into async jobs would have stopped the dialog, but the drop would still have taken two minutes or more. So the change is in two parts.
+
+### 6.2 Part one: placing by windows
+
+A parent node of level k ≤ the child's D meets at most eight of the child's level-k cells, a 2 × 2 × 2 block: its **window**. Its offset into the window is r = (−at) mod 2^k on each axis, the same for every parent node of that level. So a parent node is a function of (k, its window) alone. Its children's windows are read off the 4 × 4 × 4 grandchildren under its own: child o's window starts at o + (bit k − 1 of r) on each axis. Then, at each node:
+
+- **r is 0 below this level:** the window's first node is the answer. An aligned copy is the child's own nodes, and only the path above them is new (§3.1's sharing, kept).
+- **All eight EMPTY** gives EMPTY; **all eight solid** gives solid.
+- **Anything else** is split.
+
+On an axis whose r is 0 below a level, a window's far half is never read, so it's set to EMPTY. Windows that differ only in what isn't read are then one memo key.
+
+`intern` already maps eight EMPTY children to EMPTY, so the result is canonical, and hash-consing makes it the same nodes as the old walk. Checked three ways:
+
+- the prototype on 300 random children (D 2–5) in random parents (up to D = 8), every turn, some hanging off the edges, each by root id against the old `bakeScene`;
+- the store sizes after each drop in the benches, equal to the old walk's to the node;
+- `test/scene-core.test.js`'s dense stamps, unchanged.
+
+**The place memo** is keyed on (k, r at k, the window). An entry depends on neither the parent nor where the copy is, so it's kept per store as before, and a copy 256 over still reads the first copy's windows below level 8. The keys are twelve words in a hash table of its own (string keys in a `Map` cost half the time). The limits stay: no entries below level 2, emptied at 2²². With no floor the memo holds 1.9× what it holds with it (2.2× for the scatter), because a level-1 window is cheaper to rebuild than to look up, so the floor costs nothing. The test asked for 4× under the old memo and asks for 1.5× now.
+
+One go, one thread, off the grid:
+
+| child, parent | old | windows |
+|---|---|---|
+| D = 12 scatter on D = 20 flat ground | 100 s | 7.5 s |
+| D = 10 knight (100,314 nodes) in the D = 14 kit | 6.1 s | 0.9 s |
+| D = 10 caves (83,692 nodes) in the D = 14 kit | 7.8 s | 0.8 s |
+| D = 8 knight (10,725 nodes) in the D = 14 kit | 0.3 s | 0.06 s |
+
+`boxFull`, `nodeAt` and `enclosing` had no other user, so they're gone. `boxHits` is still the composite's and the scene field's.
+
+### 6.3 Part two: steps
+
+7.5 s is still too long to hold the main thread. Every stage of a bake is now a generator:
+
+- `importSteps`: dag-core's `importKeys` loop, 2^15 nodes a step;
+- `scaleSteps` and `turnSteps`: `lift`, `coarsen` and `store.transform` for every subtree at or below `STEPS.level` (6), and the levels above walked in steps;
+- the place: the window walk above level 6;
+- `unionSteps`: the same split, over dag-core's `union`.
+
+A node above the step level is interned from the same children the plain function would intern it from, so it's the same id. `runSteps` runs a generator to the end, and that is all `importWorld`, `prepared` and `bakeScene` are now: one code path, which every existing test exercises.
+
+Each step hands back `{ phase, done, total }`. `done` counts the volume finished, 8^l for each subtree, so a phase's progress is the fraction of its cube. The place yields once more at its end, so it reaches its total.
+
+A step pauses in the middle of a walk, so nothing the walk holds may change under it. The store only grows, and an id never changes meaning. The memos are asked before a node and written after it, never held across the walk below. So two bakes taking turns on one store are each right, and the test holds them to that.
+
+**In the log** (log-core): `dropSteps` is `drop` in these steps. Nothing is pushed until the last step. The bake starts from the root of that moment, so an op, an undo, or an undo and a redo between its steps would make it wrong: its last step throws if the log moved.
+
+**In the page:** a drop of a child over `tool.bakeAsync` (2^16) nodes goes to `bakeInSteps`:
+
+- it runs the steps for `tool.bakeMs` (24 ms) a frame, the first slice in the click itself;
+- the toast says which phase and how far;
+- `editStep` refuses everything else until it lands;
+- a new world ends it, and what it interned stays in the old store, unread;
+- when the last step lands, it's the same `setRoot` as any other edit.
+
+Smaller children (the knight at D = 8, every test child) bake in the click as before. So every selftest that expects a drop to have landed when `editStep` returns still gets that. The threshold counts nodes, not milliseconds, so the tests don't depend on the machine's speed. `__edit.baked()` is the bake's promise, which the shot scripts now wait on.
+
+### 6.4 The tests
+
+- **scene-core.test.js:** the whole bake again with `STEPS.level` at 1 and an import slice of 5 nodes, so every level above 1 runs in steps (the test children are D ≤ 6, at or under the shipped level, and would never step); progress checks; two interleaved bakes with a third run straight through between their steps. Seven old mutants went with `placeRoot`'s text. 16 new ones cover the windows (aligned on two axes only, solid by non-empty, r as at rather than −at, a sub-window's start, its far half, a grandchild's octant, T's corner, the key's z offset, the floor, the cap, the memo's values lost on growing) and the steps (FULL imported as EMPTY, a turn, a scale level, the coarsen bound, a union's sides). 27 in all, every one caught. One I tried lived: a key compared on eleven of its twelve words. It isn't a bug in practice, because the hash covers all twelve, so I replaced it.
+- **one-log.test.js:** `dropSteps` (at step level 1) against `drop`, root and paint; null off the world; an op, an undo, or an undo and a redo between steps throws and leaves the log as those ops left it. Two mutants for the guard.
+- **toolSelftest** (scene.test.js): your case at D = 9. The scatter's file is dropped on D = 20 flat ground with `bakeAsync` 0 and 0.05 ms a frame (315 frames). It checks:
+  - the click says yes;
+  - the log, the root shown and `W.root` stand while it bakes, and the store grows;
+  - a second drop meanwhile is refused;
+  - it lands, flips, and undoes;
+  - dropped again in one go, it's the same root id;
+  - a second one elsewhere, at a step a frame with a world opened under it, never lands.
+
+  Three page mutants: a large drop in one go, an edit taken while a drop bakes, a drop landing in the next world. The second one lived at first, because an undo with nothing to undo is refused anyway, so the selftest now tries a second drop instead.
+
+### 6.5 What it costs now
+
+**In Node** (the final code; one log's `dropSteps` run straight through, the D = 12 scatter on D = 20 flat ground):
+
+| drop | total | steps | longest step | new nodes |
+|---|---|---|---|---|
+| off the grid by (13, 0, 7) | 8.5 s | 15,468 | 133 ms | 3,242,350 (the import's 1.7 million included) |
+| a second copy, off by (4101, 0, 3) | 3.5 s | 15,441 | 25 ms | 554,193 |
+| a quarter turn, off by (8194, 3, 1) | 13.3 s (1.5 s of it the turn) | 32,303 | 312 ms | 2,897,358 |
+| ×2, off by (−9000, 0, 5) | 7.9 s (1.3 s of it the lift) | 86,789 | 499 ms | 3,553,296 |
+| aligned (0, 0, 4096) | 1 ms | 23 | 0.3 ms | 231 |
+
+The longest steps are a few, a tenth to half a second. Tables doubling are part of them: the store alone pauses 70 ms when it doubles at 2 million nodes, and the place memo doubles too. They show as a hitch, nowhere near the browser's "wait or kill".
+
+**In the page** (`node test/browser/drop-steps.mjs`, headless Chrome on the M2 Max's GPU): your case, done the way a person does it. The scatter's file is opened, flat ground is picked from the menu, then B, and a drop straight down off the grid:
+
+- the click: 55 ms;
+- the bake: 8.4 s over 282 frames, with the world drawn throughout and the toast showing the phase and the fraction;
+- the flip: 9.6 s after the click;
+- of 353 frames, 7 took over 50 ms, and the longest was 383 ms, the landing itself.
+
+The landing's `setRoot` was 622 ms, because the tail counted all 1.5 million new nodes in one go. Counting them a slice at a time during the bake (counts are incremental) made it 355 ms. What's left is copying the new nodes' keys (56 MB) and posting them to the workers. Shrinking that would need the pool to send a tail in pieces, which I haven't done.
+
+### 6.6 Left as it is
+
+- **The landing's 0.35 s**, above.
+- **The turn of a large child is its own pass** (1.5 s for the scatter). It is stepped, but it's a whole turned copy of the child in the store. Turning windows as they're read would skip that copy, at the cost of making the window code know about turns. Not done.
+- **A universe test mutant ("actors: the twin of fliers") survives on main as well as here**, so it isn't this change's. I found it running the browser suite (84 of 86 pass; the other failure was one of mine, since fixed). It needs its own look.

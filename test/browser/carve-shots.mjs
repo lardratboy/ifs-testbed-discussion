@@ -154,11 +154,13 @@ for (const [name, def] of Object.entries(SCENES)){
   console.error(`${name}: files open, flat ground, ${secs()} s`);
   // The drop, from straight above its spot.
   const d = def.drop;
-  const drop = await s.evaluate(`(() => {
+  const drop = await s.evaluate(`(async () => {
     __edit.mode(true); __edit.tool('scene');
     __edit.entry(${J(ids[d.world])}); __edit.turn(0); __edit.scale(${d.scale}); __edit.grid(1); __edit.under(false);
     __edit.look([${d.at[0]}, ${c + 4000}, ${d.at[1]}], 0, -Math.PI / 2 + 1e-4);
-    const st = __edit.state(), ok = __edit.step('drop'), after = __edit.state();
+    const st = __edit.state(), ok = __edit.step('drop');
+    await __edit.baked();       // a large child bakes in steps, a slice a frame
+    const after = __edit.state();
     return { ok, why: st.aim?.why ?? null, ghost: st.aim?.ghost ?? null, nodes: after.storeNodes - st.storeNodes, last: after.last };
   })()`);
   if (!drop.ok){ console.log(`${name}: the drop was refused: ${drop.why}`); continue; }

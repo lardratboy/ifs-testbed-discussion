@@ -33,7 +33,8 @@
    sceneSelftest again with a testbed row as the parent, and with the kit as a file
    off the shelf (a view, imported into a real store at install), each held as the
    kit is. toolSelftest() says who is refused and why: a file with baked colour,
-   with none, too large, or holding a node twice. 7 mutants of that wiring.
+   with none, too large, or holding a node twice; and since 2026-11-24 drops the
+   scatter on flat ground baked in steps. 14 mutants of that wiring.
 
    **The preview's detail** (docs/gizmo-log.md §11): previewSelftest casts a child
    of eight chunks at the bake's own voxels, and counts the page's frames on a
@@ -200,6 +201,13 @@ function holdTool(r){
   // The same scatter off the shelf is a named file under the limit, made real at install.
   const sf = r.scatterFile;
   assert.deepEqual({ kind: sf.kind, why: sf.why, entered: sf.entered, sameRoot: sf.sameRoot, sameNodes: sf.sameNodes, nodes: sf.nodes }, { kind: 'scene', why: null, entered: true, sameRoot: true, sameNodes: true, nodes: 31748 }, `the scatter off the shelf: ${JSON.stringify(sf)}`);
+  // That scatter dropped on flat ground in steps (2026-11-24): the log and the frame
+  // stand while it bakes, a second drop is refused, it lands, and one go is the same root.
+  const st = r.steps, want = { started: true, baking: true, refused: true, stood: true, grewMeanwhile: true, landed: true, after: false, flipped: true, changed: true,
+                               failed: 0, undone: true, again: true, oneGo: true, undoneAgain: true, secondStarted: true, secondBaking: true, secondLanded: false };
+  assert.ok(Array.isArray(st.aim), `the scatter's aim on flat ground: ${JSON.stringify(st)}`);
+  assert.deepEqual(Object.fromEntries(Object.keys(want).map(k => [k, st[k]])), want, `a drop baked in steps: ${JSON.stringify(st)}`);
+  assert.ok(st.steps >= 3, `it baked in ${st.steps} frames`);
 }
 test('toolSelftest: rows and named files take worlds, and the scatter, lattice, caves and large files once B makes them real; baked, colourless and renumbered files say why not', { skip, timeout: 300000 }, async t => {
   consoleErrors.length = 0;
@@ -221,6 +229,10 @@ const TOOL_MUTANTS = [
   ['B waits on the import and never opens', "makeReal().then(made => { if (made && W.edit) setEditMode(true); })", "makeReal()"],
   ['rows take nothing', 'fromRadix4 built it here, in a real store.\n    shaped = true;', 'fromRadix4 built it here, in a real store.\n'],
   ['B doesn\'t say why', "esc(W?.noEdit ?? 'edit mode works on", "esc(null ?? 'edit mode works on"],
+  // The drop in steps (2026-11-24).
+  ['a large drop in one go', 'if (drop && drop.world.store.size > tool.bakeAsync) return bakeInSteps(drop, t0);', ''],
+  ['an edit taken while a drop bakes', 'if (E.baking){ say(`still dropping', 'if (false){ say(`still dropping'],
+  ['a drop landing in the next world', '        if (!ours()) return false;\n        r = slice();', '        r = slice();'],
 ];
 test('toolSelftest catches every mutant of which worlds take worlds', { skip, timeout: 900000 }, async t => {
   const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');

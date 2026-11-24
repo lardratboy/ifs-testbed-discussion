@@ -35,8 +35,8 @@
      plus one bakeScene placement a specimen, read from the scatter's own
      table, is the scatter's root id. D = 9, 16 specimens, ~1 s. It's a
      second oracle for the bake, with nothing of the dense stamp's in it
-     (rotateOcc, splitBlocks and graft on one side; transform, placeRoot and
-     union on the other), and the first check of the scatter's graft that
+     (rotateOcc, splitBlocks and graft on one side; transform, the window
+     walk and union on the other), and the first check of the scatter's graft that
      isn't its own stamp.
    - **The mutants.** The sketch broke itself through a global switch; the
      core has none, so this file breaks the core's text, as
@@ -44,11 +44,19 @@
      numbered temp file, imported, and run through the suite, which must
      throw. A mutant whose text no longer occurs exactly once fails here, so
      a refactor can't quietly retire one; change it along with the code.
-     18 of them: the sketch's seven, eight new with the core, and three of
-     the place memo's limits (step 5). One of the new ones (a
-     turn's flipped bounds keeping their low corner) lived until the
-     off-centre specimen came in: bounds that are too wide are only a looser
-     filter, so a nearly centred child can't tell.
+     27 of them: the sketch's, those new with the core, the place memo's
+     limits (step 5), and since 2026-11-24 the window walk's and the steps'.
+     One of the core's (a turn's flipped bounds keeping their low corner)
+     lived until the off-centre specimen came in: bounds that are too wide
+     are only a looser filter, so a nearly centred child can't tell.
+   - **A bake in steps is the bake** (2026-11-24): every stage yields between
+     subtrees of level STEPS.level, and runSteps is bakeScene. The children
+     here are D ≤ 6, at or under the shipped level, so the suite bakes each
+     scene again with the level at 1 and an import slice of 5 nodes, every
+     level above 1 walked in steps (the steps' mutants need it). Progress
+     never runs back and ends at its total, and two bakes taking turns on one
+     store, with a third run straight through between their steps, are each
+     the dense stamp.
 
    Without ../block-showroom: nothing here needs it. buildRecipe is
    specimen-core's port, and the knight's file (gitignored) isn't read. */
@@ -229,8 +237,7 @@ function checkScene(M, placements, label, { deep = false, boxes = 1500 } = {}){
    entries that empties over and over, mid-bake, and the limits as they
    ship. Then the sizes: never over max, nothing below the floor (an
    unaligned child with the floor at 0 holds over four times what it holds
-   at 2: its level-0 and level-1 cuts), and a floor above the world holds
-   nothing. */
+   at 2: its level-1 windows), and a floor above the world holds nothing. */
 function memoSuite(M){
   const { kit, spec, off } = worlds(), saved = { ...M.PLACE_MEMO };
   const ps = [{ world: spec, at: [37, 3, 101], turn: PROPER[0], scale: 0 }, { world: spec, at: [39, 3, 133], turn: PROPER[0], scale: 0 },
@@ -250,8 +257,25 @@ function memoSuite(M){
       if (sizes[name] > max) throw new Error(`place memo (${name}): ${sizes[name]} entries, over max ${max}`);
     }
     if (sizes['no memo'] !== 0) throw new Error(`place memo: ${sizes['no memo']} entries with the floor above every level`);
-    if (!(sizes['floor 0'] > 4 * sizes.shipped && sizes.shipped > 0)) throw new Error(`place memo: ${sizes['floor 0']} entries with no floor, ${sizes.shipped} as shipped`);
+    // A level-1 window is most of what the floor keeps out (level 0 is never
+    // split, so never asked): 1.9× here, 2.2× for the D = 12 scatter.
+    if (!(sizes['floor 0'] > 1.5 * sizes.shipped && sizes.shipped > 0)) throw new Error(`place memo: ${sizes['floor 0']} entries with no floor, ${sizes.shipped} as shipped`);
   } finally { Object.assign(M.PLACE_MEMO, saved); }
+}
+/* The bake in small steps: every level above 1 walked by the steps, imports
+   five nodes a slice. Only the bake against the stamp: the composite doesn't
+   take steps. */
+function stepSuite(M, scenes){
+  const { kit } = worlds(), saved = { ...M.STEPS };
+  try {
+    M.STEPS.level = 1; M.STEPS.slice = 5;
+    scenes.forEach((placements, i) => {
+      const { store, root: base } = freshKit(kit), baked = M.bakeScene(store, base, D, placements);
+      const occ = expandOf(store, base, D);
+      for (const p of placements) stampDense(occ, p);
+      if (store.fromDense(occ, N).root !== baked) throw new Error(`scene ${i} in steps of level 1: the bake isn't the dense stamp`);
+    });
+  } finally { Object.assign(M.STEPS, saved); }
 }
 // The first scenes, deep on two of them: what each mutant must fail.
 function quickSuite(M){
@@ -259,6 +283,7 @@ function quickSuite(M){
   const { scenes } = worlds();
   scenes.slice(0, 8).forEach((s, i) => checkScene(M, s, `scene ${i}`, { deep: i === 0 || i === 4 }));
   checkScene(M, worlds().all, 'all at once');
+  stepSuite(M, scenes.slice(0, 8));
 }
 
 test('every bake is the dense stamp, and the composite answers as the bake does', () => {
@@ -268,6 +293,50 @@ test('every bake is the dense stamp, and the composite answers as the bake does'
 });
 
 test('the place memo\'s floor and cap change its size and nothing else', () => memoSuite(core));
+
+test('a bake in steps is the bake: progress, and two bakes taking turns on one store', () => {
+  const { scenes, kit, knight, spec, off } = worlds();
+  stepSuite(core, scenes);
+  const saved = { ...core.STEPS };
+  try {
+    core.STEPS.level = 2; core.STEPS.slice = 64;
+    // Progress: every phase's `done` only grows, never past its total, and the place reaches it.
+    const { store, root: base } = freshKit(kit), p = { world: knight, at: [41, -3, 77], turn: PROPER[5], scale: 1 };
+    const seen = new Map();
+    let steps = 0, r;
+    for (const g = core.bakeSteps(store, base, D, [p]); !(r = g.next()).done; steps++){
+      const { phase, done, total } = r.value, last = seen.get(phase) ?? { done: -1, total };
+      assert.ok(done >= last.done && done <= total && total === last.total, `${phase}: ${done} of ${total} after ${last.done} of ${last.total}`);
+      seen.set(phase, { done, total });
+    }
+    assert.deepEqual([...seen.keys()], ['import', 'scale', 'turn', 'place', 'join']);
+    assert.equal(seen.get('place').done, seen.get('place').total, 'the place ends at its total');
+    assert.ok(steps > 100, `${steps} steps`);
+    const occ = expandOf(store, base, D);
+    stampDense(occ, p);
+    assert.equal(r.value, store.fromDense(occ, N).root, 'the stepped bake is the dense stamp');
+    // Two bakes taking turns on one store (one import, one place memo), and
+    // a third run straight through between two of their steps.
+    const k2 = freshKit(kit), a = [{ world: spec, at: [13, 2, 99], turn: PROPER[3], scale: 0 }, { world: off, at: [140, 7, 21], turn: PROPER[17], scale: -1 }];
+    const b = [{ world: spec, at: [77, 30, 5], turn: PROPER[3], scale: 0 }, { world: knight, at: [-9, 100, 150], turn: PROPER[11], scale: 0 }];
+    const c = [{ world: off, at: [200, 1, 180], turn: PROPER[17], scale: -1 }];
+    const ga = core.bakeSteps(k2.store, k2.root, D, a), gb = core.bakeSteps(k2.store, k2.root, D, b);
+    let ra, rb, rc = null, n = 0;
+    for (;;){
+      const x = ra ? null : ga.next(), y = rb ? null : gb.next();
+      if (x?.done) ra = x.value;
+      if (y?.done) rb = y.value;
+      if (++n === 40) rc = core.bakeScene(k2.store, k2.root, D, c);
+      if (ra !== undefined && rb !== undefined) break;
+    }
+    assert.ok(rc !== null, 'the third bake ran between their steps');
+    for (const [name, list, got] of [['a', a, ra], ['b', b, rb], ['c', c, rc]]){
+      const o = expandOf(k2.store, k2.root, D);
+      for (const q of list) stampDense(o, q);
+      assert.equal(got, k2.store.fromDense(o, N).root, `bake ${name}, taking turns, is the dense stamp`);
+    }
+  } finally { Object.assign(core.STEPS, saved); }
+});
 
 /* The other 24 elements: a knight with his sword in the other hand. Every one
    of them once, on the three children, at scales -2 to 1 and offsets off the
@@ -377,22 +446,33 @@ test('what can\'t be baked is refused', () => {
    sketch's switches, as text; the rest are new with the core. */
 const MUTANTS = [
   ['lift: a voxel a level too small', 'if (id === FULL) return store.solid(s);', 'if (id === FULL) return store.solid(s - 1);'],
-  ['misaligned: share a node aligned on x and y only', 'P[1] % s === 0 && P[2] % s === 0) return nodeAt', 'P[1] % s === 0) return nodeAt'],
   ['scale-floor: floor a scaled box\'s high corner', 'Math.ceil(b / 2 ** c.s) : b * 2 ** -c.s;', 'Math.floor(b / 2 ** c.s) : b * 2 ** -c.s;'],
   ['untransposed: the box through the turn the wrong way', 'const j = c.P[i], k = i;', 'const j = i, k = c.P[i];'],
   ['outside-solid: a child\'s outside counts as solid', 'const hitsChild = (c, lo, hi) => toChild(', 'const hitsChild = (c, lo, hi) => lo.some((v, i) => v < c.cube[i][0]) || hi.some((v, i) => v > c.cube[i][1]) || toChild('],
   ['room-unclipped: the parent\'s room kept across a child', '    base.room(lo, hi, out, o);\n    if (out[o] > out[o + 3]) return;', '    base.room(lo, hi, out, o);\n    return;'],
   ['fill-unturned: a child\'s nodes filled without their turn', 'const src = v0[c.P[i]];', 'const src = v0[i];'],
-  ['memo: the place memo forgets z', '${P[0]}|${P[1]}|${P[2]}`', '${P[0]}|${P[1]}`'],
-  ['clipped: a node the cube\'s edge cuts taken as solid', 'if (!clipped && boxFull(', 'if (boxFull('],
   ['coarsen: the all rule, not any', 'if (l === t) return FULL;', 'if (l === t) return isSolidId(store, id) ? FULL : EMPTY;'],
-  ['enclosing: a box straddling z goes down anyway', 'if (o0 < 0 || o1 < 0 || o2 < 0) break;', 'if (o0 < 0 || o1 < 0) break;'],
   ['bounds: a flipped axis keeps its low corner', 'const a = fl[i] ? R - box.hi[P[i]] : box.lo[P[i]]', 'const a = fl[i] ? box.lo[P[i]] : box.lo[P[i]]'],
   ['import: one import a store, whatever the root', 'const hit = m.get(key);', 'const hit = m.values().next().value;'],
   ['prepared: the memo forgets the turn', 'const key = `${root}|${s}|${e}`', 'const key = `${root}|${s}`'],
-  ['memo-floor: every level memoized', 'if (k < PLACE_MEMO.floor) return recNode(k, x, y, z, s);', ''],
-  ['memo-max: the memo never emptied', 'if (memo.size >= PLACE_MEMO.max) memo.clear();', ''],
-  ['memo-stale: an emptied memo keeps its last answer for every key', 'if (memo.size >= PLACE_MEMO.max) memo.clear();', 'if (memo.size >= PLACE_MEMO.max){ memo.clear(); memo.get = () => r; }'],
+  // The window walk (2026-11-24).
+  ['misaligned: a window aligned on x and y taken as its first node', 'if (!((r0 & m) | (r1 & m) | (r2 & m))) return w[0];', 'if (!((r0 & m) | (r1 & m))) return w[0];'],
+  ['solid: a window of nothing empty taken as solid', 'if (w[i] !== sk) full = false;', 'if (w[i] === EMPTY) full = false;'],
+  ['offset: r as at mod the side, not −at', 'at.map(a => ((-a % side) + side) % side)', 'at.map(a => ((a % side) + side) % side)'],
+  ['start: a sub-window\'s start without r\'s bit on z', '(o >> 2) + ((r2 & h) ? 1 : 0)', '(o >> 2)'],
+  ['far half: a sub-window\'s far half on z never read', '(sy && !fy) || (sz && !fz)', '(sy && !fy) || sz'],
+  ['octant: a grandchild read without its z', 'store.child(id, (jx & 1) | (jy & 1) << 1 | (jz & 1) << 2)', 'store.child(id, (jx & 1) | (jy & 1) << 1)'],
+  ['corner: T in the window by x and y only', 'q1 + (i >> 1 & 1) === 0 && q2 + (i >> 2) === 0 ? T', 'q1 + (i >> 1 & 1) === 0 ? T'],
+  ['memo: the key forgets z\'s offset', 'key[3] = r2 & m;', 'key[3] = 0;'],
+  ['memo-floor: every level memoized', 'const remember = (k, w, m, id) => { if (k >= PLACE_MEMO.floor) memoOf', 'const remember = (k, w, m, id) => { if (true) memoOf'],
+  ['memo-max: the memo never emptied', 'if (!memo || memo.size >= PLACE_MEMO.max) placeMemo.set', 'if (!memo) placeMemo.set'],
+  ['memo-grow: the answers lost when the memo grows', 'k2.set(keys); v2.set(vals);', 'k2.set(keys);'],
+  // The steps (2026-11-24).
+  ['import: FULL read as EMPTY', 'ids[FULL] = FULL;', ''],
+  ['turn-steps: an octant above the step level not turned', 'ch[OCT[e * 8 + o]] = yield* turnSteps', 'ch[o] = yield* turnSteps'],
+  ['scale-steps: a node above the step level not moved a level', 'r = store.intern(l + s, ch);', 'r = store.intern(l, ch);'],
+  ['coarsen-steps: past the any rule\'s level', 'l <= Math.max(STEPS.level, -s)', 'l <= STEPS.level'],
+  ['union-steps: one side\'s child for both', 'yield* unionSteps(store, store.child(a, o), store.child(b, o)', 'yield* unionSteps(store, store.child(a, o), store.child(a, o)'],
   ['room: a child\'s room not scaled', 'if (c.s >= 0){ a *= 2 ** c.s; b *= 2 ** c.s; }', 'if (c.s >= 0){ }'],
 ];
 test('every mutant of the core is caught', async t => {

@@ -120,10 +120,12 @@ for (const [name, def] of Object.entries(SHOTS)){
   await settled(`${name} to stream`);
   let landed = 0;
   for (const [i, d] of (def.drops || []).entries()){
-    const before = await s.evaluate(`(() => {
+    const before = await s.evaluate(`(async () => {
       __edit.entry(${J(ids[d.world ?? 0])}); __edit.turn(${[0, 41, 5, 44][d.turn ?? 0]}); __edit.scale(${d.scale ?? 0}); __edit.grid(${d.grid ?? 16});
       ${d.down ? `__edit.look([${d.down[0] + 0.5}, ${d.up ?? 16000}, ${d.down[1] + 0.5}], 0, -Math.PI / 2 + 1e-4);` : lookOf({ eye: d.ray[0], at: d.ray[1] })}
-      const st = __edit.state(), ok = __edit.step('drop'), after = __edit.state();
+      const st = __edit.state(), ok = __edit.step('drop');
+      await __edit.baked();     // a large child bakes in steps, a slice a frame
+      const after = __edit.state();
       return { ok, why: st.aim?.why ?? null, at: st.aim?.drop?.at ?? null, ghost: st.aim?.ghost ?? null, axis: st.aim?.axis, snapped: st.aim?.snapped,
                nodes0: st.storeNodes, memo0: st.placeMemo, nodes1: after.storeNodes, memo1: after.placeMemo };
     })()`);
