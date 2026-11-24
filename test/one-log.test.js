@@ -29,6 +29,11 @@
      a fresh one.
    - **Refusals**: a storeView, a second store (either kind first), a bad
      colour, a lying skin.
+   - **A drop in steps** (2026-11-24): `dropSteps` run by hand, scene-core's
+     steps at level 1, is `drop` (root, paint, the log after it), and a drop
+     with no voxel in the world is null either way; an op, an undo, or an
+     undo and a redo between its steps make its last step throw, and leave
+     the log as those ops left it.
 
    Then mutants of log-core.js's text, and of the two lines scene-core.js
    and edit-core.js gained for it (the scene-core.test.js way: one replaced
@@ -44,7 +49,7 @@ import { pathToFileURL } from 'node:url';
 import * as core from '../log-core.js';
 import { createStore, createCounts, storeView, EMPTY } from '../dag-core.js';
 import { createEditLog, createBlockTable, editedField, BREAK, PALETTE } from '../edit-core.js';
-import { createSceneLog, createSceneTable, prepared, importWorld } from '../scene-core.js';
+import { createSceneLog, createSceneTable, prepared, importWorld, STEPS } from '../scene-core.js';
 import { rotateOcc, PROPER } from '../scatter-core.js';
 import { rgb8 } from '../attr-core.js';
 import { colourOf } from '../colours.js';
@@ -516,8 +521,36 @@ function suiteRefusals(M){
   assert.throws(() => b.opAt(1), /no op 1/);
 }
 
+function suiteSteps(M){
+  const K = kids(), saved = { ...STEPS }, ps = [{ world: K[0], at: [40, 9, 51], turn: PROPER[6], scale: 1 }, { world: K[1], at: [3, 70, 20], turn: PROPER[13], scale: 0 }];
+  const run = g => { let r, n = 0; while (!(r = g.next()).done) n++; return { value: r.value, n }; };
+  try {
+    STEPS.level = 1; STEPS.slice = 5;
+    const one = ball(), two = ball(), a = M.createOneLog(one.root), b = M.createOneLog(two.root);
+    for (const p of ps){
+      const want = a.drop(one.store, D, p), got = run(b.dropSteps(two.store, D, p));
+      assert.ok(got.n > 20, `a drop in ${got.n} steps`);
+      assert.deepEqual(got.value, want, 'a drop in steps paints as a drop');
+      assert.equal(b.root, a.root, 'a drop in steps is the drop');
+    }
+    assert.equal(run(b.dropSteps(two.store, D, { world: K[2], at: [N + 40, 0, 0], turn: 0, scale: 0 })).value, null, 'off the world is null in steps too');
+    assert.equal(b.count, 2);
+    // The log moving between the steps: an op, an undo, an undo and a redo.
+    const moves = [['a block', l => l.place(two.store, D, { level: 1, X: 3, Y: 3, Z: 3 }, 0x203040), 3], ['an undo', l => l.undo(), 1], ['an undo and a redo', l => { l.undo(); l.redo(); }, 2]];
+    for (const [name, move, count] of moves){
+      const l = M.createOneLog(two.root);
+      l.drop(two.store, D, ps[1]); l.drop(two.store, D, ps[0]);
+      const g = l.dropSteps(two.store, D, { world: K[0], at: [70, 30, 2], turn: PROPER[2], scale: 0 });
+      for (let i = 0; i < 5; i++) assert.equal(g.next().done, false);
+      move(l);
+      assert.throws(() => run(g), /log moved/, `${name} between a drop's steps`);
+      assert.equal(l.count, count, `${name}: the log as it left it`);
+    }
+  } finally { Object.assign(STEPS, saved); }
+}
+
 // Cheapest first, so a mutant is caught as soon as it can be.
-const SUITES = { rules: suiteRules, refusals: suiteRefusals, blocks: suiteBlocks, drops: suiteDrops, mixed: M => suiteMixed(M, { steps: 40 }) };
+const SUITES = { steps: suiteSteps, rules: suiteRules, refusals: suiteRefusals, blocks: suiteBlocks, drops: suiteDrops, mixed: M => suiteMixed(M, { steps: 40 }) };
 test('blocks only: the block log\'s nulls, paint, roots, epochs and colours, op for op', () => suiteBlocks(core));
 test('drops only: the scene log\'s nulls, paint, roots, placements and colours', () => suiteDrops(core));
 test('mixed histories against a dense twin: ops, roots, colours at lod 0 and the coarse rule, replay', t => {
@@ -530,6 +563,7 @@ test('mixed histories against a dense twin: ops, roots, colours at lod 0 and the
 });
 test('the follower\'s rules: gaps throw, the mixed epoch trap rebuilds, worlds never start over', () => suiteRules(core));
 test('refusals: a storeView, a second store either way, a bad colour, a lying skin', () => suiteRefusals(core));
+test('a drop in steps is the drop, and refuses a log that moved between its steps', () => suiteSteps(core));
 
 /* Each mutant: [file, name, the text, what replaces it]. */
 const MUTANTS = [
@@ -539,7 +573,9 @@ const MUTANTS = [
   ['log', 'block: a no-op is an op', 'if (out === root) return null;', ''],
   ['log', 'block: a break paints its block', 'const paint = colour === BREAK ? [] : [{ level, X, Y, Z }];', 'const paint = [{ level, X, Y, Z }];'],
   ['log', 'drop: off the world is an op', 'if (!paint.length) return null;', ''],
-  ['log', 'drop: on the first root', 'bakeScene(store, roots[n], D, [p])', 'bakeScene(store, roots[0], D, [p])'],
+  ['log', 'drop: on the first root', 'bakeSteps(store, roots[n], D, [p])', 'bakeSteps(store, roots[0], D, [p])'],
+  ['log', 'steps: the log moving unnoticed', 'if (n !== was[0] || top !== was[1] || epoch !== was[2]) throw', 'if (false) throw'],
+  ['log', 'steps: an undo and a redo unnoticed', 'top !== was[1] || epoch !== was[2]) throw', 'top !== was[1]) throw'],
   ['log', 'guard: a second store let in', 'if (parent && store !== parent) throw', 'if (false) throw'],
   ['log', 'delta: by count alone', 'const from = seenEpoch === epoch ? seen : 0;', 'const from = seen;'],
   ['log', 'delta: every world every time', 'worlds: worlds.slice(seenWorlds).map(', 'worlds: worlds.slice(0).map('],
