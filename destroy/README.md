@@ -191,26 +191,33 @@ there is nothing to load.
 
 ## Measured
 
-M2 Max, Node 22, `node` on the cores (the page's numbers are from headless
-Chrome on the GPU at 1280 × 760, where it holds 55–60 fps).
+M2 Max, Node 22, `node destroy/measure.mjs` on the cores (~3 s; the page's
+numbers are from headless Chrome on the GPU at 1280 × 760, where it holds
+55–60 fps). Last run 2026-11-23, after the build began to stream.
 
 | arena | voxels | build | mesh, all chunks | instances | grid |
 |---|---|---|---|---|---|
-| 256 × 192 × 256 | 1,971,286 | 541 ms | 149 ms | 226,798 | 25 MB |
-| 384 × 192 × 384 (default) | 4,045,328 | 334 ms | 221 ms | 352,944 | 57 MB |
-| 512 × 192 × 512 | 6,797,840 | 320 ms | 267 ms | 479,408 | 101 MB |
+| 256 × 192 × 256 | 1,971,286 | 559 ms | 152 ms | 226,798 | 25 MB |
+| 384 × 192 × 384 (default) | 4,045,328 | 315 ms | 239 ms | 352,944 | 57 MB |
+| 512 × 192 × 512 | 6,797,840 | 331 ms | 279 ms | 479,408 | 101 MB |
 
 (The 256 build is slower because the math shapes it draws first are bigger
 fractals: the layout's seed walks the deck the same way, and R is hashed
 within the room.)
 
-Blasts on the default arena's biggest specimen (a 64³ one, ~25% solid):
+Blasts on the default arena's biggest specimen (specimen 2, R 32 at ×2, a
+64³ box 48% solid), where a ray from 60 voxels in front meets its face 0.4 of
+the way up; settled is the arena's clock at 60 Hz, mass checked every step:
 
 | shot | carved | bodies | carve + burst + loose | settled | worst step |
 |---|---|---|---|---|---|
-| rocket, r 7 | 376 | 75 | 4.4 ms | 3.0 s | 1.1 ms |
-| big rocket, r 12.6 | 4,171 | 326 | 16 ms | 2.9 s | 4.1 ms |
-| plasma, r 2.5 | 13 | 13 drops | 0.6 ms | 5.0 s (they flow) | 0.2 ms |
+| rocket, r 7 | 820 | 169 | 6.6 ms | 2.8 s | 2.7 ms |
+| big rocket, r 12.6 | 4,027 | 327 | 16 ms | 3.5 s | 5.2 ms |
+| plasma, r 2.5 | 47 | 47 drops | 0.8 ms | 5.0 s (they flow) | 0.3 ms |
+
+The voxel counts are what they were before the streaming build: the same
+things are made, placed biggest first. The blast rows moved because the
+target did (the old ones hit a 64³ specimen about 25% solid).
 
 ## Traps hit
 
@@ -293,6 +300,11 @@ Blasts on the default arena's biggest specimen (a 64³ one, ~25% solid):
 - `node destroy/test/browser/shots.mjs [outdir]` (~20 s) screenshots the
   default arena into `destroy/images/`: the opening, a rocket's blast, debris
   in flight, the rubble settled, the plasma's melt, the slag.
+- `node destroy/measure.mjs` (~3 s) prints the Measured tables above as
+  markdown: each arena size built and meshed, then three shots at the
+  default arena's biggest specimen by a copy of the page's `explode()`,
+  run until every body has baked, the mass checked every step. It measures
+  times, so **run it on an idle machine**.
 
 ## Open questions
 
