@@ -14,10 +14,19 @@
    time on the arena's clock, "worst step" the longest single step. A change
    to explode() doesn't reach this copy.
 
+   The save rows (README, "Saving an arena") save each size as built with
+   file-core's writeArena (the shape, the words, vdag-core's write), read it
+   back with readVdag and open it with arenaOfWorld, which must give the
+   grid back cell for cell. The page runs both in file-worker.js.
+
    It measures times, so run it on an idle machine. */
 import { buildArena, arenaDesc } from './content-core.js';
 import { meshChunk, raycast, blast, looseAround, detach, mixCell } from './arena-core.js';
 import { createDebris, stepDebris, burst, pushBodies, makeBody, addBody } from './debris-core.js';
+import { arenaShape, arenaWords, writeArena, arenaOfWorld } from './file-core.js';
+import { readVdag } from '../vdag-core.js';
+import { colourOf } from '../colours.js';
+import { storeView, createCounts } from '../dag-core.js';
 
 const fmt = n => Math.round(n).toLocaleString('en-US');
 const ms = t => t < 10 ? `${t.toFixed(1)} ms` : `${Math.round(t)} ms`;
@@ -63,3 +72,14 @@ for (const [name, r, kind] of shots){
   console.log(`| ${name} | ${fmt(n)} | ${fmt(bodies)}${plasma ? ' drops' : ''} | ${ms(t1 - t0)} | ${(frames / 60).toFixed(1)} s | ${ms(worst)} |`);
 }
 console.log(`\nThe target: ${target}.`);
+
+console.log('\n| arena | D | nodes | file | shape + words | write, all of it | read + open |\n|---|---|---|---|---|---|---|');
+for (const size of [256, 384, 512]){
+  const { A } = buildArena(arenaDesc({ size }));
+  const t0 = performance.now(), { store, root, D } = arenaShape(A); arenaWords(A, store, root, D);
+  const t1 = performance.now(), bytes = await writeArena(A), t2 = performance.now();
+  const { worlds: [w] } = await readVdag(bytes, { colourOf }), view = storeView({ keys: w.keys }), counts = createCounts(view);
+  const back = arenaOfWorld({ store: view, counts, root: w.root, D: w.D, name: w.name }, colourOf(w.colour, { store: view, counts, D: w.D })).A, t3 = performance.now();
+  for (let i = 0; i < A.cells.length; i++) if (A.cells[i] !== back.cells[i]) throw new Error(`the ${size} arena came back different at cell ${i}`);
+  console.log(`| ${size} × ${A.Y} × ${size} | ${w.D} | ${fmt(w.nodes)} | ${(bytes.length / 1048576).toFixed(1)} MB | ${ms(t1 - t0)} | ${ms(t2 - t1)} | ${ms(t3 - t2)} |`);
+}
