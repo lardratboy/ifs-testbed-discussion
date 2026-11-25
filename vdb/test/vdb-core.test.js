@@ -8,6 +8,15 @@
    are, the leaf count, the transform at four points, the metadata). Every
    one must be what the reader says, ===.
 
+   OpenVDB 14 (Homebrew's, through openvdb-tool.cpp) wrote file format 225's
+   half grids and the point data grids: every point's voxel-space position,
+   every attribute's values, the groups, the strings, the leaves' offsets
+   and masks, and the world positions must be OpenVDB's, and between them
+   the files must hold the shapes the reader takes apart (several pages, a
+   stored page, one Blosc padded, an array uniform in some leaves and not
+   others, every codec). Every unit vector code against OpenVDB's unpack,
+   by hash.
+
    Then against vdb-fixture.js's writer, for what those files don't hold:
    zlib, Blosc chunks of every shape, raw chunks behind a negative size,
    every readCompressedValues code (0–6, each written on purpose and seen
@@ -23,13 +32,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
 import { writeVdb, expect, written, toHalf } from './vdb-fixture.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), CORE = join(HERE, '..', 'vdb-core.js'), FIX = join(HERE, 'fixtures');
 const R0 = await import(process.env.VDB_CORE ?? CORE);
-export const REAL = ['pyvdb-grids.vdb', 'blender-smoke-blosc.vdb', 'blender-smoke-zip.vdb', 'blender-smoke-none.vdb'];
+export const REAL = ['pyvdb-grids.vdb', 'blender-smoke-blosc.vdb', 'blender-smoke-zip.vdb', 'blender-smoke-none.vdb', 'ovdb14-grids.vdb'];
+// Point data grids OpenVDB 14 wrote (openvdb-tool.cpp): Blosc, zlib and none; the last two hold the same grids, one dump.
+export const POINTS = [['ovdb-points.vdb', 'ovdb-points.vdb'], ['ovdb-points-zip.vdb', 'ovdb-points-small'], ['ovdb-points-none.vdb', 'ovdb-points-small']];
+const dumpOf = name => JSON.parse(gunzipSync(readFileSync(join(FIX, name + '.dump.json.gz'))));
 
 function rng(seed){ let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) >>> 0; let x = s; x = Math.imul(x ^ x >>> 15, x | 1); x ^= x + Math.imul(x ^ x >>> 7, x | 61); return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
 
@@ -111,6 +124,93 @@ async function realChecks(R){
   }
 }
 test('reader: every voxel, tile and transform of files OpenVDB wrote, as OpenVDB reads them', () => realChecks(R0));
+
+/* ---- point data grids ------------------------------------------------------------------ */
+const b64 = (s, T) => { const b = Buffer.from(s, 'base64'); return new T(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); };
+async function pointChecks(R){
+  const seen = { paged: 0, stored: 0, padded: 0, mixedUniform: 0, codecs: new Set(), strided: 0 };
+  for (const [f, dn] of POINTS){
+    const bytes = new Uint8Array(readFileSync(join(FIX, f))), src = R.bytesSource(bytes), dump = dumpOf(dn);
+    const file = await R.inspectVdb(src);
+    assert.equal(file.version, 225, `${f}: file format`);
+    assert.deepEqual(file.library, dump.library, `${f}: the library version`);
+    assert.equal(file.grids.length, dump.grids.length, `${f}: grids`);
+    for (const d of dump.grids){
+      const info = file.grids.find(g => g.name === d.name), what = `${f} ${d.name}`;
+      assert.ok(info?.points, `${what}: a point grid`);
+      assert.equal(info.why, null, `${what}: ${info.why}`);
+      for (const [k, v] of Object.entries(d.meta)) assert.deepEqual(info.meta[k], v, `${what}: metadata ${k}`);
+      await assert.rejects(R.readGrid(src, file, info), /readPoints/, `${what}: readGrid refuses it`);
+      const t = await R.readPoints(src, file, info);
+      assert.equal(t.leafCount, d.leafCount, `${what}: leaves`);
+      assert.equal(t.count, d.points, `${what}: points`);
+      // Leaves in file order (OpenVDB's leaf iterator's): origin, mask, offsets.
+      d.leaves.forEach((L, j) => {
+        assert.deepEqual([...t.leafOrigin.subarray(3 * j, 3 * j + 3)], L.origin, `${what}: leaf ${j}'s origin`);
+        const act = Buffer.from(L.active, 'base64'), off = b64(L.offsets, Uint32Array);
+        for (let i = 0; i < 512; i++){
+          if (((t.leafMask[16 * j + (i >> 5)] >>> (i & 31)) & 1) !== ((act[i >> 3] >> (i & 7)) & 1)) assert.fail(`${what}: leaf ${j} voxel ${i}'s active bit`);
+          if (t.offsets[512 * j + i] !== off[i]) assert.fail(`${what}: leaf ${j} voxel ${i}'s offset ${t.offsets[512 * j + i]}, not ${off[i]}`);
+        }
+      });
+      const vp = b64(d.voxelPositions, Float32Array);
+      for (let i = 0; i < vp.length; i++) if (!Object.is(vp[i], t.position[i])) assert.fail(`${what}: position ${i / 3 | 0}[${i % 3}] is ${t.position[i]}, not ${vp[i]}`);
+      // Each point's voxel from the offsets, counted the plain way.
+      for (let j = 0, k = 0; j < t.leafCount; j++) for (let i = 0; i < 512; i++){
+        const end = t.offsets[512 * j + i], o = t.leafOrigin.subarray(3 * j, 3 * j + 3);
+        for (let p = i ? t.offsets[512 * j + i - 1] : 0; p < end; p++, k++){
+          const want = [o[0] + (i >> 6), o[1] + (i >> 3 & 7), o[2] + (i & 7)];
+          for (let a = 0; a < 3; a++) if (t.voxel[3 * k + a] !== want[a]) assert.fail(`${what}: point ${k}'s voxel`);
+        }
+      }
+      if (d.worldPositions){
+        const W = b64(d.worldPositions, Float64Array), out = [0, 0, 0];
+        for (let k = 0; k < t.count; k++){
+          R.worldOf(t, info.transform.matrix, k, out);
+          for (let a = 0; a < 3; a++) if (Math.abs(out[a] - W[3 * k + a]) > 1e-12 * (1 + Math.abs(W[3 * k + a]))) assert.fail(`${what}: point ${k}'s world ${out}, not ${[...W.subarray(3 * k, 3 * k + 3)]}`);
+        }
+      }
+      assert.deepEqual(t.attributes.map(a => a.name), d.attributes.map(a => a.name), `${what}: attributes in order`);
+      for (const A of d.attributes){
+        const a = t.attributes.find(x => x.name === A.name), aw = `${what} ${A.name}`;
+        assert.equal(a.valueType, A.valueType, `${aw}: type`); assert.equal(a.codec, A.codec, `${aw}: codec`); assert.equal(a.stride, A.stride, `${aw}: stride`);
+        assert.equal(a.why, null, `${aw}: ${a.why}`);
+        seen.codecs.add(`${A.valueType}/${A.codec}`);
+        if (A.stride > 1) seen.strided++;
+        if (A.strings){
+          for (let i = 0; i < A.strings.length; i++) if (a.strings[a.values[i]] !== A.strings[i]) assert.fail(`${aw}: point ${i} is "${a.strings[a.values[i]]}", not "${A.strings[i]}"`);
+          continue;
+        }
+        const want = b64(A.values, A.width === 'f64' ? Float64Array : A.width === 'i32' ? Int32Array : Float32Array);
+        assert.equal(a.values.length, want.length, `${aw}: values`);
+        for (let i = 0; i < want.length; i++) if (!Object.is(want[i], a.values[i])) assert.fail(`${aw}: value ${i} is ${a.values[i]}, not ${want[i]}`);
+      }
+      for (const G of d.groups){
+        const w = Buffer.from(G.members, 'base64'), m = t.groups.find(x => x.name === G.name)?.members;
+        assert.ok(m, `${what}: group ${G.name}`);
+        for (let i = 0; i < w.length; i++) if (w[i] !== m[i]) assert.fail(`${what}: point ${i} in group ${G.name}: ${m[i]}, not ${w[i]}`);
+      }
+      // Asked for one attribute: only it (and P) decoded, the rest walked over, the same values.
+      const some = await R.readPoints(src, file, info, { want: [t.attributes.at(-1).name] });
+      assert.deepEqual(some.attributes.map(a => a.decoded), t.attributes.map((a, i) => a.name === 'P' || i === t.attributes.length - 1), `${what}: want`);
+      assert.deepEqual([...some.attributes.at(-1).values], [...t.attributes.at(-1).values], `${what}: want's values`);
+      for (const p of t.pages) for (const [cs, us] of p){
+        if (cs < 0) seen.stored++;
+        if (cs > 0 && us >= 48 && us < 128) seen.padded++;
+      }
+      if (t.pages.some(p => p.length > 1)) seen.paged++;
+    }
+  }
+  // The leaves' own uniform flags aren't in the dump; a uniform page holds one value a leaf.
+  assert.ok(seen.paged && seen.stored && seen.padded && seen.strided, `the fixtures hold several pages, a stored one, a padded one and a stride: ${JSON.stringify({ ...seen, codecs: [...seen.codecs] })}`);
+  for (const c of ['vec3s/fxpt16', 'vec3s/fxpt8', 'vec3s/null', 'vec3s/trnc', 'vec3s/uvec', 'vec3s/ufxpt16', 'float/ufxpt8', 'float/null', 'double/null', 'vec3d/null', 'int32/null', 'int64/null', 'uint32/str', 'uint8/grp'])
+    assert.ok(seen.codecs.has(c), `a fixture holds ${c}`);
+  // Every unit vector code as OpenVDB unpacks it (65,536 × 3 float32), by hash.
+  const all = new Float32Array(3 * 65536);
+  for (let c = 0; c < 65536; c++) R.unpackUnitVec(c, all, 3 * c);
+  assert.equal(createHash('sha256').update(new Uint8Array(all.buffer)).digest('hex'), readFileSync(join(FIX, 'ovdb-uvec.sha256'), 'utf8').trim(), 'every unit vector code');
+}
+test('reader: every point, attribute and group of point grids OpenVDB wrote, as OpenVDB reads them', () => pointChecks(R0));
 
 /* ---- the writer's files ------------------------------------------------------------- */
 const half8 = r => Math.round((r() * 200 - 100) * 8) / 8;                 // exact in a half
@@ -224,6 +324,51 @@ async function writerChecks(R){
 }
 test('reader: the writer\'s files, every compression, code, type, map and node size', () => writerChecks(R0));
 
+/* Files before 222 (220, 221: one compression for the file, no metadata
+   byte, an internal node's tiles only where it has no child, a leaf's
+   origin and buffer count in its buffer, extra buffers ignored), and 225's
+   half grids. */
+async function oldChecks(R){
+  let files = 0;
+  // Six of the sixteen ways (each value of each, and each pair but one), on the grids with tiles at every level, a vector, other node sizes.
+  const WAYS = [[220, false, false, 0], [220, true, true, 2], [221, true, false, 0], [221, false, true, 2], [220, true, false, 2], [221, true, true, 0]];
+  for (const [version, zipped, half, aux] of WAYS){
+    const gs = grids(40 + files).filter(g => ['codes', 'dbl', 'v3s', 'i64', 'small', 'deep'].includes(g.name)).map((g, i) => ({ ...(half ? halved(g) : g), auxBuffers: aux, transform: MAPS[i % 5] }));
+    const bytes = writeVdb(gs, { version, zipped, seed: files + 1 }), src = R.bytesSource(bytes), file = await R.inspectVdb(src), what = `${version}${zipped ? ' zlib' : ''}${half ? ' half' : ''} ${aux} extra`;
+    files++;
+    assert.equal(file.version, version);
+    assert.equal(file.compression, zipped ? R.COMPRESS_ZIP : 0, `${what}: the file's compression`);
+    for (const g of gs){
+      const info = file.grids.find(x => x.name === g.name), t = await R.readGrid(src, file, info), want = expect(g), out = new Float64Array(t.comps);
+      assert.equal(info.compression, zipped ? R.COMPRESS_ZIP : 0, `${what}: ${g.name}'s compression is the file's`);
+      nodeOrigins(t, `${what}: ${g.name}`);
+      const pts = [];
+      for (const k of g.voxels.keys()){ const [x, y, z] = k.split(',').map(Number); pts.push([x, y, z], [x + 1, y, z - 1], [x - 3, y + 8, z]); }
+      for (const tl of g.tiles ?? []) pts.push(tl.origin, tl.origin.map(c => c + 1));
+      for (const p of pts){
+        const [vals, on] = want(...p), a = t.probe(...p, out);
+        assert.equal(a, on, `${what}: ${g.name} (${p}) active`);
+        for (let k = 0; k < t.comps; k++) if (!(out[k] === Math.fround(vals[k]) || out[k] === vals[k])) assert.fail(`${what}: ${g.name} (${p})[${k}] is ${out[k]}, not ${vals[k]}`);
+      }
+    }
+  }
+  // 225's half grid, every compression, its background and tiles two bytes too.
+  for (const v of VARIANTS){
+    const r = rng(5), voxels = new Map();
+    for (let i = 0; i < 400; i++) voxels.set([0, 1, 2].map(() => Math.floor(r() * 50 - 25)).join(','), { v: half8(r), on: r() < 0.7 });
+    const g = { name: 'h', value: 'half', ...v, voxels, background: 0.5, tiles: [{ level: 2, origin: [96, 0, 0], v: -2, on: true }, { level: 0, origin: [4096, 0, 0], v: 3, on: false }] };
+    const bytes = writeVdb([g], { version: 225 }), src = R.bytesSource(bytes), file = await R.inspectVdb(src), info = file.grids[0];
+    assert.equal(info.value, 'half'); assert.equal(info.half, false, 'a half grid isn\'t "saved as half"');
+    const t = await R.readGrid(src, file, info), want = expect(g), out = new Float64Array(1);
+    for (const p of [...voxels.keys()].map(k => k.split(',').map(Number)).concat([[96, 3, 4], [5000, 1, 1], [-900, 0, 0]])){
+      const [vals, on] = want(...p);
+      assert.equal(t.probe(...p, out), on, `half ${v.label} (${p}) active`);
+      assert.equal(out[0], vals[0], `half ${v.label} (${p})`);
+    }
+  }
+}
+test('reader: file formats 220 and 221, and 225\'s half grids', () => oldChecks(R0));
+
 /* ---- damage and refusals ------------------------------------------------------------ */
 async function readAll(R, bytes){
   const src = R.bytesSource(bytes), file = await R.inspectVdb(src);
@@ -244,13 +389,26 @@ async function damageChecks(R){
   }
   const head = (version, extra = []) => Uint8Array.from([0x20, 0x42, 0x44, 0x56, 0, 0, 0, 0, version & 255, version >> 8, 0, 0, ...extra]);
   await assert.rejects(R.inspectVdb(R.bytesSource(new TextEncoder().encode('not a vdb file at all, no'))), /not an OpenVDB file/);
-  await assert.rejects(R.inspectVdb(R.bytesSource(head(221, new Array(60).fill(0)))), /file format 221/);
-  // A point data grid and an unknown type are listed with why, not read.
-  const pts = writeVdb([{ name: 'pts', value: 'float', typeName: 'Tree_ptdataidx32_5_4_3', voxels: new Map() }, { name: 'odd', value: 'float', typeName: 'Tree_quat_5_4_3', voxels: new Map() }]);
+  await assert.rejects(R.inspectVdb(R.bytesSource(head(219, new Array(60).fill(0)))), /file format 219/);
+  // 64-bit point offsets and an unknown type are listed with why, not read; a volume isn't read as points.
+  const pts = writeVdb([{ name: 'pts', value: 'float', typeName: 'Tree_ptdataidx64_5_4_3', voxels: new Map() }, { name: 'odd', value: 'float', typeName: 'Tree_quat_5_4_3', voxels: new Map() }, { name: 'vol', value: 'float', voxels: new Map() }]);
   const pf = await R.inspectVdb(R.bytesSource(pts));
-  assert.match(pf.grids[0].why, /point data grid/);
+  assert.match(pf.grids[0].why, /64-bit offsets/);
   assert.match(pf.grids[1].why, /quat values/);
-  await assert.rejects(R.readGrid(R.bytesSource(pts), pf, pf.grids[0]), /point data grid/);
+  await assert.rejects(R.readGrid(R.bytesSource(pts), pf, pf.grids[0]), /64-bit/);
+  await assert.rejects(R.readPoints(R.bytesSource(pts), pf, pf.grids[2]), /not a point data grid/);
+  // A real point file: every truncation (a stride through it) and 200 changed bytes read or throw Damaged.
+  const pbytes = new Uint8Array(readFileSync(join(FIX, 'ovdb-points-zip.vdb'))), readPts = async b => {
+    const src = R.bytesSource(b), file = await R.inspectVdb(src);
+    for (const g of file.grids) if (g.points) await R.readPoints(src, file, g);
+  };
+  await readPts(pbytes);
+  for (let cut = 0; cut < pbytes.length; cut += cut < 1500 ? 7 : 997) await assert.rejects(readPts(pbytes.subarray(0, cut)), e => e instanceof R.Damaged, `a point file cut at ${cut}`);
+  for (let k = 0; k < 200; k++){
+    const d = pbytes.slice(), at = Math.floor(r() * d.length);
+    d[at] ^= 1 << Math.floor(r() * 8);
+    try { await readPts(d); } catch (e){ assert.ok(e instanceof R.Damaged, `a point file's byte ${at} flipped: ${e?.stack ?? e}`); }
+  }
   // An instance of a grid that isn't there.
   const orphan = writeVdb([{ name: 'lost', value: 'float', parent: 'nobody', voxels: new Map() }]);
   assert.match((await R.inspectVdb(R.bytesSource(orphan))).grids[0].why, /nobody/);
@@ -293,6 +451,32 @@ const MUTANTS = [
   ['the half suffix kept', "const half = type.endsWith('_HalfFloat'), t = half ? type.slice(0, -'_HalfFloat'.length) : type;", "const half = type.endsWith('_HalfFloat'), t = type;"],
   ['a grid\'s end not checked', "if (size == null && c.at !== info.endPos)", "if (false)"],
   ['an unknown metadata type believed', "default: return { unknown: type, bytes: n };", "default: return new TextDecoder().decode(b);"],
+  // Before 222.
+  ['the old header\'s compression byte unread', "const compression = version < MASK_COMPRESSION_VERSION ? (c.u8() !== 0 ? COMPRESS_ZIP : 0) : null;", "const compression = version < MASK_COMPRESSION_VERSION ? COMPRESS_ZIP : null;"],
+  ['old files read a metadata byte', "const meta = g.old ? NO_MASK_AND_ALL_VALS : c.i8();", "const meta = c.i8();"],
+  ['old internal nodes read every slot', "    if (!old) readValues(c, g, slots, node.valueMask, node.values, 0,", "    if (true) readValues(c, g, slots, node.valueMask, node.values, 0,"],
+  ['old tiles put in the first slots', "for (let i = 0, j = 0; i < slots; i++) if (!isOn(node.childMask, i)){", "for (let i = 0, j = 0; i < slots && j < free; i++) {"],
+  ['an old leaf\'s origin unread', "const o = [c.i32(), c.i32(), c.i32()];\n        if (o[0] !== lf.origin[0]", "const o = lf.origin;\n        if (o[0] !== lf.origin[0]"],
+  ['old extra buffers left in the stream', "buffers = c.i8();", "buffers = (c.i8(), 1);"],
+  // 225.
+  ['a half grid\'s values four bytes', "half:   { bytes: 2, comps: 1,", "half:   { bytes: 4, comps: 1,"],
+  // Point data grids.
+  ['fixed point positions not shifted', "shift = fx[1] === 'fxpt' ? 0.5 : 0", "shift = 0"],
+  ['8-bit fixed point over 65,535', "max = b === 1 ? 255 : 65535", "max = 65535"],
+  ['a unit vector\'s complement kept', "  if (x + y > 126){ x = 127 - x; y = 127 - y; }\n  out[at] = ", "  out[at] = "],
+  ['a unit vector\'s x and y signs swapped', "if (code & 0x8000) out[at] = -out[at];\n  if (code & 0x4000) out[at + 1] = -out[at + 1];", "if (code & 0x4000) out[at] = -out[at];\n  if (code & 0x8000) out[at + 1] = -out[at + 1];"],
+  ['a shared descriptor not kept', "if (header & 1) shared = d;", "if (header & 4) shared = d;"],
+  ['a page header for every array', "if (S.left === 0){", "if (true){"],
+  ['a stored page\'s size negative', "const us = cs > 0 ? c.i32() : -cs;", "const us = cs > 0 ? c.i32() : cs;"],
+  ['Blosc\'s padding taken as damage', "const size = inside === BLOSC_PAD && expect <= BLOSC_PAD ? BLOSC_PAD : expect;", "const size = expect;"],
+  ['a point\'s voxel x and z swapped', "voxel[3 * k] = o[0] + (i >> 6); voxel[3 * k + 1] = o[1] + (i >> 3 & 7); voxel[3 * k + 2] = o[2] + (i & 7);", "voxel[3 * k] = o[0] + (i & 7); voxel[3 * k + 1] = o[1] + (i >> 3 & 7); voxel[3 * k + 2] = o[2] + (i >> 6);"],
+  ['a uniform array read a value a point', "const e = m.uniform ? 0 : m.constant ? p * st + s : p,", "const e = m.constant ? p * st + s : p,"],
+  ['a stride ignored', "const e = m.uniform ? 0 : m.constant ? p * st + s : p,", "const e = m.uniform ? 0 : m.constant ? p + s : p,"],
+  ['a group a bit over', "members[i] = src[i] >> bit & 1;", "members[i] = src[i] >> (bit + 1 & 7) & 1;"],
+  ['strings not shifted by one', "table[1 + Number(k.slice(7))] = v;", "table[Number(k.slice(7))] = v;"],
+  ['a world position without its voxel', "const x = v[3 * k] + P[3 * k], y", "const x = P[3 * k], y"],
+  ['P only when asked for', "(S => n => S.has(n))(new Set([...want, 'P']))", "(S => n => S.has(n))(new Set(want))"],
+  ['a uniform plain array reads a Blosc flag', "const blosc = m.uniform ? 0 : c.u8();", "const blosc = c.u8();"],
 ];
 test('reader: every mutant of vdb-core.js is caught', { skip: !!process.env.VDB_CORE }, async t => {
   const src = readFileSync(CORE, 'utf8');
@@ -303,7 +487,7 @@ test('reader: every mutant of vdb-core.js is caught', { skip: !!process.env.VDB_
     try {
       const M = await import(`${file}?${k}`);
       let caught = null;
-      for (const run of [realChecks, writerChecks, damageChecks]){
+      for (const run of [realChecks, pointChecks, oldChecks, writerChecks, damageChecks]){
         try { await run(M); } catch (e){ caught = e; break; }
       }
       assert.ok(caught, `mutant ${name} survived`);
