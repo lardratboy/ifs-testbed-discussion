@@ -44,8 +44,8 @@ import { pngParts, pngPixels, concatBytes, parseGlb, glbImages, glbMesh, analyse
 // the script, and D = 12 minutes and over a gigabyte, so the page stops at 10.
 export const DEPTHS = [6, 7, 8, 9, 10];
 
-// The script's names: the file's name without .glb (or .ply), and a slug of it for the file.
-export const nameOf = fileName => fileName.replace(/^.*[\\/]/, '').replace(/\.(glb|ply)$/i, '');
+// The script's names: the file's name without .glb (or .ply, or .vox), and a slug of it for the file.
+export const nameOf = fileName => fileName.replace(/^.*[\\/]/, '').replace(/\.(glb|ply|vox)$/i, '');
 export const slugOf = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'asset';
 
 async function inflate(bytes){

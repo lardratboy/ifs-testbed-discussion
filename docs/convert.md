@@ -1,12 +1,12 @@
 # glb → vdag in the browser
 
-*Asked for 2026-11-14: "mesh-vdag.mjs with a UI", so making a world file from a game asset needs no Node. PLY files added 2026-11-18 (§PLY below).*
+*Asked for 2026-11-14: "mesh-vdag.mjs with a UI", so making a world file from a game asset needs no Node. PLY files added 2026-11-18 (§PLY below), MagicaVoxel's .vox 2026-11-25 (§VOX).*
 
 `convert/index.html` (serve the repo root with `npm run serve`, then open `http://localhost:8000/convert/`). Drop `.glb` files anywhere on the page or choose them. Tick the depths (D = 6 to 10; 8 and 10 by default, as the script's) and pick the colour: baked at six bits a channel (the script's default), at eight, or none (the shape alone, the script's `--bake=off`). Each depth comes back as its own `.vdag` file with a front-view picture, its voxels, nodes, words, size and build time, and a link to save it. "save all" saves every depth. The settings are kept per browser (localStorage) and apply to the files added next. "again" makes an asset over with the settings as they are now, "cancel" stops one, and × removes it from the list. Assets go one at a time, each in a worker of its own, so the page never freezes and cancelling is just ending the worker. Nothing leaves the machine.
 
 Open a file in the stream viewer by dropping it there, or with file → open… (`H` shows the panels).
 
-The page takes `.ply` files too, point clouds and meshes: see [PLY](#ply) below.
+The page takes `.ply` files too, point clouds and meshes: see [PLY](#ply) below. And MagicaVoxel's `.vox` models and scenes: see [VOX](#vox).
 
 ## The same files as the script
 
@@ -336,3 +336,97 @@ The test holds it as the mesh was held. The fixture's box with two textures, its
 6. **Mesh colour on its own?** The triangle bake stays the default. Should a mesh of more than, say, 500K triangles with vertex colours pick "from its vertices" itself, saying so?
 
 [BPT: I am fine with how things are let's leave it as is ]
+
+## VOX
+
+*Asked for 2026-11-25: "I would like to add .vox file support to ./convert/, the model format is pretty straight forward".*
+
+Drop or pick `.vox` files on the same page. A `.vox` is voxels already, so nothing is voxelized: the page reads the voxels, places every copy the scene shows, and writes each depth. The code is `convert/vox-core.js` (pure, run in the same worker), the page's VOX row is one box, and the tests are `test/vox-core.test.js` and four more steps in `test/browser/convert.test.js`.
+
+### What's read
+
+The format's own notes ([MagicaVoxel-file-format-vox.txt](https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox.txt) and [-vox-extension.txt](https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox-extension.txt)) are all the reader follows. The file is `VOX `, a version (150, or 200 since MagicaVoxel 0.99.7), then a `MAIN` chunk whose children are everything else:
+
+- **`SIZE` and `XYZI`**, a pair a model: its size (each side 1 to 256) and its voxels, four bytes each (x, y, z, palette index). z is up.
+- **`RGBA`**, the palette: entry i is index i + 1 (the notes' own warning). A file without one uses the notes' default palette, written out in `vox-core.js`; the test builds it again from what it is (a 6³ colour cube without black, then ramps of red, green, blue and grey).
+- **The scene graph** (`nTRN`, `nGRP`, `nSHP`): transforms, groups and shapes from node 0, each transform a rotation byte (`_r`) and a translation (`_t`). The rotation byte is any of the 48 signed permutations, mirrors included.
+- **`LAYR`** (for hidden layers) and **`MATL`** (only to say which colours are glass, metal or light).
+- Everything else (`IMAP`, `NOTE`, `rOBJ`, `rCAM`, `MATT`, anything newer) is skipped by its length. `IMAP` only reorders the palette as MagicaVoxel shows it, and the indices with it, so a voxel's colour is the `RGBA` chunk's either way.
+
+One thing the notes leave out is **where a model sits under its transform**. I read how opengametools' `ogt_vox.h` (public domain / MIT) does it, and took only the convention, no code. A model's pivot is floor(size / 2), and `_r`'s rows are the rows of R acting on column vectors. So model voxel v lands at R·(v + ½ − pivot) + t − ½. `placeOf` works it doubled, so every term is an integer.
+
+A file is outside input. Every count and length is checked against what's left before it's read, a chunk must fit inside `MAIN` (so a file cut short anywhere is damaged), and a dictionary's keys go in a `Map` (a key named `__proto__` is only a key). A scene that loops is refused. So is one that multiplies: groups sharing subtrees can name 2^24 copies in a few hundred bytes, so the walk stops at 2^20 steps.
+
+### What a depth means
+
+This was my decision, and it's question 1 below. **A depth scales the model by a power of two, so its voxels stay cubes.** F is the least depth whose cube holds the model one voxel a voxel (a 13 × 9 × 11 model has F = 4, a 256³ one F = 8). Depth D is then the model at 2^(D − F) world voxels a `.vox` voxel:
+
+- **past F**, each voxel is a cube of 2^(D − F) a side;
+- **at F**, a voxel is a voxel;
+- **below F** (a model wider than the depth), a world voxel is a cell of 2^(F − D) voxels a side. It's solid if any voxel in it is, which is the viewer's own coarse lods' rule. Its colour is the mean of the voxels in it that show (a face to air), or of all of them if none shows, as a coarse lod's colour is the mean of its skin.
+
+The other formats fit 92% of the side at any factor. That would cut pixel art's voxels into uneven runs, two world voxels wide here and three there.
+
+**Native** (the VOX row's box, on by default) adds one world voxel a `.vox` voxel at max(6, F). That's the model at its own size, for dropping into a world. It's named as vdb/'s native worlds are: `<name> (native, D = …)` in `<slug>-native-d<D>.vdag`. When a depth asked for is the native world (D = F, at least 6), it's written once, as native, with a note. With native ticked, a `.vox` needs no depth ticked. A model whose native depth is past 10 (a scene more than 1,024 wide) gets a note, and its depths are still written in cells.
+
+**Where it sits.** z is up in MagicaVoxel and y here, so (x, y, z) turns to (x, z, −y), as vdb/'s Blender caches do: a rotation, no mirror. An F drawn in MagicaVoxel reads as an F in the page's picture, upright. The cells line up with the low corner of the model's voxels, so a model drawn from its grid's corner keeps its own cells when halved. The model is centred in x and z and stands 4% of the side off the floor if there's room, like the other formats. If there isn't, it stands as high as fits. So a model that fills its depth exactly (a 256³ model at D = 8) sits at 0, where the other formats' rule would have sent it to D = 9.
+
+### The scene
+
+- **Copies**: each shape under its transforms, composed down from node 0, in the order the graph lists them. Where two copies overlap, the later one's voxel wins, as does a later voxel in one model's list. The overlaps are counted in a note.
+- **Hidden** objects (a transform's `_hidden`) and objects on hidden layers are left out, as MagicaVoxel leaves them out of its render (question 3).
+- **Animation**: a transform's base pose if MagicaVoxel stored one apart (`_frm_r`, `_frm_t`), else its first frame. A shape's first model. A file from before the scene graph with several models (0.98's animation frames under `PACK`) is its first model. Each is noted (question 4).
+- **Materials**: glass, metal, light and the rest keep their colour alone, with a note naming them when the scene uses one.
+- Voxels past their model's size, and voxels of index 0 (no voxel), are dropped and noted.
+- At most 2^24 voxels placed, copies counted. The merge keeps a hash table of twice that many slots, 300 MB at the limit, which is a 256³ model solid to its core. Past it the file is refused before anything is allocated.
+
+Then it's the other converters' road: each depth's skin is every voxel with a face to air (vdb/'s `skinOf`), its words are one a skin voxel in rank order (palette colours, written at six bits unless eight are asked for), and convert-core's `finishDepth` writes the file, reads it back and draws the picture. A depth past F is the model at F made in a store of its own, then every node moved up the levels (`scaleUp`), so a ×32 world costs what the model costs plus its skin.
+
+### What it costs
+
+Measured in Node on this machine, 2026-11-25. The page's worker runs the same code. There are no real `.vox` files here, so there are two made ones:
+
+| model | file | voxels | depth | scale | world voxels | skin | nodes | file | time |
+| --- | --- | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| a lumpy blob, 100 × 40 × 70 | 0.5 MB | 118,299 | D = 6 | cells of 2³ | 16,591 | 3,613 | 416 | 10 KB | |
+| | | | D = 7, native | a voxel a voxel | 118,299 | 27,715 | 1,440 | 29 KB | 0.18 s both |
+| | | | D = 8 | each voxel 2³ | 946,392 | 126,768 | 1,441 | 53 KB | 0.18 s |
+| | | | D = 10 | each voxel 8³ | 60.6 million | 2.27 million | 1,443 | 114 KB | 1.1 s |
+| a ball, 256³, solid to its core | 35 MB | 8.78 million | D = 6 | cells of 4³ | 144,368 | 10,848 | 1,067 | 11 KB | |
+| | | | D = 8, native | a voxel a voxel | 8.78 million | 170,280 | 12,889 | 115 KB | 2.7 s both |
+| | | | D = 10 | each voxel 4³ | 562 million | 4.26 million | 12,891 | 157 KB | 4.1 s |
+
+- **Scaling up is nearly free in nodes**: ×8 adds three nodes, one a level, since `scaleUp` only moves the tree. What it costs is the skin and its words, which grow with the surface. That's a fourfold surface every depth, 2.3 million words for the blob at D = 10, most of a second in `skinOf`.
+- **The ball** is about the worst a page should see: a 256³ model full to its core, half the merge's limit. Reading and merging take about 1.2 s and sorting its voxels into each depth's cells about 0.9 s. The first version merged through the hash alone and took 7.7 s and half a GB, so the merge uses a byte a place when the copies' box is at most 2^27 places. That's every model and most scenes (a 256³ model is 16 MB). The hash is kept for scenes spread wide.
+- **Files are small**: palette art is runs of a few colours, so the six-bit words gzip well, and a ×8 world's file is only twice its native one's.
+
+### Tests
+
+- **`test/vox-core.test.js`** (~8 s). The files are `test/vox-fixture.js`'s, a writer of the format from its notes that shares nothing with the reader. No MagicaVoxel file is committed: none was at hand, and the writer makes every chunk the reader reads, in any order.
+  - **The reader** against the values written. The palette is checked entry by entry (entry i is index i + 1), and the default palette against one built from what it is. A file with its chunks in another order, with `IMAP` and an unknown chunk among them, makes the same file byte for byte.
+  - **The rotation byte**: the notes' own example, all 48 matrices written by the fixture's encoder and read back, every other byte refused, and bit 7 ignored.
+  - **The scene**: a lopsided model and an odd one in four copies (as drawn, a quarter turn, a mirror, and a copy in a turned group), one hidden object and one on a hidden layer, an animated transform and shape, and the base pose. The copies must be the list the fixture says it wrote. `placeOf` is checked against float arithmetic, R·(v + ½ − ⌊s/2⌋) + t − ½, for all 48 turns on odd and even sides.
+  - **Every depth against a dense oracle of its own**. The oracle places the voxels by that float arithmetic, a later copy over an earlier, and cuts the cells by `Math.floor` and `Math.ceil`. The world is a dense grid made a DAG by `fromDense`, so the same voxels are the same id. The skin is a face test on the grid. Every word is its cell's mean of shown voxels (else all), in a Morton order made bit by bit. The lopsided model is checked at cells of 8, 4 and 2, native, and ×2 to ×8. The scene is checked at native and ×2, and a 100 × 40 × 70 blob in cells of 2, native, and ×2. Each file is read back into a store of its own and held the same way, at eight bits word for word.
+  - **What's noted and what's refused**: dropped voxels and overlaps, materials, an old file on the default palette, an unknown version, bytes after `MAIN`, a native depth past 10, the depths' and bits' limits, 22 kinds of damage by name, a scene that multiplies, too many voxels, every truncation of the scene file, and 400 randomly damaged files (each must read, or fail as damaged, and nothing else).
+  - **Which way up and which face front, in the page's own picture.** An F is drawn in MagicaVoxel's x–z plane, two voxels thick, its front layer (y = 0, the face MagicaVoxel's default camera sees: x right, y into the screen, z up) red and its back layer blue. Its native picture must be exactly the F's lit pixels, upright and not mirrored, and red. The oracle above states the same turn as the code, so it can't tell a mirror from a rotation; the picture can. This began as a screenshot by hand.
+  - **The two tables**: the grid and the hash give the same voxels, colours, shown flags and notes on the scene, the messy file, the blob and a scene 2,000 wide, and the switch sits exactly at `denseMax`.
+  - Then **29 mutants of vox-core.js's text** (the ply-core way, written in `convert/.vox-mutants-*` and removed after), each caught. They are: the palette's offset and channels; the pivot, its half voxel and R transposed; the rotation byte's bits and signs; a group's transform, its translation unturned, hidden objects and layers, the last frame, the base pose and the last model; an earlier copy over a later, in the grid and in the hash; the hash skipping place 0; every scene through the hash; colour 0 kept; inside voxels counted as shown; y unflipped (the mirror, which the picture catches), y and z swapped, no floor; cells rounded down; every voxel's colour, shown or not; a solid leaf not scaled; the fit one too deep; native below 6; native written twice. Two first tries were equivalent and were replaced: the hash's `has` as any occupied slot's (a probe only stops at its key or an empty slot), and every scene through the hash, which only changed speed until `mergeVoxels` said which table it used.
+- **`test/browser/convert.test.js`** adds four steps, each held to Node's `convertVox` bytes:
+  - the scene file picked at D = 6 and 7 with native, so D = 6 is written once, as native. Its line, notes, status and cards are checked.
+  - two files dropped with no depth ticked, native alone. One is an old file, version 150, frames as models, on the default palette.
+  - one with native off and no colour.
+  - a `.vox` with neither a depth nor native, refused. The native box is checked across a reload.
+
+  Then **9 more page mutants** (33 in all), each caught: a `.vox` not taken, sent as a `.glb`, native not sent, native always on, native not enough for a `.vox` or enough for any file, the saved box not read, its line written as a `.glb`'s, and the native card unnamed. Two existing mutants' text moved with the page (the file filter and the depth check).
+
+### Questions (2026-11-25)
+
+1. **What should a depth mean for a `.vox`?** As built, D scales the model by 2^(D − F), so a 64³ model at D = 10 is each voxel a 16³ cube. The other ways are: the model at its own size in a bigger cube (every depth past F native, with empty room round it); or the other formats' 92% fit at any factor, which breaks the voxels into uneven runs.
+
+2. **Native on by default?** It's on, so every `.vox` also gives its true-size world (usually D = 6 or 7, a few KB).
+
+3. **Hidden objects and layers**: left out as now (MagicaVoxel doesn't render them), or kept, perhaps as a setting? Artists often keep reference objects on a hidden layer.
+
+4. **Animation**: the first frame as now, or every frame a world in one file? A `.vdag` holds several worlds, and the viewer's shelf opens each, so a flipbook is one file.
+
+5. **Scenes past 1,024**: their native depth is 11 or more, past the page's 10. The keys are 30 bits now. Should native go to D = 12 for big scenes, as the stream viewer's worlds do?

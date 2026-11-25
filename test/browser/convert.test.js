@@ -17,7 +17,12 @@
    sphere coloured from its vertices, each Node's bytes for those settings,
    and the row's settings across a reload. And on its own, a 130 MB ASCII
    cloud: done, with progress shown while it's read, the page's thread never
-   stalled, Node's bytes.
+   stalled, Node's bytes. A .vox (convert.md §VOX, 2026-11-25): a scene
+   picked (two models, four copies, its native depth one of the depths
+   asked for, so written once), two dropped with no depth ticked (native
+   alone; one an old file on the default palette), one with native off and
+   no colour, a .vox refused with neither, each Node's convertVox bytes, and
+   the native box across a reload.
 
    Then mutants of the page's wiring (CONVERT_MUTANTS), each a copy written
    beside it as convert/mutant-convert-<k>.html (gitignored), which the same
@@ -33,6 +38,8 @@ import { findChrome, serveStatic, launchChrome, REPO_ROOT } from './harness.js';
 import { convertGlb, convertPly } from '../../convert/convert-core.js';
 import { fixtureGlb, png, rgbaTexture } from '../glb-fixture.js';
 import { cloud, mesh, bigCloud, splat, texturedMesh, boxTextures, sphereMesh } from '../ply-fixture.js';
+import { convertVox } from '../../convert/vox-core.js';
+import { oneModel, sceneFile, oldFile } from '../vox-fixture.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -46,6 +53,7 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'convert-page-'));
   writeFileSync(join(dir, 'fixture-box.glb'), fixtureGlb());
   writeFileSync(join(dir, 'cloud scan.ply'), cloud('le'));
+  writeFileSync(join(dir, 'castle scene.vox'), sceneFile());
   PNG.bytes = png(16, 16, 6, rgbaTexture(16, 16));
   server = await serveStatic();
   browser = await launchChrome(chrome);
@@ -72,6 +80,9 @@ async function setColour(s, v){
 }
 async function setControl(s, id, v){
   await s.evaluate(`(() => { const c = document.getElementById('${id}'); c.value = '${v}'; c.dispatchEvent(new Event('change')); return true; })()`);
+}
+async function setCheck(s, id, on){
+  await s.evaluate(`(() => { const c = document.getElementById('${id}'); if (c.checked !== ${on}) c.click(); return true; })()`);
 }
 async function drop(s, files){
   await s.evaluate(`(() => {
@@ -235,14 +246,57 @@ async function drive(s, page){
   assert.equal(j.state, 'done', `the sphere: ${j.state} ${j.error ?? ''}`);
   assert.match(await lastAbout(s), /vertex colours, coloured from its vertices$/);
   await expectSame(s, 7, await convertPly(chunked(sphereMesh('le', 40)), { name: 'ball', depths: [6], meshColour: 'vertices' }), 'the sphere from its vertices');
+
+  // 13. A .vox scene picked: D = 6 and 7, eight bits, and native, which is D = 6: written once.
+  await setDepths(s, [6, 7]); await setColour(s, '8'); await setCheck(s, 'voxNative', true);
+  await pick(s, join(dir, 'castle scene.vox'));
+  await s.waitFor(`__convert.jobs().length === 9 || [...document.querySelectorAll('#jobs .status.bad')].some(e => e.textContent.includes('castle scene'))`, { timeout: 30000, label: 'the scene taken' });
+  assert.equal((await jobs(s)).length, 9, 'the .vox wasn\'t taken');
+  j = await settled(s, 9, 'the picked scene');
+  assert.equal(j.state, 'done', `the picked scene: ${j.state} ${j.error ?? ''}`);
+  const scene = await convertVox(sceneFile(), { name: 'castle scene', depths: [6, 7], bits: 8 }), sa = scene.asset;
+  assert.deepEqual(j.worlds.map(w => [w.file, w.native, w.scale]), [['castle-scene-d7.vdag', false, 1], ['castle-scene-native-d6.vdag', true, 0]]);
+  assert.equal(await lastAbout(s), `a MagicaVoxel model (.vox 200): ${sa.voxels} voxels in 2 models, 4 copies, ${sa.size.join(' × ')} · native at D = 6`);
+  assert.equal(j.notes, sa.notes.join(' · '));
+  assert.match(j.notes, /written once, as native/);
+  assert.match(j.status, /^done in .* · baked, 8 bits$/);
+  const cards = await s.evaluate(`[...[...document.querySelectorAll('.job')].at(-1).querySelectorAll('.world')].map(c => [c.querySelector('.d').textContent, c.querySelector('.facts').textContent.split('\\n')[1]])`);
+  assert.deepEqual(cards, [['D = 7', 'each voxel 2³'], ['native, D = 6', 'a voxel a voxel']]);
+  await expectSame(s, 8, scene, 'the picked scene');
+
+  // 14. Two dropped with no depth ticked: native alone. One is an old file, frames as models, the default palette.
+  await setDepths(s, []); await setColour(s, '6');
+  await drop(s, [['knight.vox', b64(oneModel())], ['old frames.vox', b64(oldFile())]]);
+  await s.waitFor(`__convert.jobs().length === 11 || [...document.querySelectorAll('#jobs .status.bad')].some(e => /pick at least one depth/.test(e.textContent))`, { timeout: 30000, label: 'the pair taken' });
+  assert.equal((await jobs(s)).length, 11, 'native alone wasn\'t enough for a .vox');
+  j = await settled(s, 11, 'the dropped pair of .vox');
+  const both = await jobs(s);
+  assert.deepEqual(both.slice(9).map(j => [j.state, j.worlds.map(w => w.file)]), [['done', ['knight-native-d6.vdag']], ['done', ['old-frames-native-d6.vdag']]]);
+  assert.match(both[9].status, /^done in /);
+  assert.equal(await lastAbout(s), 'a MagicaVoxel model (.vox 150): 112 voxels in 2 models, 1 copy, 6 × 6 × 6 · native at D = 6 · the default palette');
+  assert.match(j.notes, /the first alone \(older files kept animation frames as models\)/);
+  await expectSame(s, 9, await convertVox(oneModel(), { name: 'knight', depths: [] }), 'the dropped knight');
+  await expectSame(s, 10, await convertVox(oldFile(), { name: 'old frames', depths: [] }), 'the old file');
+
+  // 15. Native off and no colour: D = 6 alone, the shape. Native off with no depth is refused.
+  await setDepths(s, [6]); await setColour(s, '0'); await setCheck(s, 'voxNative', false);
+  await drop(s, [['plain.vox', b64(oneModel())]]);
+  j = await settled(s, 12, 'the plain .vox');
+  assert.deepEqual([j.state, j.voxNative, j.bake, j.worlds.map(w => [w.file, w.scale])], ['done', false, false, [['plain-d6.vdag', 2]]]);
+  assert.match(j.status, /^done in .* · no colour$/);
+  await expectSame(s, 11, await convertVox(oneModel(), { name: 'plain', depths: [6], native: false, bake: false }), 'the plain .vox');
+  await setDepths(s, []);
+  await drop(s, [['plain.vox', b64(oneModel())]]);
+  await sleep(300);
+  assert.equal((await jobs(s)).length, 12, 'a .vox was queued with no depth and no native');
   await setDepths(s, [6]); await setColour(s, '0'); await setControl(s, 'opacity', '0.45');
 
   // 12. The settings outlive a reload.
   await s.send('Page.reload', {});
   await s.waitFor('!!window.__convert', { timeout: 30000, label: 'the reload' });
   const kept = await s.evaluate(`({ depths: [6, 7, 8, 9, 10].filter(D => document.getElementById('d' + D).checked), colour: document.getElementById('colour').value,
-    point: document.getElementById('point').value, opacity: document.getElementById('opacity').value, meshColour: document.getElementById('meshColour').value })`);
-  assert.deepEqual(kept, { depths: [6], colour: '0', point: 'cube:1', opacity: '0.45', meshColour: 'vertices' });
+    point: document.getElementById('point').value, opacity: document.getElementById('opacity').value, meshColour: document.getElementById('meshColour').value, voxNative: document.getElementById('voxNative').checked })`);
+  assert.deepEqual(kept, { depths: [6], colour: '0', point: 'cube:1', opacity: '0.45', meshColour: 'vertices', voxNative: false });
   assert.deepEqual(consoleErrors, []);
 }
 
@@ -298,11 +352,11 @@ const CONVERT_MUTANTS = [
   ['no picture', 'if (w.thumb){', 'if (false){'],
   ['saved depths not read', 'const chosen = new Set(Array.isArray(saved.depths) ? saved.depths.filter(d => DEPTHS.includes(d)) : [8, 10]);', 'const chosen = new Set([8, 10]);'],
   ['saved colour not read', "if (['6', '8', '0'].includes(String(saved.colour))) colourSel.value = String(saved.colour);", ''],
-  ['a .ply not taken', 'models = all.filter(f => /\\.(glb|ply)$/i.test(f.name))', 'models = all.filter(f => /\\.glb$/i.test(f.name))'],
+  ['a .ply not taken', 'models = all.filter(f => /\\.(glb|ply|vox)$/i.test(f.name))', 'models = all.filter(f => /\\.(glb|vox)$/i.test(f.name))'],
   ['a .ply read as a .glb', 'const ply = /\\.ply$/i.test(job.file.name)', 'const ply = false'],
   ['a cloud described as a mesh', "if (a.kind === 'points'){", 'if (false){'],
   ['a PLY mesh described as a .glb', "if (a.kind === 'mesh'){", 'if (false){'],
-  ['no depth still queues', "  if (!s.depths.length){ flash('pick at least one depth'); return; }\n  for (const file", '  for (const file'],
+  ['no depth still queues', "  if (!models.every(f => hasWork(s, f))){ flash('pick at least one depth'); return; }\n  for (const file", '  for (const file'],
   // The PLY row (convert.md §PLY, 2026-11-18).
   ['every point a cube', 'point: { shape, r: +r }, opacity', "point: { shape: 'cube', r: +r }, opacity"],
   ['the point not sent', 'Object.assign(opts, { point: job.s.point, opacity', 'Object.assign(opts, { opacity'],
@@ -312,6 +366,16 @@ const CONVERT_MUTANTS = [
   ['saved point not read', 'if ([...pointSel.options].some(o => o.value === saved.point)) pointSel.value = saved.point;', ''],
   ['saved opacity not read', 'if (Number.isFinite(saved.opacity) && saved.opacity >= 0 && saved.opacity <= 1) opacityIn.value = String(saved.opacity);', ''],
   ['saved mesh colour not read', "if (saved.meshColour === 'vertices' || saved.meshColour === 'triangles') meshSel.value = saved.meshColour;", ''],
+  // The VOX row (convert.md §VOX, 2026-11-25).
+  ['a .vox not taken', 'models = all.filter(f => /\\.(glb|ply|vox)$/i.test(f.name))', 'models = all.filter(f => /\\.(glb|ply)$/i.test(f.name))'],
+  ['a .vox read as a .glb', 'else if (vox) w.postMessage({ vox: glb, ...opts }, [glb]);', ''],
+  ['native not sent', 'if (vox) opts.native = job.s.voxNative;', ''],
+  ['native always on', 'voxNative: voxBox.checked };', 'voxNative: true };'],
+  ['a .vox with native still needs a depth', 'hasWork = (s, file) => s.depths.length > 0 || (isVox(file) && s.voxNative);', 'hasWork = (s, file) => s.depths.length > 0;'],
+  ['native with no depth for any file', 'hasWork = (s, file) => s.depths.length > 0 || (isVox(file) && s.voxNative);', 'hasWork = (s, file) => s.depths.length > 0 || s.voxNative;'],
+  ['saved native not read', "if (typeof saved.voxNative === 'boolean') voxBox.checked = saved.voxNative;", ''],
+  ['a .vox described as a .glb', "if (a.kind === 'vox'){", 'if (false){'],
+  ['a native card unnamed', "el('div', 'd', w.native ? `native, D = ${w.D}` : `D = ${w.D}`)", "el('div', 'd', `D = ${w.D}`)"],
 ];
 
 test('the convert test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
