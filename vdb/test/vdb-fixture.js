@@ -140,6 +140,8 @@ const TYPES = {
   vec3s: { bytes: 4, comps: 3, put: (o, v) => o.num('f32', v), real: true },
   vec3d: { bytes: 8, comps: 3, put: (o, v) => o.num('f64', v), real: true },
   vec3i: { bytes: 4, comps: 3, put: (o, v) => o.num('i32', v) },
+  // File format 225's half grid: two bytes a value, whatever the half flag.
+  half: { bytes: 2, comps: 1, put: (o, v) => o.num('u16', toHalf(v)), halfType: true },
 };
 const arr = (v, n) => Array.isArray(v) ? v : Array(n).fill(v);
 const same = (a, b) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]) || x === b[i]);
@@ -196,6 +198,14 @@ function writeData(o, bytes, g, rng){
 function writeValues(o, g, t, values, active, isChild, rng){
   const n = values.length, bg = g.bgv, nbg = neg(t, bg), masked = !!(g.compression & 2);
   let meta = 6, in0 = null, in1 = null, select = null;
+  if (g.old){
+    // Before file format 222: no metadata byte, every value (an internal node's: only its slots with no child).
+    const keep = values.filter((_, i) => !isChild[i]), half = g.half && t.real, b = new Out();
+    for (const v of keep) for (const x of v){ if (half) b.num('u16', toHalf(x)); else t.put(b, x); }
+    if (half && !keep.length) return;
+    writeData(o, b.done(), g, rng);
+    return;
+  }
   if (masked){
     const inactive = [];
     for (let i = 0; i < n; i++) if (!active[i] && !isChild[i] && !inactive.some(v => same(v, values[i]))) inactive.push(values[i]);
@@ -301,7 +311,11 @@ function writeTree(g, rng){
       writeMask(o, lf.values.map(v => v[0] ? 1 : 0));
     } else {
       writeMask(o, lf.active);
+      // Before 222 a leaf's buffer carries its origin and a buffer count; extra buffers follow, ignored.
+      const extra = g.old ? (g.auxBuffers ?? 0) : 0;
+      if (g.old){ for (const v of lf.origin) o.num('i32', v); o.num('i8', 1 + extra); }
       writeValues(o, g, t, lf.values, lf.active, new Uint8Array(LS), rng);
+      for (let k = 0; k < extra; k++) writeValues(o, g, t, lf.values.map(v => v.map(x => -x)), lf.active, new Uint8Array(LS), rng);
     }
   }
   return { bytes: o.done(), topology };
@@ -310,10 +324,13 @@ function writeTree(g, rng){
 /* The file. grids: [{ name, value, half, class, dims, compression, background,
    transform, voxels, tiles, meta, parent (an instance: no tree), blosc(rng),
    rawChance, zlevel }]. `offsets: false` writes a stream (zero offsets). */
-export function writeVdb(grids, { version = 224, library = [10, 0], offsets = true, fileMeta = {}, seed = 1 } = {}){
+export function writeVdb(grids, { version = 224, library = [10, 0], offsets = true, fileMeta = {}, seed = 1, zipped = false } = {}){
   let s = seed >>> 0;
   const rng = () => { s = (s + 0x6d2b79f5) >>> 0; let x = s; x = Math.imul(x ^ x >>> 15, x | 1); x ^= x + Math.imul(x ^ x >>> 7, x | 61); return ((x ^ x >>> 14) >>> 0) / 4294967296; };
   const o = new Out().bytes(MAGIC).num('u32', version).num('u32', library[0]).num('u32', library[1]).num('u8', offsets ? 1 : 0);
+  // 220 and 221: one compression for the file, a byte, zlib or none; a grid then has none of its own.
+  const old = version < 222;
+  if (old) o.num('u8', zipped ? 1 : 0);
   o.bytes(new TextEncoder().encode('00000000-1111-2222-3333-444444444444'));
   writeMeta(o, fileMeta);
   o.num('i32', grids.length);
@@ -323,7 +340,9 @@ export function writeVdb(grids, { version = 224, library = [10, 0], offsets = tr
     const typeName = g.typeName ?? `Tree_${g.value === 'mask' ? 'mask' : g.value}_${(g.dims ?? [5, 4, 3]).join('_')}${g.half ? '_HalfFloat' : ''}`;
     o.str(g.unique ?? g.name).str(typeName).str(g.parent ?? '');
     const body = new Out();
-    body.num('u32', g.compression ?? 0);
+    g.old = old;
+    if (old) g.compression = zipped ? 1 : 0;
+    else body.num('u32', g.compression ?? 0);
     writeMeta(body, { class: ['string', g.class ?? 'unknown'], name: ['string', g.name], ...(g.meta ?? {}) });
     writeMap(body, g.transform ?? { name: 'UniformScaleMap', scale: [1, 1, 1] });
     let topoEnd = body.length;
@@ -340,7 +359,7 @@ export function writeVdb(grids, { version = 224, library = [10, 0], offsets = tr
 export function expect(g){
   const t = TYPES[g.value], dims = g.dims ?? [5, 4, 3], total = dims.map((_, l) => dims.slice(l).reduce((a, b) => a + b, 0));
   const bg = arr(g.background ?? 0, t.comps), half = g.half && t.real;
-  const r = v => half ? v.map(x => Math.fround(x)) : t.bytes === 4 && t.real ? v.map(x => Math.fround(x)) : v;
+  const r = v => half || t.halfType ? v.map(x => Math.fround(x)) : t.bytes === 4 && t.real ? v.map(x => Math.fround(x)) : v;
   const L = dims.at(-1), m = ~((1 << L) - 1), leafs = new Set();
   for (const k of g.voxels.keys()){ const [a, b, c] = k.split(',').map(Number); leafs.add(`${a & m},${b & m},${c & m}`); }
   return (x, y, z) => {
