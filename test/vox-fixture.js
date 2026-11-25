@@ -15,6 +15,7 @@ const le32 = v => { const b = new Uint8Array(4); new DataView(b.buffer).setInt32
 const cat = parts => { const n = parts.reduce((a, p) => a + p.length, 0), out = new Uint8Array(n); let o = 0; for (const p of parts){ out.set(p, o); o += p.length; } return out; };
 const ascii = s => Uint8Array.from(s, c => c.charCodeAt(0));
 const str = s => { const b = new TextEncoder().encode(s); return cat([le32(b.length), b]); };
+export const dictBytes = pairs => dict(pairs);
 const dict = pairs => cat([le32(pairs.length), ...pairs.flatMap(([k, v]) => [str(k), str(String(v))])]);
 
 // A chunk: its id, content and children lengths, content, children.
@@ -124,13 +125,15 @@ export function sceneFile({ pal = palette() } = {}){
     trn(8, 9, { attrs: [['_hidden', '1']], layer: 0, frames: [[['_t', '60 60 60']]] }), shp(9, [[0]]),
     trn(10, 11, { layer: 2, frames: [[['_t', '-60 0 0']]] }), shp(11, [[1]]),
     trn(14, 15, { attrs: [['_name', 'a group']], layer: 0, frames: [[['_r', String(rotationByte(SCENE_TURN))], ['_t', '3 2 1']]] }), grp(15, [12]),
-    trn(12, 13, { layer: 0, frames: [[['_r', String(rotationByte(SCENE_X))], ['_t', '4 14 3']], [['_t', '90 90 90'], ['_f', '5']]] }), shp(13, [[1], [0, [['_f', '5']]]]),
+    trn(12, 13, { layer: 0, frames: [[['_r', String(rotationByte(SCENE_X))], ['_t', '4 14 3']]] }), shp(13, [[1]]),
     layr(0), layr(1, [['_name', 'mirrored']]), layr(2, [['_hidden', '1']]),
     matl(101, [['_type', '_glass'], ['_alpha', '0.5']]), matl(7, [['_type', '_metal']]), matl(102, [['_type', '_diffuse']]),
     rgba(pal),
   ]);
 }
-// What sceneFile shows, for the oracle: each copy's model, R and t, in walk order.
+/* What sceneFile shows, for the oracle: each copy's model, R and t, in walk
+   order; and with its hidden objects kept, the hidden transform's copy and
+   the hidden layer's in their places. */
 export const SCENE_COPIES = [
   { model: 0, R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 6] },
   { model: 0, R: SCENE_TURN, t: [20, -3, 8] },
@@ -138,6 +141,41 @@ export const SCENE_COPIES = [
   // The group's quarter turn after the copy's own: R = TURN · X, t = TURN · (4, 14, 3) + (3, 2, 1).
   { model: 1, R: [0, 0, 1, 1, 0, 0, 0, 1, 0], t: [-11, 6, 4] },
 ];
+export const SCENE_ALL = [...SCENE_COPIES.slice(0, 3), { model: 0, R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [60, 60, 60] }, { model: 1, R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [-60, 0, 0] }, SCENE_COPIES[3]];
+
+/* An animation: the two models of sceneFile. A shape that swaps model at
+   frame 6 under a transform that steps left; a copy that loops between its
+   keyframes at 2 and 6 (a quarter turn and a move that goes negative, so
+   the position is truncated toward zero, not floored) under a group whose
+   own transform moves at 0 and 8; a still copy. The META range is 0 to 9,
+   so the loop wraps frames 0, 1, 7, 8 and 9. Keyframes are written out of
+   order once, since a file's order isn't its frames'. ANIM is what it is,
+   for the oracle: each transform's keyframes as [frame, R, t] and each
+   shape's as [frame, model], with which loop. */
+export const ANIM = {
+  range: [0, 9],
+  T2: { loop: false, keys: [[0, null, [-20, 0, 0]], [4, null, [-25, 3, 1]]] },
+  S3: { loop: false, keys: [[0, 0], [6, 1]] },
+  T4: { loop: false, keys: [[0, null, [0, 0, 0]], [8, SCENE_TURN, [6, 2, -3]]] },
+  T6: { loop: true, keys: [[2, null, [10, 0, 0]], [6, SCENE_X, [3, -7, 4]]] },
+  S7: { loop: false, keys: [[0, 0]] },
+  T8: { loop: false, keys: [[0, SCENE_MIRROR, [30, 5, 0]]] },
+  S9: { loop: false, keys: [[0, 1]] },
+};
+const keyDicts = keys => keys.map(([f, R, t]) => [['_f', String(f)], ...(R ? [['_r', String(rotationByte(R))]] : []), ['_t', t.join(' ')]]);
+export function animFile({ meta = true, pal = palette() } = {}){
+  const [a, b] = sceneModels();
+  return voxFile([
+    size(...a.size), xyzi(a.voxels), size(...b.size), xyzi(b.voxels),
+    trn(0, 1), grp(1, [2, 4, 8]),
+    trn(2, 3, { frames: keyDicts(ANIM.T2.keys).reverse() }), shp(3, ANIM.S3.keys.map(([f, m]) => [m, [['_f', String(f)]]])),
+    trn(4, 5, { frames: keyDicts(ANIM.T4.keys) }), grp(5, [6]),
+    trn(6, 7, { attrs: [['_loop', '1']], frames: keyDicts(ANIM.T6.keys) }), shp(7, [[0]]),
+    trn(8, 9, { frames: keyDicts(ANIM.T8.keys) }), shp(9, [[1]]),
+    ...(meta ? [chunk('META', dictBytes([['_anim_range', '0 9']]))] : []),
+    rgba(pal),
+  ]);
+}
 /* A file from before the scene graph (MagicaVoxel 0.98): two models as
    animation frames under PACK, version 150, no palette (the default one). */
 export function oldFile(){
