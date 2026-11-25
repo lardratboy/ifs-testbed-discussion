@@ -2,7 +2,9 @@
    file input (DevTools' setFileInputFiles), a drop (a DragEvent carrying
    Files), the depth boxes, the colour bits, sampling and up menus, a file's
    own choices (grid, solid, threshold, colour) and "again", cancel, remove,
-   the settings across a reload.
+   the settings across a reload; the gamma box (linear colour as it stands),
+   and a point grid with what a point fills and the opacity (README
+   questions 1 and 5, 2026-11-24).
 
    Every file the page makes must be the bytes vdb-convert.js makes in Node
    for the same file and settings, which vdb/test/vdb-convert.test.js holds
@@ -81,7 +83,8 @@ const card = (s, i) => s.evaluate(`(() => {
   const lit = cvs.map(v => { const d = v.getContext('2d').getImageData(0, 0, v.width, v.height).data; let n = 0; for (let k = 3; k < d.length; k += 4) n += d[k] > 0; return n; });
   const sel = q => c.querySelector('.choices').querySelectorAll('select')[q];
   return { lit, links: [...c.querySelectorAll('.world a')].map(a => a.download), grids: c.querySelector('.grids').textContent, choices: !c.querySelector('.choices').hidden,
-           gridOptions: [...sel(0).options].map(o => o.value), grid: sel(0).value, rule: sel(1).value, colour: sel(2).value, threshold: c.querySelector('.choices input').value };
+           gridOptions: [...sel(0).options].map(o => o.value), grid: sel(0).value, rule: sel(1).value, colour: sel(2).value, threshold: c.querySelector('.choices input').value,
+           rules: [...sel(1).options].filter(o => !o.disabled).map(o => o.value), colours: [...sel(2).options].map(o => o.value), thresholdShown: !c.querySelector('.choices input').parentElement.hidden };
 })()`);
 const choice = (i, q) => `[...document.querySelectorAll('.job')].filter(e => e.querySelector('.name'))[${i}].querySelector('.choices').querySelectorAll('${q}')`;
 
@@ -158,12 +161,45 @@ async function drive(s, page){
   await s.evaluate(`[...document.querySelectorAll('.job')].filter(e => e.querySelector('.name'))[2].querySelector('.buttons').children[3].click()`);
   assert.equal((await jobs(s)).length, 2, 'removed');
 
-  // 7. The settings across a reload.
+  // 7. Gamma off: Blender's channels as they stand.
+  const tick = (id, on) => s.evaluate(`(() => { const c = document.getElementById('${id}'); if (c.checked !== ${on}) c.click(); return c.checked; })()`);
+  await setDepths(s, [6]); await tick('gamma', false);
+  await pick(s, join(FIX, 'blender-smoke-blosc.vdb'));
+  j = await settled(s, 3, 'gamma off');
+  assert.equal(j.state, 'done', `gamma off: ${j.error ?? ''}`);
+  await expectSame(s, 2, await node('blender-smoke-blosc.vdb', { depths: [6], gamma: false }), 'gamma off');
+  assert.match(j.status, /linear colour as it stands/);
+
+  // 8. A point grid: balls of radius 1½, points under 0.3 dropped, D = 6 and native, gamma on again.
+  await tick('gamma', true); await setDepths(s, [6, 'native']); await setSelect(s, '#point', 'ball:1');
+  await s.evaluate(`(() => { const i = document.getElementById('opacity'); i.value = '0.3'; i.dispatchEvent(new Event('change')); return true; })()`);
+  await pick(s, join(FIX, 'ovdb-points.vdb'));
+  j = await settled(s, 4, 'the point grid');
+  assert.equal(j.state, 'done', `the point grid: ${j.error ?? ''}`);
+  await expectSame(s, 3, await node('ovdb-points.vdb', { depths: [6, 'native'], point: { shape: 'ball', r: 1 }, opacity: 0.3 }), 'the point grid');
+  c = await card(s, 3);
+  assert.equal(c.grid, 'cloud'); assert.equal(c.rule, 'points'); assert.equal(c.colour, 'attr:Cd');
+  assert.deepEqual(c.rules, ['points'], 'a point grid\'s one rule'); assert.ok(!c.thresholdShown, 'no threshold for points');
+  assert.deepEqual(c.colours, ['none', 'attr:Cd', 'attr:N']);
+  assert.match(c.grids, /▸ cloud: points: P, Cd, N, pscale, Alpha, id, w, density, name, __group/);
+  assert.match(j.about, /file format 225 .* 4,000 points \(2,8\d\d kept\) in 51 leaves.* a point a ball of radius 1½/);
+  // Another grid of the file, its colour from its own Cd as it stands, again.
+  await s.evaluate(`(() => { const [g, , cl] = ${choice(3, 'select')}; g.value = 'plain'; g.dispatchEvent(new Event('change')); return true; })()`);
+  await s.evaluate(`[...document.querySelectorAll('.job')].filter(e => e.querySelector('.name'))[3].querySelector('.buttons').children[1].click()`);
+  j = await settled(s, 4, 'another point grid');
+  assert.equal(j.state, 'done', `another point grid: ${j.error ?? ''}`);
+  await expectSame(s, 3, await node('ovdb-points.vdb', { depths: [6, 'native'], point: { shape: 'ball', r: 1 }, opacity: 0.3, grid: 'plain', mode: 'points', colour: 'attr:Cd' }), 'another point grid');
+  assert.match(j.notes, /no Alpha or opacity attribute/);
+
+  // 9. The settings across a reload.
   await setDepths(s, [8, 'native']); await setSelect(s, '#bits', '8'); await setSelect(s, '#sampling', 'nearest'); await setSelect(s, '#up', 'y');
+  await tick('gamma', false); await setSelect(s, '#point', 'cube:2');
+  await s.evaluate(`(() => { const i = document.getElementById('opacity'); i.value = '0.25'; i.dispatchEvent(new Event('change')); return true; })()`);
   await s.send('Page.reload', {});
   await s.waitFor('!!window.__vdb', { timeout: 30000, label: 'the page after a reload' });
-  const kept = await s.evaluate(`({ depths: [6, 7, 8, 9, 10, 'native'].filter(D => document.getElementById('d' + D).checked), bits: document.getElementById('bits').value, sampling: document.getElementById('sampling').value, up: document.getElementById('up').value })`);
-  assert.deepEqual(kept, { depths: [8, 'native'], bits: '8', sampling: 'nearest', up: 'y' });
+  const kept = await s.evaluate(`({ depths: [6, 7, 8, 9, 10, 'native'].filter(D => document.getElementById('d' + D).checked), bits: document.getElementById('bits').value, sampling: document.getElementById('sampling').value, up: document.getElementById('up').value,
+                                     gamma: document.getElementById('gamma').checked, point: document.getElementById('point').value, opacity: document.getElementById('opacity').value })`);
+  assert.deepEqual(kept, { depths: [8, 'native'], bits: '8', sampling: 'nearest', up: 'y', gamma: false, point: 'cube:2', opacity: '0.25' });
   assert.deepEqual(consoleErrors, [], 'console errors');
 }
 
@@ -172,19 +208,25 @@ test('vdb page: picked and dropped files make Node\'s bytes; choices, again, fai
 });
 
 const MUTANTS = [
-  ['the depth boxes ignored', 'const settings = () => ({ depths: ALL.filter(D => document.getElementById(`d${D}`).checked),', 'const settings = () => ({ depths: [6, \'native\'],'],
+  ['the depth boxes ignored', 'depths: ALL.filter(D => document.getElementById(`d${D}`).checked), bits', 'depths: [6, \'native\'], bits'],
   ['eight bits ignored', 'bits: +bitsSel.value, sampling', 'bits: 6, sampling'],
   ['sampling ignored', 'sampling: samplingSel.value, up', 'sampling: \'trilinear\', up'],
-  ['up ignored', 'up: upSel.value });', 'up: \'auto\' });'],
+  ['up ignored', 'up: upSel.value,', 'up: \'auto\','],
   ['the file\'s choices not sent', 'w.postMessage({ vdb: job.file, name: job.name, ...job.s, ...job.pick });', 'w.postMessage({ vdb: job.file, name: job.name, ...job.s });'],
   ['a new grid keeps the old rule', 'if (sh){ job.ruleSel.value = sh.mode; job.thrIn.value = String(sh.threshold); }', ''],
-  ['the threshold not read', 'threshold: Number.isFinite(t) ? t : null,', 'threshold: null,'],
+  ['the threshold not read', 'threshold: pts ? null : Number.isFinite(t) ? t : null,', 'threshold: null,'],
   ['again keeps the old settings', 'job.again.onclick = () => { reset(job, settings()); next(); };', 'job.again.onclick = () => { reset(job, job.s); next(); };'],
   ['a drop takes one file', 'const all = [...list], files', 'const all = [...list].slice(0, 1), files'],
   ['cancel does nothing', "if (job.state !== 'running' && job.state !== 'waiting') return;", 'return;'],
   ['no picture', 'if (w.thumb){', 'if (false){'],
   ['saved depths not read', 'const chosen = new Set(Array.isArray(saved.depths) ? saved.depths.filter(d => ALL.includes(d)) : [8, 10]);', 'const chosen = new Set([8, 10]);'],
   ['the file\'s name with .vdb', "name: job.name, ...job.s", "name: job.file.name, ...job.s"],
+  ['gamma ignored', 'gamma: gammaBox.checked,', 'gamma: true,'],
+  ['a point\'s fill ignored', 'point: { shape, r: +r },', "point: { shape: 'cube', r: 0 },"],
+  ['opacity ignored', 'opacity: opacityOf() }; };', 'opacity: 0 }; };'],
+  ['a volume\'s rules offered for points', "for (const o of job.ruleSel.options) o.disabled = (o.value === 'points') !== pts;", ''],
+  ['saved gamma not read', "if (typeof saved.gamma === 'boolean') gammaBox.checked = saved.gamma;", ''],
+  ['saved opacity not read', 'if (Number.isFinite(saved.opacity) && saved.opacity >= 0 && saved.opacity <= 1) opacityIn.value = String(saved.opacity);', ''],
 ];
 test('the vdb page test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
   const src = readFileSync(join(REPO_ROOT, PAGE), 'utf8'), at = PAGE.replace(/[^/]*$/, '');
