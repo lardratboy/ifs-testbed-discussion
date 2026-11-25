@@ -225,6 +225,7 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 - **`bakeDepth` (glb-core) is the one build of an asset's depth**, shared by `mesh-vdag.mjs` and `convert/`: shape, skin, the union check, words, in that order (`colour` swaps how the words are made, never the order). Anything that interns between those steps moves the ids and so the file's bytes; checks go after it and only read. `test/convert-core.test.js` holds the page's bytes to the script's.
 - Comment like the rest of the file: a prose block that says *why*, the number that was measured, and the trap that was hit.
 - Keep notes in `docs/` as you go. The user studies them afterwards.
+- for our log .md files add a two-paragraph summary and lead with anything that changed a decision
 
 ## Architecture notes
 
