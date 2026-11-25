@@ -7,3 +7,4 @@ mutant-*.html
 mutant-*.js
 .vscode/
 .ply-mutants-*/
+.vox-mutants-*/
