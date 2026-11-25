@@ -423,10 +423,54 @@ Measured in Node on this machine, 2026-11-25. The page's worker runs the same co
 
 1. **What should a depth mean for a `.vox`?** As built, D scales the model by 2^(D − F), so a 64³ model at D = 10 is each voxel a 16³ cube. The other ways are: the model at its own size in a bigger cube (every depth past F native, with empty room round it); or the other formats' 92% fit at any factor, which breaks the voxels into uneven runs.
 
+[BPT: It seems to work nicely now, the native option a voxel is a voxel is good enough ]
+
 2. **Native on by default?** It's on, so every `.vox` also gives its true-size world (usually D = 6 or 7, a few KB).
+
+[BPT: Yes native on by default ]
 
 3. **Hidden objects and layers**: left out as now (MagicaVoxel doesn't render them), or kept, perhaps as a setting? Artists often keep reference objects on a hidden layer.
 
+[BPT: option to keep hidden seems reasonable ]
+
 4. **Animation**: the first frame as now, or every frame a world in one file? A `.vdag` holds several worlds, and the viewer's shelf opens each, so a flipbook is one file.
 
+[BPT: Every frame in one file seems natural ]
+
 5. **Scenes past 1,024**: their native depth is 11 or more, past the page's 10. The keys are 30 bits now. Should native go to D = 12 for big scenes, as the stream viewer's worlds do?
+
+[BPT: native can go higher than 10 if needed ]
+
+### The answers, built (2026-11-25)
+
+Q1 and Q2 keep what was built: a depth is a power-of-two scale, and native is on by default. The other three are built, each a choice whose default leaves a still file's bytes as they were.
+
+#### Hidden objects, kept on request (Q3)
+
+A second box in the VOX row, **keep hidden objects and layers**, off by default. With it, a hidden transform (`_hidden`) and everything on a hidden layer are drawn like the rest, where the graph puts them, and the note says how many were kept. `sceneOf(V, { hidden: true })`, `convertVox`'s `hidden`. Keeping them can change the depths. The test scene's two hidden copies sit 60 voxels out, which takes its native depth from 6 to 8.
+
+#### Every frame in one file (Q4)
+
+A `.vox` that moves (a transform with more than one keyframe, or a shape with more than one model) gives **a world a frame** in each depth's file, named `<name> (frame f, D = …)`, with `native, ` before the D for the native one. A still file is one world, its bytes as before.
+
+- **Which frames**: every frame of the META chunk's `_anim_range` (MagicaVoxel 0.99.7.2 and later) when it has a good one, else every frame from the first keyframe to the last. At most 1,024 (`MAX_FRAMES`). A range that isn't one (end before start) is ignored, with a note.
+- **A frame's pose** is sampled as ogt_vox.h samples it. A transform's rotation snaps to the keyframe at or before the frame. Its position goes in a straight line to the next keyframe, truncated toward zero. A shape's model snaps to the earlier keyframe, and `_loop` wraps the frame between the first and last keyframes. ogt_vox works the position in float32. Here it's integers over an integer, (t₀·(f₁ − f) + t₁·(f − f₀)) / (f₁ − f₀), so a position that's a whole number can't round down a voxel. Keyframes are taken in frame order, not the order written.
+- **One box for every frame**, so the animation doesn't jump: F, the cells and the floor come from the box of all the frames' voxels.
+- **One store for every frame**, so frames share their nodes. In the test's ten-frame animation, the file holds less than half the nodes its worlds would hold alone. convert-core's `finishWorlds` writes several worlds of one depth into one file and reads each back. `finishDepth` is now its one-world case, and the glb, ply and vdb tests hold their bytes unchanged.
+- **The limit counts frames**: 2^24 voxels placed across all of them, since every frame's voxels are held until each depth is written.
+- **Older files** (0.98, several models under `PACK`, no scene) were their first model. Now each model is a frame, as they were in MagicaVoxel.
+- The page's card says "10 frames, the first:" above the first frame's numbers, and its picture is the first frame. The stream viewer's shelf opens each frame as a world.
+
+#### Native past D = 10 (Q5)
+
+Native goes as deep as the model needs, to D = 16 (`MAX_NATIVE_D`). Fitted depths stay 6 to 10. Past 10 a Morton key is wider than 32 bits. The low ten bits of each axis are packed as before and the rest go 2^30 times over (`mortonWide`), a whole number in a double to D = 17, sorted by the same LSD radix with its digits taken by division (`radixSortWide`). A depth's cost follows its voxels, not its box: a sparse scene 2,001 across costs what its voxels cost, at D = 11 as at 6. Past 16 (a scene more than 65,536 across) it's noted and the depths are still written.
+
+#### Tests
+
+- `test/vox-core.test.js` (~37 s with the mutants, was 8):
+  - **Hidden kept**: the copies against the fixture's list with the hidden ones in their places, and the file against the dense oracle.
+  - **Frames**: `loopFrame` against the one frame in range congruent to f, for 3,000 cases. A ten-frame animation (a model swap, a transform keyframed out of order, a looped copy turned and moving through negative positions, a moving group) is checked at frames −3 to 12 against a sampler of the oracle's own (t₀ plus the share of the way, truncated). Every frame's world in the file is held to the dense oracle in the shared box. Also checked: the old file's two frames, the META range, no META, a bad one, the cap, the frames sharing nodes, and the limit added up over frames.
+  - **Native past 10**: a scene 2,001 across, native at D = 11, against a sparse oracle (voxels, skin and words as lists in a Morton order of its own), beside D = 6 in cells of 32. One 70,001 across is past 16. Wide keys equal narrow ones where both apply, and `radixSortWide` matches Array's sort on 5,000 48-bit keys, ties in order.
+  - **43 mutants** (29 before; two static-pose mutants left with the static case they tested, which a file that moves no longer reaches): hidden never kept, the rotation from the later keyframe, the position floored or snapped, no loop and the loop's other way, keyframes in the order written, a model from the next keyframe, the META range ignored, an old file's frames all its first model, each frame its own box, frames not added up, native at most 10, wide keys overlapping, the wide sort's digit.
+- `test/browser/convert.test.js`: the old file now two frames, a step with the scene's hidden objects kept and the animation (ten frames, its card), each Node's bytes, and the box across a reload. **4 more page mutants** (37 in all): hidden not sent, always kept, its saved setting not read, frames not on the card.
+

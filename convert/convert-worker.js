@@ -17,7 +17,8 @@
 
    A .vox (MagicaVoxel, docs/convert.md §VOX) comes as its bytes, as a .glb
    does: they're voxels already, a few MB at most. Its one setting of its
-   own is `native`, one world voxel a .vox voxel, besides the depths. */
+   own are `native` (one world voxel a .vox voxel, besides the depths) and
+   `hidden` (keep hidden objects and layers). */
 import { convertGlb, convertPly } from './convert-core.js';
 import { convertVox } from './vox-core.js';
 
@@ -53,7 +54,7 @@ self.onmessage = async ({ data }) => {
     }
     if (data.vox){
       await convertVox(new Uint8Array(data.vox), {
-        name: data.name, depths: data.depths, native: data.native, bits: data.bits, bake: data.bake,
+        name: data.name, depths: data.depths, native: data.native, hidden: data.hidden, bits: data.bits, bake: data.bake,
         onAsset: asset => post({ asset }),
         onStage: (D, stage) => post({ stage: { D, stage } }),
         onWorld: world => post({ world }, [world.bytes.buffer, ...(world.thumb ? [world.thumb.rgba.buffer] : [])]),

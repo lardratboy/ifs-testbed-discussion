@@ -25,7 +25,19 @@
    any factor) would cut pixel art's voxels into uneven runs. `native` adds
    e = 0 at max(6, F): one world voxel a .vox voxel, the model at its own
    size, for dropping into a world. It's written once if a depth asked for
-   is the same world.
+   is the same world. Native goes past the page's depths when the model
+   needs it, to D = 16 (MAX_NATIVE_D), on wide keys: a depth's cost follows
+   its voxels, not its box (answered 2026-11-25, §VOX Q5).
+
+   The answers (2026-11-25, §VOX): hidden objects and layers are left out
+   unless `hidden` keeps them (Q3), and an animation is every frame, each a
+   world in the depth's one file, built in one store so the frames share
+   nodes (Q4; `framesOf`, `sceneOf`'s `frame`). Frames are sampled as
+   ogt_vox.h samples them: a transform's rotation snaps to the keyframe at
+   or before the frame, its position goes linearly to the next one,
+   truncated toward zero (exactly, here: integers over an integer), a
+   shape's model snaps, `_loop` wraps the frame into its first and last
+   keyframes. Every frame shares one box, so the animation doesn't jump.
 
    Where it sits: z is up in MagicaVoxel and y here, turned as vdb/'s
    Blender caches are, (x, y, z) to (x, z, −y), a rotation, no mirror; the
@@ -38,18 +50,21 @@
    The rest is the other converters': each depth's skin is every voxel with
    a face to air (vdb/'s `skinOf`), its words one a skin voxel in rank order
    (palette colours, 8 bits a channel, written at six bits unless asked for
-   eight), and convert-core's `finishDepth` writes it, reads it back and
+   eight), and convert-core's `finishWorlds` writes it, reads it back and
    draws its picture. */
 import { createStore, createCounts, EMPTY } from '../dag-core.js';
 import { rgb8 } from '../attr-core.js';
 import { fromMorton, radixSort } from './ply-core.js';
-import { DEPTHS, finishDepth, stager, slugOf } from './convert-core.js';
+import { DEPTHS, finishWorlds, stager, slugOf } from './convert-core.js';
 import { skinOf, eachVoxel } from '../vdb/vdb-convert.js';
 
-/* At most this many voxels placed (copies counted), a 256³ model solid to
-   its core: the merge's table is a byte a place, or for a scene spread wide,
-   twice this many slots of nine bytes (300 MB). */
-export const MAX_VOXELS = 2 ** 24;
+/* At most this many voxels placed (copies and frames counted), a 256³
+   model solid to its core: the merge's table is a byte a place, or for a
+   scene spread wide, twice this many slots of nine bytes (300 MB), and
+   every frame's voxels are held until each depth is written. At most
+   MAX_FRAMES frames; native at most D = 16, where a Morton key is 48 bits,
+   still a whole number in a double. */
+export const MAX_VOXELS = 2 ** 24, MAX_FRAMES = 1024, MAX_NATIVE_D = 16;
 
 /* The palette a file without an RGBA chunk uses, the format notes' own
    table (0xAABBGGRR: red in the low byte), indexed by the voxel's index
@@ -98,7 +113,8 @@ const TEXT = new TextDecoder();
    bytes (x, y, z, index, four a voxel); `palette`, 256 × RGB by index (the
    RGBA chunk's entry i is index i + 1; the default table without one);
    the scene's `nodes` by id, `layers` and `materials`, their attributes as
-   Maps (a key such as __proto__ is only a key); and notes. */
+   Maps (a key such as __proto__ is only a key); `meta`, the META chunk's
+   (MagicaVoxel 0.99.7.2's animation range, `_anim_range`); and notes. */
 export function readVox(bytes){
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), end = u8.length;
   const dv = new DataView(u8.buffer, u8.byteOffset, end), notes = [];
@@ -125,7 +141,7 @@ export function readVox(bytes){
     return c;
   };
   const models = [], nodes = new Map(), layers = new Map(), materials = new Map(), chunks = new Map();
-  let rgba = null, pack = null, size = null;
+  let rgba = null, pack = null, size = null, meta = new Map();
   const node = (nid, nd) => { if (nodes.has(nid)) damaged(`node ${nid} twice`); nodes.set(nid, nd); };
   for (let o = 20 + mainN, stop = 20 + mainN + mainM; o < stop;){
     if (o + 12 > stop) damaged(`a chunk at byte ${o} runs past MAIN`);
@@ -174,6 +190,7 @@ export function readVox(bytes){
       }
       case 'LAYR': { const lid = c.int(); layers.set(lid, c.dict()); break; }
       case 'MATL': { const mid = c.int(); materials.set(mid, c.dict()); break; }
+      case 'META': meta = c.dict(); break;
       default: break;
     }
     o = p + n + m;
@@ -184,7 +201,7 @@ export function readVox(bytes){
   const palette = new Uint8Array(768);
   if (rgba) for (let i = 0; i < 255; i++){ const q = 3 * (i + 1); palette[q] = rgba[4 * i]; palette[q + 1] = rgba[4 * i + 1]; palette[q + 2] = rgba[4 * i + 2]; }
   else for (let i = 1; i < 256; i++){ const v = DEFAULT_PALETTE[i]; palette[3 * i] = v & 255; palette[3 * i + 1] = v >>> 8 & 255; palette[3 * i + 2] = v >>> 16 & 255; }
-  return { version, models, palette, paletteFrom: rgba ? 'file' : 'default', nodes, layers, materials, chunks, notes };
+  return { version, models, palette, paletteFrom: rgba ? 'file' : 'default', nodes, layers, materials, meta, chunks, notes };
 }
 
 /* ---- the scene -------------------------------------------------------------------------
@@ -206,37 +223,109 @@ const IDENTITY = Int8Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1);
 const mul3 = (A, B) => { const C = new Int8Array(9); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[3 * i + j] = A[3 * i] * B[j] + A[3 * i + 1] * B[3 + j] + A[3 * i + 2] * B[6 + j]; return C; };
 const apply3 = (A, v) => [0, 1, 2].map(i => A[3 * i] * v[0] + A[3 * i + 1] * v[1] + A[3 * i + 2] * v[2]);
 const intOf = (s, what) => { if (!/^[+-]?\d+$/.test(s.trim())) damaged(`${what} ${JSON.stringify(s)} isn't an integer`); return Number(s.trim()); };
-/* A transform's frame: `_r` and `_t` ("x y z"), either left out meaning
-   none. Several frames are an animation: the base pose MagicaVoxel stores
-   apart (`_frm_r`, `_frm_t` on the node) if there is one, else the first. */
-function frameOf(nd){
-  const has = nd.attrs.has('_frm_r') || nd.attrs.has('_frm_t'), f = has ? nd.attrs : nd.frames[0] ?? new Map(), rk = has ? '_frm_r' : '_r', tk = has ? '_frm_t' : '_t';
-  const R = f.has(rk) ? rotationOf(intOf(f.get(rk), 'a rotation')) : IDENTITY;
+/* A pose from a dictionary: rotation `rk` and translation `tk` ("x y z"),
+   either left out meaning none. */
+function poseOf(d, rk, tk){
+  const R = d.has(rk) ? rotationOf(intOf(d.get(rk), 'a rotation')) : IDENTITY;
   let t = [0, 0, 0];
-  if (f.has(tk)){
-    const parts = f.get(tk).trim().split(/\s+/);
-    if (parts.length !== 3) damaged(`a translation ${JSON.stringify(f.get(tk))}`);
+  if (d.has(tk)){
+    const parts = d.get(tk).trim().split(/\s+/);
+    if (parts.length !== 3) damaged(`a translation ${JSON.stringify(d.get(tk))}`);
     t = parts.map(s => intOf(s, 'a translation'));
   }
   return { R, t };
 }
-/* Every copy of a model the scene shows, in the order the graph is walked
-   from node 0: each `{ model, R, t }`, the transforms down to it composed.
-   A transform that's hidden, or on a hidden layer, hides what's under it
-   (MagicaVoxel doesn't draw it either). A file with no scene graph (before
-   0.99) is its first model, since its others were animation frames. The
-   walk refuses a node that's its own ancestor and stops at 2^20 steps, so a
-   damaged graph can neither loop nor blow up as shared subtrees multiply. */
-export const MAX_STEPS = 2 ** 20;
-export function sceneOf(V){
-  const notes = [], instances = [];
+/* A still transform's pose: the base pose MagicaVoxel stores apart from
+   the frames (`_frm_r`, `_frm_t` on the node) if there is one, else its
+   first frame. */
+function frameOf(nd){
+  if (nd.attrs.has('_frm_r') || nd.attrs.has('_frm_t')) return poseOf(nd.attrs, '_frm_r', '_frm_t');
+  return poseOf(nd.frames[0] ?? new Map(), '_r', '_t');
+}
+
+/* ---- frames ------------------------------------------------------------------------------
+   A keyframe's frame is its `_f` (0 if it hasn't one); a node's keyframes
+   are taken in frame order (the order written breaking ties). At frame f,
+   as ogt_vox.h samples: `_loop` first wraps f into the first and last
+   keyframes' frames; before the first it's the first, after the last the
+   last; between two, the earlier's rotation and the position a straight
+   line to the later's, truncated toward zero. Here that's integers over an
+   integer, (t₀·(f₁ − f) + t₁·(f − f₀)) / (f₁ − f₀), so exact where ogt's
+   float32 could round across a whole number. A shape's model snaps to the
+   earlier keyframe. */
+const frameNo = d => d.has('_f') ? intOf(d.get('_f'), 'a frame') : 0;
+const keysOf = (list, fOf) => list.map((k, i) => ({ k, f: fOf(k), i })).sort((a, b) => a.f - b.f || a.i - b.i);
+export function loopFrame(first, last, f){
+  const len = 1 + last - first;
+  return f >= first ? first + (f - first) % len : last - (first - f - 1) % len;
+}
+function keyAt(keys, f, loop){
+  if (loop) f = loopFrame(keys[0].f, keys[keys.length - 1].f, f);
+  if (f <= keys[0].f) return [keys[0], null, f];
+  if (f >= keys[keys.length - 1].f) return [keys[keys.length - 1], null, f];
+  let i = keys.length - 2;
+  while (f < keys[i].f) i--;
+  return [keys[i], keys[i + 1], f];
+}
+export function transformAt(nd, f){
+  if (!nd.frames.length) return { R: IDENTITY, t: [0, 0, 0] };
+  const [a, b, g] = keyAt(keysOf(nd.frames, frameNo), f, nd.attrs.get('_loop') === '1'), A = poseOf(a.k, '_r', '_t');
+  if (!b) return A;
+  const B = poseOf(b.k, '_r', '_t');
+  return { R: A.R, t: A.t.map((v, i) => Math.trunc((v * (b.f - g) + B.t[i] * (g - a.f)) / (b.f - a.f))) };
+}
+export const modelAt = (nd, f) => keyAt(keysOf(nd.models, m => frameNo(m.attrs)), f, nd.attrs.get('_loop') === '1')[0].k.model;
+
+/* Which frames a file has: [null] (still, one world) unless something in
+   it moves, a transform with more than one keyframe or a shape with more
+   than one model. Then every frame of the META chunk's `_anim_range` if it
+   has a good one, else from the first keyframe to the last, at most
+   MAX_FRAMES. A file from before the scene graph with several models
+   (0.98's animation under PACK) is a frame a model. */
+export function framesOf(V){
+  const notes = [], upTo = n => Array.from({ length: Math.min(n, MAX_FRAMES) }, (_, i) => i);
   if (!V.nodes.size){
-    if (V.models.length > 1) notes.push(`${V.models.length} models and no scene: the first alone (older files kept animation frames as models)`);
-    return { instances: [{ model: 0, R: IDENTITY, t: [0, 0, 0] }], notes };
+    if (V.models.length < 2) return { frames: [null], notes };
+    notes.push(`${V.models.length} models and no scene: older files kept animation frames as models, so a frame a model`);
+    if (V.models.length > MAX_FRAMES) notes.push(`the first ${MAX_FRAMES} frames`);
+    return { frames: upTo(V.models.length), notes };
   }
+  let lo = Infinity, hi = -Infinity, moving = 0;
+  for (const nd of V.nodes.values()){
+    const fs = nd.kind === 'T' ? nd.frames.map(frameNo) : nd.kind === 'S' ? nd.models.map(m => frameNo(m.attrs)) : [];
+    if (fs.length < 2) continue;
+    moving++;
+    for (const f of fs){ lo = Math.min(lo, f); hi = Math.max(hi, f); }
+  }
+  if (!moving) return { frames: [null], notes };
+  if (V.meta.has('_anim_range')){
+    const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(V.meta.get('_anim_range'));
+    if (m && +m[1] <= +m[2]){ lo = +m[1]; hi = +m[2]; }
+    else notes.push(`an animation range of ${JSON.stringify(V.meta.get('_anim_range'))} ignored`);
+  }
+  const n = hi - lo + 1;
+  if (n > MAX_FRAMES) notes.push(`${n} frames: the first ${MAX_FRAMES}`);
+  const frames = upTo(n).map(i => lo + i);
+  notes.push(`${moving} ${moving === 1 ? 'thing moves' : 'things move'}: ${frames.length} ${frames.length === 1 ? 'frame' : 'frames'} (${lo} to ${frames[frames.length - 1]}), a world a frame`);
+  return { frames, notes };
+}
+
+/* Every copy of a model the scene shows at `frame` (null: still, each
+   transform's base pose or first frame, each shape's first model), in the
+   order the graph is walked from node 0: each `{ model, R, t }`, the
+   transforms down to it composed. A transform that's hidden, or on a
+   hidden layer, hides what's under it (MagicaVoxel doesn't draw it either)
+   unless `hidden` keeps it. A file with no scene graph is its model at
+   `frame` (the first if still). The walk refuses a node that's its own
+   ancestor and stops at 2^20 steps, so a damaged graph can neither loop
+   nor blow up as shared subtrees multiply. */
+export const MAX_STEPS = 2 ** 20;
+export function sceneOf(V, { frame = null, hidden: keep = false } = {}){
+  const notes = [], instances = [];
+  if (!V.nodes.size) return { instances: [{ model: frame ?? 0, R: IDENTITY, t: [0, 0, 0] }], notes };
   if (!V.nodes.has(0)) damaged('a scene with no node 0');
   const path = new Set();
-  let steps = 0, hidden = 0, animated = 0;
+  let steps = 0, hidden = 0;
   const walk = (nid, R, t) => {
     const nd = V.nodes.get(nid);
     if (!nd) damaged(`node ${nid} isn't in the file`);
@@ -244,25 +333,23 @@ export function sceneOf(V){
     if (++steps > MAX_STEPS) damaged(`a scene of more than ${MAX_STEPS} steps`);
     path.add(nid);
     if (nd.kind === 'T'){
-      if (nd.attrs.get('_hidden') === '1' || V.layers.get(nd.layer)?.get('_hidden') === '1') hidden++;
-      else {
-        if (nd.frames.length > 1) animated++;
-        const f = frameOf(nd), Rt = apply3(R, f.t);
+      const off = nd.attrs.get('_hidden') === '1' || V.layers.get(nd.layer)?.get('_hidden') === '1';
+      if (off) hidden++;
+      if (!off || keep){
+        const f = frame === null ? frameOf(nd) : transformAt(nd, frame), Rt = apply3(R, f.t);
         walk(nd.child, mul3(R, f.R), [Rt[0] + t[0], Rt[1] + t[1], Rt[2] + t[2]]);
       }
     } else if (nd.kind === 'G') for (const c of nd.children) walk(c, R, t);
     else {
       if (!nd.models.length) damaged(`shape ${nid} has no model`);
-      if (nd.models.length > 1) animated++;
-      const m = nd.models[0].model;
+      const m = frame === null ? nd.models[0].model : modelAt(nd, frame);
       if (!(m >= 0 && m < V.models.length)) damaged(`shape ${nid} names model ${m} of ${V.models.length}`);
       instances.push({ model: m, R, t });
     }
     path.delete(nid);
   };
   walk(0, IDENTITY, [0, 0, 0]);
-  if (hidden) notes.push(`${hidden} hidden ${hidden === 1 ? 'object' : 'objects'} left out`);
-  if (animated) notes.push(`${animated} animated: the first frame`);
+  if (hidden) notes.push(`${hidden} hidden ${hidden === 1 ? 'object' : 'objects'} ${keep ? 'kept' : 'left out'}`);
   return { instances, notes };
 }
 
@@ -284,8 +371,9 @@ export const placeOf = (inst, size) => {
    Every copy's voxels into one table keyed by place (its number in the
    copies' box, a whole number below 2^53), a later one over an earlier:
    the scene's voxels, each its palette index. Then the list: places
-   relative to the voxels' low corner, the index, and whether it shows (a
-   face to a place with no voxel, or the scene's edge). A voxel past its
+   relative to the voxels' low corner (`at`, in the scene's places), the
+   index, and whether it shows (a face to a place with no voxel, or the
+   scene's edge). A voxel past its
    model's size, or of index 0 (no voxel), is dropped and noted.
 
    The table is a byte a place when the copies' box is at most `denseMax`
@@ -325,6 +413,14 @@ function hashTable(total){
     each(f){ for (let i = 0; i < cap; i++) if (keys[i] >= 0) f(keys[i], vals[i]); },
   };
 }
+// What a merge dropped or covered, for the page (`over`: in every frame, added up).
+export function mergeNotes({ outside, zero, over }, frames = 1){
+  const all = frames > 1 ? ` (${frames} frames added up)` : '', out = [];
+  if (outside) out.push(`${outside.toLocaleString('en-US')} voxels past their model's size dropped${all}`);
+  if (zero) out.push(`${zero.toLocaleString('en-US')} voxels of colour 0 (none) dropped${all}`);
+  if (over) out.push(`${over.toLocaleString('en-US')} voxels under a later one${all}`);
+  return out;
+}
 export function mergeVoxels(V, S, { denseMax = DENSE_MAX } = {}){
   const notes = [], lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], q = [0, 0, 0];
   let total = 0;
@@ -351,9 +447,7 @@ export function mergeVoxels(V, S, { denseMax = DENSE_MAX } = {}){
       if (T.put(((q[0] - lo[0]) * NY + (q[1] - lo[1])) * NZ + (q[2] - lo[2]), c)) over++; else n++;
     }
   }
-  if (outside) notes.push(`${outside.toLocaleString('en-US')} voxels past their model's size dropped`);
-  if (zero) notes.push(`${zero.toLocaleString('en-US')} voxels of colour 0 (none) dropped`);
-  if (over) notes.push(`${over.toLocaleString('en-US')} voxels under a later one`);
+  notes.push(...mergeNotes({ outside, zero, over }));
   if (!n) throw new Error('no voxels');
   const X = new Int32Array(n), Y = new Int32Array(n), Z = new Int32Array(n), C = new Uint8Array(n), shown = new Uint8Array(n);
   const Lo = [Infinity, Infinity, Infinity], Hi = [-Infinity, -Infinity, -Infinity];
@@ -369,7 +463,8 @@ export function mergeVoxels(V, S, { denseMax = DENSE_MAX } = {}){
     m++;
   });
   for (let i = 0; i < n; i++){ X[i] -= Lo[0]; Y[i] -= Lo[1]; Z[i] -= Lo[2]; }
-  return { n, X, Y, Z, C, shown, size: [0, 1, 2].map(a => Hi[a] - Lo[a] + 1), table: T.kind, notes };
+  return { n, X, Y, Z, C, shown, size: [0, 1, 2].map(a => Hi[a] - Lo[a] + 1), at: [0, 1, 2].map(a => lo[a] + Lo[a]), table: T.kind,
+           counts: { outside, zero, over }, notes };
 }
 
 /* ---- a depth ----------------------------------------------------------------------------- */
@@ -378,23 +473,43 @@ export const fitDepth = size => { let D = 0; while (2 ** D < Math.max(...size)) 
 // Bits spread three apart (x bit 0, y bit 1, z bit 2, store.child's octants), D ≤ 10.
 const SPREAD = Uint32Array.from({ length: 1024 }, (_, v) => { let m = 0; for (let b = 0; b < 10; b++) m |= (v >> b & 1) << 3 * b; return m; });
 const morton = (x, y, z) => (SPREAD[x] | SPREAD[y] << 1 | SPREAD[z] << 2) >>> 0;
+/* Past D = 10 (native, for a scene more than 1,024 across) a key is wider
+   than 32 bits: the low ten bits of each axis as above, the rest 2^30 times
+   over, a whole number in a double to D = 17. Sorted by the same LSD radix,
+   its digits taken by division. Equal to `morton` where both apply. */
+const mortonWide = (x, y, z) => morton(x & 1023, y & 1023, z & 1023) + morton(x >> 10, y >> 10, z >> 10) * 2 ** 30;
+export function radixSortWide(keys, vals, bits){
+  const n = keys.length, count = new Uint32Array(2048);
+  let k = keys, v = vals, k2 = new Float64Array(n), v2 = new Uint32Array(n);
+  for (let shift = 0; shift < bits; shift += 11){
+    const P = 2 ** shift;
+    count.fill(0);
+    for (let i = 0; i < n; i++) count[Math.floor(k[i] / P) % 2048]++;
+    let sum = 0;
+    for (let d = 0; d < 2048; d++){ const c = count[d]; count[d] = sum; sum += c; }
+    for (let i = 0; i < n; i++){ const d = Math.floor(k[i] / P) % 2048, at = count[d]++; k2[at] = k[i]; v2[at] = v[i]; }
+    [k, k2] = [k2, k]; [v, v2] = [v2, v];
+  }
+  return { keys: k, vals: v };
+}
 
 /* The world at depth D in cells of 2^s voxels (s ≥ 0): each cell's Morton
    key, sorted, and (bake) its word, the mean of its voxels that show, or of
    all of them if none does. Turned to y up: world (x, y, z) is the cell's
    (x, z, flipped y). Centred in x and z, off the floor by 4% if there's
-   room; `M` the world's box, as assetView wants it. */
-export function cellsOf(P, D, s, palette, { bake = true } = {}){
-  if (D > 10) throw new Error('a .vox depth is at most 10 (the keys are 30 bits)');
+   room; `M` the world's box, as assetView wants it. Keys are wide past
+   D = 10 (`wide`, which the test also asks for at small D). */
+export function cellsOf(P, D, s, palette, { bake = true, wide = D > 10 } = {}){
+  if (D > MAX_NATIVE_D) throw new Error(`a .vox depth is at most ${MAX_NATIVE_D}`);
   const side = 2 ** D, mq = P.size.map(m => (m - 1 >> s) + 1), mw = [mq[0], mq[2], mq[1]];
   if (mw.some(m => m > side)) throw new Error(`${mw.join(' × ')} cells don't fit D = ${D}`);
   const off = [side - mw[0] >> 1, Math.min(Math.round(0.04 * side), side - mw[1]), side - mw[2] >> 1];
-  const { n, X, Y, Z, C, shown } = P, keys = new Uint32Array(n), idx = new Uint32Array(n);
+  const { n, X, Y, Z, C, shown } = P, keys = wide ? new Float64Array(n) : new Uint32Array(n), idx = new Uint32Array(n), key = wide ? mortonWide : morton;
   for (let i = 0; i < n; i++){
-    keys[i] = morton((X[i] >> s) + off[0], (Z[i] >> s) + off[1], mq[1] - 1 - (Y[i] >> s) + off[2]);
+    keys[i] = key((X[i] >> s) + off[0], (Z[i] >> s) + off[1], mq[1] - 1 - (Y[i] >> s) + off[2]);
     idx[i] = i;
   }
-  const S = radixSort(keys, idx, 3 * D), K = S.keys, I = S.vals, words = bake ? new Uint32Array(n) : null;
+  const S = (wide ? radixSortWide : radixSort)(keys, idx, 3 * D), K = S.keys, I = S.vals, words = bake ? new Uint32Array(n) : null;
   let u = 0;
   for (let i = 0; i < n;){
     const key = K[i];
@@ -450,7 +565,7 @@ export function wordsOf(store, skin, D, cells, shift){
   const total = createCounts(store).of(skin), words = new Uint32Array(total), K = cells.keys, W = cells.words;
   let i = 0, p = 0;
   eachVoxel(store, skin, D, (x, y, z) => {
-    const key = morton(x >> shift, y >> shift, z >> shift);
+    const key = mortonWide(x >> shift, y >> shift, z >> shift);
     while (p < cells.u && K[p] < key) p++;
     if (K[p] !== key) throw new Error(`a skin voxel (${x}, ${y}, ${z}) in no cell`);
     words[i++] = W[p];
@@ -461,23 +576,38 @@ export function wordsOf(store, skin, D, cells, shift){
 
 /* ---- the conversion ---------------------------------------------------------------------
    `depths` from convert-core's DEPTHS (each the model at 2^(D − F) world
-   voxels a voxel), and `native` for one voxel a voxel at max(6, F), named
-   `<name> (native, D = …)` and `<slug>-native-d<D>.vdag` as vdb/'s native
-   worlds are; a depth asked for that is the native world is written once,
-   as native. Each world goes to `onWorld` as it's made. `bake: false`
-   writes the shape alone. */
-export async function convertVox(bytes, { name = 'asset', depths = [8, 10], native = true, bits = 6, bake = true,
+   voxels a voxel), and `native` for one voxel a voxel at max(6, F) (to
+   MAX_NATIVE_D), named `<name> (native, D = …)` and
+   `<slug>-native-d<D>.vdag` as vdb/'s native worlds are; a depth asked for
+   that is the native world is written once, as native. `hidden` keeps
+   hidden objects and layers. A file that moves is a world a frame in each
+   depth's file, `<name> (frame f, D = …)`, every frame in the box of all
+   of them; a still one is one world, as before. Each file goes to
+   `onWorld` as it's made. `bake: false` writes the shape alone. */
+export async function convertVox(bytes, { name = 'asset', depths = [8, 10], native = true, hidden = false, bits = 6, bake = true,
                                           onAsset = () => {}, onStage = () => {}, onWorld = () => {}, thumbs = true } = {}){
   if (bits !== 6 && bits !== 8) throw new Error('bits is 6 or 8');
   for (const D of depths) if (!DEPTHS.includes(D)) throw new Error(`D = ${D}: the page makes ${DEPTHS[0]} to ${DEPTHS.at(-1)}`);
   if (!depths.length && !native) throw new Error('no depth asked for');
   onStage(null, 'reading');
-  const V = readVox(bytes), S = sceneOf(V);
+  const V = readVox(bytes), A = framesOf(V), scenes = A.frames.map(frame => sceneOf(V, { frame, hidden })), nf = scenes.length;
+  const placed = scenes.reduce((a, S) => a + S.instances.reduce((b, i) => b + V.models[i.model].n, 0), 0);
+  if (nf > 1 && placed > MAX_VOXELS) throw new Error(`${placed.toLocaleString('en-US')} voxels placed in ${nf} frames, past the page's ${MAX_VOXELS.toLocaleString('en-US')}`);
   onStage(null, 'placing');
-  const P = mergeVoxels(V, S), F = fitDepth(P.size), Dn = Math.max(DEPTHS[0], F), notes = [...V.notes, ...S.notes, ...P.notes];
+  const Ps = scenes.map(S => mergeVoxels(V, S));
+  // Every frame in one box, so the animation doesn't jump.
+  const lo = [0, 1, 2].map(a => Ps.reduce((m, P) => Math.min(m, P.at[a]), Infinity)), hi = [0, 1, 2].map(a => Ps.reduce((m, P) => Math.max(m, P.at[a] + P.size[a]), -Infinity));
+  const size = hi.map((h, a) => h - lo[a]);
+  for (const P of Ps){
+    const d = P.at.map((v, a) => v - lo[a]);
+    if (d.some(Boolean)) for (let i = 0; i < P.n; i++){ P.X[i] += d[0]; P.Y[i] += d[1]; P.Z[i] += d[2]; }
+    P.size = size;
+  }
+  const F = fitDepth(size), Dn = Math.max(DEPTHS[0], F), sum = k => Ps.reduce((a, P) => a + P.counts[k], 0);
+  const notes = [...V.notes, ...A.notes, ...scenes[0].notes, ...(nf > 1 ? mergeNotes({ outside: sum('outside'), zero: sum('zero'), over: sum('over') }, nf) : Ps[0].notes)];
   const plan = depths.map(D => ({ D, e: D - F, native: false }));
   if (native){
-    if (Dn > DEPTHS.at(-1)) notes.push(`its native depth is D = ${Dn}, past ${DEPTHS.at(-1)}: not written`);
+    if (Dn > MAX_NATIVE_D) notes.push(`its native depth is D = ${Dn}, past ${MAX_NATIVE_D}: not written`);
     else {
       const same = plan.findIndex(p => p.D === Dn && p.e === 0);
       if (same >= 0){ plan.splice(same, 1); notes.push(`D = ${Dn} is its native depth: written once, as native`); }
@@ -486,23 +616,26 @@ export async function convertVox(bytes, { name = 'asset', depths = [8, 10], nati
   }
   if (!plan.length) throw new Error('nothing to write: its native depth is past the page\'s');
   // Colours MagicaVoxel renders as more than a colour (MATL chunks, a material an index).
-  const used = new Set(P.C), special = [...V.materials].filter(([i, m]) => used.has(i) && (m.get('_type') ?? '_diffuse') !== '_diffuse');
+  const used = new Set(Ps.flatMap(P => [...new Set(P.C)])), special = [...V.materials].filter(([i, m]) => used.has(i) && (m.get('_type') ?? '_diffuse') !== '_diffuse');
   if (special.length) notes.push(`${special.length} ${special.length === 1 ? 'colour is' : 'colours are'} ${[...new Set(special.map(([, m]) => m.get('_type').replace(/^_/, '')))].join(', ')} in MagicaVoxel: the colour alone kept`);
-  const asset = { kind: 'vox', version: V.version, models: V.models.length, instances: S.instances.length, voxels: P.n, size: P.size,
-                  fit: F, native: Dn <= DEPTHS.at(-1) ? Dn : null, palette: V.paletteFrom, notes };
+  const asset = { kind: 'vox', version: V.version, models: V.models.length, instances: scenes[0].instances.length, voxels: Ps[0].n, size,
+                  fit: F, native: Dn <= MAX_NATIVE_D ? Dn : null, frames: nf, palette: V.paletteFrom, notes };
   onAsset(asset);
   const slug = slugOf(name), worlds = [];
   for (const { D, e, native: nat } of plan){
-    const ms = {}, stage = stager(D, ms, onStage), store = createStore();
-    stage('voxels');
-    const d = voxDepth(P, D, e, store, V.palette, { bake });
-    let skin = null, words = null;
-    if (bake){
-      stage('skin'); skin = skinOf(store, d.root, D);
-      stage('words'); words = wordsOf(store, skin, D, d.cells, d.shift);
+    const ms = {}, stage = stager(D, ms, onStage), store = createStore(), list = [];
+    const at = nat ? 'native, ' : '', titleOf = f => f === null ? `${name} (${at}D = ${D})` : `${name} (frame ${f}, ${at}D = ${D})`;
+    for (const [k, P] of Ps.entries()){
+      stage('voxels');
+      const d = voxDepth(P, D, e, store, V.palette, { bake });
+      let skin = null, words = null;
+      if (bake){
+        stage('skin'); skin = skinOf(store, d.root, D);
+        stage('words'); words = wordsOf(store, skin, D, d.cells, d.shift);
+      }
+      list.push({ root: d.root, M: d.M, skin, words, title: titleOf(A.frames[k]) });
     }
-    const world = await finishDepth({ store, root: d.root, D, M: d.M, skin, words, bits, name, slug, thumbs, stage, ms,
-                                      ...(nat ? { title: `${name} (native, D = ${D})`, file: `${slug}-native-d${D}.vdag` } : {}) });
+    const world = await finishWorlds({ store, D, worlds: list, bits, thumbs, stage, ms, file: nat ? `${slug}-native-d${D}.vdag` : `${slug}-d${D}.vdag` });
     Object.assign(world, { native: nat, scale: e });
     worlds.push(world); onWorld(world);
   }

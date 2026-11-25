@@ -21,8 +21,10 @@
 
   The VOX row (convert.md §VOX, 2026-11-25): a .vox is voxels already
   (vox-core.js), so a depth is the model scaled by a power of two, and
-  "native" adds one world voxel a .vox voxel. With native ticked a .vox
-  needs no depth.
+  "native" adds one world voxel a .vox voxel (past D = 10 if it needs to).
+  With native ticked a .vox needs no depth. The answers (§VOX, 2026-11-25):
+  "keep hidden" keeps hidden objects and layers, and an animation is every
+  frame, a world a frame in each depth's file.
 
   Serve the repo root (npm run serve) and open /convert/: the core imports
   ../dag-core.js and its neighbours.
@@ -108,6 +110,7 @@
     <div class="row">
       <span class="label">VOX</span>
       <label class="check"><input id="voxNative" type="checkbox" checked> and at its native depth, a voxel a voxel</label>
+      <label class="check"><input id="voxHidden" type="checkbox"> keep hidden objects and layers</label>
       <span class="label">(a depth scales a model by a power of two, so its voxels stay cubes)</span>
     </div>
   </div>
@@ -128,7 +131,7 @@ import { DEPTHS, nameOf } from './convert-core.js';
 
 /* ---- settings, remembered per browser ------------------------------------------------- */
 const KEY = 'glb-to-vdag', depthBox = document.getElementById('depths'), colourSel = document.getElementById('colour');
-const pointSel = document.getElementById('point'), opacityIn = document.getElementById('opacity'), meshSel = document.getElementById('meshColour'), voxBox = document.getElementById('voxNative');
+const pointSel = document.getElementById('point'), opacityIn = document.getElementById('opacity'), meshSel = document.getElementById('meshColour'), voxBox = document.getElementById('voxNative'), hiddenBox = document.getElementById('voxHidden');
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {}; } catch {}
 const chosen = new Set(Array.isArray(saved.depths) ? saved.depths.filter(d => DEPTHS.includes(d)) : [8, 10]);
@@ -143,13 +146,14 @@ if ([...pointSel.options].some(o => o.value === saved.point)) pointSel.value = s
 if (Number.isFinite(saved.opacity) && saved.opacity >= 0 && saved.opacity <= 1) opacityIn.value = String(saved.opacity);
 if (saved.meshColour === 'vertices' || saved.meshColour === 'triangles') meshSel.value = saved.meshColour;
 if (typeof saved.voxNative === 'boolean') voxBox.checked = saved.voxNative;
+if (typeof saved.voxHidden === 'boolean') hiddenBox.checked = saved.voxHidden;
 const opacityOf = () => { const v = Number(opacityIn.value); return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0; };
 const settings = () => {
   const depths = DEPTHS.filter(D => document.getElementById(`d${D}`).checked), c = +colourSel.value, [shape, r] = pointSel.value.split(':');
-  return { depths, bake: c !== 0, bits: c || 6, point: { shape, r: +r }, opacity: opacityOf(), meshColour: meshSel.value, voxNative: voxBox.checked };
+  return { depths, bake: c !== 0, bits: c || 6, point: { shape, r: +r }, opacity: opacityOf(), meshColour: meshSel.value, voxNative: voxBox.checked, voxHidden: hiddenBox.checked };
 };
-const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ depths: settings().depths, colour: +colourSel.value, point: pointSel.value, opacity: opacityOf(), meshColour: meshSel.value, voxNative: voxBox.checked })); } catch {} };
-for (const e of [depthBox, colourSel, pointSel, opacityIn, meshSel, voxBox]) e.addEventListener('change', remember);
+const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ depths: settings().depths, colour: +colourSel.value, point: pointSel.value, opacity: opacityOf(), meshColour: meshSel.value, voxNative: voxBox.checked, voxHidden: hiddenBox.checked })); } catch {} };
+for (const e of [depthBox, colourSel, pointSel, opacityIn, meshSel, voxBox, hiddenBox]) e.addEventListener('change', remember);
 // A .vox with its native depth ticked has something to make with no depth ticked.
 const isVox = f => /\.vox$/i.test(f.name), hasWork = (s, file) => s.depths.length > 0 || (isVox(file) && s.voxNative);
 
@@ -203,7 +207,7 @@ function show(job){
   const run = job.state === 'running', ago = run ? ` · ${secs(performance.now() - job.started)}` : '';
   // A .ply's settings, where they differ from the defaults.
   const plyBits = /\.ply$/i.test(job.file.name) ? [pointText(job.s.point), job.s.opacity ? `opacity ≥ ${job.s.opacity}` : '', job.s.meshColour === 'vertices' && job.s.bake ? 'a mesh coloured from its vertices' : ''].filter(Boolean) : [];
-  const colour = [job.s.bake ? `baked, ${job.s.bits} bits` : 'no colour', ...plyBits].join(' · ');
+  const colour = [job.s.bake ? `baked, ${job.s.bits} bits` : 'no colour', ...plyBits, ...(isVox(job.file) && job.s.voxHidden ? ['hidden kept'] : [])].join(' · ');
   const depths = [...job.s.depths.map(D => `D = ${D}`), ...(isVox(job.file) && job.s.voxNative ? ['native'] : [])].join(', ');
   const text = {
     waiting: `waiting · ${depths} · ${colour}`,
@@ -230,7 +234,7 @@ async function next(){
     // Its images go with it (a .glb's beside it, a .ply's TextureFiles), read here: they're small.
     const ply = /\.ply$/i.test(job.file.name), vox = isVox(job.file), opts = { name: job.name, depths: job.s.depths, bits: job.s.bits, bake: job.s.bake };
     if (ply) Object.assign(opts, { point: job.s.point, opacity: job.s.opacity, meshColour: job.s.meshColour });
-    if (vox) opts.native = job.s.voxNative;
+    if (vox) Object.assign(opts, { native: job.s.voxNative, hidden: job.s.voxHidden });
     const [glb, files] = await Promise.all([ply ? null : job.file.arrayBuffer(), Promise.all(job.others.map(async f => [f.name, new Uint8Array(await f.arrayBuffer())]))]);
     if (job.state !== 'running') return;
     const w = job.worker = new Worker(new URL('./convert-worker.js', import.meta.url), { type: 'module' });
@@ -269,8 +273,8 @@ function about(job, a){
   const kind = a.format === 'ascii' ? 'ASCII' : 'binary';
   if (a.kind === 'vox'){
     const copies = a.instances !== a.models ? `, ${many(a.instances, 'copy', 'copies')}` : '';
-    const native = a.native ? `native at D = ${a.native}` : `native past D = 10`;
-    job.about.textContent = `a MagicaVoxel model (.vox ${a.version}): ${many(a.voxels, 'voxel')} in ${many(a.models, 'model')}${copies}, ${a.size.join(' × ')} · ${native}${a.palette === 'default' ? ' · the default palette' : ''}`;
+    const native = a.native ? `native at D = ${a.native}` : `native past D = 16`, frames = a.frames > 1 ? ` · ${a.frames} frames` : '';
+    job.about.textContent = `a MagicaVoxel model (.vox ${a.version}): ${many(a.voxels, 'voxel')} in ${many(a.models, 'model')}${copies}, ${a.size.join(' × ')}${frames} · ${native}${a.palette === 'default' ? ' · the default palette' : ''}`;
     return;
   }
   if (a.kind === 'points'){
@@ -299,7 +303,7 @@ function addWorld(job, w){
   const build = (w.ms.shape ?? 0) + (w.ms.voxels ?? 0) + (w.ms.skin ?? 0) + (w.ms.words ?? 0) + (w.ms.writing ?? 0);
   // A .vox's depth is a scale: a voxel a voxel, each voxel a cube of k³, or cells of k³ voxels.
   const scale = w.scale == null ? '' : `\n${w.scale === 0 ? 'a voxel a voxel' : w.scale > 0 ? `each voxel ${2 ** w.scale}³` : `cells of ${2 ** -w.scale}³ voxels`}`;
-  const facts = `a ${w.side}³ world${scale}\n${fmt(w.voxels)} solid\n${fmt(w.nodes)} nodes${w.skin ? `\n${fmt(w.skin)} words` : ''}\n${kb(w.bytes.length)} · ${secs(build)}`;
+  const facts = `a ${w.side}³ world${scale}${w.frames > 1 ? `\n${w.frames} frames, the first:` : ''}\n${fmt(w.voxels)} solid\n${fmt(w.nodes)} nodes${w.skin ? `\n${fmt(w.skin)} words` : ''}\n${kb(w.bytes.length)} · ${secs(build)}`;
   const a = el('a', null, `save ${w.file}`);
   a.href = url; a.download = w.file;
   card.append(cv, el('div', 'd', w.native ? `native, D = ${w.D}` : `D = ${w.D}`), el('div', 'facts', facts), a);
@@ -332,8 +336,8 @@ addEventListener('drop', e => {
 // For the console and test/browser/convert.test.js: the list as data.
 window.__convert = {
   jobs: () => jobs.map(j => ({ name: j.file.name, state: j.state, error: j.error ?? null, depths: j.s.depths, bits: j.s.bits, bake: j.s.bake,
-                              point: j.s.point, opacity: j.s.opacity, meshColour: j.s.meshColour, voxNative: j.s.voxNative, about: j.about.textContent, status: j.status.textContent, notes: j.notes.textContent,
-                              worlds: j.worlds.map(w => ({ D: w.D, native: w.native ?? false, scale: w.scale ?? null, file: w.file, size: w.bytes.length, voxels: w.voxels, nodes: w.nodes, skin: w.skin })) })),
+                              point: j.s.point, opacity: j.s.opacity, meshColour: j.s.meshColour, voxNative: j.s.voxNative, voxHidden: j.s.voxHidden, about: j.about.textContent, status: j.status.textContent, notes: j.notes.textContent,
+                              worlds: j.worlds.map(w => ({ D: w.D, native: w.native ?? false, scale: w.scale ?? null, frames: w.frames ?? 1, file: w.file, size: w.bytes.length, voxels: w.voxels, nodes: w.nodes, skin: w.skin })) })),
   bytes: (i, k) => { const b = jobs[i].worlds[k].bytes; let s = ''; for (let o = 0; o < b.length; o += 32768) s += String.fromCharCode(...b.subarray(o, o + 32768)); return btoa(s); },
   idle: () => !running && !jobs.some(j => j.state === 'waiting'),
 };

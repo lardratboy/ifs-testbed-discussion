@@ -25,7 +25,7 @@
        files, the native depth past 10, every truncation and 400 damaged
        files (VoxDamaged or read, nothing else), cycles, a scene that
        multiplies, too many voxels;
-   then 29 mutants of vox-core.js's text, each written beside it in a temp
+   then 43 mutants of vox-core.js's text, each written beside it in a temp
    folder (imports rewritten) and run through the suite, which must fail.
    A mutant's text must occur exactly once, so change it with the code. */
 import { test } from 'node:test';
@@ -38,7 +38,8 @@ import { readVdag } from '../vdag-core.js';
 import * as REAL from '../convert/vox-core.js';
 import { skinOf } from '../vdb/vdb-convert.js';
 import { chunk, raw, size, xyzi, rgba, trn, grp, shp, layr, pack, voxFile, rotationByte, signedPermutations, rng,
-         lopsided, blob, palette, oneModel, sceneModels, sceneFile, SCENE_COPIES, oldFile } from './vox-fixture.js';
+         lopsided, blob, palette, oneModel, sceneModels, sceneFile, SCENE_COPIES, SCENE_ALL, oldFile, ANIM, animFile, dictBytes } from './vox-fixture.js';
+import { eachVoxel } from '../vdb/vdb-convert.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..');
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -70,10 +71,12 @@ function placed(models, copies){
 const mortonKey = (x, y, z, D) => { let k = 0; for (let b = D - 1; b >= 0; b--) k = k * 8 + ((z >> b & 1) << 2 | (y >> b & 1) << 1 | (x >> b & 1)); return k; };
 /* The world at depth D, scale exponent e (2^e world voxels a .vox voxel;
    e < 0 cells of 2^−e), as the notes in vox-core.js state it, by a dense grid. */
-function denseWorld(at, P, D, e){
+function denseWorld(at, P, D, e, box = null){
   const pts = [...at].map(([k, c]) => [...k.split(',').map(Number), c]);
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (const p of pts) for (let a = 0; a < 3; a++){ lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); }
+  // An animation's frames share the box of all of them.
+  if (box){ lo = box.lo; hi = box.hi; }
   const size = hi.map((h, a) => h - lo[a] + 1), shows = p => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(d => !at.has([p[0] + d[0], p[1] + d[1], p[2] + d[2]].join(',')));
   const Dp = e > 0 ? D - e : D, c = 2 ** Math.max(0, -e), k = 2 ** Math.max(0, e), sideP = 2 ** Dp, side = 2 ** D;
   const mq = size.map(m => Math.ceil(m / c)), mw = [mq[0], mq[2], mq[1]];
@@ -104,9 +107,34 @@ function denseWorld(at, P, D, e){
   list.sort((a, b) => a[0] - b[0]);
   return { occ, skin, side, words: Uint32Array.from(list, l => l[1]), voxels: occ.reduce((a, v) => a + v, 0), size, fit: Math.ceil(Math.log2(Math.max(...size))), lo, hi: off.map((o, a) => (o + mw[a]) * k), off: off.map(o => o * k) };
 }
+// The box of several frames' voxels.
+function unionBox(ats){
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const at of ats) for (const k of at.keys()){ const p = k.split(',').map(Number); for (let a = 0; a < 3; a++){ lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); } }
+  return { lo, hi };
+}
+/* One voxel a voxel at any depth, too big for a grid: the world's voxels,
+   its skin and its words as lists in a Morton order made bit by bit. */
+function sparseNative(at, P, D){
+  const pts = [...at].map(([k, c]) => [...k.split(',').map(Number), c]), side = 2 ** D;
+  const lo = [0, 1, 2].map(a => pts.reduce((m, p) => Math.min(m, p[a]), Infinity)), hi = [0, 1, 2].map(a => pts.reduce((m, p) => Math.max(m, p[a]), -Infinity));
+  const size = hi.map((h, a) => h - lo[a] + 1), mw = [size[0], size[2], size[1]];
+  const off = [Math.floor((side - mw[0]) / 2), Math.min(Math.round(0.04 * side), side - mw[1]), Math.floor((side - mw[2]) / 2)];
+  const world = pts.map(p => [p[0] - lo[0] + off[0], p[2] - lo[2] + off[1], size[1] - 1 - (p[1] - lo[1]) + off[2], P[3 * p[3]] | P[3 * p[3] + 1] << 8 | P[3 * p[3] + 2] << 16]);
+  const has = new Set(world.map(w => w.slice(0, 3).join(','))), key = w => mortonKey(w[0], w[1], w[2], D);
+  const skin = world.filter(w => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].some(d => !has.has([w[0] + d[0], w[1] + d[1], w[2] + d[2]].join(','))));
+  const order = l => l.slice().sort((a, b) => key(a) - key(b));
+  return { voxels: order(world).map(w => w.slice(0, 3)), skin: order(skin).map(w => w.slice(0, 3)), words: order(skin).map(w => w[3]) };
+}
+async function holdSparse(bytes, want, what){
+  const { worlds: [back] } = await readVdag(bytes), st = createStore(), map = st.importKeys(back.keys), list = id => { const out = []; eachVoxel(st, id, back.D, (x, y, z) => out.push([x, y, z])); return out; };
+  assert.deepEqual(list(map[back.root]), want.voxels, `${what}: voxels`);
+  assert.deepEqual(list(map[back.colour.skin]), want.skin, `${what}: skin`);
+  assert.deepEqual([...back.colour.words], want.words, `${what}: words`);
+}
 // A file's world read into a store of its own, against the oracle by root id, skin id and every word (eight bits).
-async function holdFile(bytes, want, what){
-  const { worlds: [back] } = await readVdag(bytes), st = createStore(), map = st.importKeys(back.keys);
+async function holdFile(bytes, want, what, index = 0){
+  const { worlds } = await readVdag(bytes), back = worlds[index], st = createStore(), map = st.importKeys(back.keys);
   assert.equal(map[back.root], st.fromDense(want.occ, want.side).root, `${what}: not the oracle's voxels`);
   assert.equal(back.voxels, want.voxels, `${what}: voxels`);
   if (want.words){
@@ -162,7 +190,11 @@ async function suite(M, { quick = false } = {}){
   // The scene: the copies the graph shows, in its order.
   const VS = M.readVox(sceneFile({ pal })), S = M.sceneOf(VS);
   assert.deepEqual(S.instances.map(i => ({ model: i.model, R: [...i.R], t: i.t })), SCENE_COPIES);
-  assert.deepEqual(S.notes, ['2 hidden objects left out', '2 animated: the first frame']);
+  assert.deepEqual(S.notes, ['2 hidden objects left out']);
+  // Kept (§VOX Q3): the hidden transform's copy and the hidden layer's in their places.
+  const SH = M.sceneOf(VS, { hidden: true });
+  assert.deepEqual(SH.instances.map(i => ({ model: i.model, R: [...i.R], t: i.t })), SCENE_ALL);
+  assert.deepEqual(SH.notes, ['2 hidden objects kept']);
   // The base pose, where MagicaVoxel stores one apart from the frames.
   const based = M.sceneOf(M.readVox(voxFile([size(1, 1, 1), xyzi([[0, 0, 0, 1]]), trn(0, 1, { attrs: [['_frm_r', String(rotationByte(SCENE_COPIES[1].R))], ['_frm_t', '5 6 7']], frames: [[['_t', '1 1 1'], ['_f', '0']], [['_t', '2 2 2'], ['_f', '9']]] }), shp(1, [[0]])])));
   assert.deepEqual(based.instances.map(i => [[...i.R], i.t]), [[SCENE_COPIES[1].R, [5, 6, 7]]]);
@@ -243,12 +275,68 @@ async function suite(M, { quick = false } = {}){
   const again = await M.convertVox(Vb, { name: 'blob', depths: [6], native: false });
   assert.ok(same(again.worlds[0].bytes, six.worlds[0].bytes));
 
-  // An old file: frames as models, no scene, the default palette, version 150.
+  // An old file: frames as models, no scene, the default palette, version 150: a world a model, in one box.
   const old = await M.convertVox(oldFile(), { name: 'old', depths: [6], bits: 8 });
-  assert.deepEqual(old.asset.notes, ['2 models and no scene: the first alone (older files kept animation frames as models)']);
-  assert.equal(old.asset.palette, 'default');
-  const atO = placed([{ size: [6, 6, 6], voxels: lopsided(6, 6, 6, 4) }], [{ model: 0, R: I3, t: [0, 0, 0] }]);
-  for (const w of old.worlds) await holdFile(w.bytes, denseWorld(atO, defaultPalette(), w.D, w.scale), w.file);
+  assert.deepEqual(old.asset.notes, ['2 models and no scene: older files kept animation frames as models, so a frame a model']);
+  assert.deepEqual([old.asset.palette, old.asset.frames], ['default', 2]);
+  const atO = [lopsided(6, 6, 6, 4), [[0, 0, 0, 5]]].map(v => placed([{ size: [6, 6, 6], voxels: v }], [{ model: 0, R: I3, t: [0, 0, 0] }])), boxO = unionBox(atO);
+  for (const w of old.worlds){
+    assert.equal(w.frames, 2);
+    for (const k of [0, 1]){
+      const back = await holdFile(w.bytes, denseWorld(atO[k], defaultPalette(), w.D, w.scale, boxO), `${w.file}, frame ${k}`, k);
+      assert.equal(back.name, `old (frame ${k}, ${w.native ? 'native, ' : ''}D = 6)`);
+    }
+  }
+
+  // Hidden objects kept: the file holds them.
+  const kept = await M.convertVox(sceneFile({ pal }), { name: 'kept', depths: [], hidden: true, bits: 8 }), atK = placed(sceneModels(), SCENE_ALL);
+  assert.ok(kept.asset.notes.includes('2 hidden objects kept'));
+  await holdFile(kept.worlds[0].bytes, denseWorld(atK, ip, kept.worlds[0].D, 0), 'hidden kept');
+
+  /* An animation (§VOX Q4), against a sampler of the oracle's own: the loop
+     as the one frame in range congruent to f, the position as t₀ plus the
+     share of the way to t₁, truncated. */
+  for (let a = -3; a <= 3; a++) for (let b = a; b <= a + 5; b++) for (let f = -20; f <= 20; f++){
+    const len = b - a + 1, want = [...Array(len).keys()].map(i => a + i).find(g => ((f - g) % len + len) % len === 0);
+    assert.equal(M.loopFrame(a, b, f), want, `loopFrame(${a}, ${b}, ${f})`);
+  }
+  const mm = (A, B) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => A[3 * i] * B[j] + A[3 * i + 1] * B[3 + j] + A[3 * i + 2] * B[6 + j]));
+  const mv = (A, v) => [0, 1, 2].map(i => A[3 * i] * v[0] + A[3 * i + 1] * v[1] + A[3 * i + 2] * v[2]);
+  const wrap = (T, f) => { if (!T.loop) return f; const a = T.keys[0][0], b = T.keys.at(-1)[0], len = b - a + 1; return a + ((f - a) % len + len) % len; };
+  const sampleT = (T, f) => {
+    const g = wrap(T, f), K = T.keys, pose = k => ({ R: k[1] ?? I3, t: k[2] });
+    if (g <= K[0][0]) return pose(K[0]);
+    if (g >= K.at(-1)[0]) return pose(K.at(-1));
+    const i = K.findLastIndex(k => k[0] <= g), [f0, R0, t0] = K[i], [f1, , t1] = K[i + 1];
+    return { R: R0 ?? I3, t: t0.map((v, a) => Math.trunc(v + (t1[a] - v) * (g - f0) / (f1 - f0))) };
+  };
+  const sampleS = (S, f) => { const g = wrap(S, f); return S.keys.findLast(k => k[0] <= g)?.[1] ?? S.keys[0][1]; };
+  const animAt = f => {
+    const T2 = sampleT(ANIM.T2, f), T4 = sampleT(ANIM.T4, f), T6 = sampleT(ANIM.T6, f), T8 = sampleT(ANIM.T8, f);
+    return [{ model: sampleS(ANIM.S3, f), R: T2.R, t: T2.t }, { model: 0, R: mm(T4.R, T6.R), t: mv(T4.R, T6.t).map((v, a) => v + T4.t[a]) }, { model: sampleS(ANIM.S9, f), R: T8.R, t: T8.t }];
+  };
+  const Va = M.readVox(animFile({ pal })), FA = M.framesOf(Va);
+  assert.deepEqual(FA, { frames: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], notes: ['4 things move: 10 frames (0 to 9), a world a frame'] });
+  assert.deepEqual(M.framesOf(M.readVox(animFile({ meta: false }))).frames, [0, 1, 2, 3, 4, 5, 6, 7, 8], 'no META: the keyframes\' range');
+  for (let f = -3; f <= 12; f++)
+    assert.deepEqual(M.sceneOf(Va, { frame: f }).instances.map(i => ({ model: i.model, R: [...i.R], t: i.t })), animAt(f), `frame ${f}`);
+  const anim = await M.convertVox(animFile({ pal }), { name: 'anim', depths: quick ? [] : [6], bits: 8 }), atA = FA.frames.map(f => placed(sceneModels(), animAt(f))), boxA = unionBox(atA);
+  assert.equal(anim.asset.frames, 10);
+  for (const w of anim.worlds){
+    assert.equal(w.frames, 10);
+    for (const [k, f] of FA.frames.entries()){
+      const back = await holdFile(w.bytes, denseWorld(atA[k], ip, w.D, w.scale, boxA), `${w.file}, frame ${f}`, k);
+      assert.equal(back.name, `anim (frame ${f}, ${w.native ? 'native, ' : ''}D = ${w.D})`);
+    }
+  }
+  // The frames share nodes (one store): the file holds far fewer than its worlds' nodes added up.
+  const { worlds: backs } = await readVdag(anim.worlds.at(-1).bytes), alone = backs.reduce((a, b) => a + b.nodes, 0);
+  assert.ok(anim.worlds.at(-1).nodes < alone / 2, `ten frames: ${anim.worlds.at(-1).nodes} nodes shared, ${alone} alone`);
+  // A META range that isn't one, and a range past MAX_FRAMES.
+  const metaOf = r => voxFile([size(1, 1, 1), xyzi([[0, 0, 0, 1]]), size(1, 1, 1), xyzi([[0, 0, 0, 2]]), trn(0, 1), shp(1, [[0, [['_f', '0']]], [1, [['_f', '3']]]]), chunk('META', dictBytes([['_anim_range', r]]))]);
+  assert.deepEqual(M.framesOf(M.readVox(metaOf('5 2'))), { frames: [0, 1, 2, 3], notes: ['an animation range of "5 2" ignored', '1 thing moves: 4 frames (0 to 3), a world a frame'] });
+  const capped = M.framesOf(M.readVox(metaOf('0 5000')));
+  assert.deepEqual([capped.frames.length, capped.frames.at(-1), capped.notes[0]], [1024, 1023, '5001 frames: the first 1024']);
 
   // What's dropped and what's over what: a voxel past its size, colour 0, a later copy and a later voxel winning.
   const messy = voxFile([size(4, 4, 4), xyzi([[0, 0, 0, 3], [1, 0, 0, 4], [9, 0, 0, 5], [2, 0, 0, 0], [1, 0, 0, 6]]), size(2, 1, 1), xyzi([[0, 0, 0, 7], [1, 0, 0, 8]]),
@@ -278,13 +366,28 @@ async function suite(M, { quick = false } = {}){
   const odd = M.readVox(voxFile([pack(3), size(1, 1, 1), xyzi([[0, 0, 0, 1]])], { version: 177, after: new Uint8Array(5) }));
   assert.deepEqual(odd.notes, ['version 177 (150 and 200 are known): read as 200', '5 bytes after the MAIN chunk ignored', 'PACK says 3 models, the file holds 1']);
 
-  // Its native depth past the page's: noted, the depths still written (cells of 32 at D = 6).
-  const far = voxFile([size(1, 1, 1), xyzi([[0, 0, 0, 9]]), trn(0, 1), grp(1, [2, 4]), trn(2, 3), shp(3, [[0]]), trn(4, 5, { frames: [[['_t', '2000 0 0']]] }), shp(5, [[0]])]);
-  const wide = await M.convertVox(far, { depths: [6], bits: 8 });
-  assert.deepEqual([wide.asset.fit, wide.asset.native, wide.worlds.map(w => w.scale)], [11, null, [-5]]);
-  assert.ok(wide.asset.notes.includes('its native depth is D = 11, past 10: not written'));
-  await holdFile(wide.worlds[0].bytes, denseWorld(placed([{ size: [1, 1, 1], voxels: [[0, 0, 0, 9]] }], [{ model: 0, R: I3, t: [0, 0, 0] }, { model: 0, R: I3, t: [2000, 0, 0] }]), defaultPalette(), 6, -5), 'far apart');
-  await assert.rejects(M.convertVox(far, { depths: [] }), /nothing to write/);
+  /* Native past the page's depths (§VOX Q5): a scene 2,001 across is native at D = 11, on wide keys, held to a
+     sparse oracle, beside D = 6 in cells of 32. One 70,001 across would be D = 17, past 16: noted, its depths written. */
+  const farOf = (d, extra = []) => voxFile([size(3, 1, 2), xyzi([[0, 0, 0, 9], [2, 0, 1, 10], ...extra]), trn(0, 1), grp(1, [2, 4]), trn(2, 3), shp(3, [[0]]), trn(4, 5, { frames: [[['_t', `${d} 0 0`]]] }), shp(5, [[0]])]);
+  const atFar = d => placed([{ size: [3, 1, 2], voxels: [[0, 0, 0, 9], [2, 0, 1, 10]] }], [{ model: 0, R: I3, t: [0, 0, 0] }, { model: 0, R: I3, t: [d, 0, 0] }]);
+  const far = farOf(1998), wide = await M.convertVox(far, { depths: [6], bits: 8 });
+  assert.deepEqual([wide.asset.fit, wide.asset.native, wide.worlds.map(w => [w.D, w.scale, w.native])], [11, 11, [[6, -5, false], [11, 0, true]]]);
+  await holdFile(wide.worlds[0].bytes, denseWorld(atFar(1998), defaultPalette(), 6, -5), 'far apart');
+  await holdSparse(wide.worlds[1].bytes, sparseNative(atFar(1998), defaultPalette(), 11), 'far apart, native at D = 11');
+  const vfar = farOf(69998), wider = await M.convertVox(vfar, { depths: [6], bits: 8 });
+  assert.deepEqual([wider.asset.fit, wider.asset.native, wider.worlds.map(w => [w.D, w.scale])], [17, null, [[6, -11]]]);
+  assert.ok(wider.asset.notes.includes('its native depth is D = 17, past 16: not written'));
+  await holdFile(wider.worlds[0].bytes, denseWorld(atFar(69998), defaultPalette(), 6, -11), 'very far apart');
+  await assert.rejects(M.convertVox(vfar, { depths: [] }), /nothing to write/);
+  // Wide keys where narrow ones serve: the same cells. And the wide sort against Array's, ties in the order given.
+  for (const [Q, D, s2] of [[P1, 6, 0], [P1, 3, 1], [M.mergeVoxels(M.readVox(Vb), M.sceneOf(M.readVox(Vb))), 6, 1]]){
+    const a = M.cellsOf(Q, D, s2, V.palette), b = M.cellsOf(Q, D, s2, V.palette, { wide: true });
+    assert.deepEqual([[...b.keys], [...b.words]], [[...a.keys], [...a.words]], `wide keys at D = ${D}, s = ${s2}`);
+  }
+  const rw = rng(5), wk = Float64Array.from({ length: 5000 }, () => rw() < 0.2 ? 77 * 2 ** 33 : Math.floor(rw() * 2 ** 48)), wsorted = M.radixSortWide(wk.slice(), Uint32Array.from(wk, (_, i) => i), 48);
+  const wwant = [...wk.keys()].sort((a, b) => wk[a] - wk[b] || a - b);
+  assert.deepEqual([...wsorted.vals], wwant, 'radixSortWide');
+  assert.deepEqual([...wsorted.keys], wwant.map(i => wk[i]));
   assert.equal(M.DENSE_MAX, 2 ** 27);
   await assert.rejects(M.convertVox(far, { depths: [5] }), /the page makes 6 to 10/);
   await assert.rejects(M.convertVox(far, { depths: [6], bits: 7 }), /bits is 6 or 8/);
@@ -327,6 +430,10 @@ async function suite(M, { quick = false } = {}){
   for (const [i, k] of kids.entries()) lots.push(trn(k, k + 1, { frames: [[['_t', `${64 * i} 0 0`]]] }), shp(k + 1, [[0]]));
   const VL = M.readVox(voxFile(lots));
   assert.throws(() => M.mergeVoxels(VL, M.sceneOf(VL)), /17,039,360 voxels placed, past the page's 16,777,216/);
+  // Frames add up: 33 copies a frame is under the limit, two frames of them over it.
+  const half = [size(64, 64, 64), xyzi(cube), trn(0, 1), grp(1, kids.slice(0, 33))];
+  for (const [i, k] of kids.slice(0, 33).entries()) half.push(trn(k, k + 1, { frames: [[['_t', `${64 * i} 0 0`]]] }), shp(k + 1, [[0, [['_f', '0']]], [0, [['_f', '1']]]]));
+  await assert.rejects(M.convertVox(voxFile(half), { depths: [6] }), /17,301,504 voxels placed in 2 frames, past the page's 16,777,216/);
 
   // Every truncation of the scene file is damaged; changed bytes read or are damaged, nothing else.
   const file = sceneFile({ pal });
@@ -355,12 +462,26 @@ const MUTANTS = [
   ['row 1\'s column from bits 4–5', 'const a = r & 3, b = r >> 2 & 3;', 'const a = r & 3, b = r >> 4 & 3;'],
   ['row 2\'s sign is row 1\'s', 'R[6 + (3 - a - b)] = r & 64 ? -1 : 1;', 'R[6 + (3 - a - b)] = r & 32 ? -1 : 1;'],
   ['a group\'s transform not composed', 'walk(nd.child, mul3(R, f.R), [Rt[0] + t[0], Rt[1] + t[1], Rt[2] + t[2]]);', 'walk(nd.child, f.R, f.t);'],
-  ['the translation not turned', 'const f = frameOf(nd), Rt = apply3(R, f.t);', 'const f = frameOf(nd), Rt = f.t;'],
-  ['hidden drawn', "if (nd.attrs.get('_hidden') === '1' || V.layers.get(nd.layer)?.get('_hidden') === '1') hidden++;", "if (V.layers.get(nd.layer)?.get('_hidden') === '1') hidden++;"],
-  ['hidden layers drawn', "|| V.layers.get(nd.layer)?.get('_hidden') === '1') hidden++;", ') hidden++;'],
-  ['the last frame', 'f = has ? nd.attrs : nd.frames[0] ?? new Map()', 'f = has ? nd.attrs : nd.frames.at(-1) ?? new Map()'],
-  ['the base pose ignored', "const has = nd.attrs.has('_frm_r') || nd.attrs.has('_frm_t'),", 'const has = false,'],
-  ['the last model of a shape', 'const m = nd.models[0].model;', 'const m = nd.models.at(-1).model;'],
+  ['the translation not turned', 'Rt = apply3(R, f.t);', 'Rt = f.t;'],
+  ['hidden drawn', "const off = nd.attrs.get('_hidden') === '1' || V.layers.get(nd.layer)?.get('_hidden') === '1';", "const off = V.layers.get(nd.layer)?.get('_hidden') === '1';"],
+  ['hidden layers drawn', "|| V.layers.get(nd.layer)?.get('_hidden') === '1';", ';'],
+  ['the base pose ignored', "if (nd.attrs.has('_frm_r') || nd.attrs.has('_frm_t')) return poseOf(nd.attrs, '_frm_r', '_frm_t');", ''],
+  // The answers (§VOX, 2026-11-25): hidden kept, frames, native past 10.
+  ['hidden never kept', 'if (!off || keep){', 'if (!off){'],
+  ['the rotation from the later keyframe', 'return { R: A.R, t: A.t.map(', 'return { R: B.R, t: A.t.map('],
+  ['the position floored', 'Math.trunc((v * (b.f - g)', 'Math.floor((v * (b.f - g)'],
+  ['the position snaps', 'if (!b) return A;', 'return A;'],
+  ['no loop', 'if (loop) f = loopFrame(', 'if (false) f = loopFrame('],
+  ['the loop\'s other way', 'last - (first - f - 1) % len', 'last - (first - f) % len'],
+  ['keyframes in the order written', '.sort((a, b) => a.f - b.f || a.i - b.i)', ''],
+  ['a model from the next keyframe', "nd.attrs.get('_loop') === '1')[0].k.model;", "nd.attrs.get('_loop') === '1')[1]?.k.model ?? 0;"],
+  ['the META range ignored', 'if (m && +m[1] <= +m[2]){ lo = +m[1]; hi = +m[2]; }', 'if (m && +m[1] <= +m[2]){}'],
+  ['an old file\'s frames all its first model', 'instances: [{ model: frame ?? 0,', 'instances: [{ model: 0,'],
+  ['each frame its own box', 'if (d.some(Boolean)) for', 'if (false) for'],
+  ['frames not added up', 'if (nf > 1 && placed > MAX_VOXELS)', 'if (false)'],
+  ['native at most 10', 'if (Dn > MAX_NATIVE_D) notes.push', 'if (Dn > 10) notes.push'],
+  ['wide keys overlap', 'morton(x >> 10, y >> 10, z >> 10) * 2 ** 30;', 'morton(x >> 10, y >> 10, z >> 10) * 2 ** 27;'],
+  ['the wide sort\'s digit', 'for (let i = 0; i < n; i++) count[Math.floor(k[i] / P) % 2048]++;', 'for (let i = 0; i < n; i++) count[Math.floor(k[i] / P) % 1024]++;'],
   ['an earlier copy over a later', 'put(k, c){ const was = v[k] !== 0; v[k] = c; return was; },', 'put(k, c){ const was = v[k] !== 0; if (!was) v[k] = c; return was; },'],
   ['the hash keeps the earlier', 'put(k, c){ const i = slot(k), was = keys[i] === k; keys[i] = k; vals[i] = c; return was; },', 'put(k, c){ const i = slot(k), was = keys[i] === k; keys[i] = k; if (!was) vals[i] = c; return was; },'],
   // (`has` as any slot's would be no mutant: a probe stops only at its key or an empty slot.)
@@ -369,7 +490,7 @@ const MUTANTS = [
   ['inside shows', '!T.has(k - NY * NZ) || !T.has(k + NY * NZ) || !T.has(k - NZ) || !T.has(k + NZ) || !T.has(k - 1) || !T.has(k + 1) ? 1 : 0;', '!T.has(k - NY * NZ) || !T.has(k + NY * NZ) ? 1 : 0;'],
   ['every scene through the hash', 'const T = cells <= denseMax ? denseTable(cells) : hashTable(total);', 'const T = hashTable(total);'],
   ['y not flipped', 'mq[1] - 1 - (Y[i] >> s) + off[2]', '(Y[i] >> s) + off[2]'],
-  ['y and z swapped back', 'keys[i] = morton((X[i] >> s) + off[0], (Z[i] >> s) + off[1],', 'keys[i] = morton((X[i] >> s) + off[0], (Y[i] >> s) + off[1],'],
+  ['y and z swapped back', 'keys[i] = key((X[i] >> s) + off[0], (Z[i] >> s) + off[1],', 'keys[i] = key((X[i] >> s) + off[0], (Y[i] >> s) + off[1],'],
   ['no floor', 'Math.min(Math.round(0.04 * side), side - mw[1])', '0'],
   ['cells rounded down', 'mq = P.size.map(m => (m - 1 >> s) + 1)', 'mq = P.size.map(m => m >> s)'],
   ['every voxel\'s colour, shown or not', 'if (shown[v]){ r += palette[p]; g += palette[p + 1]; b += palette[p + 2]; c++; }', ''],
