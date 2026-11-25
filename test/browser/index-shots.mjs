@@ -28,6 +28,7 @@ const PAGES = [
   ['explore', 'explore/index.html', 3000, 'worlds/kit-d10.vdag'],
   ['export', 'export/index.html', 3000, 'worlds/scene/knight-d10.vdag'],
   ['convert', 'convert/index.html', 2000],
+  ['vdb', 'vdb/index.html', 2000, 'vdb/test/fixtures/blender-smoke-blosc.vdb'],
   ['animation', 'animation/index.html?t=95&paused', 8000],
   ['renderanim', 'renderanim/index.html?t=200&paused', 8000],
   ['renderer-explainer', 'renderer-explainer.html', 8000],
