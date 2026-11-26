@@ -38,7 +38,7 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](ifsandwhats.md) so far:
 
 **Clay** (2026-11-05): the first step toward block editing, flying only so far. A lump to carve at the centre of a deep world, the lump on flat ground, flat ground alone, or empty, all from one descriptor, with a measurement of where depth stops working in a real browser (D = 20 is fine; it drifts from D = 22). See [clay-log.md](clay-log.md).
 
-**The renderer explainer** (2026-11-06): `renderer-explainer.html`, the big picture of the renderer as an interactive page: a map of every function by thread and rate, then each part running live on the real cores and real workers, ending in a reading order for the code. See [renderer-explainer.md](renderer-explainer.md).
+**The renderer explainer** (2026-11-06): `renderer-explainer.html`, the big picture of the renderer as an interactive page: a map of every function by thread and rate, then each part running live on the real cores and real workers, ending in a reading order for the code. Refreshed 2026-11-26 to match the viewer at `3d7894a`: the faster job, three faces a cube, the shadow rule and locked lod, the viewer's defaults, universes. See [renderer-explainer.md](renderer-explainer.md).
 
 **The LOD explainer** (2026-11-09): `lod-explainer.html`, level of detail taken apart into its five decisions (where, what, seams, when, colour), each running live on the real cores, with 2D models where a picture needs one. See [lod-explainer.md](lod-explainer.md).
 
