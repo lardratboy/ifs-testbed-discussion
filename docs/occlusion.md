@@ -248,6 +248,10 @@ Your bench of the kit at D = 16 from its street (path-occupancy.md §7's view: e
 
 **So the kit defaults to the queries too.** Two views of two benches, both wins, and neither is open. The other worlds stay off until one that is (the terrain from high, the lattice from outside) has been benched.
 
+## 9. The universes default to the queries (2026-11-26)
+
+You asked for it: the city tiles in `endless:<seed>` are expensive with every chunk drawn, and skip hidden fixes that. `occlusionDefault` now says `queries` for `endless:` ids too, and for the nine-tile demo's `universe:` ids (it has cities too), beside the caves, the kit, the dungeon and the city (those last two went in unmeasured with their worlds). It isn't benched. A window is a disc of cells (radius 4) on one plane, and from the ground the nearest tiles hide most of the rest, so it's the city's case again. A choice made in the panel or a `?occlusion=` link still wins, and the selftests set their own.
+
 ## Questions (2026-11-04, after your first bench)
 
 7. **Bench again** (`?world=caves:1&depth=12&bench`, the same eye). The question is whether either method now beats its *without*. If the depth readback wins in the caves, the next check is a view where it shouldn't (the kit's street or the terrain from high), to see what it costs when nothing hides anything. If the queries' *poll* is still most of a millisecond with half the round trips, that confirms the round-trip reading.
