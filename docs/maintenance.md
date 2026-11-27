@@ -4,7 +4,7 @@
 
 **The one that costs every session is CLAUDE.md.** It's 187 KB, about 47,000 tokens, and it's read in full at the start of every session before a line of code is. It grew one paragraph a feature, until it became a second design doc. The plan is to archive it as `docs/archive/CLAUDE.md.20261126` and rewrite it down to what a session needs before it starts: the rules, how to run things, and a line or two a file pointing into `docs/` (§1).
 
-**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survived the universe suite (§4, done). Three generated results predated the faster job (§5, done). There was no CI (§6, done: nightly). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
+**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survived the universe suite (§4, done). Three generated results predated the faster job (§5, done). There was no CI (§6, done: nightly). stream-core carried two message roads nobody used (§7, done). A few things have never been seen on a real screen (§8).
 
 ---
 
@@ -103,6 +103,10 @@ Nothing runs the tests when a PR opens; every check so far was run by hand here.
 stream-core's tail still has its old `edits` road (block ops) and `scene` road (drops) beside the one log's `ops`. The page has used only `ops` since onelog step 3. The old roads live on in their tests and in mutants (`ROAD_MUTANTS`), and the old logs (`createEditLog`, `createSceneLog`) as oracles for the one log.
 
 **What I'd do:** keep the old logs: they're independent oracles, and `one-log.test.js` holds the one log to them op for op. Take the two stream-core roads out, with their tests and mutants. That removes code with no user, and a rule in CLAUDE.md ("a world follows one road") becomes true by construction.
+
+**Done 2026-11-27.** stream-core's runner takes only the tail's `ops`, and `createTailer` only `oneLog`: the `edits` and `scene` roads, their refusals of each other, and two imports (edit-core's block table, scene-core's scene table) are gone. stream-core.js lost 54 lines and gained 31, mostly comments saying what went and why. A tailer handed `log` or `scene` now throws, because its tails would carry no ops and the colours would quietly never change. The old logs stay as one-log.test.js's oracles, as planned.
+
+The tests went less simply than "with their tests and mutants". Most tests on the old roads weren't testing the road: they were the edit tests (stamps, flips, the dense twin, clay at D = 20) and the drop tests (a drop into rock, flights against a scene baked from scratch), and they rode the old logs only because those came first. They run on the one log now, which with one kind alone is each old log op for op. Where they need a colour of their own, `blockField` builds editedField over a block table from the log's words, so the oracle still shares nothing with the runner's follower. What went is what tested the roads themselves: the scene road's fed-runner test, "blocks or drops, not both", the block-and-one-log refusals, and the scene road's 6 mutants. One of those mutants (a child's field built at the parent's depth) was the only check on code both roads share, so it moved into `ONE_ROAD_MUTANTS` along with a new one for the throw: 9 there, all caught. stream-core.test.js has 62 tests, down from 65, all passing. The three experiments on the old logs (edit-stream.mjs, placement-sketch.mjs, scene-try.mjs) use the one log and run as before. A tail a click is 0.85 KB, not 0.84, because an op is 8 words, not 5. edit-stream.mjs's NaN cells in the D = 20 rows' job times were on main already.
 
 ## 8. Never seen on a real screen
 

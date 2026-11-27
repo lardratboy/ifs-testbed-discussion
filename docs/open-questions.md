@@ -173,4 +173,4 @@ All answered. What's left is marked "future" or "hold off":
 
 ## 10. Maintenance
 
-Upkeep nobody asked for (CLAUDE.md's size, this ledger's stale twin in ifsandwhats.md §11, the stale notes, CI, a surviving mutant and the old results, all done; dead code) has its own note: [maintenance.md](maintenance.md).
+Upkeep nobody asked for (CLAUDE.md's size, this ledger's stale twin in ifsandwhats.md §11, the stale notes, CI, a surviving mutant, the old results and stream-core's dead roads, all done; what's never been on a real screen) has its own note: [maintenance.md](maintenance.md).
