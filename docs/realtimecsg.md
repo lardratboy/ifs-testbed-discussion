@@ -421,7 +421,7 @@ New CLAUDE.md rules it would bring: "edits go through `intern`"; a stamp is "eve
 4. **Is a lag acceptable?** About 3–10 frames near the brush and half a second at far lods, by estimate. Is that a tool you'd enjoy, or does it need to be one frame? If it's one frame, brick-level patch jobs move up the list, and maybe a small GPU overlay for the brush's latest stamps. (§10.3 measures the patches: this looks better than it did.)
 5. **Does "edit the part" appeal as a feature?** It's the most distinctive thing here, and it only pays off in worlds with sharing. It also needs a UI for "how far up the path".
 6. **Do edits belong to a universe?** If you take that direction, should a region's edits survive leaving it? That decides between op lists and kept tails (§4.4), and whether regions can be dropped at all.
-7. **Does this answer ifsandwhats.md §11's Q4 and Q7?** Q4 ("static or editable") looks like *editable is affordable, without changing the engine's shape*. Q7 ("source or modifier") looks like *both, and the modifier is excellent*. I've left §11 as it is until you decide.
+7. **Does this answer ifsandwhats.md §11's Q4 and Q7?** Q4 ("static or editable") looks like *editable is affordable, without changing the engine's shape*. Q7 ("source or modifier") looks like *both, and the modifier is excellent*. I've left §11 as it is until you decide. *2026-11-26: §11 is brought up to date. Q4 reads "editable, built". Q7 reads "source: built; modifier: measured, not built", and whether the half-space tool is wanted is in [open-questions.md](open-questions.md) §5.*
 
 ## 10. Sculpting with simple brushes (your answer to Q1)
 

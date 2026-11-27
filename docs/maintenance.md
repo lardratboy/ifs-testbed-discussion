@@ -4,7 +4,7 @@
 
 **The one that costs every session is CLAUDE.md.** It's 187 KB, about 47,000 tokens, and it's read in full at the start of every session before a line of code is. It grew one paragraph a feature, until it became a second design doc. The plan is to archive it as `docs/archive/CLAUDE.md.20261126` and rewrite it down to what a session needs before it starts: the rules, how to run things, and a line or two a file pointing into `docs/` (§1).
 
-**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer describes the engine (§2). Three notes are stale or missing from the docs index (§3). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There's no CI (§6). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
+**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes are stale or missing from the docs index (§3). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There's no CI (§6). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
 
 ---
 
@@ -44,6 +44,8 @@ It was the place every open question lived, and CLAUDE.md still says so. Four ro
 - **Q9** says the path is "chosen per chunk, by density". The viewer has drawn raster only since 2026-11-09.
 
 **What I'd do:** update those rows in place, mark the table "as of 2026-11-26", and point it at [open-questions.md](open-questions.md) as the place open questions are kept from now on. The doc's line numbers into sol-v3 aren't affected.
+
+**Done 2026-11-26.** §11 is marked "as of 2026-11-26", says open questions are kept in [open-questions.md](open-questions.md) and that a row changes only when its question closes, and Revision 15 at the top of [ifsandwhats.md](ifsandwhats.md) records the change. Q1, Q4 and Q9 close with what they used to say (Q9's measurements stay in Revisions 9–14), so §9.5 and §10.1, which the old rows cited, still have their context. The five rows above now say what's built: Q1 and Q15 *WebGL2, as built*, Q4 *editable, built*, Q9 *raster only, by default*. Q7 came out less settled than this section said: realtimecsg §9 Q7 was never answered, and the half-space tool was dropped from the edit plan, so the row reads *source: built; modifier: measured, not built*, and the tool is a new question in open-questions.md §5. Three more rows had drifted and were brought along: Q3 (meshes, scans and VDB are converted now), Q6 (*shadow* has been the default since 2026-11-10) and Q11 (no page loads three.js). Q2, Q8, Q13 and Q14 stand as they were: their open parts are already in open-questions.md. The line numbers into sol-v3 are untouched.
 
 ## 3. Stale or unindexed notes
 
