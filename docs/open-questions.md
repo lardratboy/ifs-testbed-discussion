@@ -96,6 +96,7 @@ Each has its answer. Should any of them come back, or close?
 - **Share ray bricks across rotations** (the atlas keyed by Oh class, the pose in the grid word): the first real use of the labels in a shader. **Unanswered.** [ray-findings.md](ray-findings.md) Q3.
 - **Per-face records for smooth chunks** (3–5× fewer vertices). Three faces a cube took some of that win. [expand-findings.md](expand-findings.md) Q1.
 - **A better stand-in for a ray's cost than occupancy.** The viewer is raster only since 2026-11-09, so probably **overtaken** unless the ray path comes back. [path-occupancy.md](path-occupancy.md) Q4; the same goes for [stencil-pass.md](stencil-pass.md) Q3–4.
+- **Page jobs on `fastChunk`'s shortcuts**, if the ray path comes back: page jobs still run `expandChunk` for their cells and now cost up to 6× a record job (2026-11-27). Nothing to do while the viewer is raster only. [ray-findings.md](ray-findings.md), re-run.
 - **Occlusion**: does pop-in show when flying fast round a corner (Q2)? Are hierarchical queries needed (Q6)? Should the depth readback stay as an experiment or go? [occlusion.md](occlusion.md).
 - **SSAO's radius**: R = 8, larger, or growing with the lod? **Thinking** ("need to think"). You're still weighing whether it earns its place. [vdagssao.md](vdagssao.md) §10 Q1 and Q5.
 - **Buried chunks with no jobs**, and counting-sort selection: both waiting for content that needs them. [stream-findings.md](stream-findings.md) Q4, [coverage-findings.md](coverage-findings.md) Q5.
@@ -172,4 +173,4 @@ All answered. What's left is marked "future" or "hold off":
 
 ## 10. Maintenance
 
-Upkeep nobody asked for (CLAUDE.md's size, this ledger's stale twin in ifsandwhats.md §11, the stale notes, CI and a surviving mutant, all done; old results, dead code) has its own note: [maintenance.md](maintenance.md).
+Upkeep nobody asked for (CLAUDE.md's size, this ledger's stale twin in ifsandwhats.md §11, the stale notes, CI, a surviving mutant and the old results, all done; dead code) has its own note: [maintenance.md](maintenance.md).

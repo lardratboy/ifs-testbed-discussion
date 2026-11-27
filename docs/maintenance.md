@@ -4,7 +4,7 @@
 
 **The one that costs every session is CLAUDE.md.** It's 187 KB, about 47,000 tokens, and it's read in full at the start of every session before a line of code is. It grew one paragraph a feature, until it became a second design doc. The plan is to archive it as `docs/archive/CLAUDE.md.20261126` and rewrite it down to what a session needs before it starts: the rules, how to run things, and a line or two a file pointing into `docs/` (§1).
 
-**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survived the universe suite (§4, done). Three generated results predate the faster job (§5). There was no CI (§6, done: nightly). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
+**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survived the universe suite (§4, done). Three generated results predated the faster job (§5, done). There was no CI (§6, done: nightly). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
 
 ---
 
@@ -76,6 +76,14 @@ The universe suite's mutant "actors: the twin of fliers" passes on main, so that
 | [scatter-results.md](scatter-results.md) | 2026-11-03 | the 2-deep crust (11-20) changed the scatter's voxels from 17.6M to 1.3M |
 
 Docs that quote these job times are quoting the old job. **What it takes:** an idle machine and about ten minutes (`node experiments/stream.mjs` ~5 min, `rays.mjs` ~80 s, `scatter.mjs` ~2 min), then a reread of the findings docs that quote them. Your call on timing, since they need the machine to yourself.
+
+**Done 2026-11-27.** All three were re-run back to back on your M2 Max with the machine as idle as it gets (load about 1): `stream.mjs` 275 s, `rays.mjs` 111 s, `scatter.mjs` 48 s. All three use `createJobRunner`, so they timed `fastChunk`. The readings went into each findings doc as a dated "Re-run" section at the top, with the old reading kept as written: [stream-findings.md](stream-findings.md), [ray-findings.md](ray-findings.md), [scatter-findings.md](scatter-findings.md), and a note on [webgpuquest.md](webgpuquest.md)'s job-cost row. What moved:
+
+- **Record jobs are 4–10× faster** (median 0.1–1.6 ms, 9 ms on the dense graph row), and flights fall back far less: the sphere at 16 chunks/s keeps 0.01 of its leaves coarse (it was 0.59), and the graph row settles in 1.4–2.4 s (it was 7.5–8.6). Views at rest are unchanged to the digit, since the bytes are the same.
+- **Page jobs didn't speed up.** They still run `expandChunk` for their cells, so a traced chunk now costs up to 6× a rasterized one to build. Nothing changes while the viewer is raster only; it's in [open-questions.md](open-questions.md) §4 for if the ray path comes back.
+- **The scatter's crust took away the stencil's showcase.** The default view is 208 chunks, not 607, and the rule by occupancy traces 1, not 134. The ground has 20% more nodes than the deep slab had (a crust has two surfaces), though its voxels fell from 28.1 billion to 77 million.
+
+Docs that quote the old numbers as part of a dated experiment (stencil-pass.md, path-occupancy.md, ray-depth-findings.md, computedags.md) are left as they were: they say what was measured then.
 
 ## 6. No CI
 

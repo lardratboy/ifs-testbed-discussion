@@ -2,6 +2,28 @@
 
 The reading of [scatter-results.md](scatter-results.md) and the scatter rows of [ray-results.md](ray-results.md). The decisions are in [scatter-plan.md](scatter-plan.md), and what happened on the way is in [scatter-log.md](scatter-log.md).
 
+## Re-run, 2026-11-27: the crust took away what the stencil was built for
+
+**The scatter is no longer the stencil's showcase.** [scatter-results.md](scatter-results.md) and the scatter rows of [ray-results.md](ray-results.md) were regenerated on 2026-11-27 ([maintenance.md](maintenance.md) §5). Since 2026-11-20 `hills` is a 2-voxel crust, not a deep slab. The full chunks under the field, which the rule by occupancy traced (134 of 607 on the default view, below), are gone: the rule now traces **1 chunk of 208**, the stencil marks 0% of the pixels, and the view is 1.40M record cubes in 6.4 MB (1.39M in 7.7 MB on the 2026-11-04 run). Raster only is 208 chunks and 1.43M cubes (607 and 2.02M). No decision rests on it: the viewer has drawn raster only by default since 2026-11-09, and §5's benches stay what they measured, on the old world.
+
+**The specimens are the same and the ground got bigger, not smaller.** D = 12 still holds 1,024 specimens at 1,382 nodes each. The voxels fell from 28.1 billion to 77 million (at D = 10, 441M → 4.7M), because the ground's inside is gone. But the ground's nodes rose from 228K to **273K** (16% of the world, from 13%), and it builds in 7.1 s, not 5.2. A crust has two surfaces, its top and its underside, where a deep slab had one surface over a single full node a level. The snapshot is 70.8 MB (68.9). The rest of this doc is the 2026-11-02/04 reading, kept as written.
+
+| D | voxels | nodes | ground nodes | snapshot MB | ground s | total s |
+|---|---|---|---|---|---|---|
+| 10 | 441M → 4.7M | 113,004 → 118,232 | 22,543 → 27,796 | 4.7 → 5.0 | 0.3 → 0.4 | 2.5 → 2.6 |
+| 11 | 3.5G → 19.0M | 432,230 → 447,849 | 73,613 → 89,158 | 18.1 → 18.8 | 1.2 → 1.8 | 8.8 → 9.2 |
+| 12 | 28.1G → 77.2M | 1,643,104 → 1,688,222 | 228,490 → 273,235 | 68.9 → 70.8 | 5.2 → 7.1 | 34.6 → 35.6 |
+
+The default view at D = 12 (`rays.mjs`, the CPU twin at 160 × 120), then → now:
+
+| split | raster / ray chunks | cubes | MB | marked | steps, full → stencilled |
+|---|---|---|---|---|---|
+| raster only | 607 / 0 → 208 / 0 | 2.02M → 1.43M | 9.8 → 6.4 | – | – |
+| density > 0.2 | 606 / 1 → 204 / 4 | 2.00M → 1.35M | 9.8 → 6.2 | 0% → 5% | 8.4 → 0.0, now 8.9 → 0.7 |
+| **density by occupancy** | **473 / 134 → 207 / 1** | 1.39M → 1.40M | 7.7 → 6.4 | 6% → 0% | 8.8 → 0.8, now 8.5 → 0.0 |
+| ray ≥ lod 3 | 475 / 132 → 171 / 37 | 1.43M → 1.31M | 7.2 → 6.3 | 29% → 30% | 16.0 → 10.9, now 16.2 → 11.2 |
+| ray only | 0 / 607 → 0 / 208 | 0 | 2.9 → 2.1 | 84% | 34.4 → 33.2, now 34.9 → 33.6 |
+
 ## The short version
 
 - **It's built and it streams.** `stream-viewer.html?world=scatter:1&depth=12` holds **1,024 block-showroom specimens on `hills`**. Every one is a different shape however it's turned (4 recipes skipped as repeats), each is turned by one of the 24 rotations of the cube, and each rests on the ground's voxels: none buried, at least one standing on it. It is one DAG, so the streamer, both paths, the attribute words and the stencil take it unchanged. `stream-core.js` didn't change.

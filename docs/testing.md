@@ -280,7 +280,7 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 #### node experiments/scatter.mjs
 
-`node experiments/scatter.mjs` (~2 min) regenerates `docs/scatter-results.md` and `docs/data/scatter.json` (build phases, nodes and bytes per specimen, overhang); `--quick` prints D = 10. It measures job times, so **run it on an idle machine**. The scatter world's views are a world of `experiments/rays.mjs`.
+`node experiments/scatter.mjs` (~50 s; last run 2026-11-27) regenerates `docs/scatter-results.md` and `docs/data/scatter.json` (build phases, nodes and bytes per specimen, overhang); `--quick` prints D = 10. It measures job times, so **run it on an idle machine**. The scatter world's views are a world of `experiments/rays.mjs`.
 
 #### node experiments/tuples.mjs
 
@@ -324,7 +324,7 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 #### node experiments/rays.mjs
 
-`node experiments/rays.mjs` (~80 s) regenerates `docs/ray-results.md` and `docs/data/ray.json`; `--quick` prints only.
+`node experiments/rays.mjs` (~2 min; last run 2026-11-27) regenerates `docs/ray-results.md` and `docs/data/ray.json`; `--quick` prints only. It measures job times, so **run it on an idle machine**.
 
 #### node experiments/path-cost.mjs
 
@@ -336,7 +336,7 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 #### node experiments/stream.mjs
 
-`node experiments/stream.mjs` (~5 min) regenerates `docs/stream-results.md` and `docs/data/stream.json`; `--quick` (~20 s) prints only. It measures job times, so **run it on an idle machine**.
+`node experiments/stream.mjs` (~4.5 min; last run 2026-11-27) regenerates `docs/stream-results.md` and `docs/data/stream.json`; `--quick` (~20 s) prints only. It measures job times, so **run it on an idle machine**.
 
 #### npm run hashcons
 
