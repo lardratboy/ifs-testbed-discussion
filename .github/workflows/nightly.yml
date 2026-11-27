@@ -1,9 +1,15 @@
 # The Node suite, nightly (docs/maintenance.md §6, docs/testing.md "CI").
 #
 # Why nightly and not on every push: `npm test` is about half an hour on the
-# M2 Max and longer on a hosted runner, and this repository is private, so
-# every run is billed in Actions minutes. A night with no new commit on main
-# skips the suite and costs one minute (the checkout and the age check).
+# M2 Max and 48 minutes on the hosted runner (2026-11-27), and this
+# repository is private, so every run is billed in Actions minutes. A night
+# with no new commit on main skips the suite and costs one minute (the
+# checkout and the age check).
+#
+# Memory: the runner has 7.9 GB and the suite peaked at 5.6 GB (stream-core,
+# 4.8 GB on its own). Its first two runs died in ply-core's mutants, where a
+# failed assert.deepEqual of two long arrays had Node diff them into 10 GB of
+# buffers; long lists are compared by sameList now (docs/testing.md).
 #
 # What it can't run: the browser suite needs a real GPU and stays local
 # (`npm run test:browser`). The block-showroom parts skip, as they do anywhere
@@ -19,8 +25,6 @@ on:
   schedule:
     - cron: '23 8 * * *'   # 08:23 UTC daily; off the hour, when GitHub is least loaded
   workflow_dispatch:
-  push:
-    branches: [feature/nightly-ci]   # TRIAL ONLY, removed before merge
 
 permissions:
   contents: read
@@ -30,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Scheduled runs go ahead only if main moved in the last 26 hours: a day,
       # plus slack for GitHub starting a scheduled run late. A merge made on
@@ -46,7 +50,7 @@ jobs:
           echo "last commit $((age / 3600)) h ago"
           if [ "$age" -lt $((26 * 3600)) ]; then echo "run=true"; else echo "run=false"; fi >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.fresh.outputs.run == 'true'
         with:
           node-version: 22
@@ -54,11 +58,10 @@ jobs:
       - name: npm test
         if: steps.fresh.outputs.run == 'true'
         run: |
-          # TRIAL ONLY: watch memory while the suite runs
+          # A memory line a minute. The runner has 2 cores and 7.9 GB, and a
+          # job that runs out of memory isn't reported as such: the runner
+          # dies and the run says only "The operation was canceled". The
+          # last MEM line names the file that was running.
           nproc; free -m
-          ( while sleep 20; do echo "MEM $(date +%T) $(free -m | awk 'NR==2{print $3"/"$2" MB used"}') | $(ps -eo rss=,args= --sort=-rss | head -4 | awk '{printf "%d MB %s %s %s; ", $1/1024, $2, $3, $NF}')"; done ) &
+          ( while sleep 60; do echo "MEM $(date +%T) $(free -m | awk 'NR==2{print $3"/"$2" MB used"}') | $(ps -eo rss=,args= --sort=-rss | head -4 | awk '{printf "%d MB %s %s %s; ", $1/1024, $2, $3, $NF}')"; done ) &
           npm test
-
-      - name: TRIAL ONLY kernel log
-        if: always()
-        run: sudo dmesg | grep -iE 'oom|killed|out of memory' | tail -20 || true

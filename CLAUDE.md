@@ -9,6 +9,7 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 ## Commands
 
 - `npm test`: the Node suite (`test/`, `destroy/test/`, `vdb/test/`), about half an hour. The slow files are stream-core, actor-core, vdb, job-core, math-core and city-core (2–5 min each). Run one file with `node --test test/<name>.test.js`. Parts that need `../block-showroom` skip without it (`BLOCK_SHOWROOM=/path`).
+- **CI is nightly** (`.github/workflows/nightly.yml`): `npm test` on GitHub's runner (2 cores, 7.9 GB, ~48 min) at 08:23 UTC when main moved that day, or by *Run workflow*. The browser suite stays local. A run that ends "The operation was canceled" ran out of memory: its last `MEM` line names the file.
 - `npm run test:browser`: headless Chrome **on the machine's GPU** (`--enable-gpu --headless=new`; `TESTBED_GL=software` for SwiftShader, several times slower). The 42 tests take 11 min on the Apple GPU. It skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip). Run one file with `node --test test/browser/<name>.test.js`.
 - **Pointing a suite at a copy of a page**, for mutation checks: `TESTBED_PAGE` (sol-v4: lockstep, ui), `CHUNK_PAGE` (chunk), `STREAM_PAGE` (stream, ray, edit, scene and the other stream-viewer suites), `CONVERT_PAGE`, `EXPORT_PAGE`, `EXPLORE_PAGE`. **A copy under the wrong variable runs the real page and passes.** Shorter runs: `TESTBED_QUICK=1` (lockstep), `EDIT_QUICK=1`, `SCENE_QUICK=1`.
 - `npm run serve` (`serve.py`, `no-store`, so a reload never mixes fresh and cached modules), then `http://localhost:8000/` (the front page), `/sol-v4-tower-contact-sheet.html` (`?selftest` quick or `?selftest=full` runs the probes on this GPU), `/stream-viewer.html` (`?selftest` runs `streamSelftest()`).
@@ -21,6 +22,7 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 ### Tests
 
 - **A mutant's text must occur exactly once in its file.** Change a mutant along with the code it names, or its test fails. Mutant copies are written beside the original, gitignored, and removed after. A child process running a suite against a mutant must run without `NODE_TEST_CONTEXT`, or it exits 0 whatever fails (vdag-core.test.js).
+- **Where a mutant can make it fail, compare a long list by its first difference, not `assert.deepEqual`.** A failed deepEqual of two long arrays makes Node 22 diff them for the message (10 GB for 24k words), which runs CI out of memory (ply-core's `sameList`).
 - **Simulated streamer tests pass `cost: TEST_COST`**, never measured job times, or the schedule changes from run to run.
 - A new kind of row needs an **independent** count or geometry check in `core.test.js`, not just lockstep. The same goes for a new `census()` count in `dag-core.test.js`.
 - `test/load-core.js` slices sol-v4 between the `TOWER CORE (pure) BEGIN` and `END` marker lines and evaluates it, so **keep that slice free of DOM and gl at load time**.
@@ -175,3 +177,4 @@ Full entries are in `docs/modules.md`, in the same order.
 **Corpora and notes**
 - `experiments/`: measurements and corpora (`shapes.mjs`, `testbed-corpus.mjs`, `stream-sim.mjs`, the mesh tools).
 - `docs/`: notes. Start at `docs/README.md`.
+- `.github/workflows/nightly.yml`: the nightly `npm test` on GitHub (testing.md, "CI").
