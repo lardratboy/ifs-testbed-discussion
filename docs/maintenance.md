@@ -4,7 +4,7 @@
 
 **The one that costs every session is CLAUDE.md.** It's 187 KB, about 47,000 tokens, and it's read in full at the start of every session before a line of code is. It grew one paragraph a feature, until it became a second design doc. The plan is to archive it as `docs/archive/CLAUDE.md.20261126` and rewrite it down to what a session needs before it starts: the rules, how to run things, and a line or two a file pointing into `docs/` (§1).
 
-**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There was no CI (§6, done: nightly). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
+**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survived the universe suite (§4, done). Three generated results predate the faster job (§5). There was no CI (§6, done: nightly). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
 
 ---
 
@@ -62,6 +62,10 @@ It was the place every open question lived, and CLAUDE.md still says so. Four ro
 The universe suite's mutant "actors: the twin of fliers" passes on main, so that part of `universeSelftest` can't tell the wiring from a broken copy of it. Found while running the browser suite for the drops in steps ([scene-log.md](scene-log.md) §6.6) and left alone, since it wasn't that change's.
 
 **What it takes:** read what the mutant changes and what the check compares. Either the check is too weak (strengthen it, so the mutant fails), or the mutant makes no observable difference (replace it with one that does). Then run `universe.test.js`.
+
+**Done 2026-11-27: the check was too weak.** The mutant sets every slot of a new population to kind 0 (fliers) in `makePopulation`. The selftest's actor part asks for a mixed crowd of 60, so the mutant does change what's drawn, but each check missed it. The page is held to a twin made by the same `makePopulation`, so the twin had the same wrong kinds and the bytes agreed. Fliers stay out of rock, stay alive and cross between instances at least as well as a mix does. And `byKind` was reported but never checked. The selftest now writes the mix's rule out on its own terms: slot *i* of a mixed crowd is kind *i* mod 3. The mutant fails with "40 of 60 slots aren't the mix's kind", and all 25 universe mutants and 11 endless ones are caught (the file takes 7.5 min). `streamSelftest`'s kinds test was already safe: `stream.test.js` holds its `byKind` to fixed counts.
+
+**The trap, for other selftests:** a twin built by the page's own function checks the code that runs after it, never the function itself. Anything that function decides needs a check written separately.
 
 ## 5. Results older than the code they describe
 

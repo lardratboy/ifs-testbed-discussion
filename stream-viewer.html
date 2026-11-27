@@ -6614,6 +6614,13 @@ window.universeSelftest = async function universeSelftest(opts = {}){
           const A = actors.A;
           if (!A) err(`no actors in the universe: ${actors.note}`);
           else {
+            // The twin below is made by makePopulation too, so a wrong kind is
+            // in both and their bytes still agree: an all-flier crowd passed
+            // every other check here (maintenance.md §4). The mix's rule
+            // written out instead: slot i of a mixed crowd is kind i mod 3.
+            let wrongKind = 0;
+            for (let i = 0; i < A.N; i++) if (A.kind[i] !== i % 3) wrongKind++;
+            if (wrongKind) err(`actors in the universe: ${wrongKind} of ${A.N} slots aren't the mix's kind (slot i is kind i mod 3)`);
             const world = actorWorld(), twin = makePopulation(world, 60, eyeVoxel());
             tickActors(world, twin, actorParams());
             let rock = 0;

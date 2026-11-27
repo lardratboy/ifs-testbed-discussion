@@ -541,4 +541,4 @@ The landing's `setRoot` was 622 ms, because the tail counted all 1.5 million new
 
 - **The landing's 0.35 s**, above.
 - **The turn of a large child is its own pass** (1.5 s for the scatter). It is stepped, but it's a whole turned copy of the child in the store. Turning windows as they're read would skip that copy, at the cost of making the window code know about turns. Not done.
-- **A universe test mutant ("actors: the twin of fliers") survives on main as well as here**, so it isn't this change's. I found it running the browser suite (84 of 86 pass; the other failure was one of mine, since fixed). It needs its own look.
+- **A universe test mutant ("actors: the twin of fliers") survives on main as well as here**, so it isn't this change's. I found it running the browser suite (84 of 86 pass; the other failure was one of mine, since fixed). It needs its own look. *(Done 2026-11-27, [maintenance.md](maintenance.md) §4: the twin shared `makePopulation` with the page, so the selftest now checks the kinds on their own.)*
