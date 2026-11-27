@@ -30,7 +30,7 @@ import { createWorld, selectChunks, coverOf, childrenOf, keyOf, createStreamer, 
 import { createUniverse } from '../universe-core.js';
 import * as U from '../universe-core.js';
 import { applyG, INV } from '../dag-core.js';
-import { aimAt, boxOf, createEditLog, createBlockTable, editedField, BREAK, place } from '../edit-core.js';
+import { aimAt, boxOf, createBlockTable, editedField, BREAK, place } from '../edit-core.js';
 import { buildClay, clayDesc } from '../clay-core.js';
 import { attrOf8 } from '../attr-core.js';
 import { colourOf } from '../colours.js';
@@ -38,12 +38,12 @@ import { createSim, line, still, after as waitThen, TEST_COST } from '../experim
 import { SHAPES, fieldOf } from '../experiments/shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
 import { buildScatter, scatterDesc, groundOf } from '../scatter-core.js';
-import { createSceneLog, createSceneTable, bakeScene, sceneField, prepared as preparedChild, importWorld, contentBox } from '../scene-core.js';
+import { bakeScene, sceneField, prepared as preparedChild, importWorld, contentBox } from '../scene-core.js';
 import { createBaked } from '../baked-core.js';
 import { prune, storeView, importSame } from '../dag-core.js';
 import { PROPER } from '../scatter-core.js';
 import { solidBaked } from './baked-worlds.js';
-import { createOneLog, createOneTable } from '../log-core.js';
+import { createOneLog, createOneTable, LOG_WORDS, BLOCK } from '../log-core.js';
 
 /* ---- worlds --------------------------------------------------------------- */
 const tb = loadTestbed(), ROWS = rowsOf(tb);
@@ -843,18 +843,32 @@ test('the scatter world: a flight low over the field, by density, keeps every in
 });
 
 /* ---- edits (stream-core §2c, §3, §4b; docs/edit-stream-log.md) ------------------
-   A world being edited: a real store, a log, a tailer, and what the log's steps do
-   to a streamer. Everything goes through the same calls a page will make. */
+   A world being edited: a real store, the one log (log-core.js), a tailer, and
+   what the log's steps do to a streamer. Everything goes through the same calls
+   the page makes. The blocks-only tests here ran on edit-core's block log until
+   its road went (maintenance.md §7); the one log with blocks alone is that log
+   op for op (one-log.test.js), so they hold what they held. */
 function editWorld({ store, root, D, colour = null, classes = false }){
   const counts = createCounts(store), cl = classes ? createClasses(store, OH48) : null;
   const snap = worldSnapshot(store, root, D, { counts, classes: cl, colour });
-  const log = createEditLog(root), tailer = createTailer(store, { counts, classes: cl, log });
+  const log = createOneLog(root), tailer = createTailer(store, { counts, classes: cl, oneLog: log });
   const sim = createSim({ world: createWorld(store, root, D), snap });
   const publish = () => sim.tail(tailer());
   const step = (st, change) => { if (change) st.setRoot(log.root, change); return change; };
-  return { store, root, D, counts, classes: cl, snap, log, sim, publish,
+  return { store, root, D, counts, classes: cl, snap, log, tailer, sim, publish,
            place: (st, t, c) => step(st, log.place(store, D, t, c)), erase: (st, t) => step(st, log.erase(store, D, t)),
-           undo: st => step(st, log.undo()), redo: st => step(st, log.redo()) };
+           drop: (st, p) => step(st, log.drop(store, D, p)), undo: st => step(st, log.undo()), redo: st => step(st, log.redo()) };
+}
+/* editedField over a block table filled from a blocks-only log's own words: the
+   colour the block log's road gave, and an oracle that shares nothing with the
+   runner's follower (createOneTable). */
+function blockField(log, base){
+  const table = createBlockTable(), ops = log.ops();
+  for (let i = 0, j = 0; i < log.count; i++, j += LOG_WORDS){
+    assert.equal(ops[j], BLOCK, `op ${i} isn't a block`);
+    if (ops[j + 5] !== BREAK) table.add(ops[j + 1], ops[j + 2], ops[j + 3], ops[j + 4], ops[j + 5], i);
+  }
+  return editedField(base, table);
 }
 const ballWorld = (D = 8, name = 'sphere') => {
   const store = createStore(), { root } = store.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
@@ -925,7 +939,7 @@ function settle(w, st, eye, label, frames = 600){
 
 test('a view grown by tails is the store it follows, and a tail that skips a node throws', () => {
   const D = 8, w = ballWorld(D);
-  const tailer = createTailer(w.store, { counts: w.counts, log: w.log }), view = createJobRunner(worldSnapshot(w.store, w.root, D, { counts: w.counts }));
+  const tailer = createTailer(w.store, { counts: w.counts, oneLog: w.log }), view = createJobRunner(worldSnapshot(w.store, w.root, D, { counts: w.counts }));
   w.log.place(w.store, D, { level: 2, X: 1, Y: 1, Z: 1 }, 7);
   const a = tailer();
   assert.ok(a.keys.length > 0 && a.keys.length % 9 === 0);
@@ -941,7 +955,7 @@ test('a view grown by tails is the store it follows, and a tail that skips a nod
   assert.ok(w.log.undo());
   const d = tailer();
   assert.equal(d.keys.length, 0);
-  assert.ok(d.edits && d.edits.from === 0 && d.edits.epoch > 0);
+  assert.ok(d.ops && d.ops.from === 0 && d.ops.epoch > 0);
   view.tail(d);
   const job = { lod: 0, cx: 0, cy: 0, cz: 0, lodRule: 'any', root: w.log.root };
   const fresh = createJobRunner(worldSnapshot(w.store, w.root, D, { counts: w.counts }));
@@ -951,7 +965,7 @@ test('a view grown by tails is the store it follows, and a tail that skips a nod
 test('a runner fed tails equals a runner given a fresh snapshot, poses and words included', () => {
   const D = 8, store = createStore(), { root } = store.fromField(D, fieldOf(SHAPES.find(x => x.name === 'torus'), D));
   const desc = { kind: 'shape', name: 'torus', D }, counts = createCounts(store), classes = createClasses(store, OH48);
-  const log = createEditLog(root), tailer = createTailer(store, { counts, classes, log });
+  const log = createOneLog(root), tailer = createTailer(store, { counts, classes, oneLog: log });
   const fed = createJobRunner(worldSnapshot(store, root, D, { counts, classes, colour: desc }), colourOf);
   const rand = seeded(5);
   for (let i = 0; i < 40; i++){
@@ -961,9 +975,7 @@ test('a runner fed tails equals a runner given a fresh snapshot, poses and words
     if (rand() < 0.15) log.undo();
   }
   fed.tail(tailer());
-  const table = createBlockTable();
-  table.sync(log.delta());
-  const fresh = createJobRunner(worldSnapshot(store, log.root, D, { counts, classes, colour: desc }), d => editedField(colourOf(d), table));
+  const fresh = createJobRunner(worldSnapshot(store, log.root, D, { counts, classes, colour: desc }), d => blockField(log, colourOf(d)));
   for (const lod of [0, 1, 2]) for (let z = 0; z < 2 ** (2 - lod); z++) for (let y = 0; y < 2 ** (2 - lod); y++) for (let x = 0; x < 2 ** (2 - lod); x++){
     const job = { lod, cx: x, cy: y, cz: z, lodRule: lod ? 'adaptive' : 'any', root: log.root };
     const a = fed(job), b = fresh(job), at = `lod ${lod} chunk ${x},${y},${z}`;
@@ -1007,7 +1019,7 @@ test('createPaint: a chunk\'s revision is the latest block overlapping it, again
    nodes or a word that read outside its box would fail here. The second half checks
    the test can fail: stamps must actually hold chunks back, and some must change. */
 test('same stamp, same bytes: on every chunk, through edits, undo and redo', () => {
-  const D = 8, w = ballWorld(D), tailer = createTailer(w.store, { counts: w.counts, log: w.log }), run = createJobRunner(w.snap, colourOf);
+  const D = 8, w = ballWorld(D), tailer = createTailer(w.store, { counts: w.counts, oneLog: w.log }), run = createJobRunner(w.snap, colourOf);
   const paint = createPaint(D), rand = seeded(2024);
   const chunks = [];
   for (let lod = 0; lod <= 2; lod++){ const g = 2 ** (2 - lod); for (let z = 0; z < g; z++) for (let y = 0; y < g; y++) for (let x = 0; x < g; x++) chunks.push([lod, x, y, z]); }
@@ -1561,21 +1573,20 @@ test('clay at D = 20: clicks rest equal to a fresh build, with few chunks in eac
   let root = base.root;
   const ops = w.log.ops();
   for (let i = 0; i < w.log.count; i++){
-    const j = i * 5, l = ops[j];
-    root = place(other, root, D, l, ops[j + 1], ops[j + 2], ops[j + 3], ops[j + 4] === BREAK ? EMPTY : other.solid(l));
+    const j = i * LOG_WORDS, l = ops[j + 1];
+    root = place(other, root, D, l, ops[j + 2], ops[j + 3], ops[j + 4], ops[j + 5] === BREAK ? EMPTY : other.solid(l));
   }
-  const counts = createCounts(other), table = createBlockTable();
-  table.sync(w.log.delta());
-  const field = editedField(colourOf({ kind: 'clay', ...desc }), table);
+  const counts = createCounts(other), field = blockField(w.log, colourOf({ kind: 'clay', ...desc }));
   const twin = { world: createWorld(other, root, D), run: createJobRunner(worldSnapshot(other, root, D, { counts, colour: { kind: 'twin' } }), () => field) };
   assertSameAsTwin(st, twin, eye, 'clay');
 });
 
 
-/* ---- drops (scene-core's log through the streamer; docs/scene-plan.md step 3) ------
-   A world dropped into a world is an edit: the scene log's step gives setRoot its
-   paint, the tailer carries the drops in `scene`, and the runner builds the scene
-   field from them. The children are scene-log.test.js's three: a baked one, a
+/* ---- drops (through the streamer; docs/scene-plan.md step 3) ------------------------
+   A world dropped into a world is an edit: the log's step gives setRoot its
+   paint, the tailer carries the drops in `ops`, and the runner builds the scene
+   field from them. These ran on scene-core's drop log until its road went
+   (maintenance.md §7); the one log with drops alone is that log (one-log.test.js). The children are scene-log.test.js's three: a baked one, a
    named one, and one with no colour. The twin bakes the live drops from scratch in
    a store of its own and colours them with a sceneField over fields of its own;
    the bake and the field are held to dense oracles in scene-core.test.js and
@@ -1591,17 +1602,9 @@ function sceneKids(){
     { store: p.store, root: p.root, D: 4, colour: null },
   ];
 }
-function sceneWorld({ store, root, D, colour }){
-  const counts = createCounts(store), snap = worldSnapshot(store, root, D, { counts, colour });
-  const scene = createSceneLog(root), tailer = createTailer(store, { counts, scene });
-  const sim = createSim({ world: createWorld(store, root, D), snap });
-  const step = (st, change) => { if (change) st.setRoot(scene.root, change); return change; };
-  return { store, root, D, counts, snap, scene, tailer, sim, publish: () => sim.tail(tailer()),
-           drop: (st, p) => step(st, scene.drop(store, D, p)), undo: st => step(st, scene.undo()), redo: st => step(st, scene.redo()) };
-}
 const sceneBall = (D = 8, name = 'sphere') => {
   const store = createStore(), { root } = store.fromField(D, fieldOf(SHAPES.find(x => x.name === name), D));
-  return sceneWorld({ store, root, D, colour: { kind: 'shape', name, D } });
+  return editWorld({ store, root, D, colour: { kind: 'shape', name, D } });
 };
 /* A random drop: a child, a turn, a scale from −1 to +1, a corner anywhere its cube
    meets the world, a fifth of them on the 16 grid (the snap's repeats). Given an
@@ -1609,7 +1612,7 @@ const sceneBall = (D = 8, name = 'sphere') => {
 function randomSceneDrop(rand, w, eye = null){
   const K = sceneKids(), r = rand(), world = r < 0.5 ? K[0] : r < 0.8 ? K[1] : K[2];
   const scale = [-1, 0, 0, 1][Math.floor(rand() * 4)], side = 2 ** (world.D + scale), N = 2 ** w.D;
-  const hit = eye && rand() < 0.5 ? aimAt(w.store, (w.scene ?? w.log).root, w.D, eye, [rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1], 0)?.hit : null;
+  const hit = eye && rand() < 0.5 ? aimAt(w.store, w.log.root, w.D, eye, [rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1], 0)?.hit : null;
   const at = [0, 1, 2].map(i => {
     let v = hit ? [hit.x, hit.y, hit.z][i] - side / 2 : Math.floor(rand() * (N + side - 1)) - side + 1;
     if (rand() < 0.2) v -= v % 16;
@@ -1644,40 +1647,6 @@ const everyChunk = (D, lods) => {
   return out;
 };
 
-test('a runner fed scene tails equals a runner given a fresh snapshot of the scene, records, pages and words', () => {
-  const D = 8, w = sceneBall(D), rand = seeded(41), fed = createJobRunner(w.snap, colourOf);
-  let tails = 0;
-  for (let i = 0; i < 60; i++){
-    const r = rand();
-    if (r < 0.15) w.scene.undo(); else if (r < 0.22) w.scene.redo(); else w.scene.drop(w.store, D, randomSceneDrop(rand, w));
-    if (rand() < 0.35){ fed.tail(structuredClone(w.tailer())); tails++; }
-  }
-  fed.tail(structuredClone(w.tailer()));
-  assert.ok(tails > 8 && w.scene.count > 15, `${tails} tails, ${w.scene.count} drops`);
-  // The fresh side: the whole log's delta at once, over its own view.
-  const desc = w.snap.colour, fresh = createJobRunner(worldSnapshot(w.store, w.scene.root, D, { counts: w.counts, colour: desc }), (d, v) => {
-    const t = createSceneTable(v.store, (cd, cD) => colourOf(cd, { ...v, D: cD }));
-    t.sync(w.scene.delta());
-    return t.field(colourOf(d));
-  });
-  const plain = createJobRunner(worldSnapshot(w.store, w.scene.root, D, { counts: w.counts, colour: desc }), colourOf);
-  let coloured = 0;
-  for (const [lod, x, y, z] of everyChunk(D, [0, 1, 2])) for (const kind of ['records', 'page']){
-    const job = { lod, cx: x, cy: y, cz: z, lodRule: lod ? 'shadow' : 'any', kind, root: w.scene.root }, at = `lod ${lod} chunk ${x},${y},${z} ${kind}`;
-    const a = fed(job), b = fresh(job), c = plain(job);
-    if (kind === 'page'){
-      assert.deepEqual(Array.from(a.bits), Array.from(b.bits), `${at}: bits`);
-      assert.deepEqual(Array.from(a.attr), Array.from(b.attr), `${at}: words`);
-      if (a.attr.some((v, i) => v !== c.attr[i])) coloured++;
-    } else {
-      assert.deepEqual(Array.from(a.records), Array.from(b.records), `${at}: records`);
-      assert.deepEqual(Array.from(a.attrs), Array.from(b.attrs), `${at}: words`);
-      if (a.attrs.some((v, i) => v !== c.attrs[i])) coloured++;
-    }
-  }
-  assert.ok(coloured > 20, `only ${coloured} chunks drew a child's colour`);
-});
-
 /* "Same stamp, same bytes" with drops (stream-core §2c; scene-plan §1.6's argument
    for why a scene field keeps the rule): an entry whose seven ids and colour
    revision say it's still right must have the same bytes. A drop into rock moves no
@@ -1686,16 +1655,16 @@ test('same stamp, same bytes: on every chunk, through drops, undos and redos', (
   const D = 8, w = sceneBall(D, 'terrain'), run = createJobRunner(w.snap, colourOf);
   const paint = createPaint(D), rand = seeded(2025), chunks = everyChunk(D, [0, 1, 2]);
   const look = () => new Map(chunks.flatMap(([lod, x, y, z]) => ['records', 'page'].map(kind => {
-    const r = run({ lod, cx: x, cy: y, cz: z, lodRule: lod ? 'shadow' : 'any', kind, root: w.scene.root });
+    const r = run({ lod, cx: x, cy: y, cz: z, lodRule: lod ? 'shadow' : 'any', kind, root: w.log.root });
     return [`${lod}:${x},${y},${z}/${kind}`, kind === 'page' ? [r.bits, r.attr, r.attrAt] : [r.records, r.attrs]];
   })));
-  const stamps = () => new Map(chunks.map(([lod, x, y, z]) => [`${lod}:${x},${y},${z}`, stampOf(w.store, w.scene.root, D, lod, x, y, z)]));
+  const stamps = () => new Map(chunks.map(([lod, x, y, z]) => [`${lod}:${x},${y},${z}`, stampOf(w.store, w.log.root, D, lod, x, y, z)]));
   let before = look(), oldStamp = stamps(), rev = 0, heldBack = 0, changed = 0, rootStill = 0;
   for (let i = 0; i < 24; i++){
-    const r = rand(), root = w.scene.root;
-    const step = r < 0.7 ? w.scene.drop(w.store, D, randomSceneDrop(rand, w)) : r < 0.85 ? w.scene.undo() : w.scene.redo();
+    const r = rand(), root = w.log.root;
+    const step = r < 0.7 ? w.log.drop(w.store, D, randomSceneDrop(rand, w)) : r < 0.85 ? w.log.undo() : w.log.redo();
     if (!step) continue;
-    if (w.scene.root === root) rootStill++;
+    if (w.log.root === root) rootStill++;
     rev++;
     for (const b of step.paint) paint.touch(b, rev);
     run.tail(w.tailer());
@@ -1721,7 +1690,7 @@ test('same stamp, same bytes: on every chunk, through drops, undos and redos', (
    still opens an edit (stream-core §3), and undo puts the ground's colours back. */
 test('a drop into solid ground moves no node and still recolours, through undo and redo', () => {
   const D = 8, store = createStore(), { root } = store.fromField(D, (k, x, y) => (y + 1) * 2 ** k <= 128 ? 1 : y * 2 ** k >= 128 ? 0 : -1);
-  const w = sceneWorld({ store, root, D, colour: { kind: 'clay', ...clayDesc({ D, lump: 0, ground: 1 }) } }), twin = sceneTwin(w);
+  const w = editWorld({ store, root, D, colour: { kind: 'clay', ...clayDesc({ D, lump: 0, ground: 1 }) } }), twin = sceneTwin(w);
   const eye = [128, 180, 128], st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
   settle(w, st, eye, 'ground');
   const words = () => new Map(st.frame.draw.map(d => [d.key, Array.from(st.entry(d.key).attrs)]));
@@ -1730,7 +1699,7 @@ test('a drop into solid ground moves no node and still recolours, through undo a
   const box = contentBox(store, preparedChild(store, p).id, 5);
   p.at[1] = 128 - box.hi[1];
   assert.ok(w.drop(st, p)); twin.drop(p);
-  assert.equal(w.scene.root, root, 'the drop moved a node');
+  assert.equal(w.log.root, root, 'the drop moved a node');
   assert.ok(st.editing, 'the same root with paint opened no edit');
   settle(w, st, eye, 'dropped');
   assertSameAsTwin(st, twin.build(), eye, 'dropped');
@@ -1770,8 +1739,8 @@ test('the twin: random drops on a moving eye rest byte for byte equal to a scene
     assert.ok(log[log.length - 1].flips > 20, `${label}: ${log[log.length - 1].flips} flips`);
     const eye = path(1e9);
     settle(w, st, eye, `${label} rest`, 1200);
-    assert.equal(w.scene.root, st.S.world.root);
-    assert.equal(w.scene.count, twin.live.length);
+    assert.equal(w.log.root, st.S.world.root);
+    assert.equal(w.log.count, twin.live.length);
     assertSameAsTwin(st, twin.build(), eye, label);
     assert.equal(st.S.stats.failed, 0);
   }
@@ -1781,75 +1750,25 @@ test('a still eye never sees two roots at once through a burst of drops, and eve
   const D = 9, w = sceneBall(D), s = 2 ** D, eye = [s * 0.5, s * 0.5, s * 0.02], rand = seeded(19);
   const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
   settle(w, st, eye, 'start');
-  const held = new Set([w.scene.root]), checker = frameChecker('drops', { oneRoot: () => true });
+  const held = new Set([w.log.root]), checker = frameChecker('drops', { oneRoot: () => true });
   w.sim.fly({ cost: TEST_COST, streamer: st, path: still(eye), frames: 400, jobScale: 4,
     before: f => {
       if (f > 200 || f % 3) return;
       if (rand() < 0.2) w.undo(st); else w.drop(st, randomSceneDrop(rand, w, eye));
-      held.add(w.scene.root);
+      held.add(w.log.root);
     },
     check: (row, ctx) => {
       checker(row, ctx);
       assert.ok(held.has(st.S.world.root), 'a flip showed a root the log never held');
     } });
   settle(w, st, eye, 'rest');
-  assert.equal(st.S.world.root, w.scene.root);
-  assert.ok(w.scene.count > 20, `only ${w.scene.count} drops took`);
+  assert.equal(st.S.world.root, w.log.root);
+  assert.ok(w.log.count > 20, `only ${w.log.count} drops took`);
 });
 
-test('a world takes blocks or drops, not both, until one log orders them', () => {
-  const D = 8, w = sceneBall(D), run = createJobRunner(w.snap, colourOf);
-  assert.ok(w.scene.drop(w.store, D, { world: sceneKids()[1], at: [40, 40, 40], turn: 0, scale: 0 }));
-  run.tail(w.tailer());
-  const blocks = createEditLog(w.scene.root);
-  blocks.place(w.store, D, { level: 0, X: 1, Y: 1, Z: 1 }, 7);
-  const tail = w.tailer();
-  tail.edits = blocks.delta();
-  assert.throws(() => run.tail(tail), /one log for both/);
-});
-
-/* The scene road's mutants: one replaced string of stream-core.js's tailer or
-   runner each (the job-core way: written to a numbered temp file, imported, and
-   its text must occur exactly once, so change it with the code). Each runs a quick
-   check: a mutant's runner, fed by the mutant's tailer at random moments, against
-   this file's runner given the whole log at once, on every lod-0 chunk, with an
-   undo and a different drop (the same count) between two tails. */
-function sceneRoadSuite(M){
-  const D = 8, store = createStore(), { root } = store.fromField(D, fieldOf(SHAPES.find(x => x.name === 'sphere'), D));
-  const desc = { kind: 'shape', name: 'sphere', D }, counts = createCounts(store);
-  const scene = createSceneLog(root), tailer = M.createTailer(store, { counts, scene });
-  const fed = M.createJobRunner(worldSnapshot(store, root, D, { counts, colour: desc }), colourOf), rand = seeded(77);
-  const w = { store, D, scene };
-  for (let i = 0; i < 24; i++){
-    if (rand() < 0.15) scene.undo(); else scene.drop(store, D, randomSceneDrop(rand, w));
-    if (rand() < 0.4) fed.tail(tailer());
-  }
-  fed.tail(tailer());
-  const n = scene.count;
-  assert.ok(scene.undo());
-  assert.ok(scene.drop(store, D, { world: sceneKids()[0], at: [60, 150, 70], turn: PROPER[9], scale: 1 }));
-  assert.equal(scene.count, n);
-  fed.tail(tailer());
-  const fresh = createJobRunner(worldSnapshot(store, scene.root, D, { counts, colour: desc }), (d, v) => {
-    const t = createSceneTable(v.store, (cd, cD) => colourOf(cd, { ...v, D: cD }));
-    t.sync(scene.delta());
-    return t.field(colourOf(d));
-  });
-  for (const [lod, x, y, z] of everyChunk(D, [0])){
-    const job = { lod, cx: x, cy: y, cz: z, lodRule: 'any', root: scene.root }, a = fed(job), b = fresh(job);
-    assert.deepEqual(Array.from(a.attrs), Array.from(b.attrs), `chunk ${x},${y},${z}: words`);
-  }
-}
-const ROAD_MUTANTS = [
-  ['runner: drops ignored', 'if (scene && base){', 'if (false){'],
-  ['runner: the first scene field kept', 'colour = scenes.field(base);', 'if (colour === base) colour = scenes.field(base);'],
-  ['runner: a child\'s field at the parent\'s depth', '(desc, D) => colourOf(desc, { store, counts, D })', 'desc => colourOf(desc, { store, counts, D: snap.D })'],
-  ['tailer: worlds not counted', 'sSeen = drops.count; sWorlds += drops.worlds.length;', 'sSeen = drops.count;'],
-  ['tailer: by count alone', 'if (scene && (scene.epoch !== sEpoch || scene.count !== sSeen', 'if (scene && (scene.count !== sSeen'],
-  ['tailer: always from epoch 0', 'drops = scene.delta(sEpoch, sSeen, sWorlds);', 'drops = scene.delta(0, sSeen, sWorlds);'],
-];
-/* Mutants of stream-core.js's text, each run through `suite` (a road's quick
-   check), which must throw. Shared by the scene road and the one log's road. */
+/* Mutants of stream-core.js's text, each run through `suite` (the road's quick
+   check), which must throw. The scene road had a set of its own until the road
+   went (maintenance.md §7). */
 async function roadMutants(t, suite, mutants, tag){
   suite(await import('../stream-core.js'));
   const src = readFileSync(new URL('../stream-core.js', import.meta.url), 'utf8');
@@ -1867,11 +1786,10 @@ async function roadMutants(t, suite, mutants, tag){
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-test('every mutant of the scene road (tailer and runner) is caught', t => roadMutants(t, sceneRoadSuite, ROAD_MUTANTS, 'scene-road'));
 
 /* ---- one log for blocks and drops (log-core.js; docs/onelog-plan.md step 2) ------
-   The road the page will take on clay and flat ground: one createOneLog, one
-   tailer with `oneLog`, a tail's `ops`, and the runner's createOneTable. The
+   The road the page takes: one createOneLog, one tailer with `oneLog`, a tail's
+   `ops`, and the runner's createOneTable, here with both kinds in one log. The
    twin keeps its own list of live ops (its own undo and redo) and rebuilds the
    world from scratch in a store of its own: the ops in order, a block by
    `place` and a drop by `bakeScene` of that one placement onto the root so far,
@@ -1879,17 +1797,8 @@ test('every mutant of the scene road (tailer and runner) is caught', t => roadMu
    place in the twin's list. What the colour rule is, on a dense grid, is
    one-log.test.js's business; this holds the road between: the log, the tails,
    the runner's follower, paint and the flip. */
-function oneWorld({ store, root, D, colour }){
-  const counts = createCounts(store), snap = worldSnapshot(store, root, D, { counts, colour });
-  const log = createOneLog(root), tailer = createTailer(store, { counts, oneLog: log });
-  const sim = createSim({ world: createWorld(store, root, D), snap });
-  const step = (st, change) => { if (change) st.setRoot(log.root, change); return change; };
-  return { store, root, D, counts, snap, log, tailer, sim, publish: () => sim.tail(tailer()),
-           place: (st, t, c) => step(st, log.place(store, D, t, c)), erase: (st, t) => step(st, log.erase(store, D, t)),
-           drop: (st, p) => step(st, log.drop(store, D, p)), undo: st => step(st, log.undo()), redo: st => step(st, log.redo()) };
-}
 // Flat ground, and a lump on it: the two worlds that take both tools (plan Q1).
-const clayWorld = over => { const desc = clayDesc({ D: 8, lump: 0, ground: true, ...over }), { store, root } = buildClay(desc); return oneWorld({ store, root, D: 8, colour: desc }); };
+const clayWorld = over => { const desc = clayDesc({ D: 8, lump: 0, ground: true, ...over }), { store, root } = buildClay(desc); return editWorld({ store, root, D: 8, colour: desc }); };
 function oneTwin(w){
   const live = [], redo = [];
   const push = op => { live.push(op); redo.length = 0; };
@@ -2078,7 +1987,7 @@ test('the twin: random blocks and drops on a moving eye rest byte for byte equal
 
 test('a still eye never sees two roots at once through a burst of blocks and drops, and every flip is a root the log held', () => {
   const D = 9, desc = clayDesc({ D, lump: 128, ground: true }), { store, root } = buildClay(desc);
-  const w = oneWorld({ store, root, D, colour: desc }), s = 2 ** D, eye = [s * 0.3, s * 0.6, s * 0.2], rand = seeded(29), twin = oneTwin(w);
+  const w = editWorld({ store, root, D, colour: desc }), s = 2 ** D, eye = [s * 0.3, s * 0.6, s * 0.2], rand = seeded(29), twin = oneTwin(w);
   const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish });
   settle(w, st, eye, 'start');
   const held = new Set([w.log.root]), checker = frameChecker('mixed', { oneRoot: () => true });
@@ -2273,23 +2182,15 @@ test('a carved drop: a break into a child, a block in the hole, a drop over the 
   assert.equal(wordAt(st, inTop, D), kidTop, 'the child\'s top came back another colour');
 });
 
-test('a world follows one road: the one log takes both kinds, and refuses to share with an old log', () => {
+test('a world follows one road: the one log takes both kinds, and a tailer refuses the old roads', () => {
   const D = 8, w = clayWorld({}), run = createJobRunner(w.snap, colourOf);
   assert.ok(w.log.drop(w.store, D, { world: sceneKids()[1], at: [40, 110, 40], turn: 0, scale: 0 }));
   assert.ok(w.log.place(w.store, D, { level: 1, X: 22, Y: 72, Z: 22 }, 7));
-  run.tail(w.tailer());                                       // both kinds, one follower: no refusal
-  const blocks = createEditLog(w.log.root);
-  blocks.place(w.store, D, { level: 0, X: 1, Y: 200, Z: 1 }, 7);
-  const tail = w.tailer();
-  tail.edits = blocks.delta();
-  assert.throws(() => run.tail(tail), /follows one log/);
-  // The other way round: a block log's world can't take the one log.
-  const v = ballWorld(D), r2 = createJobRunner(v.snap, colourOf), blockTailer = createTailer(v.store, { counts: v.counts, log: v.log });
-  assert.ok(v.log.place(v.store, D, { level: 0, X: 1, Y: 1, Z: 1 }, 7));
-  r2.tail(blockTailer());
-  const one = createOneLog(v.log.root), oneTailer = createTailer(v.store, { counts: v.counts, oneLog: one });
-  assert.ok(one.place(v.store, D, { level: 0, X: 2, Y: 250, Z: 2 }, 9));
-  assert.throws(() => r2.tail(oneTailer()), /the one log can't join it/);
+  run.tail(w.tailer());                                       // both kinds, one follower
+  // The block and scene roads went in maintenance.md §7. A caller still handing
+  // a tailer a log under their names would post tails without ops, and colours
+  // that never change, so it throws instead.
+  for (const old of ['log', 'scene']) assert.throws(() => createTailer(w.store, { counts: w.counts, [old]: w.log }), /roads are gone/, old);
 });
 
 /* The one log's road mutants, the scene road's way: a mutant's runner fed by the
@@ -2298,6 +2199,7 @@ test('a world follows one road: the one log takes both kinds, and refuses to sha
    drop, then a block: the same count) between two tails, and no tail between. */
 function oneRoadSuite(M){
   const D = 8, desc = clayDesc({ D, lump: 0, ground: true }), { store, root } = buildClay(desc), counts = createCounts(store);
+  for (const old of ['log', 'scene']) assert.throws(() => M.createTailer(store, { counts, [old]: createOneLog(root) }), /roads are gone/, `a tailer took the ${old} road`);
   const log = createOneLog(root), tailer = M.createTailer(store, { counts, oneLog: log });
   const fed = M.createJobRunner(worldSnapshot(store, root, D, { counts, colour: desc }), colourOf), rand = seeded(88);
   const w = { store, D, log }, twin = oneTwin({ ...w, root, snap: { colour: desc } }), st = { setRoot(){} }, eye = [60, 170, 60];
@@ -2334,7 +2236,10 @@ const ONE_ROAD_MUTANTS = [
   ['runner: the one log ignored', 'if (ops && base){', 'if (false){'],
   ['runner: the first one-log field kept', 'colour = one.field(base);', 'if (colour === base) colour = one.field(base);'],
   ['runner: a new follower each tail', 'one ??= createOneTable(store, fieldOf);', 'one = createOneTable(store, fieldOf);'],
-  ['tailer: ops not sent', 'edits, scene: drops, ops };', 'edits, scene: drops };'],
+  // The scene road's set held this one for both roads until it went (§7).
+  ['runner: a child\'s field at the parent\'s depth', '(desc, D) => colourOf(desc, { store, counts, D })', 'desc => colourOf(desc, { store, counts, D: snap.D })'],
+  ['tailer: ops not sent', 'poses: p, ops };', 'poses: p };'],
+  ['tailer: an old road taken quietly', "if ('log' in old || 'scene' in old) throw", 'if (false) throw'],
   ['tailer: one-log worlds not counted', 'oSeen = ops.count; oWorlds += ops.worlds.length;', 'oSeen = ops.count;'],
   ['tailer: the one log by count alone', 'if (oneLog && (oneLog.epoch !== oEpoch || oneLog.count !== oSeen', 'if (oneLog && (oneLog.count !== oSeen'],
   ['tailer: the one log always from epoch 0', 'ops = oneLog.delta(oEpoch, oSeen, oWorlds);', 'ops = oneLog.delta(0, oSeen, oWorlds);'],

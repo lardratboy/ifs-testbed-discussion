@@ -42,8 +42,10 @@
    And the road a drop takes to the workers (step 3): createSceneLog holds
    the drops as an edit log holds blocks (root, undo, redo, a paint for
    setRoot, an epoch, a delta), and createSceneTable is a worker's copy of
-   it, which builds the scene field. stream-core's tailer and runner carry
-   one to the other.
+   it, which builds the scene field. stream-core's tailer and runner carried
+   one to the other until the one log (log-core.js) took the road for blocks
+   and drops together; the scene road went on 2026-11-27, and both stay as
+   the one log's oracles (test/one-log.test.js).
 
    And where a drop lands (step 4, at the very end): dropAt puts a child's
    box against the face the crosshair hits, snapRef says which copy a snap
@@ -920,7 +922,8 @@ export function createSceneLog(base){
 }
 
 /* ---- the follower: a scene log's deltas on the other side ----------------------
-   What a chunk worker (stream-core's createJobRunner) keeps of a scene: the
+   What a chunk worker kept of a scene while drops had a road of their own
+   (log-core's createOneTable does it now, and holds itself to this): the
    worlds with their fields, built once a world by `fieldOf(desc, D)` (the
    runner's colourOf over its own view, so a baked child reads its skin
    through the parent's ids), and the live drops as sceneField's list. The
