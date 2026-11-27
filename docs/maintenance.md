@@ -4,7 +4,7 @@
 
 **The one that costs every session is CLAUDE.md.** It's 187 KB, about 47,000 tokens, and it's read in full at the start of every session before a line of code is. It grew one paragraph a feature, until it became a second design doc. The plan is to archive it as `docs/archive/CLAUDE.md.20261126` and rewrite it down to what a session needs before it starts: the rules, how to run things, and a line or two a file pointing into `docs/` (§1).
 
-**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There's no CI (§6). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
+**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There was no CI (§6, done: nightly). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
 
 ---
 
@@ -81,6 +81,10 @@ Nothing runs the tests when a PR opens; every check so far was run by hand here.
 - **The browser suite** needs your GPU and stays local.
 
 **What it takes:** one workflow file. It would also show when a test has started to depend on something only this machine has.
+
+**Done 2026-11-27, nightly.** [.github/workflows/nightly.yml](../.github/workflows/nightly.yml) runs `npm test` at 08:23 UTC on GitHub's Ubuntu runner, Node 22, and skips the suite (one billed minute) when main hasn't moved in 26 hours. *Run workflow* on the Actions tab runs it at once. A failed run emails you. The first green run took **48 minutes** (435 tests: 426 pass, 9 skip for block-showroom, 0 fail) on 2 cores and 7.9 GB, so a month with a commit every day is about 1,450 minutes, inside the private-repo allowance of GitHub's free plan (2,000).
+
+**It found something on its first two runs.** Both were cancelled after about 32 minutes with only "The operation was canceled". A memory trace showed `ply-core.test.js` jumping from 250 MB to 6.3 GB in 20 seconds. The cause was in the test, not the code: when a mutant made an `assert.deepEqual` of two long arrays fail (the skin's 23,816 colour words, under "a blur, not the nearest ring"), Node 22 diffed them to write the message, holding 10 GB of buffers for 12 s to make 364,000 characters. On the Mac those pages were mostly never touched, so RSS read 2.7 GB and nobody noticed; on the runner it was out of memory. ply-core's tests now compare long lists with `sameList`, which reports the first difference: the file's peak is 0.4 GB and it runs in 33 s, not 52. The trap is in CLAUDE.md's test rules. The suite's peak is now 5.6 GB, in stream-core (4.8 GB alone), which leaves the runner 2.3 GB; the workflow prints a memory line a minute, so if a run is ever cancelled again the last line names the file.
 
 ## 7. Two message roads nobody uses
 

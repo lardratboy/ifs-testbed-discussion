@@ -38,6 +38,18 @@ import { writePly, cloud, cloudElements, mesh, meshGlb, rng, splat, splatElement
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..');
 const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+/* Long lists are compared item by item, never with assert.deepEqual. When a
+   deepEqual of two long arrays fails, Node 22 diffs them to write the
+   message: for the skin's words under the mutant "a blur, not the nearest
+   ring" that was 10 GB of ArrayBuffers and 12 s, for a message of 364,000
+   characters. The Mac's untouched pages hid it; GitHub's 8 GB runner ran out
+   of memory and the nightly run was cancelled (maintenance.md §6). The first
+   difference says as much. Object.is, as deepStrictEqual compares numbers. */
+function sameList(got, want, msg = 'the lists differ'){
+  const n = Math.max(got.length, want.length);
+  for (let i = 0; i < n; i++) if (!Object.is(got[i], want[i]))
+    assert.fail(`${msg}: item ${i} is ${got[i]}, not ${want[i]} (${got.length} items, ${want.length} wanted)`);
+}
 async function* chunked(bytes, size){
   for (let o = 0; o < bytes.length; o += size) yield bytes.slice(o, o + size);
 }
@@ -103,8 +115,8 @@ async function suite(M, { quick = false } = {}){
       const P = await M.readPly(chunked(file, size));
       assert.equal(P.n, CLOUD.n);
       assert.ok(P.xyz instanceof Float32Array);
-      assert.deepEqual(Array.from(P.xyz), CLOUD.xyz, `${format}, chunks of ${size}: the points`);
-      assert.deepEqual(Array.from(P.rgb), CLOUD.rgb, `${format}, chunks of ${size}: the colours`);
+      sameList(P.xyz, CLOUD.xyz, `${format}, chunks of ${size}: the points`);
+      sameList(P.rgb, CLOUD.rgb, `${format}, chunks of ${size}: the colours`);
       assert.equal(P.tris, null);
       assert.equal(P.colour, 'vertex');
       assert.deepEqual(P.comments, ['test/ply-fixture.js: a cloud', 'written before end_header, on purpose']);
@@ -123,8 +135,8 @@ async function suite(M, { quick = false } = {}){
     const rows = Array.from({ length: 40 }, (_, i) => [i * 37 % 200 - 100, 0 - i * 11 % 300, i - 20, gen(), gen(), gen()]);
     const el = { name: 'vertex', props: [{ name: 'x', type: 'short' }, { name: 'y', type: 'int16' }, { name: 'z', type: 'char' }, ...names.map(name => ({ name, type }))], rows };
     const P = await M.readPly(chunked(writePly(format, [el]), 5));
-    assert.deepEqual(Array.from(P.xyz), rows.flatMap(r => r.slice(0, 3)), `${what} ${format}: signed coordinates`);
-    assert.deepEqual(Array.from(P.rgb), rows.flatMap(r => r.slice(3).map(want)), `${what} ${format}: colours`);
+    sameList(P.xyz, rows.flatMap(r => r.slice(0, 3)), `${what} ${format}: signed coordinates`);
+    sameList(P.rgb, rows.flatMap(r => r.slice(3).map(want)), `${what} ${format}: colours`);
     assert.equal(P.colour, what === 'splat' ? 'splat' : 'vertex');
   }
   // Doubles stay doubles: survey coordinates keep their millimetres.
@@ -132,7 +144,7 @@ async function suite(M, { quick = false } = {}){
   for (const format of ['ascii', 'be']){
     const P = await M.readPly(chunked(writePly(format, [{ name: 'vertex', props: ['x', 'y', 'z'].map(name => ({ name, type: 'double' })), rows: far }]), 3));
     assert.ok(P.xyz instanceof Float64Array);
-    assert.deepEqual(Array.from(P.xyz), far.flat());
+    sameList(P.xyz, far.flat(), `${format}: doubles far from the origin`);
     assert.equal(P.rgb, null);
   }
 
@@ -144,9 +156,9 @@ async function suite(M, { quick = false } = {}){
     assert.equal(P.polygons, 9);
     assert.ok(P.notes.some(n => /2 faces with fewer than three corners skipped/.test(n)), P.notes.join());
     const G = M.plyMesh(P);
-    assert.deepEqual(Array.from(G.P), Array.from(glbG.P), `${format} ${indexType}: the corners aren't the .glb's`);
-    assert.deepEqual(Array.from(G.CO), Array.from(glbG.CO), `${format} ${indexType}: the colours aren't the .glb's`);
-    assert.deepEqual(Array.from(G.MAT), Array.from(glbG.MAT));
+    sameList(G.P, Array.from(glbG.P), `${format} ${indexType}: the corners aren't the .glb's`);
+    sameList(G.CO, Array.from(glbG.CO), `${format} ${indexType}: the colours aren't the .glb's`);
+    sameList(G.MAT, Array.from(glbG.MAT), `${format} ${indexType}: the materials aren't the .glb's`);
     assert.deepEqual([G.materials, G.images], [glbG.materials, glbG.images]);
   }
 
@@ -201,7 +213,7 @@ async function suite(M, { quick = false } = {}){
     assert.equal(got.root, st.fromDense(want.occ, want.side).root, `D = ${D}: not the oracle's voxels`);
     assert.equal(got.voxels, want.voxels);
     assert.ok(got.voxels < box.kept, 'no voxel holds two points: the colour mean goes untested');
-    assert.deepEqual(Array.from(got.words), want.words, `D = ${D}: not the oracle's words`);
+    sameList(got.words, want.words, `D = ${D}: not the oracle's words`);
     assert.deepEqual([got.M.lo, got.M.hi, got.M.side], [want.lo, want.hi, want.side]);
     assert.equal(createCounts(st).of(got.root), want.voxels);
     assert.equal(M.pointsDepth(P, box, D, createStore(), { bake: false }).words, null);
@@ -267,7 +279,7 @@ async function suite2(M, { quick = false } = {}){
       assert.equal(got.voxels, want.voxels);
       assert.equal(got.points, base.voxels);
       assert.ok(want.words.length < want.voxels, 'no inside: the skin goes untested');
-      assert.deepEqual(Array.from(got.words), want.words, `D = ${D}, ${shape} ${r}: not the stamp's words`);
+      sameList(got.words, want.words, `D = ${D}, ${shape} ${r}: not the stamp's words`);
       assert.equal(M.pointsDepth(P, box, D, createStore(), { point: { shape, r }, bake: false }).words, null);
     }
   }
@@ -278,7 +290,7 @@ async function suite2(M, { quick = false } = {}){
   for (const [shape, r] of [['cube', 3], ['ball', 3]]){
     const st = createStore(), got = M.pointsDepth(LP, M.pointBox(LP), 6, st, { point: { shape, r } }), want = denseGrow(denseCloud(lat.flat(), lc.flat(), 6), 6, shape, r);
     assert.equal(got.skin, st.fromDense(want.skin, want.side).root, `the lattice, ${shape} ${r}: not the stamp's skin`);
-    assert.deepEqual(Array.from(got.words), want.words);
+    sameList(got.words, want.words, `the lattice, ${shape} ${r}: not the stamp's words`);
   }
 
   // The kernel's sizes: a ball of radius r + ½.
@@ -291,7 +303,7 @@ async function suite2(M, { quick = false } = {}){
   for (const format of quick ? ['le'] : ['ascii', 'le', 'be']){
     const S = await M.readPly(chunked(splat(format), 333));
     assert.equal(S.alphaKind, 'opacity');
-    assert.deepEqual(Array.from(S.alpha), rows.map(r => Math.fround(SIG(r[9]))), `${format}: the splats' alpha`);
+    sameList(S.alpha, rows.map(r => Math.fround(SIG(r[9]))), `${format}: the splats' alpha`);
     for (const t of [0.05, 0.5]){
       const keep = rows.map(r => Math.fround(SIG(r[9])) >= t), b = M.pointBox(S, { opacity: t });
       assert.equal(b.faint, keep.filter(k => !k).length);
@@ -300,7 +312,7 @@ async function suite2(M, { quick = false } = {}){
       const xyz = rows.filter((_, i) => keep[i]).flatMap(r => r.slice(0, 3)), rgb = rows.filter((_, i) => keep[i]).flatMap(r => r.slice(6, 9).map(SPLAT_BYTE));
       const st = createStore(), got = M.pointsDepth(S, b, 6, st), want = denseCloud(xyz, rgb, 6);
       assert.equal(got.root, st.fromDense(want.occ, want.side).root, `opacity ${t}: not the kept points' voxels`);
-      assert.deepEqual(Array.from(got.words), want.words);
+      sameList(got.words, want.words, `opacity ${t}: not the kept points' words`);
       assert.deepEqual([got.M.lo, got.M.hi], [want.lo, want.hi], `opacity ${t}: the fit isn't the kept points'`);
     }
     assert.equal(M.pointBox(S).faint, 0);
@@ -309,7 +321,7 @@ async function suite2(M, { quick = false } = {}){
   const ar = Array.from({ length: 50 }, (_, i) => [i % 7, (i * 3) % 5, i % 4, (i * 1311) % 65536]);
   const AP = await M.readPly(chunked(writePly('be', [{ name: 'vertex', props: [...['x', 'y', 'z'].map(name => ({ name, type: 'float' })), { name: 'alpha', type: 'ushort' }], rows: ar }]), 7));
   assert.equal(AP.alphaKind, 'alpha');
-  assert.deepEqual(Array.from(AP.alpha), ar.map(r => Math.fround(r[3] / 65535)));
+  sameList(AP.alpha, ar.map(r => Math.fround(r[3] / 65535)), 'a ushort alpha');
   assert.equal(M.pointBox(AP, { opacity: 0.5 }).kept, ar.filter(r => r[3] / 65535 >= 0.5).length);
 
   // Textures: the corners read back, wherever the list sits and whichever element holds them.
@@ -320,9 +332,9 @@ async function suite2(M, { quick = false } = {}){
     assert.deepEqual(T.textures, ['box texture.png', 'trim.png']);
     assert.equal(T.nt, 13);
     const G = M.plyMesh(T, images);
-    assert.deepEqual(Array.from(G.P), Array.from(glbG.P), `${format} ${JSON.stringify(opts)}: the corners`);
-    assert.deepEqual(Array.from(G.UV), Array.from(glbG.UV), `${format} ${JSON.stringify(opts)}: the texture corners`);
-    assert.deepEqual(Array.from(G.MAT), Array.from(glbG.MAT), `${format} ${JSON.stringify(opts)}: the materials`);
+    sameList(G.P, Array.from(glbG.P), `${format} ${JSON.stringify(opts)}: the corners`);
+    sameList(G.UV, Array.from(glbG.UV), `${format} ${JSON.stringify(opts)}: the texture corners`);
+    sameList(G.MAT, Array.from(glbG.MAT), `${format} ${JSON.stringify(opts)}: the materials`);
     assert.equal(G.CO, null, 'textured, the vertex colours stay out');
     assert.deepEqual(G.materials, glbG.materials);
     // No texture found: the untextured mesh, its vertex colours kept.
@@ -334,7 +346,7 @@ async function suite2(M, { quick = false } = {}){
     { name: 'face', props: [{ name: 'vertex_indices', list: ['uchar', 'int'] }, { name: 'texcoord', list: ['uchar', 'float'] }], rows: [[[0, 1, 2], [0, 0, 1, 0]], [[0, 1, 2], [0, 0, 1, 0, 0, 1]]] }], { comments: ['TextureFile a.png'] });
   const B = await M.readPly(chunked(bad, 11));
   assert.ok(B.notes.some(n => /1 faces whose texcoord list isn't two a corner/.test(n)), B.notes.join());
-  assert.deepEqual(Array.from(B.tuv), [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1].map(Math.fround));
+  sameList(B.tuv, [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1].map(Math.fround), 'a bad texcoord list');
   const noFile = await M.readPly(chunked(writePly('ascii', texturedElements(), {}), 64));
   assert.ok(noFile.notes.some(n => /texture coordinates but no TextureFile/.test(n)));
   assert.equal(noFile.tuv, null);
@@ -371,7 +383,7 @@ async function suite2(M, { quick = false } = {}){
       oracle = { words, fell };
       return got;
     } });
-    assert.deepEqual(Array.from(got.words), oracle.words, `D = ${D}, reach ${reach}: not the oracle's words`);
+    sameList(got.words, oracle.words, `D = ${D}, reach ${reach}: not the oracle's words`);
     assert.equal(got.fellBack, oracle.fell);
     if (reach === 1) assert.ok(oracle.fell > 0 && oracle.fell < oracle.words.length / 2, `reach 1 should fall back sometimes: ${oracle.fell} of ${oracle.words.length}`);
   }
