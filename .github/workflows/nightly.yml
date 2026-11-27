@@ -53,4 +53,12 @@ jobs:
 
       - name: npm test
         if: steps.fresh.outputs.run == 'true'
-        run: npm test
+        run: |
+          # TRIAL ONLY: watch memory while the suite runs
+          nproc; free -m
+          ( while sleep 20; do echo "MEM $(date +%T) $(free -m | awk 'NR==2{print $3"/"$2" MB used"}') | $(ps -eo rss=,args= --sort=-rss | head -4 | awk '{printf "%d MB %s %s %s; ", $1/1024, $2, $3, $NF}')"; done ) &
+          npm test
+
+      - name: TRIAL ONLY kernel log
+        if: always()
+        run: sudo dmesg | grep -iE 'oom|killed|out of memory' | tail -20 || true
