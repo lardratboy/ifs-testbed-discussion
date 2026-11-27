@@ -2,6 +2,8 @@
 
 **Open questions** (2026-11-26): every question still waiting on an answer, from every doc, grouped by subject with a link back to where each was asked, is in [open-questions.md](open-questions.md). It starts with saving edited worlds. Upkeep nobody asked for (CLAUDE.md's size, stale notes, old results, CI) is in [maintenance.md](maintenance.md).
 
+**Kept as written, not kept up to date** ([archive/](archive/)): [hereandnow.md](archive/hereandnow.md), the catch-up of 2026-11-01 (each experiment to that date: what it asked, built, found and decided); [follow-ups.md](archive/follow-ups.md), the radix-4 port's loose threads; and the CLAUDE.md before 2026-11-26.
+
 Eight pieces of [ifsandwhats.md §8.5 / §11](ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.
@@ -64,6 +66,8 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](ifsandwhats.md) so far:
 
 **DAG convolutions** (a distraction, 2026-11-07): can a DAG hold a signed distance field? A distance transform is a min-convolution, and a finite kernel over a hash-consed world gives a hash-consed world, as Hashlife found. Truncated bands and per-node fields, both exact; a pyramid over all the lods; why independent rays are the wrong tool, why it doesn't speed the ray pass, and what it's for. See [dagconvolutions.md](dagconvolutions.md).
 
+**What WebGPU would buy** (a discussion, 2026-11-01): "10×? 100×?" Switching APIs makes nothing 10× faster, since it's the same GPU; the one plausible 10–100× is building chunks in compute shaders, which WebGL2 can't do. So the question became whether we want chunk generation on the GPU. Area by area, with what switching would cost and the first real-GPU reading, in [webgpuquest.md](webgpuquest.md). Compute DAGs, below, ran the spike it asked for.
+
 **Compute DAGs** (a discussion starter, 2026-11-06): is it time for WebGPU compute, and what would actors in the world take? The lod-0 chunk job ran in WGSL, exact, about 20× four ideal workers on an M2 Max in Chrome, Safari and Firefox, with readback cheap enough that the renderer can stay; 32-bit atomics are enough to hash-cons, though Safari can't compile a CAS; collision needs no chunks; connectivity is mostly memoizable; diggers collide with the edit transaction. See [computedags.md](computedags.md).
 
 **glb → vdag in the browser** (2026-11-14): [convert/index.html](../convert/index.html), `mesh-vdag.mjs` with a page. Drop `.glb` files, tick depths 6 to 10, pick the colour, and save the world files. They're the script's files byte for byte when the textures are PNG (a JPEG's colours may move one six-bit step, the browser's decoder against sips). The script and the page share `experiments/glb-core.mjs` (the pure half of `mesh-asset.mjs`) and its `bakeDepth`. See [convert.md](convert.md): how the code is shared, where the two can differ, the tests (the page held to the script's bytes, 12 page mutants), three questions. **PLY files** (2026-11-18): point clouds and meshes, ASCII or binary, read a slice at a time in the worker, so a 190 MB file is never in memory whole. A point fills its voxel, coloured by the mean of its points, and a mesh goes the `.glb`'s way. 5 million points to D = 8 and 10 in 5 s; see convert.md §PLY (timings, tests, five questions). **MagicaVoxel `.vox`** (2026-11-25): models and scenes (every copy the scene graph shows, turned and mirrored as MagicaVoxel places them), voxels already, so a depth scales the model by a power of two and its voxels stay cubes, and "native" adds one world voxel a `.vox` voxel; see convert.md §VOX (what a depth means, the scene, costs, tests, five questions). The answers (2026-11-25): hidden objects kept on request, an animation a world a frame in one file, native past D = 10 to 16 (43 core and 13 page mutants).
@@ -117,7 +121,7 @@ The port is [sol-v4-tower-contact-sheet.html](../sol-v4-tower-contact-sheet.html
 | [tracer-cell-carry.md](tracer-cell-carry.md) | The one real tracer bug found on the way (a v3 bug), how it was found, and why the planned fix wouldn't have worked |
 | [measurements.md](measurements.md) | Every number quoted anywhere, with the command that produced it |
 | [port-log.md](port-log.md) | What happened, in order, including my own mistakes the tests caught |
-| [follow-ups.md](follow-ups.md) | Open threads and questions worth asking |
+| [archive/follow-ups.md](archive/follow-ups.md) | Open threads and questions worth asking at the end of the port (historical; the open ones are in [open-questions.md](open-questions.md) §7) |
 | [images/](images/) | v3 and v4 screenshots of every axis (`v3-axisN.png`, `v4-axisN.png`) |
 
 Also: [../CLAUDE.md](../CLAUDE.md) (commands and rules for this folder), [modules.md](modules.md) (every file: what it decides, imports and exposes), [testing.md](testing.md) (every test and script, and the pinned world counts) and [../test/smoke.md](../test/smoke.md) (a 3-minute manual check in a real browser). The CLAUDE.md before 2026-11-26 is [archive/CLAUDE.md.20261126](archive/CLAUDE.md.20261126).

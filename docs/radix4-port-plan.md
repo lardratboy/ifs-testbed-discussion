@@ -81,6 +81,6 @@ Guiding rules, borrowed from block-showroom's `refactorplan.md`:
 
 ## Not done, on purpose
 
-- The other 112 Td chiral pairs (a split core is a Sierpinski tetrahedron one binary level down). See [follow-ups.md](follow-ups.md).
+- The other 112 Td chiral pairs (a split core is a Sierpinski tetrahedron one binary level down). See [archive/follow-ups.md](archive/follow-ups.md).
 - No shift-based addressing (`>> 2k` in place of `/ 4^k`). Integer division by a power of two is already exact, and the readable form keeps `classify` and `classifyCPU` line-for-line comparable. That optimisation belongs to the engine.
 - No backport of the tracer fix to v3 (D2). The bug is documented, and v3 still shows it at L=6–7.
