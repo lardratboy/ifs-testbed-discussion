@@ -120,7 +120,7 @@ The port is [sol-v4-tower-contact-sheet.html](../sol-v4-tower-contact-sheet.html
 | [follow-ups.md](follow-ups.md) | Open threads and questions worth asking |
 | [images/](images/) | v3 and v4 screenshots of every axis (`v3-axisN.png`, `v4-axisN.png`) |
 
-Also: [../CLAUDE.md](../CLAUDE.md) (commands and rules for this folder) and [../test/smoke.md](../test/smoke.md) (a 3-minute manual check in a real browser).
+Also: [../CLAUDE.md](../CLAUDE.md) (commands and rules for this folder), [modules.md](modules.md) (every file: what it decides, imports and exposes), [testing.md](testing.md) (every test and script, and the pinned world counts) and [../test/smoke.md](../test/smoke.md) (a 3-minute manual check in a real browser). The CLAUDE.md before 2026-11-26 is [archive/CLAUDE.md.20261126](archive/CLAUDE.md.20261126).
 
 ## The short version
 

@@ -32,6 +32,8 @@
 
 **Target.** About 15–25 KB. That's a tenth of today's, and it's still a long CLAUDE.md.
 
+**Done 2026-11-26.** CLAUDE.md is 25 KB: the rules, how to run things, and a line a file. The old file is [archive/CLAUDE.md.20261126](archive/CLAUDE.md.20261126). Its file-by-file list went word for word into [modules.md](modules.md), a section a file with that file's rules after it. Its Commands went into [testing.md](testing.md), with a new table of the pinned world counts. Every line of the old file is in one of the three, checked by script. The one exception is the opening line, which said ifsandwhats.md §11 tracks every open question and now points at [open-questions.md](open-questions.md). [archive/CLAUDE.md.20261126-where.md](archive/CLAUDE.md.20261126-where.md) lists where each entry went.
+
 ## 2. The question table in ifsandwhats.md §11 is stale
 
 It was the place every open question lived, and CLAUDE.md still says so. Four rows now say the opposite of what's built:
