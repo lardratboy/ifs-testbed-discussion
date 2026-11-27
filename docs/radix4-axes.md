@@ -73,7 +73,7 @@ k doesn't identify a pair any more. v3's code kept one rule per k, so ported mec
 Sierpinski tetrahedron, radix 4:  k = 16, stabiliser 24, mask 0069690069000069   (corners 4 + face-like 12)
 ```
 
-It splits F, so it is one of the 112 pairs this axis leaves out ([follow-ups.md](follow-ups.md)). The Morton mask shows its two-level structure directly: the non-zero bytes are octants 0, 3, 5 and 6 (one tetrahedron), and each holds `0x69` = children 0, 3, 5 and 6 (the same tetrahedron).
+It splits F, so it is one of the 112 pairs this axis leaves out ([archive/follow-ups.md](archive/follow-ups.md)). The Morton mask shows its two-level structure directly: the non-zero bytes are octants 0, 3, 5 and 6 (one tetrahedron), and each holds `0x69` = children 0, 3, 5 and 6 (the same tetrahedron).
 
 The depth modes now move these rows, which is the point of the axis.
 

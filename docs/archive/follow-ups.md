@@ -1,5 +1,7 @@
 # Follow-ups and questions worth asking
 
+*Historical, archived 2026-11-26 ([maintenance.md](../maintenance.md) §3). Written at the end of the radix-4 port (October 2026) and kept as it was then. Item 3 (commit) was done that month, and item 4 (the real-GPU selftest) now runs headless on the GPU (`npm run test:browser`). Items 1–2, the v3 backport and the other 112 Td pairs, are still open and are kept in [open-questions.md](../open-questions.md) §7.*
+
 Open threads from the port, roughly in the order I'd raise them.
 
 ## Decisions for you

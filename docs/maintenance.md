@@ -4,7 +4,7 @@
 
 **The one that costs every session is CLAUDE.md.** It's 187 KB, about 47,000 tokens, and it's read in full at the start of every session before a line of code is. It grew one paragraph a feature, until it became a second design doc. The plan is to archive it as `docs/archive/CLAUDE.md.20261126` and rewrite it down to what a session needs before it starts: the rules, how to run things, and a line or two a file pointing into `docs/` (§1).
 
-**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes are stale or missing from the docs index (§3). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There's no CI (§6). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
+**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer described the engine (§2, done). Three notes were stale or missing from the docs index (§3, done). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There's no CI (§6). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
 
 ---
 
@@ -49,11 +49,13 @@ It was the place every open question lived, and CLAUDE.md still says so. Four ro
 
 ## 3. Stale or unindexed notes
 
-- [follow-ups.md](follow-ups.md) is from the radix-4 port. Its "commit" item was done in October, and the real-GPU selftest it asks for now runs headless on the GPU.
-- [hereandnow.md](hereandnow.md) is a catch-up from 2026-11-01 and says it won't be kept up to date.
+- [follow-ups.md](archive/follow-ups.md) is from the radix-4 port. Its "commit" item was done in October, and the real-GPU selftest it asks for now runs headless on the GPU.
+- [hereandnow.md](archive/hereandnow.md) is a catch-up from 2026-11-01 and says it won't be kept up to date.
 - Neither of them, nor [webgpuquest.md](webgpuquest.md), is linked from [README.md](README.md). Every other note is.
 
 **What I'd do:** move follow-ups.md and hereandnow.md to `docs/archive/` with a line at the top of each saying they're historical, and link all three from README.md. The open items in follow-ups.md (the 112 Td pairs, the v3 backport) are in open-questions.md §7 already.
+
+**Done 2026-11-26.** Both notes are in [archive/](archive/), each with a line at the top saying it's historical and where its live parts went: follow-ups.md's items 3 and 4 are marked done, and items 1–2 point at [open-questions.md](open-questions.md) §7. hereandnow.md's links were rewritten for its new folder, and nothing else in it changed. One correction to the list above: follow-ups.md *was* linked from [README.md](README.md), in step 1's reading table, so only hereandnow.md and webgpuquest.md were missing. README.md now has a "kept as written" line under the open questions for the archive, an entry for webgpuquest.md before Compute DAGs (which ran the spike it asked for), and the reading table points at the archived follow-ups.md. Five links into follow-ups.md moved with it: README.md, open-questions.md §7, radix4-axes.md, radix4-port-plan.md, and the Td axis comment in sol-v4-tower-contact-sheet.html (a comment only, same line count).
 
 ## 4. A mutant that survives
 

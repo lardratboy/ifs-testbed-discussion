@@ -144,7 +144,7 @@ Each has its answer. Should any of them come back, or close?
 - **The repeat-offset atlas and "how often"**: **parked**, "much later". [nodesastuples.md](nodesastuples.md) §8–9.
 - **The lattice viewer plan**: **parked**, four questions. [lattice-plan.md](lattice-plan.md).
 - **The city**: **paused**, five second-round questions answered "I have what I need now". [city-log.md](city-log.md) §11.
-- **The testbed**: show the other 112 Td pairs (the Sierpinski tetrahedron as a row)? Backport the tracer fix to v3 (CLAUDE.md says v3 is frozen, so probably no)? [follow-ups.md](follow-ups.md) Q1–2.
+- **The testbed**: show the other 112 Td pairs (the Sierpinski tetrahedron as a row)? Backport the tracer fix to v3 (CLAUDE.md says v3 is frozen, so probably no)? [archive/follow-ups.md](archive/follow-ups.md) Q1–2.
 - **DataPrism views of `.vdag` files**: only if you're curious. [binaryoutput.md](binaryoutput.md) Q4.
 
 ---
@@ -172,4 +172,4 @@ All answered. What's left is marked "future" or "hold off":
 
 ## 10. Maintenance
 
-Upkeep nobody asked for (CLAUDE.md's size and this ledger's stale twin in ifsandwhats.md §11, both done; old results, a surviving mutant, CI, dead code) has its own note: [maintenance.md](maintenance.md).
+Upkeep nobody asked for (CLAUDE.md's size, this ledger's stale twin in ifsandwhats.md §11 and the stale notes, all done; old results, a surviving mutant, CI, dead code) has its own note: [maintenance.md](maintenance.md).
