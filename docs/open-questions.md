@@ -4,7 +4,7 @@
 
 **Saving an edited world is now cheap to build, by one of three roads.** The question was asked four times and never answered: densecolor §12 Q4, scene-plan Q4 ("wait for `SCNE`"), scenegraph §11.5, and convert.md's "we should discuss SCNE again". Since then the one log has made every edit eight int32 words, and log-core's `replayLog` already rebuilds a root from a base, the ops and the child worlds. So "the op log as a section" is a new tag in vdag-core plus a call that exists. §1 costs the three roads against what's built now and asks four questions.
 
-**Several decisions were made and never built, and a few docs have gone stale.** The word's RGB888 + material byte, typed leaves, E4, the ARGS section and the player as an actor were all decided and none was started (§2). The ledger in ifsandwhats.md §11 still says "start static" and "WebGPU core", while the engine edits in WebGL2. The rest are grouped by subject, with your "let me think" items marked. Maintenance I'd suggest, which you haven't asked about, is in [maintenance.md](maintenance.md).
+**Several decisions were made and never built, and a few docs have gone stale.** The word's RGB888 + material byte, typed leaves, E4, the ARGS section and the player as an actor were all decided and none was started (§2). The old ledger in ifsandwhats.md §11 said "start static" and "WebGPU core" while the engine edits in WebGL2; it was brought up to date on 2026-11-26 and points here now. The rest are grouped by subject, with your "let me think" items marked. Maintenance I'd suggest, which you haven't asked about, is in [maintenance.md](maintenance.md).
 
 **How to read the tags:**
 
@@ -111,6 +111,7 @@ Each has its answer. Should any of them come back, or close?
 - **A flier entering a ×2 world** whose size doesn't halve evenly: waits for the 1/256 step. [scenegraph.md](scenegraph.md) §12.
 - **Moving overlays, 1/256 placement, world-against-world collision** ("can wait till version 2"): designed, not planned. [scenegraph.md](scenegraph.md) §11.3–11.4.
 - **Edit the part** (an edit that changes every copy of a shared node), and **edits in a universe** (do a region's edits survive leaving it?). Both **unanswered** since the first editing doc. [realtimecsg.md](realtimecsg.md) §9 Q5–6.
+- **The half-space tool** (cut a world by a plane, the half-space automaton as a modifier): measured at 81 nodes for an oblique plane across 65,536³, then dropped from the edit plan "for now", with edit the part. Wanted? [realtimecsg.md](realtimecsg.md) §2.3 and §10, [ifsandwhats.md](ifsandwhats.md) §11 Q7.
 - **The shelf and the world menu**: "we need to really think about how the shelf is managed; our dropdown combo box is out of control, it also needs help; this is a future discussion". The row picker fixed the 194 rows ([world-picker.md](world-picker.md)); the shelf itself was never discussed. [vdagplacement.md](vdagplacement.md) §8 Q4.
 - **The first drop's stall** (0.4–2 s for a world's poses): "leave it until it annoys". [scene-log.md](scene-log.md) §5.5 Q2. Also **the turn of a large child as its own pass** (1.5 s for the scatter) and **the landing's 0.35 s**. [scene-log.md](scene-log.md) §6.6.
 - **The scatter's ground under a drop** takes the scatter's colour; never looked at with a real knight. [gizmo-log.md](gizmo-log.md) §10, "Not done".
@@ -171,4 +172,4 @@ All answered. What's left is marked "future" or "hold off":
 
 ## 10. Maintenance
 
-Upkeep nobody asked for (CLAUDE.md's size, this ledger's stale twin in ifsandwhats.md §11, old results, a surviving mutant, CI, dead code) has its own note: [maintenance.md](maintenance.md).
+Upkeep nobody asked for (CLAUDE.md's size and this ledger's stale twin in ifsandwhats.md §11, both done; old results, a surviving mutant, CI, dead code) has its own note: [maintenance.md](maintenance.md).
