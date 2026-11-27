@@ -18,7 +18,7 @@ So the WebGPU question is really this: **do we want chunk generation on the GPU?
 
 | Stage | Cost | Source |
 |---|---|---|
-| Chunk job (worker, JS): `expandChunk` walk, lod rule, seams | median 2–19 ms a chunk, up to 91 ms on the dense graph row | stream-findings §1 |
+| Chunk job (worker, JS): `expandChunk` walk, lod rule, seams | median 2–19 ms a chunk, up to 91 ms on the dense graph row (*2026-11-27: `fastChunk` made it 0.1–1.6 ms, 9 ms on the graph row, max 20; stream-findings' re-run*) | stream-findings §1 |
 | …with colour (meanDepth 1) | +6% to +200% | attrs-findings §2 |
 | Throughput, 4 workers | 90–1,500 chunks a second; near a surface, ~16 lod-0 chunks a second at best | stream-findings §2 |
 | Cut + cover (main thread) | 0.1–2.5 ms a frame | stream-findings §1 |
