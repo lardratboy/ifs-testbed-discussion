@@ -1,5 +1,7 @@
 # Notes on the testbed work
 
+**Open questions** (2026-11-26): every question still waiting on an answer, from every doc, grouped by subject with a link back to where each was asked, is in [open-questions.md](open-questions.md). It starts with saving edited worlds. Upkeep nobody asked for (CLAUDE.md's size, stale notes, old results, CI) is in [maintenance.md](maintenance.md).
+
 Eight pieces of [ifsandwhats.md §8.5 / §11](ifsandwhats.md) so far:
 
 1. **The radix-4 port** (merged as PR #1), described below.

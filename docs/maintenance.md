@@ -1,0 +1,89 @@
+# Maintenance
+
+*Written 2026-11-26, beside [open-questions.md](open-questions.md). This is upkeep nobody asked for: nothing here changes what the engine does. Each item says what's wrong, why it matters, what fixing it takes, and what I'd do. Most useful first.*
+
+**The one that costs every session is CLAUDE.md.** It's 187 KB, about 47,000 tokens, and it's read in full at the start of every session before a line of code is. It grew one paragraph a feature, until it became a second design doc. The plan is to archive it as `docs/archive/CLAUDE.md.20261126` and rewrite it down to what a session needs before it starts: the rules, how to run things, and a line or two a file pointing into `docs/` (§1).
+
+**The rest is smaller.** ifsandwhats.md §11, the old question table, no longer describes the engine (§2). Three notes are stale or missing from the docs index (§3). One mutant survives the universe suite (§4). Three generated results predate the faster job (§5). There's no CI (§6). stream-core still carries two message roads nobody uses (§7). A few things have never been seen on a real screen (§8).
+
+---
+
+## 1. CLAUDE.md is a second design doc
+
+**What's there.** 186,639 bytes in three parts:
+
+| part | bytes | what fills it |
+|---|---:|---|
+| the file-by-file list | ~85,000 | every module's decisions, history and numbers; the stream viewer's entry alone is 12 KB |
+| Commands | 74,351 | the `npm test` entry is 34 KB: every test file's oracles, mutant counts and timings |
+| Rules | 25,989 | real rules, plus the pinned world counts with their history ("2,916,229 at 8, 17,596,293 at a crust of 64…"), 20 KB in the `-results.md` entry alone |
+| Architecture notes | 702 | |
+
+**Why it matters.** Everything in it is read before work starts, in every session, whether the session touches that file or not. Most of it is already in `docs/` (each feature's log and plan), so the cost buys repetition. And because each entry is written in the middle of a feature, entries carry history ("since 2026-11-10", "8 from commit 5730d19") that only matters to the doc it came from.
+
+**What a session needs from it:**
+
+1. **The rules that stop a silent mistake.** Lockstep pairs (`classify` / `classifyCPU`, the ray twins, the three copies of the path rule), Morton digit order, children-first ids, what keeps stream-core pure, the file format's rules, "a mutant's text must occur exactly once", `specimen-core.js` verbatim, sol-v3 frozen, docs not deployed. These stay, written short.
+2. **How to run things.** `npm test`, `npm run test:browser`, `npm run serve`, the page variables (`STREAM_PAGE` and the rest), "run timing scripts on an idle machine", where the suites skip. These stay, without each test's oracle list.
+3. **A map.** One or two lines a file: what it is, what it imports, and which doc holds its story. The story itself moves to (or is already in) that doc.
+4. **Pinned numbers.** The worlds whose counts the tests pin (scatter, math, lattice, caves, kit, dungeon, city, clay) need one line each: "pinned in `stream.test.js`; regenerate from `buildX` if the layout changes". The history of each number goes.
+
+**What it takes.** A careful rewrite, not a cut: every rule in the old file has to land somewhere, either in the new CLAUDE.md or in the doc that owns it. The way to be sure is to go through the old file entry by entry and say where each fact went. Anything only CLAUDE.md holds (some test details, a few traps) moves into the matching doc first.
+
+**Target.** About 15–25 KB. That's a tenth of today's, and it's still a long CLAUDE.md.
+
+## 2. The question table in ifsandwhats.md §11 is stale
+
+It was the place every open question lived, and CLAUDE.md still says so. Four rows now say the opposite of what's built:
+
+- **Q1 and Q15** say "WebGPU core, WebGL2 fallback". Everything is WebGL2, and [webgpuquest.md](webgpuquest.md) says WebGPU would buy chunk generation on the GPU and little else.
+- **Q4** says "start static". Editing is built: blocks, drops, one log, undo.
+- **Q7** was waiting on [realtimecsg.md](realtimecsg.md) §9 Q7, which asked whether editing answers it. It does.
+- **Q9** says the path is "chosen per chunk, by density". The viewer has drawn raster only since 2026-11-09.
+
+**What I'd do:** update those rows in place, mark the table "as of 2026-11-26", and point it at [open-questions.md](open-questions.md) as the place open questions are kept from now on. The doc's line numbers into sol-v3 aren't affected.
+
+## 3. Stale or unindexed notes
+
+- [follow-ups.md](follow-ups.md) is from the radix-4 port. Its "commit" item was done in October, and the real-GPU selftest it asks for now runs headless on the GPU.
+- [hereandnow.md](hereandnow.md) is a catch-up from 2026-11-01 and says it won't be kept up to date.
+- Neither of them, nor [webgpuquest.md](webgpuquest.md), is linked from [README.md](README.md). Every other note is.
+
+**What I'd do:** move follow-ups.md and hereandnow.md to `docs/archive/` with a line at the top of each saying they're historical, and link all three from README.md. The open items in follow-ups.md (the 112 Td pairs, the v3 backport) are in open-questions.md §7 already.
+
+## 4. A mutant that survives
+
+The universe suite's mutant "actors: the twin of fliers" passes on main, so that part of `universeSelftest` can't tell the wiring from a broken copy of it. Found while running the browser suite for the drops in steps ([scene-log.md](scene-log.md) §6.6) and left alone, since it wasn't that change's.
+
+**What it takes:** read what the mutant changes and what the check compares. Either the check is too weak (strengthen it, so the mutant fails), or the mutant makes no observable difference (replace it with one that does). Then run `universe.test.js`.
+
+## 5. Results older than the code they describe
+
+| file | last written | since then |
+|---|---|---|
+| [stream-results.md](stream-results.md) | 2026-11-03 | `fastChunk` (4–12× the job, 11-07), three faces a cube, the 2-deep crust |
+| [ray-results.md](ray-results.md) | 2026-11-03 | the same |
+| [scatter-results.md](scatter-results.md) | 2026-11-03 | the 2-deep crust (11-20) changed the scatter's voxels from 17.6M to 1.3M |
+
+Docs that quote these job times are quoting the old job. **What it takes:** an idle machine and about ten minutes (`node experiments/stream.mjs` ~5 min, `rays.mjs` ~80 s, `scatter.mjs` ~2 min), then a reread of the findings docs that quote them. Your call on timing, since they need the machine to yourself.
+
+## 6. No CI
+
+Nothing runs the tests when a PR opens; every check so far was run by hand here.
+
+- **The Node suite** could run on GitHub Actions. It skips its block-showroom parts when the sibling is missing, and needs nothing else. Its listed times add up to roughly half an hour (stream-core ~5 min, actor-core ~4, vdb ~4, job-core and math-core ~2.5 each, city ~2, and the rest), so a run on each PR or a nightly run, rather than on every push.
+- **The browser suite** needs your GPU and stays local.
+
+**What it takes:** one workflow file. It would also show when a test has started to depend on something only this machine has.
+
+## 7. Two message roads nobody uses
+
+stream-core's tail still has its old `edits` road (block ops) and `scene` road (drops) beside the one log's `ops`. The page has used only `ops` since onelog step 3. The old roads live on in their tests and in mutants (`ROAD_MUTANTS`), and the old logs (`createEditLog`, `createSceneLog`) as oracles for the one log.
+
+**What I'd do:** keep the old logs: they're independent oracles, and `one-log.test.js` holds the one log to them op for op. Take the two stream-core roads out, with their tests and mutants. That removes code with no user, and a rule in CLAUDE.md ("a world follows one road") becomes true by construction.
+
+## 8. Never seen on a real screen
+
+- The [lod](lod-explainer.md) and [colour-field](colorfields-explainer.md) explainers were only checked headless. A look on your Mac would tell whether they work as pages.
+- The gamepad's look rates are guesses until a real pad tries them ([gamepad.md](gamepad.md)).
+- `?actors=1000` has never run on your GPU (actors draw one call each; [actors-log.md](actors-log.md)).
