@@ -1,0 +1,56 @@
+# The Node suite, nightly (docs/maintenance.md §6, docs/testing.md "CI").
+#
+# Why nightly and not on every push: `npm test` is about half an hour on the
+# M2 Max and longer on a hosted runner, and this repository is private, so
+# every run is billed in Actions minutes. A night with no new commit on main
+# skips the suite and costs one minute (the checkout and the age check).
+#
+# What it can't run: the browser suite needs a real GPU and stays local
+# (`npm run test:browser`). The block-showroom parts skip, as they do anywhere
+# without the sibling checkout (BLOCK_SHOWROOM). So a red run here means a
+# test broke on main, or started to depend on something only the Mac has.
+#
+# A failed scheduled run emails whoever last changed the cron line.
+# "Run workflow" on the Actions tab runs it at once, whatever the age.
+
+name: nightly
+
+on:
+  schedule:
+    - cron: '23 8 * * *'   # 08:23 UTC daily; off the hour, when GitHub is least loaded
+  workflow_dispatch:
+  push:
+    branches: [feature/nightly-ci]   # TRIAL ONLY, removed before merge
+
+permissions:
+  contents: read
+
+jobs:
+  node-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      # Scheduled runs go ahead only if main moved in the last 26 hours: a day,
+      # plus slack for GitHub starting a scheduled run late. A merge made on
+      # GitHub has the merge's time as its committer time, so a merged PR
+      # counts even when its own commits are older.
+      - name: Anything new on main?
+        id: fresh
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          age=$(( $(date +%s) - $(git log -1 --format=%ct) ))
+          echo "last commit $((age / 3600)) h ago"
+          if [ "$age" -lt $((26 * 3600)) ]; then echo "run=true"; else echo "run=false"; fi >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.fresh.outputs.run == 'true'
+        with:
+          node-version: 22
+
+      - name: npm test
+        if: steps.fresh.outputs.run == 'true'
+        run: npm test
