@@ -339,6 +339,7 @@ import { createStore, createClasses, createCounts, prune, storeView, importSame,
 import { mortonXYZ, shownMask, quadsShown, expandChunk } from './chunk-core.js';
 import { childFrame, dropAt, snapRef, bakeScene, placeMemoSize, Y_TURNS } from './scene-core.js';
 import { createOneLog, createOneTable, replayLog } from './log-core.js';
+import { flattenSteps, flatWorld, FLAT_MAX } from './flatten-core.js';
 import * as gizmo from './gizmo-core.js';
 import * as camera from './camera-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
@@ -1813,8 +1814,9 @@ const isShape = id => id.startsWith('shape:');
    toast (`bakeInSteps`): the D = 10 knight (100,314 nodes) is about 0.9 s of baking,
    the D = 12 scatter (1.7 million) 7.5 s off the grid, and one go of either held the
    page. Smaller ones bake in the click, as they always did, so a test's drop has
-   landed when editStep returns. */
-const tool = { importMax: 2 ** 19, slice: 2 ** 16, bakeAsync: 2 ** 16, bakeMs: 24 };
+   landed when editStep returns. `flatMax` is the largest skin a save of an edited
+   world flattens (flatten-core's FLAT_MAX); saveSelftest lowers it to see the refusal. */
+const tool = { importMax: 2 ** 19, slice: 2 ** 16, bakeAsync: 2 ** 16, bakeMs: 24, flatMax: FLAT_MAX };
 function fileWhyNot(e){
   if (!e) return 'not on the shelf';
   if (!e.colour) return 'a world with no colour can\'t take worlds yet: a drop needs its parent\'s colour for everything the child isn\'t';
@@ -2126,6 +2128,7 @@ function bindSeed(){
 const isFile = id => id.startsWith('file:');
 const shelf = [];
 let shelfSerial = 0, openSerial = 0;
+let flattening = null;            // a save of an edited world under way (flattenThis)
 const shelfEntry = id => shelf.find(e => e.id === id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const mbOf = n => n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e4 ? `${(n / 1e3).toFixed(1)} KB` : `${n.toLocaleString()} B`;
@@ -2151,15 +2154,17 @@ function showFile(html = ''){
 }
 function fillShelf(){
   const onShelf = isFile(state.world);
-  // Neither a file nor the shelf can hold edits yet (realtimecsg.md §11.8 step 9),
-  // and writing the shape without its block colours would look right and be wrong.
-  const edited = hasEdits();
-  $('shelfAdd').disabled = !W || !!W.file || !!W.universe || edited;
+  // An edited world saves flattened (below), a file's too, as a new world; nothing
+  // saves while a flatten runs.
+  const edited = hasEdits(), busy = !!flattening;
+  $('shelfAdd').disabled = !W || !!W.universe || (!!W.file && !edited) || busy;
   $('shelfUniverse').disabled = !W || !W.file || state.uniFiles.includes(W.id);
   $('shelfRemove').disabled = !onShelf;
   $('shelfExport').disabled = !shelf.length;
   $('shelfExport').textContent = shelf.length ? `export all (${shelf.length})` : 'export all';
-  $('fileExport').disabled = !W || !!W.universe || edited;
+  $('fileExport').disabled = !W || !!W.universe || busy;
+  $('fileExport').title = edited ? 'save the world on screen as one .vdag file, its edits flattened in (a baked world: no undo)' : 'save the world on screen as one .vdag file';
+  $('shelfAdd').title = edited ? 'keep the world on screen on the shelf, its edits flattened in (a baked world: no undo)' : 'keep the world on screen, and this view of it, on the shelf';
 }
 const currentView = () => ({ eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch });
 const worldName = () => `${W.label}${isSeeded(W.id) ? `, seed ${seedOf(W.id)}` : ''}, D=${W.D}`;
@@ -2229,7 +2234,7 @@ async function openFiles(fileList){
   return { added, problems };
 }
 const fileSlug = world => (world.source?.world ?? world.name).replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 60) || 'world';
-async function exportWorlds(worlds, fileName){
+async function exportWorlds(worlds, fileName, note = ''){
   try {
     setBuilding(`writing ${fileName} …`, null, true);
     const { file } = await fileJob({ op: 'write', worlds }, [], (t, frac) => setBuilding(`writing ${fileName} … ${t}`, frac));
@@ -2237,7 +2242,7 @@ async function exportWorlds(worlds, fileName){
     a.href = url; a.download = fileName;
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    showFile(`exported ${worlds.length} world${worlds.length > 1 ? 's' : ''} to ${esc(fileName)}, ${mbOf(file.length)}`);
+    showFile(`exported ${worlds.length} world${worlds.length > 1 ? 's' : ''} to ${esc(fileName)}, ${mbOf(file.length)}${note}`);
     return file;
   } catch (e){
     console.warn('world file:', e.message);
@@ -2247,8 +2252,12 @@ async function exportWorlds(worlds, fileName){
     fileToastDone();
   }
 }
-function exportThis(){
-  if (!W) return Promise.resolve(null);
+async function exportThis(){
+  if (!W) return null;
+  if (hasEdits()){
+    const w = await flattenThis();
+    return w && exportWorlds([w], `${fileSlug(w)}-edited-d${w.D}.vdag`, `\n${flatNote(w)}`);
+  }
   const w = onScreen();
   return exportWorlds([w], `${fileSlug(w)}-d${w.D}.vdag`);
 }
@@ -2259,15 +2268,87 @@ function exportShelf(){
   return exportWorlds(worlds, worlds.length === 1 ? `${fileSlug(worlds[0])}-d${worlds[0].D}.vdag` : `worlds-${worlds.length}.vdag`);
 }
 /* Keep the world on screen. Pruned, one sweep down the ids: a world built on
-   this thread may hold nodes its root doesn't reach. */
+   this thread may hold nodes its root doesn't reach. An edited one is flattened
+   first, so it's a promise of the entry (null if refused or superseded). */
 function addToShelf(){
-  if (!W || W.file) return null;
+  if (!W || W.universe) return null;
+  if (hasEdits()) return addEdited();
+  if (W.file) return null;
   const { keys, map } = prune(W.store.snapshot().keys, [W.root]);
   const e = shelve({ ...onScreen(), keys, root: map[W.root], colourStatus: 'same', voxels: W.voxels, nodes: keys.length / 9, fileName: null, fileBytes: null });
   fillWorlds();
   showFile(`added to the shelf: ${esc(e.name)}\n${shelf.length} world${shelf.length > 1 ? 's' : ''}, ${(shelf.reduce((a, s) => a + s.keys.byteLength, 0) / 1e6).toFixed(1)} MB in memory`);
   return e;
 }
+async function addEdited(){
+  const w = await flattenThis();
+  if (!w) return null;
+  const e = shelve({ ...w, colourStatus: 'baked', fileName: null, fileBytes: null });
+  fillWorlds();
+  showFile(`added to the shelf: ${esc(e.name)}\n${flatNote(w)}\n${shelf.length} world${shelf.length > 1 ? 's' : ''}, ${(shelf.reduce((a, s) => a + s.keys.byteLength + (s.colour?.words?.byteLength ?? 0), 0) / 1e6).toFixed(1)} MB in memory`);
+  return e;
+}
+
+/* ---- saving an edited world (docs/open-questions.md §1, road 2, chosen 2026-11-27;
+   flatten-core.js, docs/save-edits-log.md) ------------------------------------------
+   An edited world saves flattened: its shape, and a word for every voxel that can
+   show, baked from the field the workers draw (createOneTable over the one log, each
+   dropped world's field built as the runner builds it, as takeColour does). So
+   "export this world" writes, and "add this world" keeps, a plain baked world that
+   opens wherever an imported asset does. The undo stack and the way it was made stay
+   behind (the answers: no undo across a save; bake and prune). At lod 0 it draws the
+   session's frame; a coarse cell is the mean of the skin under it. A baked world
+   takes no edits yet (fileWhyNot), so the saved world is a finished one.
+   It runs `tool.bakeMs` a frame with the toast, as a large drop does, on the log's
+   root at the click: edits made meanwhile are the session's, not the file's. A drop
+   baking in steps isn't in the log yet, so a save waits for it to land. A new world
+   ends it. A skin over FLAT_MAX voxels is refused with its count before any word is
+   made: the "depth limit" the answer accepted, which is a limit on the skin, not on
+   D (clay at D = 20 is a 170,000-voxel skin, flat ground's top alone 2^40). */
+const FLAT_PHASES = { prune: 'pruning', skin: 'finding the voxels that can show', words: 'baking their colours' };
+const flatNote = w => `flattened: ${w.skinVoxels.toLocaleString()} voxels that can show, each with its colour, in ${(w.ms / 1000).toFixed(1)} s (a baked world: it takes no edits)`;
+function flattenThis(){
+  if (flattening) return flattening.promise;
+  const w = W, E = w.edit, gen = buildGen, ours = () => W === w && buildGen === gen;
+  if (E.baking){ showFile(`<span class="warn">still dropping ${esc(E.baking.name)}: save once it has landed</span>`); return Promise.resolve(null); }
+  const t0 = performance.now(), root = E.log.root;
+  // The counts first: a baked child's field reads counts of the nodes its import added.
+  w.counts.update();
+  const table = createOneTable(w.store, (desc, D) => colourOf(desc, { store: w.store, counts: w.counts, D }));
+  table.sync(E.log.delta());
+  const field = table.field(colourOf(w.colour, { store: w.store, counts: w.counts, D: w.D }));
+  const meta = { name: `${w.file ? w.file.name : worldName()}, edited`, view: currentView(), source: w.file ? w.file.source ?? null : w.source };
+  const steps = flattenSteps(w.store, root, w.D, field, { max: tool.flatMax }), job = { promise: null };
+  flattening = job;
+  fillShelf();
+  job.promise = (async () => {
+    try {
+      let fresh = true, r;
+      for (;;){
+        const t = performance.now();
+        do r = steps.next(); while (!r.done && performance.now() - t < tool.bakeMs);
+        if (r.done) break;
+        const { phase, done, total } = r.value;
+        setBuilding(`saving the edited world: ${FLAT_PHASES[phase] ?? phase}`, phase === 'words' && total ? done / total : null, fresh);
+        fresh = false;
+        await new Promise(res => requestAnimationFrame(() => setTimeout(res, 0)));
+        if (!ours()) return null;
+      }
+      const f = r.value;
+      return { ...flatWorld(f, meta), voxels: f.voxels, skinVoxels: f.skinVoxels, nodes: f.nodes, ms: performance.now() - t0 };
+    } catch (e){
+      console.warn('saving an edited world:', e.message);
+      if (ours()) showFile(`<span class="warn">${esc(e.message)}</span>`);
+      return null;
+    } finally {
+      if (flattening === job) flattening = null;
+      if (ours()) setBuilding('');
+      fillShelf();
+    }
+  })();
+  return job.promise;
+}
+
 /* Back to where it was built from when the shelf has nothing left to show. */
 function goToSource(src){
   const id = src?.world;
@@ -7804,8 +7885,106 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       const back = await clickExport('fileExport');
       report.baked.rewriteSame = back.bytes.length === bakedFile.length && back.bytes.every((v, i) => v === bakedFile[i]); }
   };
+  /* 11. An edited world, saved (docs/open-questions.md §1, road 2, flatten-core.js;
+     docs/save-edits-log.md). Run alone with { only: 'saved' }. Clay at D = 12 (a 64
+     ball, no ground), edited through the one log as editStep edits it: a block over
+     the ball, one on its side, one broken out of its top, and the D = 8 sphere off the
+     shelf dropped into its other side, turned. Then:
+     a. The page's flatten against the workers. The pool's main-thread runner, fed
+        every tail, is the workers' code over the workers' data: a runner over the
+        flattened world's snapshot must make every lod-0 chunk with skin with the same
+        records, and the same word for every main record.
+     b. Both buttons on with edits; both off while a flatten runs (one step a frame).
+     c. The export downloads as …-edited-d12.vdag.
+     d. "Add this world" keeps a baked entry with the session's voxels.
+     e. A skin over tool.flatMax: no download, and the page says how many voxels.
+     f. The file, opened by a real drop, is baked, has the session's voxels, takes no
+        edits (fileWhyNot), and with the lod locked at 0 draws the session's frame
+        byte for byte, raster only and ray only. */
+  const savedStep = async () => {
+    const saved = { bakeMs: tool.bakeMs, flatMax: tool.flatMax, rule: state.rule, lock: state.lock };
+    const lock = on => { state.rule = on ? 'locked' : saved.rule; state.lock = on ? 0 : saved.lock; showLock(); streamer.setOptions({ lock: lockOf() }); dirty = true; };
+    const out = report.saved = {};
+    try {
+      state.world = 'shape:sphere'; state.depth = 8; fillWorlds(); fillDepth();
+      await loadWorld(true);
+      const kid = addToShelf();
+      state.world = 'clay'; state.clay = clayDesc({ D: 12, lump: 64, ground: false }); fillWorlds(); fillDepth();
+      await loadWorld(true);
+      const E = W.edit, P = clayPlace(W.clay), [x, y, z] = P.centre, r = P.r;
+      out.kid = { D: kid.D, voxels: kid.voxels }; out.base = W.voxels;
+      const land = (kind, step) => { if (!step) throw new Error(`savedStep: the ${kind} changed nothing`); editLanded(kind, step, performance.now(), frameTick); };
+      land('place', E.log.place(W.store, W.D, { level: 2, X: x >> 2, Y: (y + r + 8) >> 2, Z: z >> 2 }, PALETTE[1]));
+      land('place', E.log.place(W.store, W.D, { level: 0, X: x - r - 1, Y: y, Z: z }, PALETTE[3]));
+      land('break', E.log.erase(W.store, W.D, { level: 3, X: x >> 3, Y: (y + r - 4) >> 3, Z: z >> 3 }));
+      land('drop', E.log.drop(W.store, W.D, { world: childOf(kid), at: [x + 10, y - 128, z - 128], turn: PROPER[5], scale: 0 }));
+      cam.eye = [x - 70, y + 60, z - 90]; cam.yaw = Math.atan2(70, 90); cam.pitch = Math.atan2(-60, Math.hypot(70, 90));
+      view.clear = clearance();
+      const view0 = currentView(), root = E.log.root;
+      W.counts.update();
+      out.voxels = W.counts.of(root); out.ops = E.log.count;
+      lock(true);
+      const before = await frames();
+      lock(false);
+      await settle();
+      // a. Flattened by hand (flattenThis, as the buttons do), against the workers' runner.
+      const f = await flattenThis(), session = pool._runnerOf({});
+      const fv = storeView({ keys: f.keys }), fc = createCounts(fv), flat = createJobRunner(worldSnapshot(fv, f.root, f.D, { counts: fc, colour: f.colour }), colourOf);
+      const chunks = [];
+      const gather = (id, level, cx, cy, cz) => {
+        if (id === EMPTY) return;
+        if (level === 6){ chunks.push([cx, cy, cz]); return; }
+        for (let o = 0; o < 8; o++) gather(fv.child(id, o), level - 1, 2 * cx + (o & 1), 2 * cy + (o >> 1 & 1), 2 * cz + (o >> 2));
+      };
+      gather(f.colour.skin, f.D, 0, 0, 0);
+      let records = 0, words = 0, mains = 0;
+      for (const [cx, cy, cz] of chunks){
+        const a = session({ lod: 0, cx, cy, cz, lodRule: 'any', kind: 'records', root }), b = flat({ lod: 0, cx, cy, cz, lodRule: 'any', kind: 'records' });
+        if (a.count !== b.count || a.borderStart !== b.borderStart || a.records.some((v, i) => i < a.count && v !== b.records[i])) records++;
+        for (let i = 0; i < a.borderStart; i++) if (a.attrs[i] !== b.attrs[i]){ words++; break; }
+        mains += a.borderStart;
+      }
+      Object.assign(out, { chunks: chunks.length, recordsDiffer: records, wordsDiffer: words, mains, skinVoxels: f.skinVoxels, flatVoxels: f.voxels, name: f.name });
+      // b, c. The buttons, then the export, one step a frame so the flatten is seen running.
+      out.enabled = !$('fileExport').disabled && !$('shelfAdd').disabled;
+      tool.bakeMs = 0;
+      const n = caught.length;
+      click('fileExport');
+      out.busy = $('fileExport').disabled && $('shelfAdd').disabled;
+      if (!await until(() => caught.length > n)) throw new Error(`no download of the edited world: ${$('fileInfo').textContent}`);
+      const file = { name: caught[n].name, bytes: new Uint8Array(await caught[n].blob.arrayBuffer()) };
+      tool.bakeMs = saved.bakeMs;
+      await until(() => !flattening);
+      out.fileName = file.name; out.fileBytes = file.bytes.length; out.afterEnabled = !$('fileExport').disabled && !$('shelfAdd').disabled;
+      out.exportSaid = $('fileInfo').textContent;
+      // d. The shelf.
+      const size = shelf.length, e = await addToShelf();
+      out.shelf = { added: shelf.length - size, status: e?.colourStatus, kind: e?.colour?.kind, voxels: e?.voxels, words: e?.colour?.words?.length };
+      // e. The refusal.
+      tool.flatMax = 1000;
+      const m = caught.length;
+      click('fileExport');
+      await until(() => !flattening);
+      await sleep(200);
+      out.refused = { downloads: caught.length - m, said: $('fileInfo').textContent };
+      tool.flatMax = saved.flatMax;
+      // f. The file, by a real drop.
+      out.dropSaid = await opened(viaDrop, [[file.name, file.bytes]]);
+      Object.assign(out, { status: W.file?.colourStatus, openedVoxels: W.voxels, noEdit: W.noEdit, edit: !!W.edit });
+      cam.eye = view0.eye.slice(); cam.yaw = view0.yaw; cam.pitch = view0.pitch;
+      view.clear = clearance();
+      lock(true);
+      const after = await frames();
+      out.converged = [before, after].every(q => q.convergedoff && q.converged0);
+      out.differRaster = differ(after.off, before.off); out.differRay = differ(after['0'], before['0']); out.lit = lit(before.off);
+    } finally {
+      Object.assign(tool, { bakeMs: saved.bakeMs, flatMax: saved.flatMax });
+      lock(false);
+    }
+  };
   try {
     if (opts.only === 'baked'){ await bakedStep(); report.mode = pool.mode; report.glError = gl.getError(); return report; }
+    if (opts.only === 'saved'){ await savedStep(); report.mode = pool.mode; report.glError = gl.getError(); return report; }
     const CASES = opts.cases || [
       { world: 'kit:1', kit: kitDesc({ D: 10 }), pin: [76250785, 3092] },
       { world: 'scatter:1', depth: 9, pin: [1343365, 31748] },
@@ -7930,7 +8109,9 @@ window.fileSelftest = async function fileSelftest(opts = {}){
       report.small = { said, refused: /D = 5/.test(said) && /empty/.test(said) }; }
     // 10. Baked worlds (glb-colour step 5): below, in bakedStep.
     await bakedStep();
-    // 11. Supersession. A file opened while a slow build runs wins and the
+    // 11. An edited world, saved: above, in savedStep.
+    await savedStep();
+    // 12. Supersession. A file opened while a slow build runs wins and the
     // build never lands; a world asked for while a file reads wins, and the
     // file's worlds wait on the shelf.
     { state.world = 'lattice:1'; state.lattice = latticeDesc({ R: 64, n: 4 }); fillWorlds(); fillDepth();
@@ -8564,7 +8745,8 @@ window.editSelftest = async function editSelftest(opts = {}){
         r.paintOnly = { red, opened, gone, blue, sameBlock: hit?.X === at.X && hit?.Y === at.Y && hit?.Z === at.Z && again?.X === at.X && again?.Y === at.Y && again?.Z === at.Z };
         await settle(name + ' paint rest'); }
       r.ops = W.edit.log.count; r.done = done; r.misses = misses; r.flips = streamer.S.stats.flips;
-      r.exportDisabled = $('fileExport').disabled && $('shelfAdd').disabled;
+      // With edits both save, flattened (flattenThis).
+      r.exportEnabled = !$('fileExport').disabled && !$('shelfAdd').disabled;
       r.voxels = W.voxels; r.voxelsEqualLog = W.voxels === W.counts.of(W.edit.log.root);
       r.samples = W.edit.samples.length;
       const edited = await frames(name + ' edited');
@@ -8864,7 +9046,7 @@ window.sceneSelftest = async function sceneSelftest(opts = {}){
     }
     // The frames below are from where the kit's were.
     cam.yaw = look.yaw; cam.pitch = look.pitch; dirty = true;
-    Object.assign(report, { done, misses, missWhy, afterUndo, boxed, mirrors, turns: turnsUsed.size, drops: W.edit.log.count, worlds: W.edit.log.worldCount, exportDisabled: $('fileExport').disabled && $('shelfAdd').disabled });
+    Object.assign(report, { done, misses, missWhy, afterUndo, boxed, mirrors, turns: turnsUsed.size, drops: W.edit.log.count, worlds: W.edit.log.worldCount, exportEnabled: !$('fileExport').disabled && !$('shelfAdd').disabled });
     // An undo picks the last drop up into a box where it stood; baked again unmoved, it's the root it was.
     if (W.edit.log.count){
       const E = W.edit, before = E.log.root, n = E.log.count, last = E.log.placements()[n - 1], picked = undoKey(), B = edit.box;
@@ -9081,7 +9263,7 @@ window.mixedSelftest = async function mixedSelftest(opts = {}){
     await settle('back', { oneRoot: false });
     await settle('mixed rest');
     report.ops = W.edit.log.count; report.drops = W.edit.log.placements().length; report.blocks = report.ops - report.drops; report.worlds = W.edit.log.worldCount;
-    report.exportDisabled = $('fileExport').disabled && $('shelfAdd').disabled;
+    report.exportEnabled = !$('fileExport').disabled && !$('shelfAdd').disabled;
     report.voxelsEqualLog = (W.counts.update(), W.voxels === W.counts.of(W.edit.log.root));
     const edited = await frames('edited');
     report.changed = differ(edited.off, base.off);

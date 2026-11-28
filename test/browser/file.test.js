@@ -11,9 +11,11 @@
    sphere baked with the named sphere's own colours must draw its frame byte
    for byte, on workers restarted as it opens; a ball whose shell is its
    skin draws in its colours, and in gamut as its plain shape; it exports to
-   the same bytes), and supersession both ways. Then the baked step again on
-   a page with ?workers=0, so the main-thread runner gets the words too, and
-   on mutant copies of the page, each of which it must catch.
+   the same bytes), an edited world saved (savedStep: flattened, its lod-0
+   chunks the workers' word for word, the file drawing the session's lod-0
+   frame byte for byte), and supersession both ways. Then the baked and saved
+   steps again on a page with ?workers=0, so the main-thread runner gets the
+   words too, and on mutant copies of the page, each of which they must catch.
 
    STREAM_PAGE picks the page (default stream-viewer.html). */
 import { test, before, after } from 'node:test';
@@ -108,6 +110,8 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   assert.ok(r.stale.noUrl, 'a world with no source should link nowhere');
   assert.ok(r.small.refused, r.small.said);
   bakedAsserts(r, 'workers');
+  t.diagnostic(JSON.stringify({ saved: r.saved }));
+  savedAsserts(r);
   assert.equal(r.fileBeatsBuild.landed, false, 'a superseded build installed');
   assert.ok(r.fileBeatsBuild.shown, 'the file should have won');
   assert.equal(r.buildBeatsFile.shown, 'shape:sphere', 'the file took the screen from a world asked for later');
@@ -163,6 +167,42 @@ test('fileSelftest\'s baked worlds on the main thread (?workers=0)', { skip, tim
   assert.deepEqual(consoleErrors, []);
 });
 
+/* An edited world, saved (fileSelftest's savedStep; docs/open-questions.md §1,
+   road 2): the page's flatten against the workers' own runner, the buttons, the
+   download, the shelf, the refusal, and the file drawing the session's lod-0 frame. */
+function savedAsserts(r){
+  const s = r.saved;
+  assert.ok(s.ops >= 4, `the edits didn't all land: ${s.ops} ops`);
+  assert.ok(s.chunks > 0 && s.mains === s.skinVoxels, `the skin (${s.skinVoxels}) isn't the lod-0 main records (${s.mains}) of its ${s.chunks} chunks`);
+  assert.equal(s.recordsDiffer, 0, 'a flattened chunk has other records than the session\'s');
+  assert.equal(s.wordsDiffer, 0, 'a flattened chunk has other words than the workers drew');
+  assert.equal(s.flatVoxels, s.voxels);
+  assert.match(s.name, /, edited$/);
+  assert.ok(s.enabled, 'export and shelf off with edits');
+  assert.ok(s.busy, 'export and shelf on while a flatten runs');
+  assert.ok(s.afterEnabled, 'export and shelf off after the flatten');
+  assert.match(s.fileName, /-edited-d12\.vdag$/);
+  assert.match(s.exportSaid, /flattened: [\d,]+ voxels that can show/);
+  assert.deepEqual(s.shelf, { added: 1, status: 'baked', kind: 'baked', voxels: s.voxels, words: s.skinVoxels });
+  assert.equal(s.refused.downloads, 0, 'a skin over the limit downloaded');
+  assert.match(s.refused.said, /can't be saved: [\d,.]+ (thousand |million )?voxels can show/);
+  assert.equal(s.status, 'baked', s.dropSaid);
+  assert.equal(s.openedVoxels, s.voxels);
+  assert.ok(!s.edit && /baked colour/.test(s.noEdit), `the saved world took edits, or didn't say why not: ${s.noEdit}`);
+  assert.ok(s.converged, 'a frame never converged');
+  assert.ok(s.lit > 1000, `${s.lit} pixels lit: the view missed the world`);
+  assert.equal(s.differRaster, 0, 'the saved world\'s raster frame at lod 0 isn\'t the session\'s');
+  assert.equal(s.differRay, 0, 'the saved world\'s ray frame at lod 0 isn\'t the session\'s');
+}
+test('fileSelftest\'s saved edited world on the main thread (?workers=0)', { skip, timeout: 600000 }, async t => {
+  const s = browser.session;
+  await s.send('Page.navigate', { url: `${server.origin}/${PAGE}?world=row:146&depth=6&workers=0` });
+  await s.waitFor(`!!window.__stream && !!window.fileSelftest`, { timeout: 60000, label: 'the stream viewer to boot on the main thread' });
+  const r = await s.evaluate(`fileSelftest({ only: 'saved' })`, { timeout: 600000 });
+  t.diagnostic(JSON.stringify({ saved: r.saved }));
+  savedAsserts(r);
+});
+
 /* The baked step bites. Each mutant is one string of the page replaced, written
    beside it (it imports its modules by relative path) as mutant-<k>.html, which
    .gitignore keeps out, and removed after. Each must fail bakedAsserts. A
@@ -173,6 +213,29 @@ const PAGE_MUTANTS = [
   ['the words reversed on their way to the snapshot', "({ root, D, colour } = file);",
    "({ root, D, colour } = file); if (colour?.kind === 'baked') colour = { ...colour, words: colour.words.slice().reverse() };"],
 ];
+/* So does the saved step: the flatten sampling the base's field without the log
+   (the blocks' and drops' colours lost), and the buttons left off with edits. */
+const SAVED_MUTANTS = [
+  ['the save without the one log\'s colours', "const field = table.field(colourOf(w.colour,", "const field = (b => b)(colourOf(w.colour,"],
+  ['export and shelf off with edits', "(!!W.file && !edited) || busy;", "edited || busy;"],
+];
+test('the saved step catches every mutant of the page', { skip, timeout: 600000 }, async t => {
+  const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
+  for (const [k, [name, from, to]] of SAVED_MUTANTS.entries()){
+    assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
+    const file = `mutant-saved-${k}.html`;
+    writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
+    try {
+      await s.send('Page.navigate', { url: `${server.origin}/${file}?world=row:146&depth=6&workers=2` });
+      await s.waitFor(`!!window.__stream && !!window.fileSelftest`, { timeout: 60000, label: `mutant ${name} to boot` });
+      let caught = null;
+      try { savedAsserts(await s.evaluate(`fileSelftest({ only: 'saved' })`, { timeout: 600000 })); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
+    } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
+  }
+});
+
 test('the baked step catches every mutant of the page', { skip, timeout: 600000 }, async t => {
   const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
   for (const [k, [name, from, to]] of PAGE_MUTANTS.entries()){

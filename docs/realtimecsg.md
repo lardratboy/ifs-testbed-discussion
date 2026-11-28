@@ -770,7 +770,7 @@ This replaces §10.6. The first thing to look at arrives at step 1, and the firs
 6. **Lod-0 patches and their small LRU, only if step 4 or 5 shows they're needed.** §11.3 suggests they may not be urgent.
 7. **The caves**, with the editor worker if the hitches are as bad as §11.6 suggests.
 8. **Brushes**: ball, ellipsoid, a free cube, each a colour, drag-out boxes. The same interface as blocks, and the "pick against the stroke's base" rule from §10.4 applies only here, since a block click re-picks by design.
-9. **Files**: an edited world, with its op log as a new section.
+9. **Files**: an edited world, with its op log as a new section. *(Done another way, 2026-11-27: an edited world saves flattened, as a baked world with no op log; open-questions.md §1, [save-edits-log.md](save-edits-log.md).)*
 
 **What dropped out:** coalescing a 60 Hz stroke as a first concern, and §10.4's self-chasing brush, except for brushes. Holding a place button climbing toward you is what Minecraft does anyway. Not started, and unaffected by your answers: §9's Q5 (edit the part), Q6 (edits in a universe) and Q7 (ifsandwhats.md §11).
 

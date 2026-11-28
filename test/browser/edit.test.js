@@ -63,7 +63,7 @@ function holdWorld(r){
   assert.ok(r.taken, `${r.name}: the colour taken isn't the block's`);
   assert.deepEqual(r.doubleBreak, { twice: [true, true], ops: 2, voxels: 2 }, `${r.name}: two breaks before a flip`);
   assert.deepEqual(r.undone, { root: true, voxels: true, exportEnabled: true, canRedo: true }, `${r.name}: after undoing every step`);
-  assert.ok(r.exportDisabled, `${r.name}: export should be off while there are edits`);
+  assert.ok(r.exportEnabled, `${r.name}: an edited world exports and shelves (flattened)`);
   assert.ok(r.voxelsEqualLog, `${r.name}: the HUD's voxels aren't the log's`);
 }
 
@@ -169,7 +169,7 @@ async function blockInput(s, { wait = 60000 } = {}){
   await until(`__edit.state().ops === 1`, 'a left click to break');
   await until(`__edit.state().shownRoot === __edit.state().root`, 'the flip');
   const broke = await st();
-  assert.ok(broke.exportDisabled && broke.addDisabled, 'export stays on with edits');
+  assert.ok(!broke.exportDisabled && !broke.addDisabled, 'an edited world exports and shelves (flattened)');
   assert.ok(broke.last.ms > 0 && broke.last.chunks >= 0, JSON.stringify(broke.last));
   await key('Digit1', { key: '1' });
   await until(`__edit.state().slot === 0`, '1 for the first colour');
@@ -317,7 +317,7 @@ function holdMixed(r){
   assert.deepEqual({ dropped: c.dropped, broke: c.broke, takenSphere: c.takenSphere, placed: c.placed, sameBlock: c.sameBlock, takenBlock: c.takenBlock, again: c.again },
     { dropped: true, broke: true, takenSphere: true, placed: true, sameBlock: true, takenBlock: true, again: true }, `the carved drop: ${JSON.stringify(c)}`);
   assert.deepEqual(c.pickup, { z: [true, true, true], kept: true, picked: true, tool: 'scene', at: true, ops: true, baked: true }, `Z from the block tool: ${JSON.stringify(c.pickup)}`);
-  assert.ok(r.exportDisabled, 'export should be off while there are edits');
+  assert.ok(r.exportEnabled, 'an edited world exports and shelves (flattened)');
   assert.ok(r.voxelsEqualLog, 'the HUD\'s voxels aren\'t the log\'s');
   assert.ok(r.changed > 0, 'the edits changed no pixel, so the comparisons say nothing');
   assert.deepEqual(r.undone, { root: true, voxels: true, exportEnabled: true, canRedo: true }, 'after undoing every op');

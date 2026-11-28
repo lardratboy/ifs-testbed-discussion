@@ -325,6 +325,8 @@ The test holds it as the mesh was held. The fixture's box with two textures, its
 
 [BPT: We should discuss SCNE again ]
 
+*Discussed in open-questions.md §1 (2026-11-27): an edited world saves flattened for now; referenced children are a future discussion. [save-edits-log.md](save-edits-log.md).*
+
 4. **Opacity's default.** 0 keeps the old files. Splat trainers leave many floaters, and 0.1 or so is a common cut; should splat files default to it?
 
 [BPT: The user has the option to set it let's leave our default at 0 for now ]

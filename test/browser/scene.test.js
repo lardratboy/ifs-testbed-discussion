@@ -98,7 +98,7 @@ function holdScene(r, { baked = true, parent = 'kit' } = {}){
   assert.deepEqual(r.pickup, { picked: true, same: true, undone: true, baked: true, root: true, ops: true, open: false }, `an undo didn't pick the last drop up, or it didn't bake back: ${JSON.stringify(r.pickup)}`);
   assert.ok(r.afterUndo >= 1, 'no drop after an undo: the epoch went untested');
   assert.ok(r.worlds === 4, `${r.worlds} of the 4 worlds were dropped`);
-  assert.ok(r.exportDisabled, 'export should be off while drops exist');
+  assert.ok(r.exportEnabled, 'a world with drops exports and shelves (flattened)');
   assert.ok(r.hudBake, 'the HUD doesn\'t say what the bake cost');
   assert.ok(r.voxelsEqualLog, 'the HUD\'s voxels aren\'t the log\'s');
   assert.ok(r.changed > 0, 'the drops changed no pixel, so the comparisons say nothing');
@@ -455,7 +455,7 @@ async function boxInput(s, { world, over, at, extra = async () => {}, wait = 600
   await until(`__edit.state().ops === 1 && !__edit.state().box`, 'Enter to bake');
   await until(`__edit.state().shownRoot === __edit.state().root`, 'the flip');
   const baked = await st();
-  assert.ok(baked.exportDisabled && baked.addDisabled, 'export stays on with a drop');
+  assert.ok(!baked.exportDisabled && !baked.addDisabled, 'a world with a drop exports and shelves (flattened)');
   assert.equal(baked.last.kind, 'drop');
   // Z picks it up where it stood; Enter puts it back: the same root.
   await key('KeyZ', { key: 'z' });
@@ -491,7 +491,7 @@ async function boxInput(s, { world, over, at, extra = async () => {}, wait = 600
   await until(`__edit.state().ops === 0 && !__edit.state().box && __edit.state().on`, 'both drops undone, their boxes closed');
   await key('Escape', { key: 'Escape' });
   await until(`!__edit.state().on`, 'Esc to leave edit mode');
-  await until(`!__edit.state().exportDisabled`, 'export back with every drop undone');
+  await until(`!__edit.state().exportDisabled && !__edit.state().addDisabled`, 'export and shelf on with every drop undone');
 }
 
 test('real input in the kit: the keys, the box and its handles, Enter, Z, Esc, shift-click', { skip, timeout: 300000 }, async () => {
