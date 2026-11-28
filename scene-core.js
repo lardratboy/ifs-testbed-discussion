@@ -702,7 +702,12 @@ export function compositeWorld(parent, placements, { stats = null } = {}){
    is (better than the point road's rgb8); a named child, its field at the
    child cell's centre. A coarse cell straddling a drop's edge is all drop,
    where a named parent's walk would blend its sub-cells (meanDepth): A′ in
-   the plan, kept for if the edges bother. The owner reads only what the
+   the plan, kept for if the edges bother. A block owns a coarse cell the
+   same way, by any voxel in it (A″, built 2026-11-27, edit-saved-log §5):
+   asked at the centre, a 2³ block in a 4³ cell missed it, no op owned the
+   cell, and it drew the base's mean, which over air is baked-core's
+   fallback, so a row of small blocks went brown at lod 2. The table's
+   `latestIn` answers it in one probe. The owner reads only what the
    point road reads, so the stamp rule below holds as it does. The point
    road stays for lod-0 callers that sample (the eyedropper, the flatten of
    a named world). Over a named base there is no `mean`, and nothing about
@@ -722,7 +727,8 @@ export function compositeWorld(parent, placements, { stats = null } = {}){
    log): `blocks` is edit-core's createBlockTable, filled with the log's
    places, and every entry of `list` then carries `seq`, its op's place in
    the same log. A cell takes the later of the latest block over its centre
-   (the table's rule) and the latest placement solid in it (the rule above).
+   (the table's rule; on the mean road's coarse cells, the latest block with
+   a voxel in it) and the latest placement solid in it (the rule above).
    The list is latest first, so the walk stops at the first placement older
    than the block. A break colours nothing (a voxel solid after a break was
    filled by a later op), which is why neither side needs breaks. Without
@@ -790,16 +796,18 @@ export function sceneField(store, base, list, blocks = null){
     return w;
   }
   /* The owner of the level-l cell centred at (x, y, z): the latest placement
-     solid in the cell, unless a later block lies over its centre. Returns the
-     placement, OWN_BLOCK (its colour in `block`), or OWN_BASE. Both roads ask
-     it, so they can't disagree on who owns a cell. */
+     solid in the cell, unless a later block lies over its centre (the point
+     road) or has any voxel in the cell (`whole`, the mean road's coarse
+     cells: A″, the note above). Returns the placement, OWN_BLOCK (its colour
+     in `block`), or OWN_BASE. Both roads ask it, so they can't disagree on who
+     owns a cell, and at lod 0 the two block rules are one. */
   let block = -1;
-  function ownerOf(x, y, z, l){
+  function ownerOf(x, y, z, l, whole = false){
     const side = 2 ** l, h = side / 2;
     pt[0] = x; pt[1] = y; pt[2] = z;
     for (let i = 0; i < 3; i++){ lo[i] = pt[i] - h; hi[i] = lo[i] + side; }
     const list = nearOf(l);
-    block = blocks ? blocks.lookup(x, y, z) : -1;
+    block = !blocks ? -1 : whole && l ? blocks.latestIn(l, lo[0] / side, lo[1] / side, lo[2] / side) : blocks.lookup(x, y, z);
     const after = block >= 0 ? blocks.seq : -1;
     for (let k = 0; k < list.length; k++){
       const c = list[k];
@@ -818,7 +826,7 @@ export function sceneField(store, base, list, blocks = null){
   }
   // Option A (the note above): the owner at the cell, the base's own mean underneath.
   if (base.mean) scene.mean = (l, x, y, z, out = new Float64Array(3)) => {
-    const h = 2 ** l / 2, c = ownerOf(x + h, y + h, z + h, l);
+    const h = 2 ** l / 2, c = ownerOf(x + h, y + h, z + h, l, true);
     if (c === OWN_BLOCK){ out[0] = block & 255; out[1] = block >> 8 & 255; out[2] = block >> 16 & 255; return out; }
     if (c === OWN_BASE || !c.colour) return base.mean(l, x, y, z, out);
     childColour(c, l, out);

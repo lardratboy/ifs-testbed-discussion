@@ -42,8 +42,8 @@
      1. §3's rule, `===`: every cell at every lod that no op touches has the
         base's own mean, the bytes a chunk cached before the first op holds;
      2. every cell at every lod, lod 0 included, against a dense oracle of
-        the owner rule at the cell (a block over its centre voxel, a drop
-        stamped anywhere in it, the later of the two): a block's colour, a
+        the owner rule at the cell (a block or a drop with a voxel anywhere
+        in it, the later of the two: A″, edit-saved-log §5): a block's colour, a
         baked child's oracleMean unrounded, a named child at its cell's
         centre, else the base's oracleMean;
      3. every word expandChunk emits is attrOf8 of that oracle, and
@@ -369,10 +369,20 @@ function bakedParent(D, seed){
     const s = 2 ** b.level;
     for (let z = b.Z * s; z < (b.Z + 1) * s; z++) for (let y = b.Y * s; y < (b.Y + 1) * s; y++) for (let x = b.X * s; x < (b.X + 1) * s; x++){ bSeq[x + N * (y + N * z)] = b.seq; bCol[x + N * (y + N * z)] = b.colour; }
   }
+  // A″: a coarse cell's block is the latest with a voxel in it, a pyramid of the latest.
+  const bPyr = [{ seq: bSeq, col: bCol }];
+  for (let l = 1; l <= D; l++){
+    const n = N >> l, m = 2 * n, Q = bPyr[l - 1], seq = new Int32Array(n ** 3).fill(-1), col = new Int32Array(n ** 3);
+    for (let z = 0; z < m; z++) for (let y = 0; y < m; y++) for (let x = 0; x < m; x++){
+      const i = x + m * (y + m * z), j = (x >> 1) + n * ((y >> 1) + n * (z >> 1));
+      if (Q.seq[i] > seq[j]){ seq[j] = Q.seq[i]; col[j] = Q.col[i]; }
+    }
+    bPyr.push({ seq, col });
+  }
   const basePyr = pyramid(par.skinOcc, par.at, D);
   // The level-l cell (X, Y, Z): who owns it, and its mean as three floats.
   function oracle(l, X, Y, Z){
-    const side = 2 ** l, h = l ? side / 2 : 0, C = [X * side, Y * side, Z * side], v = (C[0] + h) + N * ((C[1] + h) + N * (C[2] + h)), bs = bSeq[v], n = N >> l;
+    const side = 2 ** l, C = [X * side, Y * side, Z * side], n = N >> l, v = X + n * (Y + n * Z), bs = bPyr[l].seq[v];
     for (let i = drops.length - 1; i >= 0; i--){
       const p = drops[i], k = p.k;
       if (p.seq < bs) break;
@@ -386,7 +396,7 @@ function bakedParent(D, seed){
     }
     // A colourless drop owns the cell and draws the base under it: touched all the same.
     const touched = drops.some((p, i) => p.seq > bs && stamps[i][l][X + n * (Y + n * Z)]);
-    if (bs >= 0 && !touched){ const w = bCol[v]; return { owner: 'block', rgb: [w & 255, w >> 8 & 255, w >> 16 & 255] }; }
+    if (bs >= 0 && !touched){ const w = bPyr[l].col[v]; return { owner: 'block', rgb: [w & 255, w >> 8 & 255, w >> 16 & 255] }; }
     return { owner: touched ? 'none' : 'base', rgb: oracleMean(par.skinOcc, par.at, basePyr, D, 6, l, X, Y, Z).slice(0, 3) };
   }
   const P = { D, N, store, root, par, kids, drops, blocks, T, skinOf, counts, oracle, classes: createClasses(store, OH48) };
@@ -492,7 +502,11 @@ const MUTANTS = [
   ['scene', 'mean: left off', 'if (base.mean) scene.mean =', 'if (false) scene.mean ='],
   ['scene', 'mean: the base sampled at the centre', 'if (c === OWN_BASE || !c.colour) return base.mean(l, x, y, z, out);',
    'if (c === OWN_BASE || !c.colour){ const w = base(x + h, y + h, z + h, l); out[0] = w & 255; out[1] = w >> 8 & 255; out[2] = w >> 16 & 255; return out; }'],
-  ['scene', 'mean: no owner asked', 'const h = 2 ** l / 2, c = ownerOf(x + h, y + h, z + h, l);', 'const h = 2 ** l / 2, c = OWN_BASE;'],
+  ['scene', 'mean: no owner asked', 'const h = 2 ** l / 2, c = ownerOf(x + h, y + h, z + h, l, true);', 'const h = 2 ** l / 2, c = OWN_BASE;'],
+  // A″ (edit-saved-log §5): a coarse cell's block by any voxel in it.
+  ['scene', 'A″: a coarse cell\'s block over its centre (option A)', 'ownerOf(x + h, y + h, z + h, l, true)', 'ownerOf(x + h, y + h, z + h, l)'],
+  ['scene', 'A″: the neighbouring cell asked', 'blocks.latestIn(l, lo[0] / side, lo[1] / side, lo[2] / side)', 'blocks.latestIn(l, Math.floor(pt[0] / side), Math.floor(pt[1] / side), Math.floor(pt[2] / side) + 1)'],
+  ['scene', 'A″: one level too fine', 'blocks.latestIn(l, lo[0] / side', 'blocks.latestIn(l - 1, 2 * lo[0] / side'],
   ['scene', 'mean: the owner asked at the corner', 'const h = 2 ** l / 2, c = ownerOf(', 'const h = 0, c = ownerOf('],
   ['scene', 'mean: blocks ignored', 'if (c === OWN_BLOCK){ out[0]', 'if (false){ out[0]'],
   ['scene', 'mean: a child\'s mean rounded', 'childColour(c, l, out);\n    return out;', '{ const w = childColour(c, l); out[0] = w & 255; out[1] = w >> 8 & 255; out[2] = w >> 16 & 255; }\n    return out;'],

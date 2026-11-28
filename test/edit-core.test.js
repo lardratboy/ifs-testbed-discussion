@@ -6,11 +6,16 @@
    - pick: a brute force over every solid voxel. It computes each voxel's piece
      of the ray and takes the earliest, so it knows nothing of the walk's order.
      On integer rays it does this in exact fractions, because those are the ties.
-   - the colour table: a backward scan of the ops.
+   - the colour table: a backward scan of the ops, at points and (latestIn, A″)
+     over whole coarse cells, with mutants of edit-core.js for the second.
    - float64 counts: the last section. A count can't feel a voxel past 2^53, and
      realtimecsg.md §11.4 guessed that was harmless. It wasn't quite. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createStore, createCounts, EMPTY, FULL, FIRST_NODE, isFull, COUNT_EXACT_LEVEL } from '../dag-core.js';
 import { place, pick, leaveSolid, breakTarget, placeTarget, boxOf, enclosesEye, reachOf, aimAt, aimInAir, boxEdges, createRepeat, PALETTE, MAX_BLOCK_LEVEL, createBlockTable, editedField, createEditLog, replay, OP_WORDS, BREAK } from '../edit-core.js';
 import { expandChunk, keepCount } from '../chunk-core.js';
@@ -402,6 +407,89 @@ test('a coordinate at the deep end of the world still has its own entry', () => 
   assert.equal(t.lookup(far + 0.5, far + 0.5, far + 0.5), 6, 'the later, coarser block');
   assert.equal(t.lookup(far - 64 + 0.5, far, far), -1);
   assert.equal(t.lookup(far - 1 + 0.5, far, far), 6);
+});
+
+/* A coarse cell's latest block (latestIn, docs/edit-saved-log.md §5): the
+   latest op whose block has a voxel in the cell, by a backward scan that tests
+   the two boxes for overlap, so it knows nothing of nesting or the index. Asked
+   before any add (an empty index), after a first query built the index (so the
+   later adds go through `add`), at the origin's cells, at every level up to
+   past the world, across a sync to a new epoch, and with a block re-placed. */
+function latestScan(ops, l, X, Y, Z){
+  const lo = [X, Y, Z].map(v => v * 2 ** l), s = 2 ** l;
+  for (let j = ops.length - 1; j >= 0; j--){
+    const [k, bx, by, bz, c] = ops[j], b = 2 ** k, blo = [bx * b, by * b, bz * b];
+    if ([0, 1, 2].every(i => blo[i] < lo[i] + s && lo[i] < blo[i] + b)) return [c, j];
+  }
+  return [-1, -1];
+}
+function latestSuite(createBlockTable, n = 1500, asks = 6000){
+  const rand = mulberry(77), t = createBlockTable(), ops = [];
+  if (t.latestIn(3, 1, 1, 1) !== -1 || t.seq !== -1) throw new Error('an empty table has a block');
+  const ask = (count, top) => {
+    for (let i = 0; i < count; i++){
+      const l = Math.floor(rand() * (top + 1)), n = 256 >> Math.min(8, l), pick = () => rand() < 0.15 ? 0 : Math.floor(rand() * Math.max(1, n));
+      const X = pick(), Y = pick(), Z = pick(), [want, seq] = latestScan(ops, l, X, Y, Z), got = t.latestIn(l, X, Y, Z);
+      if (got !== want || t.seq !== seq) throw new Error(`level ${l} cell ${X},${Y},${Z}: ${got} (op ${t.seq}), the scan ${want} (op ${seq})`);
+    }
+  };
+  const put = count => {
+    for (let i = 0; i < count; i++){
+      const k = [0, 0, 0, 1, 2, 3, 5][Math.floor(rand() * 7)], m = 256 >> k;
+      // Clumped near a few spots, so cells hold several blocks of several sizes, and a re-place now and then.
+      const c = Math.floor(rand() * 3) * 80, at = () => Math.floor(Math.min(255, c + rand() * 48) / 2 ** k);
+      const op = rand() < 0.05 && ops.length ? ops[Math.floor(rand() * ops.length)].slice(0, 4) : [k, at(), at(), at()];
+      ops.push([...op, ops.length * 7 + 1]); t.add(op[0], op[1], op[2], op[3], ops.length * 7 - 6, ops.length - 1);
+    }
+  };
+  put(n / 2); ask(asks / 2, 10); put(n / 2); ask(asks / 2, 10);
+  // A new epoch empties it, index and all.
+  t.sync({ epoch: 1, from: 0, count: 1, ops: new Int32Array([0, 9, 9, 9, 42]) });
+  if (t.latestIn(4, 0, 0, 0) !== 42 || t.latestIn(4, 1, 0, 0) !== -1 || t.latestIn(0, 9, 9, 9) !== 42) throw new Error('a new epoch kept the old blocks or lost the new one');
+  return t;
+}
+test('latestIn: a coarse cell\'s latest block equals a backward scan of the ops', () => {
+  const t = latestSuite(createBlockTable);
+  assert.ok(t.indexed > 0, 'the index was built');
+});
+
+test('latestIn: the index is built only when asked, and is about a seventh of the table on a clump', () => {
+  const t = createBlockTable();
+  for (let i = 0; i < 20000; i++) t.add(0, i & 31, (i >> 5) & 31, i >> 10, i, i);
+  assert.equal(t.indexed, 0, 'no index before latestIn');
+  const before = t.bytes();
+  assert.equal(t.latestIn(5, 0, 0, 0), 19999);
+  // 20,000 voxels in a 32×32×20 clump: 2,560 + 320 + 40 + … cells above them.
+  assert.ok(t.indexed < 20000 * 0.2, `${t.indexed} index entries`);
+  assert.ok(t.bytes() > before);
+});
+
+const LATEST_MUTANTS = [
+  ['blocks inside the cell ignored', 'const h = index.find(l, X, Y, Z);', 'const h = -1;'],
+  ['the origin\'s cells ignored', 'if ((X | Y | Z) === 0){ best = originSeq[l]', 'if (false){ best = originSeq[l]'],
+  ['the index keeps the first block, not the latest', 'else if (latest && vals[h * 2] >= seq) return;', 'else if (latest) return;'],
+  ['adds after the first query left out', 'if (index) climb(l, X, Y, Z, colour, seq);', ''],
+  ['coarser blocks ignored', 'if (k < l) continue;', 'continue;'],
+  ['a block the cell\'s size ignored', 'if (k < l) continue;', 'if (k <= l) continue;'],
+  ['the climb starts a level up', 'for (let m = l; m < TOP_LEVEL;', 'for (let m = l + 1; m < TOP_LEVEL;'],
+  ['the origin from the level above', 'for (let k = m; k < TOP_LEVEL; k++) if (seq > originSeq[k])', 'for (let k = m + 1; k < TOP_LEVEL; k++) if (seq > originSeq[k])'],
+  ['a new epoch keeps the index', 'map = createCellMap(); index = null;', 'map = createCellMap();'],
+];
+test('latestIn: every mutant of edit-core.js is caught', async t => {
+  const src = readFileSync(new URL('../edit-core.js', import.meta.url), 'utf8'), dir = mkdtempSync(join(tmpdir(), 'edit-core-mutants-'));
+  const dag = pathToFileURL(new URL('../dag-core.js', import.meta.url).pathname).href;
+  try {
+    for (const [k, [name, from, to]] of LATEST_MUTANTS.entries()){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in edit-core.js`);
+      const file = join(dir, `${k}.mjs`);
+      writeFileSync(file, src.replace(from, to).replace("from './dag-core.js'", `from '${dag}'`));
+      const M = await import(pathToFileURL(file).href);
+      let caught = null;
+      try { latestSuite(M.createBlockTable, 600, 3000); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.slice(0, 160)}`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 /* ---- the log, and a twin world held by hand ---------------------------------- */
