@@ -230,10 +230,11 @@ table.dt td.bad{color:#ff9ca5}
     <li><a href="#s5" data-nav="s5">5 Adaptive</a></li>
     <li><a href="#s6" data-nav="s6">6 In 3D</a></li>
     <li><a href="#s7" data-nav="s7">7 Bricks</a></li>
-    <li><a href="#s8" data-nav="s8">8 Seams</a></li>
-    <li><a href="#s9" data-nav="s9">9 Cover</a></li>
-    <li><a href="#s10" data-nav="s10">10 Colour</a></li>
-    <li><a href="#s11" data-nav="s11">11 Read</a></li>
+    <li><a href="#s8" data-nav="s8">8 Acne</a></li>
+    <li><a href="#s9" data-nav="s9">9 Seams</a></li>
+    <li><a href="#s10" data-nav="s10">10 Cover</a></li>
+    <li><a href="#s11" data-nav="s11">11 Colour</a></li>
+    <li><a href="#s12" data-nav="s12">12 Read</a></li>
   </ol>
 </nav>
 
@@ -256,10 +257,10 @@ table.dt td.bad{color:#ff9ca5}
   </div>
 
   <div class="formula"><span class="d">where?   </span><span class="k">selectChunks</span>  split a chunk while  dist &lt; K · size           <span class="d">§2–3</span>
-<span class="d">what?    </span><span class="k">lodRule</span>       per 8³ brick, the k fullest + each column's best <span class="d">§4–7</span>
-<span class="d">seams?   </span><span class="k">uOpenSides</span>    + the seam tail, for neighbours one lod apart  <span class="d">§8</span>
-<span class="d">when?    </span><span class="k">coverOf</span>       complete beats finer                           <span class="d">§9</span>
-<span class="d">colour?  </span><span class="k">cellAttr</span>      the count-weighted mean, quantized once         <span class="d">§10</span></div>
+<span class="d">what?    </span><span class="k">lodRule</span>       per 8³ brick, the k fullest + each column's best <span class="d">§4–8</span>
+<span class="d">seams?   </span><span class="k">uOpenSides</span>    + the seam tail, for neighbours one lod apart  <span class="d">§9</span>
+<span class="d">when?    </span><span class="k">coverOf</span>       complete beats finer                           <span class="d">§10</span>
+<span class="d">colour?  </span><span class="k">cellAttr</span>      the count-weighted mean, quantized once         <span class="d">§11</span></div>
 </header>
 
 <!-- ============================ 1 ============================ -->
@@ -366,7 +367,7 @@ table.dt td.bad{color:#ff9ca5}
       filled world every lod would hold about the same number of chunks. Real content spreads them unevenly (empty chunks are never made, and a ring that
       grazes the ground holds fewer than one full of buildings), but the count per lod stays bounded. So a world 64× bigger costs about one more ring,
       not 64× more chunks: the cut grows with the log of the world, which is <code>ifsandwhats.md</code> §5.7's "bounded by screen resolution, not world size".</li>
-    <li><b>Turn K below 1.</b> Red outlines appear: leaves with a face neighbour two or more lods finer. The seam fix (§8) assumes that never happens, and
+    <li><b>Turn K below 1.</b> Red outlines appear: leaves with a face neighbour two or more lods finer. The seam fix (§9) assumes that never happens, and
       it can't when K ≥ 1 (the proof is below). The viewer's slider stops at 1 for that reason; this one goes lower so you can see it break.</li>
     <li><b>Drop maxChunks.</b> Splits are taken biggest-looking first (by <code>dist / size</code>, from a heap), so a cap refuses the splits that would
       show least. Past the cap, the one-lod promise is off, and red can appear even at K = 2.</li>
@@ -564,7 +565,7 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
       path stores each distinct brick once in its atlas. <code>CLAUDE.md</code> calls this the lod-rule rule: a rule that looked outside its brick would make
       both caches silently wrong, and <code>ray-core.test.js</code> checks the property.</li>
     <li><b>A full cell always survives.</b> If a cell is completely full, <i>k</i> ≥ round(<i>n</i>·<i>p</i>) is at least the number of full cells, and
-      full cells sort first. §8's seam proof needs that. <i>shadow</i> keeps everything <i>adaptive</i> keeps, so it holds there too.</li>
+      full cells sort first. §9's seam proof needs that. <i>shadow</i> keeps everything <i>adaptive</i> keeps, so it holds there too.</li>
   </ul>
   <p><b><i>shadow</i>'s columns are the brick's</b>, for the same reasons. Its second pass (<span class="ref" data-f="chunk-core.js" data-q="export function addShadow"></span>)
   reads the brick's own cells and counts and nothing else, so all three hold for it, and <code>fastChunk</code>'s cached masks pick the same cells. A column through
@@ -592,7 +593,82 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
 
 <!-- ============================ 8 ============================ -->
 <section id="s8">
-  <div class="shead"><span class="snum">08</span><h2>Seams: where two lods meet</h2></div>
+  <div class="shead"><span class="snum">08</span><h2>Lod acne: why the viewer draws shadow</h2></div>
+
+  <p>On 2026-11-09 you saw small dark specks on the stylized barbarian, in the cape, along the belt and round the axe hand, and only at coarse lods
+  (<code>lodacne.md</code>). They were <i>adaptive</i> working as designed. Two facts turn its dropped cells into holes:</p>
+  <ul class="plain">
+    <li><b>Faces follow the kept cells, not the occupied ones.</b> A job shows a face wherever the neighbouring cell isn't <em>kept</em>. On a solid, a dropped
+      surface cell uncovers the cell behind it, which is drawn: a dent, rock behind rock.</li>
+    <li><b>A one-voxel sheet has nothing behind it.</b> At lod 2 a flat sheet fills 64 of a brick's 512 cells at <i>p</i> = 1/32, <i>adaptive</i> keeps 26 (§5), and each of
+      the other 38 is a hole straight through. In a <b>hollow</b> world the whole surface is such a sheet: that barbarian had been built with <code>--hollow</code>,
+      its body a one-voxel skin, and it had 50 surface-only parts (cloth) on top.</li>
+  </ul>
+  <p>And they show because a coarse cell is <b>several pixels</b> on screen (§3), not one. <i>adaptive</i> was chosen on <code>coverage-findings.md</code> §4's premise that a
+  cell is about a pixel, where a dropped cell reads as a slightly lighter pixel. At several pixels it reads as a hole.</p>
+
+  <div class="stage">
+    <div class="ctrls">
+      <div class="cgroup"><label class="lbl">World (256³)</label><div class="chips" id="acWorld"></div></div>
+      <div class="cgroup">
+        <label class="lbl" for="acLod">lod <span class="val" id="acLodV">3</span></label>
+        <input type="range" id="acLod" min="1" max="4" step="1" value="3">
+      </div>
+      <div class="cgroup"><label class="lbl">Look along</label><div class="chips" id="acAxis"></div></div>
+    </div>
+    <div class="twoL">
+      <div><canvas id="cvAc" class="look" data-h="400" tabindex="0" aria-label="The world under the chosen rule, seen along the chosen axis. Where cells were dropped from a one-voxel skin, the background shows through. Drag to orbit."></canvas>
+        <p class="chipnote" id="acNote"></p></div>
+      <div><canvas id="cvAcMap" data-h="400" aria-label="The chosen axis's coarse columns: red where lod 0 is opaque and the rule keeps nothing, grey where a kept cell blocks the column."></canvas>
+        <div class="legend" id="acLeg" style="margin-top:8px"></div></div>
+    </div>
+    <table class="dt" id="tbAc" style="margin-top:10px"><thead><tr><th>rule</th><th class="n">kept cells</th><th class="n">of any's</th><th class="n">opaque columns</th><th class="n">holes</th><th class="n">of opaque</th><th class="n">holes along this axis</th></tr></thead><tbody></tbody></table>
+    <p class="chipnote">Click a row to draw it. Holes are pooled over the three axes, as <code>experiments/lod-acne.mjs</code> pools them.</p>
+    <div class="verdict" id="vdAc"></div>
+  </div>
+  <p class="chipnote">The measure is <code>lod-acne.mjs</code>'s, run here on every chunk of the world at one lod. For each axis, a coarse column is the 2<sup>l</sup> × 2<sup>l</sup> fine columns under one
+  coarse cell, through the whole world. It's <b>opaque</b> if every one of those fine columns hits a voxel, and a <b>hole</b> if it's opaque and no kept cell, buried ones included, lies in it.
+  The kept cells are the real <code>expandChunk</code>'s. The hollow worlds are the solid ones' skin, the real <span class="ref" data-f="dag-core.js" data-q="export function surfaceOf"></span>:
+  every voxel with an empty face neighbour, which is how <code>--hollow</code> builds one. As the experiment does, the page checks as it goes that <i>any</i>'s columns are the fine ones', column for column.</p>
+
+  <p>The fix the engine took is the one this section's table has as <i>shadow</i> (<code>lodacne.md</code> §6 A, built 2026-11-10): keep <i>adaptive</i>'s cells, then keep the fullest cell
+  of every column of the brick, along x, y and z, that holds anything. A brick then blocks every column its occupied cells block, so no axis-aligned hole can open, and a
+  sheet keeps every cell. It is one function, <span class="ref" data-f="chunk-core.js" data-q="export function addShadow"></span>, which <code>expandChunk</code> and <code>fastChunk</code>'s mask cache both call.</p>
+  <p class="aside"><b>Simpler than first written.</b> The plan said "the best cell of every column <em>in which adaptive keeps nothing</em>". A mutant that refilled every column survived the test, and it was
+  right to: <i>adaptive</i> keeps a prefix of one order (count, then <code>TIE_RANK</code>), and a column's best cell comes first among its own column in that order. So a column with anything kept already
+  has its best, and the condition can go. The code keeps every column's best; the test's oracle keeps the stated form, which holds the two equal.</p>
+
+  <h3 style="margin-top:26px">On the assets that showed it (D = 10, <code>experiments/lod-acne.mjs</code>, not run on this page)</h3>
+  <table class="dt" style="max-width:900px"><thead><tr><th class="n">lod</th><th>hollow barbarian: holes</th><th class="n">cells against any's</th><th>solid barbarian: holes</th><th class="n">cells</th><th>knight (closed): holes</th><th class="n">cells</th></tr></thead>
+    <tbody>
+      <tr><td class="n">1</td><td>0.32% → <b>0</b></td><td class="n">0.65 → 0.75</td><td>0.30% → <b>0</b></td><td class="n">0.94 → 0.96</td><td>0 → 0</td><td class="n">0.99 → 0.99</td></tr>
+      <tr><td class="n">2</td><td>4.10% → <b>0</b></td><td class="n">0.43 → 0.65</td><td>2.90% → <b>0</b></td><td class="n">0.85 → 0.91</td><td>0 → 0</td><td class="n">0.96 → 0.97</td></tr>
+      <tr><td class="n">3</td><td>14.48% → <b>0</b></td><td class="n">0.30 → 0.62</td><td>7.35% → <b>0</b></td><td class="n">0.73 → 0.85</td><td>0 → 0</td><td class="n">0.92 → 0.95</td></tr>
+      <tr><td class="n">4</td><td>26.92% → <b>0</b></td><td class="n">0.20 → 0.62</td><td>11.00% → <b>0</b></td><td class="n">0.57 → 0.80</td><td>0 → 0</td><td class="n">0.84 → 0.90</td></tr>
+    </tbody></table>
+  <p class="chipnote">Each cell is <i>adaptive</i> → <i>shadow</i>; holes as a share of opaque columns, cells as a share of <i>any</i>'s. From <code>docs/lodacne-results.md</code> (2026-11-09). The assets aren't in the repo, so the page can't run it.</p>
+
+  <p>What it costs is §6's other column: <b><i>shadow</i>'s coverage is <i>any</i>'s</b>, exactly. Slab coverage counts brick-deep segments along the axes, which are
+  the very columns <i>shadow</i> fills. So it removes the holes by giving back <i>any</i>'s over-coverage (1.01–1.09 on smooth solids, 1.11–1.24 on one-voxel content, lods 1–3), while drawing
+  fewer cells than <i>any</i> and sitting between the two on volume. Binary cells can't have both; drawing a coarse cell part-transparent (<code>coverage-findings.md</code> Q3) is the parked way out.</p>
+
+  <h3 style="margin-top:26px">The decisions round it</h3>
+  <ul class="plain">
+    <li><b><i>shadow</i> is the viewer's rule</b> since 2026-11-10, after you compared it with <i>any</i> on the barbarian. The streamer's own default (<code>DEFAULTS.lodRuleOf</code>) is still
+      <i>adaptive</i>, and its tests and benches run that; the viewer hands the streamer <i>shadow</i> (§12's reading order has both lines). <code>?rule=any</code> and <code>?rule=adaptive</code> bring the others back.</li>
+    <li><b>Detail 4</b>, since 2026-11-09: the viewer opens at K = 4, which halves a cell on screen (§2, §3). It hides acne; it doesn't remove it.</li>
+    <li><b>Assets are built solid.</b> <code>--hollow</code> was deliberate, saving 12% of the file (2.40 MB against 2.70 MB), but it doubled the acne at lods 3–4. mesh-vdag's default is solid.</li>
+    <li><b>A world may carry its own rule</b>, in a generic <code>ARGS</code> section of string keys and values (your idea). Decided, not built (<code>lodacne.md</code> §8).</li>
+    <li><b>Open: oblique views</b> (<code>lodacne.md</code> question 6). <i>shadow</i> promises the axes only: a tilted sheet can put two cells in one column of a brick and keep one,
+      leaving a hole a ray at an angle can find. Nothing measures oblique columns yet. The tilted sheet above has no axis-aligned hole under <i>shadow</i>; that is all it shows.</li>
+  </ul>
+  <p class="aside"><b>Telling acne from other specks.</b> Acne moves when the lod does: fly closer until the region is lod 0, where every rule is <i>any</i>, and a speck that stays isn't acne.
+  And switching the rule to <i>any</i> makes acne vanish; if a speck survives that, it's something else (a gap in the mesh, or a dark texel baked into the colour).</p>
+</section>
+
+<!-- ============================ 9 ============================ -->
+<section id="s9">
+  <div class="shead"><span class="snum">09</span><h2>Seams: where two lods meet</h2></div>
 
   <p>A job hides a cell's face when the cell next to it is occupied, and for a boundary cell it asks the neighbour chunk <em>at the same lod</em> (the apron).
   But the neighbour may be drawn at another lod, where that cell may not exist, or may be bigger than what it covers. Then a hidden face has nothing in front of it,
@@ -640,9 +716,9 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
   At lod 2 and up a 256³ world is one chunk, with no neighbours, so lods 0 and 1 are the ones with seams.</p>
 </section>
 
-<!-- ============================ 9 ============================ -->
-<section id="s9">
-  <div class="shead"><span class="snum">09</span><h2>When lods change: complete beats finer</h2></div>
+<!-- ============================ 10 ============================ -->
+<section id="s10">
+  <div class="shead"><span class="snum">10</span><h2>When lods change: complete beats finer</h2></div>
 
   <p>The cut is what the eye <em>wants</em>. Jobs take time, so what's on screen is whatever is resident, chosen by
   <span class="ref" data-f="stream-core.js" data-q="export function coverOf"></span>. Its rule: <b>a region is drawn from its children only if all of them
@@ -676,16 +752,16 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
     <li><b>Turn "keep split chunks resident" off.</b> That's the first version's rule, asking only for leaves. With jobs slow, missing leaves fall back past
       parents that were never loaded, all the way up; in a simulated flight the whole world was drawn at its coarsest for the entire flight
       (<code>stream-log.md</code> §3). Keeping the split chunks costs about one chunk for every seven leaves.</li>
-    <li><b>White edges are open sides</b>: the drawn chunk's same-lod neighbour isn't drawn, so its tail shows there (§8). They appear wherever the cover
+    <li><b>White edges are open sides</b>: the drawn chunk's same-lod neighbour isn't drawn, so its tail shows there (§9). They appear wherever the cover
       meets a different lod, and only there.</li>
     <li><b>Order matters.</b> The queue asks for the pinned chunk, then holes, then everything else nearest-looking first (<code>dist / size</code>),
       so a region a fallback already covers can wait.</li>
   </ul>
 </section>
 
-<!-- ============================ 10 ============================ -->
-<section id="s10">
-  <div class="shead"><span class="snum">10</span><h2>A coarse cell's colour</h2></div>
+<!-- ============================ 11 ============================ -->
+<section id="s11">
+  <div class="shead"><span class="snum">11</span><h2>A coarse cell's colour</h2></div>
 
   <p>A drawn coarse cell needs a colour. Its word is <b>the mean colour of every voxel under it, weighted by voxel count</b>
   (<span class="ref" data-f="chunk-core.js" data-q="export function cellAttr"></span>), so it doesn't depend on which lod you start from. Taken exactly, that's
@@ -734,9 +810,9 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
   </ul>
 </section>
 
-<!-- ============================ 11 ============================ -->
-<section id="s11">
-  <div class="shead"><span class="snum">11</span><h2>Reading order for the code</h2></div>
+<!-- ============================ 12 ============================ -->
+<section id="s12">
+  <div class="shead"><span class="snum">12</span><h2>Reading order for the code</h2></div>
   <p>Line numbers are looked up as the page loads, so they're right for the files you're serving. Click one to copy <code>file:line</code>.</p>
   <table class="dt" style="max-width:980px">
     <thead><tr><th>#</th><th>where</th><th>what to read for</th></tr></thead>
@@ -752,7 +828,7 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
       <tr><td>9</td><td><span class="ref" data-f="stream-core.js" data-q="lodRuleOf:"></span> <span class="ref" data-f="stream-viewer.html" data-q="const cellRule"></span></td><td>Where the rule is chosen per lod: the streamer's default is <i>any</i> at 0 and <i>adaptive</i> above (its tests run that); the viewer hands it <i>shadow</i> above.</td></tr>
       <tr><td>10</td><td><span class="ref" data-f="chunk-core.js" data-q="---- attributes: a shown cell's word"></span></td><td><code>cellAttr</code>, <code>meanUnder</code>, and the baked field's <code>mean</code> hook.</td></tr>
       <tr><td>11</td><td><span class="ref" data-f="job-core.js" data-q="createJobCache"></span></td><td>The fast job's per-node brick masks, which rest on §7's rule.</td></tr>
-      <tr><td>12</td><td><span class="ref" data-f="docs/coverage-findings.md" data-q="## 3. *adaptive*"></span> <span class="ref" data-f="docs/stream-plan.md" data-q="Why a full cell needs no tail record"></span></td><td>The measurements and proofs behind §4–8.</td></tr>
+      <tr><td>12</td><td><span class="ref" data-f="docs/coverage-findings.md" data-q="## 3. *adaptive*"></span> <span class="ref" data-f="docs/stream-plan.md" data-q="Why a full cell needs no tail record"></span></td><td>The measurements and proofs behind §4–9.</td></tr>
     </tbody>
   </table>
 
@@ -787,17 +863,17 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
    cell's colour (cellAttr). The cores are imported unchanged, and every number
    in a read-out is measured here. Three things are this page's own, and each
    says so where it's shown:
-     - §4 and §8's pictures are 2D models (rule2D, the seam model). They follow
+     - §4 and §9's pictures are 2D models (rule2D, the seam model). They follow
        chunk-core's formulas with 2D's exponents, and §6 runs the real 3D code;
-     - §7's Morton layer (the same kept counts, taken in Morton order) and §10's
+     - §7's Morton layer (the same kept counts, taken in Morton order) and §11's
        "rounded at every lod" figure, which exist to show what the code avoids;
-     - §9 runs the real streamer and the real job runner on the main thread,
+     - §10 runs the real streamer and the real job runner on the main thread,
        throttled, so a person can watch transitions. The viewer runs the same
        jobs on workers.
 
    A section initialises the first time it scrolls into view (`whenSeen`), since
    the 256³ worlds take a moment each to build. */
-import { createStore, createCounts, census, isFull, COUNT_EXACT_LEVEL, EMPTY, FULL, FIRST_NODE } from './dag-core.js';
+import { createStore, createCounts, census, isFull, surfaceOf, COUNT_EXACT_LEVEL, EMPTY, FULL, FIRST_NODE } from './dag-core.js';
 import { expandChunk, expandWorld, nodeAt, mortonOf, cellAttr, keepCount, adaptiveDepth, TIE_RANK } from './chunk-core.js';
 import { createWorld, selectChunks, createStreamer, createJobRunner, worldSnapshot, chunkFootprint, keyOf, SIDES, DEFAULTS, clearance } from './stream-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
@@ -865,7 +941,7 @@ function showTip(html, ev){
 const hideTip = () => { tip.style.display = 'none'; };
 addEventListener('scroll', hideTip, { passive: true });
 
-/* A section does its work the first time it's on screen, and §9's streamer only
+/* A section does its work the first time it's on screen, and §10's streamer only
    while it is. */
 const seen = new Set();
 const whenSeen = (id, f) => {
@@ -1070,7 +1146,7 @@ function createCubeView(cv){
 }
 const ticks = [];
 /* Draw now if the section is on screen, else mark it stale and draw when it returns:
-   §9's flight moves the shared eye 60 times a second, and §2 and §3 needn't follow
+   §10's flight moves the shared eye 60 times a second, and §2 and §3 needn't follow
    it off screen. */
 function lazy(id, f){
   let stale = false;
@@ -1083,7 +1159,7 @@ function lazy(id, f){
   requestAnimationFrame(loop);
 })();
 
-/* ---- the 256³ worlds (§1, §6, §8, §10) ----------------------------------------------
+/* ---- the 256³ worlds (§1, §6, §9, §11) ----------------------------------------------
    Five shapes from experiments/shapes.mjs, through fromField as every experiment
    builds them, and five worlds made here to break one rule each: the three
    adversarial worlds of coverage-plan.md decision 11 (a flat sheet, a wire lattice;
@@ -1122,6 +1198,8 @@ const DENSE = {
     for (let z = 32; z < 224; z++) for (let y = 32; y < 224; y++) for (let x = 32; x < 224; x++) if (rnd() < 0.02) occ[I8(x, y, z)] = 1;
     return occ;
   },
+  // One voxel per (x, z) column on a tilted plane: opaque along y and nowhere else (§8).
+  tilted(){ const occ = new Uint8Array(R8 ** 3); for (let z = 0; z < R8; z++) for (let x = 0; x < R8; x++) occ[I8(x, Math.floor(80 + 0.37 * x + 0.21 * z), z)] = 1; return occ; },
   // 4,096 points on a 16-voxel lattice: the testbed's "···V" rows, adaptive's other failure.
   lattice(){
     const occ = new Uint8Array(R8 ** 3);
@@ -1284,11 +1362,11 @@ function f64(){
 }
 whenSeen('s1', initPyramid);
 
-/* ---- the deep worlds (§2, §3, §9) ------------------------------------------------
+/* ---- the deep worlds (§2, §3, §10) ------------------------------------------------
    Worlds big enough for many lods, and cheap to build on the main thread: kits
    compose in tens of ms at any depth; the two shapes take longer at D = 10. One
-   world and one eye are shared by §2, §3 and §9, so the cut you make in §2 is the
-   one §3 measures and §9 streams. */
+   world and one eye are shared by §2, §3 and §10, so the cut you make in §2 is the
+   one §3 measures and §10 streams. */
 const DEEP_DEFS = [
   { id: 'kit14', label: 'kit, D = 14', kit: 14, eye: [0.02, 0.12, 0.02] },
   { id: 'kit16', label: 'kit, D = 16', kit: 16, eye: [0.02, 0.12, 0.02] },
@@ -1452,10 +1530,10 @@ function cutRead(){
     `<span>refused by the cap <b>${fmt(sel.capped)}</b></span><span>two-lod jumps <b style="${DW.jumps.size ? 'color:#ff9ca5' : ''}">${DW.jumps.size}</b></span>` +
     `<span>cut in <b>${DW.selMs.toFixed(2)} ms</b></span><span>world <b>${si(DW.counts.of(DW.root))} voxels, ${fmt(DW.store.size)} nodes</b></span>`;
   $('vdCut').textContent = DW.jumps.size
-    ? `${DW.jumps.size} leaves have a face neighbour two or more lods finer${CUT.K < 1 ? ', because K < 1' : sel.capped ? ', because the cap refused splits' : ''}. §8's full test only looks one lod up, so a seam here can crack.`
+    ? `${DW.jumps.size} leaves have a face neighbour two or more lods finer${CUT.K < 1 ? ', because K < 1' : sel.capped ? ', because the cap refused splits' : ''}. §9's full test only looks one lod up, so a seam here can crack.`
     : `${sel.leaves.length} leaves over ${lods.length} lods, at most ${Math.max(...lods.map(l => leaves.get(l) || 0))} in any one. No face neighbours two lods apart${sel.capped ? ', though the cap is refusing splits, so that is luck, not a promise' : ''}.`;
 }
-initCut();   // at load: §3 and §9 read its world and cut
+initCut();   // at load: §3 and §10 read its world and cut
 whenSeen('s2', () => {});   // only to keep `seen` up to date for §2
 
 /* ================= §3: pixels per cell ============================================== */
@@ -1798,7 +1876,7 @@ function initR3(){
   $('r3Lod').oninput = () => { R3.lod = +$('r3Lod').value; $('r3LodV').textContent = R3.lod; r3Run(); };
   r3Run();
 }
-const labListeners = [];   // §8's seam table follows §6's world
+const labListeners = [];   // §9's seam table follows §6's world
 async function r3Run(){
   const token = ++R3.token, lod = R3.lod;
   $('vdR3').textContent = 'building and measuring…';
@@ -1901,7 +1979,158 @@ function tieDraw(){
 }
 whenSeen('s7', initTie);
 
-/* ================= §8: seams, a 2D model ==============================================
+/* ================= §8: lod acne =======================================================
+   experiments/lod-acne.mjs's measure, on 256³ worlds built here. For each axis:
+   which fine columns hit a voxel (the lod-0 projection, from the dense grid);
+   for each coarse column, how many of its 4^lod fine columns hit (opaque when all
+   do); and which coarse columns hold a kept cell (expandAll's cells, buried ones
+   included). A hole is an opaque column with no kept cell: the background shows
+   through along that axis where lod 0 shows a wall. As the experiment does, any's
+   columns are checked against the fine ones', column for column.
+   The hollow worlds are surfaceOf's skin of the solid ones (every voxel with an
+   empty face neighbour, which is what --hollow builds), each in a store of its
+   own, so §6's node counts don't change with the order sections are seen in. */
+const AC_DEFS = [
+  { id: 'ball-hollow', label: 'hollow ball', from: 'sphere', hollow: true, kind: 'the sphere\'s skin, one voxel thick, as --hollow builds an asset' },
+  { id: 'ball', label: 'solid ball', from: 'sphere', kind: 'closed and solid: the control, as the knight was' },
+  { id: 'foam-hollow', label: 'hollow foam', from: 'foam', hollow: true, kind: 'the foam\'s skin: thousands of one-voxel shells' },
+  { id: 'tilted', label: 'tilted sheet', dense: 'tilted', kind: 'one voxel in every column along y, on a tilted plane: opaque along y everywhere, along x and z in patches' },
+];
+const AC = { world: 'ball-hollow', lod: 3, axis: 2, rule: 'adaptive', view: null, token: 0, rows: null, cache: new Map() };
+const AXES = ['x', 'y', 'z'];
+function acWorld(id){
+  if (AC.cache.has(id)) return AC.cache.get(id);
+  const def = AC_DEFS.find(d => d.id === id), store = createStore(), t0 = performance.now();
+  let root;
+  if (def.dense) root = store.fromDense(DENSE[def.dense](), R8).root;
+  else {
+    const L = LAB_DEFS.find(d => d.id === def.from);
+    root = L.shape ? store.fromField(D8, fieldOf(SHAPES.find(x => x.name === L.shape), D8)).root : store.fromDense(DENSE[L.dense](), R8).root;
+  }
+  if (def.hollow) root = surfaceOf(store, root, D8);
+  const counts = createCounts(store);
+  const w = { id, def, store, root, D: D8, counts, colour: null, voxels: counts.of(root), buildMs: performance.now() - t0, expands: new Map(), fine: new Map(), occ: null, proj: null, cover: new Map() };
+  // The lod-0 projections, one bit per fine column, axis a dropping coordinate a:
+  // along x indexed (y, z), along y (x, z), along z (x, y). The dense grid goes after.
+  const occ = denseOf(w), N = R8, P = [0, 1, 2].map(() => new Uint8Array(N * N));
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++){
+    const row = N * (y + N * z);
+    for (let x = 0; x < N; x++) if (occ[row + x]){ P[0][y + N * z] = 1; P[1][x + N * z] = 1; P[2][x + N * y] = 1; }
+  }
+  w.proj = P; w.occ = null;
+  AC.cache.set(id, w);
+  return w;
+}
+// For each axis, how many of a coarse column's 4^lod fine columns hit something.
+function acCover(w, lod){
+  if (w.cover.has(lod)) return w.cover.get(lod);
+  const N = R8, M = N >> lod, c = w.proj.map(F => {
+    const k = new Uint16Array(M * M);
+    for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) if (F[u + N * v]) k[(u >> lod) + M * (v >> lod)]++;
+    return k;
+  });
+  w.cover.set(lod, c);
+  return c;
+}
+function acMeasure(w, lod, rule){
+  const e = expandAll(w, lod, rule, { cells: true }), M = R8 >> lod, full = 4 ** lod, cover = acCover(w, lod);
+  const K = [0, 1, 2].map(() => new Uint8Array(M * M));
+  for (const c of e.chunks){
+    const [cx, cy, cz] = c.chunk;
+    for (let i = 0; i < c.cells.length; i++){
+      const p = c.cells[i], x = cx * 64 + (p & 255), y = cy * 64 + (p >> 8 & 255), z = cz * 64 + (p >> 16);
+      K[0][y + M * z] = 1; K[1][x + M * z] = 1; K[2][x + M * y] = 1;
+    }
+  }
+  const opaque = [0, 0, 0], holes = [0, 0, 0];
+  let anyBad = 0;
+  for (let a = 0; a < 3; a++) for (let i = 0; i < M * M; i++){
+    if (cover[a][i] === full){ opaque[a]++; if (!K[a][i]) holes[a]++; }
+    if (rule === 'any' && K[a][i] !== (cover[a][i] > 0 ? 1 : 0)) anyBad++;
+  }
+  const sum = v => v[0] + v[1] + v[2];
+  return { rule, kept: e.kept, K, opaque, holes, op: sum(opaque), ho: sum(holes), anyBad, ms: e.ms };
+}
+function initAcne(){
+  AC.view = createCubeView($('cvAc'));
+  chipRow($('acWorld'), AC_DEFS.map(d => [d.id, d.label]), k => {
+    AC.world = k;
+    if (k === 'tilted' && AC.axis !== 1){ AC.axis = 1; markAxis(1); acLook(); }   // edge-on along x and z
+    acRun();
+  }, AC.world);
+  const markAxis = chipRow($('acAxis'), AXES.map((n, a) => [a, n]), a => { AC.axis = a; acLook(); acDraw(); acTable(); }, AC.axis);
+  $('acLod').oninput = () => { AC.lod = +$('acLod').value; $('acLodV').textContent = AC.lod; acRun(); };
+  $('acLeg').innerHTML = `<span><i class="swatch" style="background:#e8505c"></i>hole: opaque at lod 0, nothing kept</span><span><i class="swatch" style="background:#8a9ab4"></i>opaque, a kept cell blocks it</span>` +
+    `<span><i class="swatch" style="background:#3a4558"></i>partly hit, a cell kept</span><span><i class="swatch" style="background:#1a2030"></i>partly hit, nothing kept</span>`;
+  addEventListener('resize', acDraw);
+  acLook(); acRun();
+}
+// Point the cube view along the axis (a pitch of 1.5 rad for y: viewProj's up is y).
+function acLook(){
+  const V = AC.view;
+  [V.yaw, V.pitch] = AC.axis === 0 ? [Math.PI / 2, 0] : AC.axis === 1 ? [0.0001, 1.5] : [0, 0];
+  V.dist = 1.7; V.dirty = true;
+}
+async function acRun(){
+  const token = ++AC.token, lod = AC.lod;
+  $('vdAc').textContent = 'building and measuring…';
+  const w = await later(() => acWorld(AC.world));
+  if (token !== AC.token) return;
+  $('acNote').textContent = `${w.def.label}: ${w.def.kind}. ${si(w.voxels)} voxels, ${fmt(w.store.size)} nodes, built and projected in ${w.buildMs.toFixed(0)} ms.`;
+  const rows = {};
+  AC.rows = null;
+  for (const r of RULES){
+    rows[r] = await later(() => acMeasure(w, lod, r));
+    if (token !== AC.token) return;
+  }
+  AC.rows = rows; AC.w = w;
+  acShow(); acDraw(); acTable();
+}
+function acShow(){
+  const e = expandAll(AC.w, AC.lod, AC.rule, { cells: true });
+  AC.view.set(e.chunks, { base: hexRGB(RULE_HEX[AC.rule]) });
+}
+function acTable(){
+  const R = AC.rows, tb = document.querySelector('#tbAc tbody');
+  if (!R){ tb.innerHTML = `<tr><td colspan="7">…</td></tr>`; return; }
+  const pc = (a, b) => b ? (100 * a / b).toFixed(2) + '%' : '–', a = AC.axis;
+  tb.innerHTML = RULES.map(r => {
+    const m = R[r], cls = m.ho ? 'bad' : 'good';
+    return `<tr class="pick${r === AC.rule ? ' cur' : ''}" data-r="${r}"><td class="k"><i class="swatch" style="background:${RULE_HEX[r]}"></i>${r}</td><td class="n">${fmt(m.kept)}</td>` +
+      `<td class="n">${(m.kept / Math.max(1, R.any.kept)).toFixed(2)}</td><td class="n">${fmt(m.op)}</td><td class="n ${cls}">${fmt(m.ho)}</td><td class="n ${cls}">${pc(m.ho, m.op)}</td>` +
+      `<td class="n">${fmt(m.holes[a])} of ${fmt(m.opaque[a])}</td></tr>`;
+  }).join('');
+  for (const tr of tb.querySelectorAll('tr.pick')) tr.onclick = () => { AC.rule = tr.dataset.r; acShow(); acDraw(); acTable(); };
+  const m = R[AC.rule], ad = R.adaptive, sh = R.shadow, any = R.any, hollow = AC.w.def.hollow, name = AC.w.def.label;
+  const checks = any.anyBad ? `Check failed: any's columns differ from the fine ones' in ${any.anyBad} places, so this measure is wrong here; please say so. `
+    : `Checked: any's columns are the fine ones', column for column, so its 0 is measured, not assumed. `;
+  let v = '';
+  if (AC.w.id === 'ball') v = ad.ho ? `The solid ball has ${fmt(ad.ho)} holes under adaptive, which a closed solid shouldn't have; please say so. `
+    : `The solid ball has no hole under adaptive at lod ${AC.lod}: it is closed, so a dropped surface cell uncovers the cell behind it, a dent, rock behind rock. Adaptive keeps ${(ad.kept / any.kept).toFixed(2)} of any's cells. `;
+  else v = `Under adaptive, ${fmt(ad.ho)} of the ${name}'s ${fmt(ad.op)} opaque columns are holes (${pc(ad.ho, ad.op)}), keeping ${(ad.kept / any.kept).toFixed(2)} of any's cells${hollow ? ': each a dropped cell of a one-voxel skin with the background behind it, as on the hollow barbarian' : ''}. `;
+  v += sh.ho ? `Shadow has ${fmt(sh.ho)} holes, which breaks its promise; please say so. ` : `Shadow has none, keeping ${(sh.kept / any.kept).toFixed(2)} of any's cells. `;
+  if (AC.rule !== 'adaptive' && AC.rule !== 'shadow' && AC.rule !== 'any') v += `${AC.rule[0].toUpperCase() + AC.rule.slice(1)}: ${fmt(m.ho)} holes (${pc(m.ho, m.op)}). `;
+  $('vdAc').textContent = v + checks;
+}
+function acDraw(){
+  const cv = $('cvAcMap'), { g, w, h } = fit(cv);
+  g.fillStyle = '#07070c'; g.fillRect(0, 0, w, h);
+  if (!AC.rows) return;
+  const lod = AC.lod, M = R8 >> lod, a = AC.axis, full = 4 ** lod, cover = acCover(AC.w, lod)[a], K = AC.rows[AC.rule].K[a];
+  const S = Math.min(w - 8, h - 26), cs = S / M, ox = (w - S) / 2, oy = 4;
+  for (let v = 0; v < M; v++) for (let u = 0; u < M; u++){
+    const i = u + M * v, c = cover[i];
+    if (!c) continue;
+    g.fillStyle = c === full ? (K[i] ? '#8a9ab4' : '#e8505c') : K[i] ? '#3a4558' : '#1a2030';
+    g.fillRect(ox + u * cs, oy + (M - 1 - v) * cs, Math.max(1, cs - (cs > 4 ? 0.5 : 0)), Math.max(1, cs - (cs > 4 ? 0.5 : 0)));
+  }
+  const [U, Vn] = a === 0 ? ['y', 'z'] : a === 1 ? ['x', 'z'] : ['x', 'y'];
+  g.fillStyle = '#8e97ad'; g.font = '10.5px ui-monospace, monospace';
+  g.fillText(`along ${AXES[a]}, lod ${lod}, ${AC.rule}: ${M} × ${M} columns · ${U} → · ${Vn} ↑`, ox, h - 6);
+}
+whenSeen('s8', initAcne);
+
+/* ================= §9: seams, a 2D model ==============================================
    Two chunks side by side, 32 × 40 voxels each, the left at lod 0 and the right at
    the lod chosen. Each chunk does what expandChunk does, in 2D: masks against its own
    lod's grid (so its apron is the neighbour at the same lod), records for cells
@@ -2050,9 +2279,9 @@ async function seamTable(){
   tb.innerHTML = rows.map(r => `<tr><td class="n">${r.lod} (${r.rule})</td><td class="n">${r.chunks}</td><td class="n">${fmt(r.rec)}</td><td class="n">${fmt(r.apronOnly)}</td>` +
     `<td class="n">${fmt(r.tail)}</td><td class="n">${fmt(r.apronOnly - r.tail)}</td><td class="n">${r.rec ? (100 * r.tail / r.rec).toFixed(1) + '%' : '–'}</td></tr>`).join('');
 }
-whenSeen('s8', initSeam);
+whenSeen('s9', initSeam);
 
-/* ================= §9: the cover, live ================================================
+/* ================= §10: the cover, live ================================================
    The real streamer and the real job runner (createJobRunner, so fastChunk), both on
    the main thread, at most `rate` jobs a frame and 14 ms. keepRecords stays off, as
    in the viewer: only the counts matter here. */
@@ -2122,7 +2351,7 @@ function initCover(){
   ticks.push(cvTick);
 }
 function cvTick(){
-  if (!CV.s || !seen.has('s9')) { CV.last = 0; return; }
+  if (!CV.s || !seen.has('s10')) { CV.last = 0; return; }
   const now = performance.now(), dt = CV.last ? Math.min(0.1, (now - CV.last) / 1000) : 0;
   CV.last = now;
   if (CV.fly){
@@ -2160,9 +2389,9 @@ function cvRead(){
       ? `${fr.up} leaves are under a coarser chunk standing in, ${fr.down} under finer children waiting to merge. The picture changes only when a replacement is whole.`
       : `Converged: every leaf of the cut is drawn as wanted (${fr.draw.length} chunks). Pause the jobs and drag the eye.`;
 }
-whenSeen('s9', initCover);
+whenSeen('s10', initCover);
 
-/* ================= §10: colour ========================================================
+/* ================= §11: colour ========================================================
    One slice (z = const) of a 256³ shape at a coarse lod. Every word is cellAttr's:
    at the chosen meanDepth, and at meanDepth = lod, which samples every voxel and is
    the exact mean. The third figure, rounded at every lod, is this page's (q6Up): the
@@ -2304,10 +2533,10 @@ function coCell(){
     `<div class="sw"><i style="background:${rgbCss(D.B[i])}"></i>exact</div><div class="sw"><i style="background:${rgbCss(D.Q[i])}"></i>rounded</div></div>` +
     `<div style="margin-top:6px">off by ${steps(centre, D.B[i])} / ${steps(D.A[i], D.B[i])} / 0 / ${steps(D.Q[i], D.B[i])} steps</div>`;
 }
-whenSeen('s10', initColour);
+whenSeen('s11', initColour);
 
 // For the console and for checking the page: every section's state.
-window.__lod = { PY, CUT, DW, L2, AD, R3, TIE, SM, CV, CO, labWorld, seen,
+window.__lod = { PY, CUT, DW, L2, AD, R3, TIE, AC, SM, CV, CO, labWorld, acWorld, seen,
   measure: (w, lod) => Object.fromEntries(RULES.map(r => { const e = expandAll(w, lod, r, { cells: true }); return [r, [e.kept, +volumeRatio(w, e).toFixed(3), +coverageOf(w, e).toFixed(3)]]; })) };
 
 
