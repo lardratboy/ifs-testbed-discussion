@@ -1020,7 +1020,7 @@ scene.<span class="k">mean</span> = (l, x, y, z, out) =&gt; {
 <section id="s14">
   <div class="shead"><span class="snum">14</span><h2>The rules, and where to read</h2></div>
 
-  <p>Each of these is a sentence in <code>CLAUDE.md</code> with a test behind it. They're the finer points in the form you'd trip over them.</p>
+  <p>Each of these has a test behind it, and all but A″ are a sentence in <code>CLAUDE.md</code>. They're the finer points in the form you'd trip over them.</p>
   <table class="dt">
     <thead><tr><th>rule</th><th>why</th><th>held by</th></tr></thead>
     <tbody>
@@ -1028,8 +1028,13 @@ scene.<span class="k">mean</span> = (l, x, y, z, out) =&gt; {
       <tr><td class="k">colour fields are named, or baked and shipped</td><td>a worker can't receive a function; a baked field is data in the snapshot</td><td><code>baked-core.test.js</code>: a snapshot cloned through the runner</td></tr>
       <tr><td class="k">a word reads only inside its own chunk's box</td><td>or "same stamp, same bytes" is false and the cache is silently wrong</td><td><code>stream-core.test.js</code>, on every chunk</td></tr>
       <tr><td class="k">a stamp has a colour revision</td><td>ids can't see colour: red, break, blue</td><td><code>stream-core.test.js</code>: break-and-recolour</td></tr>
-      <tr><td class="k">a table follows the log by epoch and count</td><td>undo then a different op leaves the same count</td><td><code>edit-core.test.js</code>, <code>scene-log.test.js</code></td></tr>
+      <tr><td class="k">blocks and drops go through one log</td><td>"the latest op wins" needs one list ordering both kinds</td><td><code>one-log.test.js</code>: blocks only against the old block log, drops only against the old scene log, mixed histories against a dense twin</td></tr>
+      <tr><td class="k">a follower follows the log by epoch and count, from op 0</td><td>undo then a different op leaves the same count; an op's number is its place in the log, never in the delta</td><td><code>one-log.test.js</code>: the mixed trap (undo a drop, then place a block)</td></tr>
+      <tr><td class="k">a follower that loses an op or a world throws</td><td>a table quietly short draws a wrong colour until something repaints that chunk</td><td><code>one-log.test.js</code>: gaps throw, worlds never start over</td></tr>
       <tr><td class="k">fields get the sample's level</td><td>or a coarse cell of a placed child reads one voxel</td><td><code>scene-field.test.js</code>, both sides</td></tr>
+      <tr><td class="k">a scene over a baked base keeps the base's <code>mean</code> wherever no op touches</td><td>a chunk no op painted keeps the bytes the base made before the first op</td><td><code>scene-field.test.js</code>, <code>===</code> at every lod; <code>stream-core.test.js</code>'s saved-world suites</td></tr>
+      <tr><td class="k">a block owns a coarse cell by any voxel in it (A″)</td><td>over a baked base nothing samples sub-cells, so a block missing the centre vanished</td><td><code>edit-core.test.js</code>: <code>latestIn</code> against a backward scan of the ops</td></tr>
+      <tr><td class="k">a save is the session at lod 0</td><td>a file is a plain baked world, so its skin's words are the ones the job drew</td><td><code>flatten-core.test.js</code>: record for record and word for word, before and after six bits, saved twice</td></tr>
       <tr><td class="k">what <code>expandChunk</code> emits, <code>fastChunk</code> emits</td><td>the fast job is the real one; the slow one is the oracle</td><td><code>job-core.test.js</code>, byte for byte, with colour</td></tr>
       <tr><td class="k">a reserved bit's field brings its own reduction</td><td>a mean is right for colour and wrong for a label</td><td><code>attrs.test.js</code> needs an oracle for it</td></tr>
       <tr><td class="k">a tail goes on the port its jobs use</td><td>or a job reads a table from its future</td><td><code>stream-core.test.js</code>: tails against a fresh snapshot; <code>edit.test.js</code>, a worker killed part way</td></tr>
@@ -1047,22 +1052,27 @@ scene.<span class="k">mean</span> = (l, x, y, z, out) =&gt; {
       <tr><td>3</td><td><span class="ref" data-f="chunk-core.js" data-q="---- attributes: a shown cell's word"></span></td><td>The comment is the design: the mean, <code>meanDepth</code>, the <code>mean</code> hook, the sample's level. Then <code>meanUnder</code> and <code>cellAttr</code>, under 30 lines.</td></tr>
       <tr><td>4</td><td><span class="ref" data-f="chunk-core.js" data-q="const cs = 2 ** lod, attrAt"></span> <span class="ref" data-f="job-core.js" data-q="const attrAt = (i, x, y, z) => cellAttr"></span></td><td>Where the job calls it: once per record, once per tail record, in both jobs.</td></tr>
       <tr><td>5</td><td><span class="ref" data-f="baked-core.js" data-q="function sumRange"></span> <span class="ref" data-f="baked-core.js" data-q="function descend"></span> <span class="ref" data-f="baked-core.js" data-q="function meanAt"></span></td><td>Block sums, the rank walk with its memo, and the fallback. Read the header first.</td></tr>
-      <tr><td>6</td><td><span class="ref" data-f="edit-core.js" data-q="export function createBlockTable"></span> <span class="ref" data-f="edit-core.js" data-q="export function createEditLog"></span></td><td>The table's <code>lookup</code> and <code>sync</code>; the log's comment on paint, the trap and the epoch.</td></tr>
+      <tr><td>6</td><td><span class="ref" data-f="edit-core.js" data-q="export function createBlockTable"></span> <span class="ref" data-f="log-core.js" data-q="LOG CORE"></span></td><td>The table's <code>lookup</code> and <code>latestIn</code>; the one log's header (the colour rule, paint, the epoch), then <code>createOneTable</code>.</td></tr>
       <tr><td>7</td><td><span class="ref" data-f="stream-core.js" data-q="---- 2c. stamps"></span></td><td>Stamps, "ids can't see colour", and <code>createPaint</code>.</td></tr>
-      <tr><td>8</td><td><span class="ref" data-f="scene-core.js" data-q="---- colour: the scene field"></span> <span class="ref" data-f="scene-core.js" data-q="export function createSceneTable"></span></td><td>The owner, the child's cell, what's exact, the stamp rule, the cost. Then the follower.</td></tr>
+      <tr><td>8</td><td><span class="ref" data-f="scene-core.js" data-q="---- colour: the scene field"></span> <span class="ref" data-f="scene-core.js" data-q="function ownerOf"></span></td><td>The owner, the child's cell, what's exact, a baked parent's <code>mean</code> and A″, blocks in the same world, the stamp rule, the cost. Then <code>ownerOf</code>, which both roads ask.</td></tr>
       <tr><td>9</td><td><span class="ref" data-f="stream-core.js" data-q="export function worldSnapshot"></span> <span class="ref" data-f="stream-core.js" data-q="export function createJobRunner"></span> <span class="ref" data-f="stream-core.js" data-q="---- 4b. tails"></span></td><td>How the descriptor rides the snapshot, where the field is made and wrapped, and why ordering makes tails right.</td></tr>
       <tr><td>10</td><td><span class="ref" data-f="chunk-worker.js" data-q="runner = createJobRunner(data.snap, colourOf)"></span> <span class="ref" data-f="stream-pool.js" data-q="tail(tail){"></span></td><td>The worker, which is short, and the pool keeping every tail.</td></tr>
       <tr><td>11</td><td><span class="ref" data-f="ray-core.js" data-q="---- a page's attribute block"></span> <span class="ref" data-f="ray-core.js" data-q="export function attrAtCPU"></span> <span class="ref" data-f="ray-glsl.js" data-q="export const GLSL_RAY_ATTR"></span></td><td>Runs, the heap, and the two twins.</td></tr>
       <tr><td>12</td><td><span class="ref" data-f="chunk-glsl.js" data-q="export const GLSL_ATTR"></span> <span class="ref" data-f="stream-viewer.html" data-q="const GLSL_SHADE"></span></td><td>Two lines of decode, and the shade both passes share.</td></tr>
       <tr><td>13</td><td><span class="ref" data-f="vdag-core.js" data-q="---- the colour's print"></span> <span class="ref" data-f="vdag-core.js" data-q="export function resolveColour"></span> <span class="ref" data-f="vdag-core.js" data-q="const narrow6"></span></td><td>The print, the five statuses, six bits.</td></tr>
-      <tr><td>14</td><td><span class="ref" data-f="docs/attrs-plan.md" data-q="## Decisions"></span> <span class="ref" data-f="docs/glb-colour-plan.md" data-q="## 1. The design"></span> <span class="ref" data-f="docs/scene-log.md" data-q="### 2.2 What it costs"></span></td><td>The ten decisions behind the word, the baked design, and the scene field's cost.</td></tr>
+      <tr><td>14</td><td><span class="ref" data-f="flatten-core.js" data-q="FLATTEN CORE"></span></td><td>The save: the steps, why the mean road takes a word of its own, what a file holds and what it doesn't.</td></tr>
+      <tr><td>15</td><td><span class="ref" data-f="docs/attrs-plan.md" data-q="## Decisions"></span> <span class="ref" data-f="docs/glb-colour-plan.md" data-q="## 1. The design"></span> <span class="ref" data-f="docs/scene-log.md" data-q="### 2.2 What it costs"></span></td><td>The ten decisions behind the word, the baked design, and the scene field's cost.</td></tr>
     </tbody>
   </table>
 
   <h3 style="margin-top:30px">What this page leaves out</h3>
   <ul class="plain">
-    <li><b>Where baked words come from.</b> The bake itself (the nearest triangle's texture under a voxel's footprint, the skin's cap term) is
-      <code>experiments/mesh-asset.mjs</code> and <code>glb-colour-log.md</code> §1. This page starts from the words.</li>
+    <li><b>Where baked words come from.</b> A glTF mesh's bake (the nearest triangle's texture under a voxel's footprint, the skin's cap term) is
+      <code>experiments/mesh-asset.mjs</code> and <code>glb-colour-log.md</code> §1, and <code>convert/</code> runs it in the browser. The same page bakes
+      a .ply's vertex colours and a MagicaVoxel .vox's palette (<code>docs/convert.md</code>), and <code>vdb/</code> an OpenVDB grid's
+      (<code>vdb/README.md</code>). A save bakes the session (§12). This page starts from the words.</li>
+    <li><b>Where words go after a file.</b> <code>export/</code> turns a .vdag into a .glb with vertex colours: the words at six bits a channel, or eight
+      rounded from the same mean (<code>cellMean</code>, of which <code>cellAttr</code> is <code>attrOf8</code>), or the gamut, or none (<code>docs/export.md</code>). That's the road backwards, and it isn't drawn here.</li>
     <li><b>Labels and materials.</b> A label per voxel as a second DAG, and what to put in the reserved bits, are measured in <code>multidag-attributes.md</code>
       and the three labels logs. None of it is drawn yet.</li>
     <li><b>Actors' bodies.</b> A flier's body has words too, made once by <code>expandChunk</code> on the body alone and turned in the shader (<code>body-core.js</code>).</li>
