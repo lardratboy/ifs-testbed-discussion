@@ -831,14 +831,22 @@ footer a{color:var(--mid)}
   <p>Both passes share <span class="ref" data-f="stream-viewer.html" data-q="const GLSL_SHADE"></span>, so a voxel looks the same drawn either way. The word's
   colour is multiplied by a fixed two-light shade that depends only on which face it is, then mixed toward the background by distance. There's no gamma step:
   the 6-bit channel over 63 goes to the canvas as it is.</p>
+  <p><b>In a universe there's one step before the light</b> (2026-11-19, universe-plan Q8). From far off the worlds run together, so the raster's fragment
+  shader mixes each world's colour toward a <b>tint</b> for its kind (the kit warm, the city blue, a file violet), moved a little by the world's key so two
+  kits differ. None at lods 0 and 1, where a world is seen close and its own colours matter, then 0.15 a lod up to 0.45
+  (<span class="ref" data-f="universe-core.js" data-q="export function tintOf"></span>). It's a uniform a world, never a word: the chunks and their bytes
+  are the plain world's. A plain world never sets it.</p>
   <div class="stage">
     <div class="ctrls">
       <div class="cgroup"><label class="lbl">Face</label><div class="chips" id="shFace"></div></div>
       <div class="cgroup"><label class="lbl" for="shDist">distance, world sides <span class="val" id="shDistV">0.3</span></label><input type="range" id="shDist" min="0" max="3" step="0.05" value="0.3"></div>
+      <div class="cgroup"><label class="lbl">In a universe, as</label><div class="chips" id="shTint"></div></div>
+      <div class="cgroup"><label class="lbl" for="shLod">at lod <span class="val" id="shLodV">3</span></label><input type="range" id="shLod" min="0" max="6" step="1" value="3"></div>
     </div>
     <div class="mono" id="shOut"></div>
   </div>
-  <p class="chipnote">The arithmetic here is this page's copy of <code>shadeOut</code>, on the cell clicked above (or a default clay colour).</p>
+  <p class="chipnote">The arithmetic here is this page's copy of <code>shadeOut</code>, on the cell clicked above (or a default clay colour). The tint is the real
+  <code>tintOf</code> and <code>tintAt</code>; the mix is the shader's one line, <code>mix(base, uTint.rgb, uTint.a)</code>.</p>
 
   <h3 style="margin-top:30px">The viewer's colour modes</h3>
   <table class="dt" style="max-width:900px">
@@ -875,6 +883,9 @@ footer a{color:var(--mid)}
     <li><b>It catches a plan or a palette that moved, not one altered voxel.</b> 256 samples can miss a change confined to a few places. That's the trade.</li>
     <li><b>A baked world's colours are in the file</b>, in an <code>ATTR</code> section: the skin as a graph that carries on from the shape's level tables, and
       the words gzipped. Its print is of its own words, and a mismatch there isn't "changed", it's <b>damage</b>: the file is refused.</li>
+    <li><b>A saved edited world is one of these too</b> (2026-11-27). The viewer's save flattens: the shape, and a word for every voxel of the skin, at six
+      bits (§12). So the file names no ops, no children and no base, and any reader of a baked world opens it. Flatten the ball unedited, as the table's
+      row does, and you get the baked six-bit file to the byte.</li>
     <li><b>An older reader skips <code>ATTR</code></b> (readers skip tags they don't know) and opens the world as its shape. A file is outside input: the reader
       checks that the skin is inside the shape, that there's a word per skin voxel, and that nothing is left over.</li>
   </ul>
@@ -1117,6 +1128,7 @@ import { PROPER } from './scatter-core.js';
 import { dungeonDesc, buildDungeon } from './dungeon-core.js';
 import { cityDesc, buildCity } from './city-core.js';
 import { mathDesc, buildMath } from './math-core.js';
+import { tintOf, tintAt, TINT_FROM } from './universe-core.js';
 import { SHAPES, fieldOf } from './experiments/shapes.mjs';
 
 /* ---- small things ---------------------------------------------------------- */
@@ -2070,7 +2082,7 @@ whenSeen('s9', initThreads);
    page's attribute block by the real pageAttrBlock. A brick's 512-bit shown
    mask is drawn as its 16 words; a click finds a cell's word by rank, the way
    attrAtCPU and GLSL_RAY_ATTR do, and checks it against the cell's record. */
-const GP = { lod: 0, ex: null, block: null, bricks: [], bi: 0, sel: -1, base: rgb8(188, 138, 104), face: '+Y', dist: 0.3 };
+const GP = { lod: 0, ex: null, block: null, bricks: [], bi: 0, sel: -1, base: rgb8(188, 138, 104), face: '+Y', dist: 0.3, tint: null, tintLod: 3 };
 const pop32 = x => { x -= x >>> 1 & 0x55555555; x = (x & 0x33333333) + (x >>> 2 & 0x33333333); return Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24; };
 function gpBuild(){
   const w = lab('terrain'), lod = GP.lod, opts = { counts: w.counts, lodRule: lod ? 'shadow' : 'any', seams: true, colour: w.field, meanDepth: MEAN_DEPTH };
@@ -2127,10 +2139,14 @@ const L1 = [0.5, 0.8, 0.35].map((v, _, a) => v / Math.hypot(...a)), L2 = [-0.6, 
 const FACES = { '+X': [1, 0, 0], '−X': [-1, 0, 0], '+Y': [0, 1, 0], '−Y': [0, -1, 0], '+Z': [0, 0, 1], '−Z': [0, 0, -1] };
 const shadeOf = n => 0.55 + 0.45 * Math.max(n[0] * L1[0] + n[1] * L1[1] + n[2] * L1[2], 0) + 0.12 * Math.max(n[0] * L2[0] + n[1] * L2[1] + n[2] * L2[2], 0);
 function shDraw(){
-  const base = ch(GP.base).map(v => v / 255), shade = shadeOf(FACES[GP.face]), fog = 1 - Math.exp(-GP.dist / 1.5), bg = [0.027, 0.027, 0.039];
+  const word = ch(GP.base).map(v => v / 255), shade = shadeOf(FACES[GP.face]), fog = 1 - Math.exp(-GP.dist / 1.5), bg = [0.027, 0.027, 0.039];
+  const tint = GP.tint ? tintOf(GP.tint) : null, a = tint ? tintAt(GP.tintLod) : 0, base = word.map((v, i) => a > 0 ? v + (tint[i] - v) * a : v);
   const lit = base.map(v => Math.min(1, v * shade)), fin = lit.map((v, i) => v + (bg[i] - v) * fog * 0.85), to8 = a => rgb8(a[0] * 255, a[1] * 255, a[2] * 255);
   $('shOut').innerHTML =
-    `the word's colour ${sw(GP.base, true)} (${base.map(v => v.toFixed(3)).join(', ')})<br>` +
+    `the word's colour ${sw(GP.base, true)} (${word.map(v => v.toFixed(3)).join(', ')})<br>` +
+    (tint ? `the tint for <code>${GP.tint}</code> ${sw(to8(tint), true)} at lod ${GP.tintLod}: <code>tintAt</code> = <b>${a.toFixed(2)}</b>` +
+      (a > 0 ? `, mixed in → ${sw(to8(base), true)} (${base.map(v => v.toFixed(3)).join(', ')})<br>` : ` (none below lod ${TINT_FROM}: close up, a world's own colours)<br>`)
+      : `a plain world: no tint (<code>uTint.a</code> = 0)<br>`) +
     `× shade for ${GP.face} = <b>${shade.toFixed(3)}</b> &nbsp;(0.55 + 0.45 · max(n · L₁, 0) + 0.12 · max(n · L₂, 0)) → ${sw(to8(lit), true)}<br>` +
     `fog = 1 − e<sup>−distance / 1.5 sides</sup> = <b>${fog.toFixed(3)}</b>, mixed 85% of that toward the background → ${sw(to8(fin), true)} (${fin.map(v => v.toFixed(3)).join(', ')})<br>` +
     `all six faces: ` + Object.entries(FACES).map(([k, n]) => `${k} ${shadeOf(n).toFixed(2)}`).join(' &nbsp;·&nbsp; ');
@@ -2146,6 +2162,8 @@ function initGpu(){
   });
   chipRow($('shFace'), Object.keys(FACES).map(k => [k, k]), f => { GP.face = f; shDraw(); }, GP.face);
   slider('shDist', v => { GP.dist = v; shDraw(); });
+  chipRow($('shTint'), [[null, 'a plain world'], ['kit:1', 'kit:1'], ['kit:2', 'kit:2'], ['city:1', 'city:1'], ['file:ball', 'a file']], k => { GP.tint = k; shDraw(); }, GP.tint);
+  slider('shLod', v => { GP.tintLod = v; shDraw(); });
   rebuild();
   // Start on the first shown cell of the brick, so the rank arithmetic is on screen.
   { const br = GP.bricks[GP.bi]; for (let l = 0; l < 512; l++) if (GP.block.attr[br.run + (l >> 5)] >>> (l & 31) & 1){ if (l > 40){ gpPick(l); break; } } if (GP.sel < 0) shDraw(); }
@@ -2174,6 +2192,13 @@ async function flRun(){
       sizes[bits] = f.length;
       row(`baked, ${bits} bits a channel`, f.length, `nothing: ${fmt(w.colour.words.length)} words came out of the file, <code>bits: ${w.colour.bits}</code>`, w.colourStatus, bits === 6);
     }
+    // What a save makes (§12): flatten over the ball's named field, written as the viewer writes it.
+    const flat = flatten(b.store, b.root, b.D, b.named), fFlat = await writeVdag([flatWorld(flat, { name: 'ball' })]), wFlat = (await readVdag(fFlat)).worlds[0];
+    let sameBytes = fFlat.length === sizes[6];
+    const f6 = await writeVdag([{ ...base, colour: { kind: 'baked', skin: b.skin, words: b.words, bits: 6 } }]);
+    if (sameBytes) for (let i = 0; i < f6.length; i++) if (f6[i] !== fFlat[i]){ sameBytes = false; break; }
+    row('flattened: what a save writes (<code>flatten</code>, <code>flatWorld</code>)', fFlat.length, `nothing: ${fmt(wFlat.colour.words.length)} words, <code>bits: ${wFlat.colour.bits}</code>`, wFlat.colourStatus, false,
+      sameBytes ? 'a plain baked world: the same bytes as the baked file at six bits ✓' : `a plain baked world, ${fmt(flat.skinVoxels)} skin words; not byte for byte the six-bit file above (its store is pruned afresh)`);
     const fShape = await writeVdag([{ ...base, colour: null }]);
     row('the shape alone', fShape.length, '—', (await readVdag(fShape)).worlds[0].colourStatus);
     body.innerHTML = rows.join('');
