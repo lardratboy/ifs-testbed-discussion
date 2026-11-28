@@ -235,7 +235,7 @@ table.dt td.bad{color:#ff9ca5}
     <li><a href="#s9" data-nav="s9">9 Seams</a></li>
     <li><a href="#s10" data-nav="s10">10 Cover</a></li>
     <li><a href="#s11" data-nav="s11">11 Colour</a></li>
-    <li><a href="#s12" data-nav="s12">12 Read</a></li>
+    <li><a href="#s12" data-nav="s12">12 Rules</a></li>
   </ol>
 </nav>
 
@@ -879,14 +879,37 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
 
 <!-- ============================ 12 ============================ -->
 <section id="s12">
-  <div class="shead"><span class="snum">12</span><h2>Reading order for the code</h2></div>
+  <div class="shead"><span class="snum">12</span><h2>The rules, and where to read</h2></div>
+
+  <p>Each has a test behind it, and most are a sentence in <code>CLAUDE.md</code>. They're the finer points of the sections above, in the form you'd trip over them.</p>
+  <table class="dt">
+    <thead><tr><th>rule</th><th>why</th><th>held by</th></tr></thead>
+    <tbody>
+      <tr><td class="k">a brick's cells are a function of its node and lod</td><td>brick dedup on the ray path, <code>fastChunk</code>'s mask cache and the stamp all rest on it; a rule that looked outside its brick would make them silently wrong (§7)</td><td><code>ray-core.test.js</code>: one brick per node; <code>job-core.test.js</code>, <code>fastChunk</code> against <code>expandChunk</code> byte for byte under every rule</td></tr>
+      <tr><td class="k">a new lod rule is written four times</td><td>its formula again in <code>ruleDownsample</code>, the dense oracle, a sparse case (dense content caps every per-brick rule at "keep all", where a mutant hides), and <code>fastChunk</code>'s masks</td><td><code>chunk-core.test.js</code>; <i>shadow</i> came with 9 mutants there and one in <code>job-core.test.js</code></td></tr>
+      <tr><td class="k"><i>shadow</i> opens no axis-aligned hole</td><td>the reason it's the viewer's rule (§8); its coverage is <i>any</i>'s for the same reason</td><td><code>chunk-core.test.js</code>: every brick's projections are its occupied cells', the world's is <i>any</i>'s at lods 1–3, and <i>adaptive</i> must have opened holes in those cases</td></tr>
+      <tr><td class="k">never compare a count to 8<sup>level</sup>: ask <code>isFull</code></td><td>counts are float64, and past level 17 a node one voxel short has the full count (§1)</td><td><code>job-core.test.js</code> and <code>edit-core.test.js</code>, where a job once differed from <code>expandChunk</code></td></tr>
+      <tr><td class="k">face neighbours differ by at most one lod</td><td>the seam tail's full test looks one level up (§9). It holds for K ≥ 1 while the cap doesn't bind; a fine lock on a capped world breaks it (§2)</td><td><code>stream-core.test.js</code>: "the cut: face neighbours differ by at most one lod when detail &gt;= 1, and not always below"</td></tr>
+      <tr><td class="k">a chunk job is <code>expandChunk</code> with seams; shortcuts live elsewhere</td><td>shortcuts go in the runner or <code>fastChunk</code>, never in <code>expandChunk</code>, so the dense oracles stay put</td><td><code>job-core.test.js</code> fails until a change reaches <code>fastChunk</code></td></tr>
+      <tr><td class="k"><code>quadsShown</code> equals <code>shownMask</code></td><td>the viewer counts a chunk's faces under its open sides from per-side totals (<code>quads</code> plus <code>openQuads</code>), after its records are dropped; the count must be the faces the shader shows (§9)</td><td><code>chunk-core.test.js</code>, all 64 sets of open sides</td></tr>
+      <tr><td class="k">complete beats finer</td><td>a region never mixes a chunk with its own descendants, so nothing is drawn twice and the picture changes only when a replacement is whole (§10)</td><td><code>frameChecker</code> in <code>stream-core.test.js</code> on every simulated frame, and the page's <code>invariants()</code></td></tr>
+      <tr><td class="k">a new streamer decision brings a frame invariant</td><td>in <code>frameChecker</code> and the same check in the viewer's <code>invariants()</code>; the lock brought <code>checkLocked</code></td><td><code>stream-core.test.js</code>; <code>stream.test.js</code> in the browser</td></tr>
+      <tr><td class="k">a lock is a cut, not a cell rule</td><td><i>locked</i> draws <i>shadow</i>'s cells, so moving the slider flushes nothing (§2)</td><td><code>stream-core.test.js</code>: a flight locked 2 → 0 → 3 → 1 in one revision, 4 mutants; <code>stream.test.js</code>, 6 page mutants</td></tr>
+      <tr><td class="k">each tree of a forest is <code>selectChunks</code> alone</td><td><code>dist / size</code> is the same in every frame, so a universe needs nothing new for its lods (§2)</td><td><code>stream-core.test.js</code>, key for key; this page, live</td></tr>
+      <tr><td class="k">a skip must never change a frame at rest</td><td>occlusion filters what's drawn, never the cut; a cube in the grown box can't win a pixel its box didn't (§10)</td><td><code>occlusion-core.test.js</code> with a fake GPU; <code>occlusion.test.js</code> and <code>occlusionSelftest</code>, byte for byte</td></tr>
+      <tr><td class="k">a preview lod is drawn only when all its chunks are made</td><td>the preview's "complete beats finer" (§10)</td><td><code>gizmo-core.test.js</code></td></tr>
+      <tr><td class="k">a coarse word is summed in floats and rounded once</td><td>so a cell's colour doesn't depend on the lod it's built from (§11)</td><td><code>attrs.test.js</code>: every word against the dense oracle, lods 0–3, meanDepth 0–3</td></tr>
+    </tbody>
+  </table>
+
+  <h3 style="margin-top:34px">Reading order for the code</h3>
   <p>Line numbers are looked up as the page loads, so they're right for the files you're serving. Click one to copy <code>file:line</code>.</p>
   <table class="dt" style="max-width:980px">
     <thead><tr><th>#</th><th>where</th><th>what to read for</th></tr></thead>
     <tbody>
       <tr><td>1</td><td><span class="ref" data-f="chunk-core.js" data-q="---- addressing"></span></td><td>A chunk at lod <i>l</i> is a node at level <i>l</i> + 6: <code>nodeAt</code>, <code>chunkNode</code>, and the world smaller than a chunk.</td></tr>
       <tr><td>2</td><td><span class="ref" data-f="dag-core.js" data-q="export function createCounts"></span> <span class="ref" data-f="dag-core.js" data-q="export function isFull"></span></td><td>The one word per node every rule needs, and the exact full test past level 17.</td></tr>
-      <tr><td>3</td><td><span class="ref" data-f="stream-core.js" data-q="---- 1. the cut"></span></td><td><code>selectChunks</code>: the heap, the cap, minLod, the one-lod proof.</td></tr>
+      <tr><td>3</td><td><span class="ref" data-f="stream-core.js" data-q="---- 1. the cut"></span> <span class="ref" data-f="stream-core.js" data-q="export const splitsAt"></span></td><td><code>selectChunks</code>: the heap, the cap, minLod, the one-lod proof; <code>splitsAt</code>, the split rule with the lock.</td></tr>
       <tr><td>4</td><td><span class="ref" data-f="chunk-core.js" data-q="---- coarse cells: which ones a lod keeps"></span></td><td>The six rules, <code>TIE_RANK</code>, <code>adaptiveDepth</code> and <code>keepCount</code>; then <span class="ref" data-f="chunk-core.js" data-q="export function addShadow"></span>, <i>shadow</i>'s columns.</td></tr>
       <tr><td>5</td><td><span class="ref" data-f="chunk-core.js" data-q="function walk(ctx"></span> <span class="ref" data-f="chunk-core.js" data-q="function brick(ctx"></span></td><td>Where the walk hands a brick to the per-brick rule, and the sort.</td></tr>
       <tr><td>6</td><td><span class="ref" data-f="chunk-core.js" data-q="---- seams between lods"></span> <span class="ref" data-f="chunk-core.js" data-q="const coarseFull"></span></td><td><code>boundaryBits</code>, <code>shownMask</code>, the tail and its full test.</td></tr>
@@ -895,7 +918,10 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
       <tr><td>9</td><td><span class="ref" data-f="stream-core.js" data-q="lodRuleOf:"></span> <span class="ref" data-f="stream-viewer.html" data-q="const cellRule"></span></td><td>Where the rule is chosen per lod: the streamer's default is <i>any</i> at 0 and <i>adaptive</i> above (its tests run that); the viewer hands it <i>shadow</i> above.</td></tr>
       <tr><td>10</td><td><span class="ref" data-f="chunk-core.js" data-q="---- attributes: a shown cell's word"></span></td><td><code>cellAttr</code>, <code>meanUnder</code>, and the baked field's <code>mean</code> hook.</td></tr>
       <tr><td>11</td><td><span class="ref" data-f="job-core.js" data-q="createJobCache"></span></td><td>The fast job's per-node brick masks, which rest on §7's rule.</td></tr>
-      <tr><td>12</td><td><span class="ref" data-f="docs/coverage-findings.md" data-q="## 3. *adaptive*"></span> <span class="ref" data-f="docs/stream-plan.md" data-q="Why a full cell needs no tail record"></span></td><td>The measurements and proofs behind §4–9.</td></tr>
+      <tr><td>12</td><td><span class="ref" data-f="docs/coverage-findings.md" data-q="## 3. *adaptive*"></span> <span class="ref" data-f="docs/stream-plan.md" data-q="Why a full cell needs no tail record"></span> <span class="ref" data-f="docs/lodacne.md" data-q="## 9. Built: the shadow rule"></span></td><td>The measurements and proofs behind §4–9.</td></tr>
+      <tr><td>13</td><td><span class="ref" data-f="stream-core.js" data-q="export function selectForest"></span></td><td>A universe's cut: every instance's tree in one heap, and the forest's keys (§2).</td></tr>
+      <tr><td>14</td><td><span class="ref" data-f="occlusion-core.js" data-q="export function createOcclusion"></span></td><td>The tracker's rules: no result drawn, one query in flight, hidden asked again first (§10).</td></tr>
+      <tr><td>15</td><td><span class="ref" data-f="gizmo-core.js" data-q="export function previewPlan"></span></td><td>The preview's lod plan (§10).</td></tr>
     </tbody>
   </table>
 
@@ -903,14 +929,19 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
   <ul class="plain">
     <li><b>Edits across lods.</b> A click changes every node on its path to the root, so it reaches every lod's chunk over it. The streamer tells which entries
       are still right by their stamp, the seven node ids a job reads (<code>edit-stream-log.md</code>).</li>
-    <li><b>The ray path's lods.</b> A traced chunk is a page of deduplicated 8³ bricks under the same rules, chosen per chunk by density (the renderer explainer, §8–9).</li>
-    <li><b>Partial coverage.</b> A binary cell can only match a mean by dithering. Drawing a coarse cell part-transparent is parked with dust (<code>coverage-findings.md</code>, question 3).</li>
+    <li><b>The ray path's lods.</b> A traced chunk is a page of deduplicated 8³ bricks under the same rules, chosen per chunk by density (the renderer explainer, §8–9).
+      The viewer has drawn raster only by default since 2026-11-09 (<code>?ray=density</code> brings it back).</li>
+    <li><b>The endless lattice.</b> <code>endless:&lt;seed&gt;</code> builds worlds as the eye moves and drops the far ones. Its cut is §2's forest over whatever is built; what's new is the
+      building, not the lods (<code>universe-log.md</code>).</li>
+    <li><b>Partial coverage.</b> A binary cell can only match a mean by dithering, or block like <i>any</i> as <i>shadow</i> does. Drawing a coarse cell part-transparent is
+      parked with dust (<code>coverage-findings.md</code>, question 3); it's the way out of §8's trade.</li>
   </ul>
 </section>
 
 <footer>
   Companion pages: <a href="renderer-explainer.html">the renderer explainer</a> (the big picture), <a href="dagskits-explainer.html">DAGs and kits</a> (the store
-  the lods read). Notes on this page: <code>docs/lod-explainer.md</code>. Serve the folder (<code>npm run serve</code>); the page imports the cores unchanged.
+  the lods read), <a href="colorfields-explainer.html">colour fields</a>. Notes on this page: <code>docs/lod-explainer.md</code>; refreshed on 2026-11-28 against main at 3b02dc4
+  (<code>docs/lod-refresh-plan.md</code>). Serve the folder (<code>npm run serve</code>); the page imports the cores unchanged.
 </footer>
 
 </div>
