@@ -66,7 +66,7 @@ Each world the page edits, as the page builds it, with no edits (a few blocks or
 
 ## 5. What it doesn't do, and a question
 
-- **A saved world takes no edits.** It's baked, and `sceneField` refuses a baked parent (it has `mean`, which the scene field would have to forward) while `editedField` drops it (CLAUDE.md's note). Building on a saved world means keeping the baked parent's mean under the edits, plus an oracle in scene-field.test.js. **Q6 in open-questions §1: wanted soon, or is a save a finished world for now?**
+- ~~**A saved world takes no edits.**~~ **Built 2026-11-27** ([edit-saved-plan.md](edit-saved-plan.md), [edit-saved-log.md](edit-saved-log.md)): `sceneField` over a baked base keeps a `mean` that is the base's wherever no op touches (option A), every baked file takes edits with both tools, and the flatten samples such a field through `mean(0)` so a second save draws the second session's lod 0. Open-questions §1 Q6.
 - **Coarse lods aren't the session's.** A coarse cell of the file is the mean of the skin under it; the session's was its named field's mean of its own samples (`meanUnder`), insides included. How far the shades move hasn't been measured; the selftest compares frames only with the lod locked at 0. The seam tail of a chunk whose neighbour isn't drawn yet (buried voxels, not in the skin) takes baked-core's fallback, the mean of the nearest cell with skin.
 - **Memory.** A saved entry on the shelf holds its words (4 bytes a skin voxel) as well as its keys, and when it's shown every chunk worker gets a copy, as for any baked file. At the limit that's 256 MiB a copy.
 - **Not built, as answered:** undo across a save, referenced children, `ACTR`, ARGS, the zip container.

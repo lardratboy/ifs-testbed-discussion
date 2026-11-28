@@ -420,7 +420,14 @@ export function createBlockTable(){
   };
 }
 
-/* A world's colour field with the blocks over it. */
+/* A world's colour field with the blocks over it. The engine no longer uses it:
+   since the one log (2026-11-27) the runner, the eyedropper and the flatten all
+   colour edits through log-core's createOneTable, which is scene-core's
+   sceneField with this table folded in, and that is the field that keeps a
+   baked base's `mean` (docs/edit-saved-plan.md). It stays, four lines, because
+   colorfields-explainer.html imports it live to teach the block wrapper, which it
+   shows more plainly than the one table (plan Q5). It has no `mean`: never hand
+   it a baked base. */
 // The sample's level (chunk-core's cellAttr) goes through to the base untouched.
 export const editedField = (base, table) => (x, y, z, level) => {
   const c = table.lookup(x, y, z);

@@ -32,9 +32,10 @@
    **Every named world** (docs/gizmo-plan.md §7 step 4, docs/gizmo-log.md §10):
    sceneSelftest again with a testbed row as the parent, and with the kit as a file
    off the shelf (a view, imported into a real store at install), each held as the
-   kit is. toolSelftest() says who is refused and why: a file with baked colour,
-   with none, too large, or holding a node twice; and since 2026-11-24 drops the
-   scatter on flat ground baked in steps. 14 mutants of that wiring.
+   kit is. toolSelftest() says who is refused and why: a file with no colour, too
+   large, or holding a node twice; since 2026-11-24 it drops the scatter on flat
+   ground baked in steps; and since 2026-11-27 a file has both tools and a baked
+   file takes a drop and a block (docs/edit-saved-plan.md). 16 mutants of that wiring.
 
    **The preview's detail** (docs/gizmo-log.md §11): previewSelftest casts a child
    of eight chunks at the bake's own voxels, and counts the page's frames on a
@@ -85,6 +86,8 @@ const SAME = { raster: 0, ray: 0, settled: true };
 function holdScene(r, { baked = true, parent = 'kit' } = {}){
   assert.deepEqual(r.violations, []);
   assert.equal(r.kit.kind, 'scene', `the ${parent} has no scene log`);
+  // A file has both tools (docs/edit-saved-plan.md Q1 (a)); the kit and a row the world tool alone.
+  assert.deepEqual(r.kit.tools, parent === 'file' ? ['blocks', 'scene'] : ['scene'], `the ${parent}'s tools`);
   // The kit and a file are views made real at install; a row is built in a real store.
   if (parent !== 'row') assert.ok(r.kit.realMs >= 0, `the ${parent} has no real store`);
   assert.equal(r.kit.file, parent === 'file', `the parent should${parent === 'file' ? '' : 'n\'t'} be a world off the shelf`);
@@ -162,13 +165,20 @@ test('sceneSelftest in a file: the kit off the shelf takes worlds as the kit doe
 /* Who takes worlds, and who is told why not. */
 function holdTool(r){
   assert.equal(r.glError, 0);
-  for (const k of ['row', 'file']) assert.deepEqual({ kind: r[k].kind, why: r[k].why, button: r[k].button, picker: r[k].picker, entered: r[k].entered },
-    { kind: 'scene', why: null, button: true, picker: true, entered: true }, `a ${k} with a named colour should take worlds: ${JSON.stringify(r[k])}`);
+  // A row has worlds alone; a file both tools, opening in blocks (docs/edit-saved-plan.md Q1 (a)).
+  const both = ['blocks', 'scene'];
+  for (const [k, kind, tools] of [['row', 'scene', ['scene']], ['file', 'blocks', both], ['baked', 'blocks', both]])
+    assert.deepEqual({ kind: r[k].kind, tools: r[k].tools, why: r[k].why, button: r[k].button, picker: r[k].picker, entered: r[k].entered },
+      { kind, tools, why: null, button: true, picker: true, entered: true }, `a ${k} should take edits: ${JSON.stringify(r[k])}`);
   const f = r.file;
   assert.ok(f.real && f.sameRoot && f.sameNodes && f.realMs >= 0, `the file's store isn't its keys made real, id for id: ${JSON.stringify(f)}`);
   assert.ok(Array.isArray(f.aim) && f.dropped && f.flipped && f.grew && f.failed === 0, `a drop into the file didn't reach the frame: ${JSON.stringify(f)}`);
   assert.ok(f.undone, 'the drop undone isn\'t the file\'s root and voxels');
-  const no = { baked: /baked colour/, bare: /no colour/, twice: /holds a node twice/, bigTwice: /holds a node twice/ };
+  // A baked file (2026-11-27): a drop into it and a block on it, through the frame and back.
+  const b = r.baked;
+  assert.ok(b.real && b.sameRoot && b.toScene && Array.isArray(b.aim) && b.dropped && b.flipped && b.grew && b.failed === 0 && b.undone, `a drop into the baked file: ${JSON.stringify(b)}`);
+  assert.ok(b.toBlocks && b.placed && b.placeFlipped && b.placeGrew && b.placeFailed === 0 && b.placeUndone, `a block on the baked file: ${JSON.stringify(b)}`);
+  const no = { bare: /no colour/, twice: /holds a node twice/, bigTwice: /holds a node twice/ };
   for (const [k, why] of Object.entries(no)){
     assert.deepEqual({ kind: r[k].kind, entered: r[k].entered }, { kind: null, entered: false }, `${k} should take no worlds: ${JSON.stringify(r[k])}`);
     assert.match(r[k].why ?? '', why, `${k}: the page should know why it takes none`);
@@ -176,31 +186,32 @@ function holdTool(r){
     assert.ok(r[k].voxels > 0, `${k} should still be shown`);
   }
   // The ones a look at the shelf entry can tell have no button; the ones only the import can tell have it, and B says why.
-  assert.deepEqual([r.baked.button, r.bare.button, r.twice.button, r.bigTwice.button], [false, false, true, true]);
+  assert.deepEqual([r.bare.button, r.twice.button, r.bigTwice.button], [false, true, true]);
   assert.ok(r.twice.sameVoxels && r.bigTwice.sameVoxels, 'the file that holds a node twice should be the sphere it was');
   // Over the limit, the import waits for B (step 5): the first file's twice-held node is found then.
   assert.deepEqual({ lazy: r.twice.lazy, bigLazy: r.bigTwice.lazy, lazyAfter: r.bigTwice.lazyAfter }, { lazy: false, bigLazy: true, lazyAfter: false }, `a node twice: ${JSON.stringify(r.bigTwice)}`);
   // Views made real at B (step 5): a file over the limit, the scatter, the lattice, the caves and the math world.
-  const real = { kind: 'scene', why: null, button: true, picker: true, lazy: true, importing: true, enteredAtOnce: false, entered: true, real: true,
+  const real = { why: null, button: true, picker: true, lazy: true, importing: true, enteredAtOnce: false, entered: true, real: true,
                  sameWorld: true, sameRoot: true, streamerStore: true, kept: true, lazyAfter: false };
   for (const [k, nodes] of [['big', 1464], ['scatter', 31748], ['lattice', 3184], ['caves', 83692], ['math', 17252]]){
-    const x = r[k];
-    assert.deepEqual(Object.fromEntries(Object.keys(real).map(f => [f, x[f]])), real, `${k} made real at B: ${JSON.stringify(x)}`);
+    // The file over the limit has both tools once real, as at install; the rest worlds alone.
+    const x = r[k], want = { ...real, ...(k === 'big' ? { kind: 'blocks', tools: both } : { kind: 'scene', tools: ['scene'] }) };
+    assert.deepEqual(Object.fromEntries(Object.keys(want).map(f => [f, x[f]])), want, `${k} made real at B: ${JSON.stringify(x)}`);
     assert.equal(x.nodes, nodes, `${k}: the real store's nodes`);
     assert.ok(x.realMs >= 0, `${k}: realMs`);
   }
   for (const k of ['big', 'scatter', 'caves', 'math']){
     const x = r[k];
-    assert.ok(Array.isArray(x.aim) && x.dropped && x.flipped && x.changed && x.failed === 0 && x.undone, `a drop into ${k} made real: ${JSON.stringify(x)}`);
+    assert.ok(x.toScene && Array.isArray(x.aim) && x.dropped && x.flipped && x.changed && x.failed === 0 && x.undone, `a drop into ${k} made real: ${JSON.stringify(x)}`);
   }
-  // Flat ground: both tools as clay (onelog-plan Q1), opening in blocks; worlds alone as a file of it, at D = 20.
+  // Flat ground: both tools as clay (onelog-plan Q1), opening in blocks; both again as a file of it, at D = 20 (edit-saved-plan Q1 (a)).
   const g = r.ground;
-  assert.deepEqual({ blocks: g.blocks, clayTools: g.clayTools, kind: g.kind, why: g.why, D: g.D, sameRoot: g.sameRoot, entered: g.entered },
-    { blocks: 'blocks', clayTools: ['blocks', 'scene'], kind: 'scene', why: null, D: 20, sameRoot: true, entered: true }, `flat ground off the shelf: ${JSON.stringify(g)}`);
+  assert.deepEqual({ blocks: g.blocks, clayTools: g.clayTools, kind: g.kind, tools: g.tools, why: g.why, D: g.D, sameRoot: g.sameRoot, entered: g.entered, toScene: g.toScene },
+    { blocks: 'blocks', clayTools: both, kind: 'blocks', tools: both, why: null, D: 20, sameRoot: true, entered: true, toScene: true }, `flat ground off the shelf: ${JSON.stringify(g)}`);
   assert.ok(Array.isArray(g.aim) && g.stands && g.dropped && g.flipped && g.changed && g.failed === 0 && g.undone, `a sphere dropped on flat ground at D = 20: ${JSON.stringify(g)}`);
   // The same scatter off the shelf is a named file under the limit, made real at install.
   const sf = r.scatterFile;
-  assert.deepEqual({ kind: sf.kind, why: sf.why, entered: sf.entered, sameRoot: sf.sameRoot, sameNodes: sf.sameNodes, nodes: sf.nodes }, { kind: 'scene', why: null, entered: true, sameRoot: true, sameNodes: true, nodes: 31748 }, `the scatter off the shelf: ${JSON.stringify(sf)}`);
+  assert.deepEqual({ kind: sf.kind, tools: sf.tools, why: sf.why, entered: sf.entered, sameRoot: sf.sameRoot, sameNodes: sf.sameNodes, nodes: sf.nodes }, { kind: 'blocks', tools: both, why: null, entered: true, sameRoot: true, sameNodes: true, nodes: 31748 }, `the scatter off the shelf: ${JSON.stringify(sf)}`);
   // That scatter dropped on flat ground in steps (2026-11-24): the log and the frame
   // stand while it bakes, a second drop is refused, it lands, and one go is the same root.
   const st = r.steps, want = { started: true, baking: true, refused: true, stood: true, grewMeanwhile: true, landed: true, after: false, flipped: true, changed: true,
@@ -220,7 +231,10 @@ test('toolSelftest: rows and named files take worlds, and the scatter, lattice, 
 const TOOL_MUTANTS = [
   ['a file\'s tool over its view', 'if (same){ store = real; sceneKeys = file.keys;', 'if (same){ sceneKeys = file.keys;'],
   ['a renumbered store given the tool', 'if (same){ store = real; sceneKeys = file.keys;', 'if (true){ store = real; sceneKeys = file.keys;'],
-  ['a baked parent takes worlds', "if (e.colour.kind === 'baked') return", "if (e.colour.kind === 'never') return"],
+  // Saved worlds and imported assets take edits (docs/edit-saved-plan.md, 2026-11-27).
+  ['a baked file still refused', "  if (!e.colour) return 'a world with no colour", "  if (e.colour?.kind === 'baked') return 'a world with baked colour can\\'t take edits';\n  if (!e.colour) return 'a world with no colour"],
+  ['a file\'s tools left at worlds alone', "sceneKeys, ['blocks', 'scene'])", "sceneKeys, ['scene'])"],
+  ['a file made real at B given worlds alone', "w.file ? ['blocks', 'scene'] : ['scene']", "['scene']"],
   ['a colourless parent takes worlds', "if (!e.colour) return 'a world with no colour", "if (!e.colour) return null; if (!e) return 'a world with no colour"],
   ['a large file made real at install', 'if (!noEdit && file.keys.length / 9 > tool.importMax) lazy = true;', 'if (!noEdit && file.keys.length / 9 > Infinity) lazy = true;'],
   ['the scatter stays a view', 'specimens on hills`;\n    lazy = true;', 'specimens on hills`;\n'],

@@ -1,6 +1,6 @@
 # Editing a saved world: the discussion
 
-**Answered 2026-11-27 (§9), not yet built:** (a) every file that can be edited gets both tools; build A and look at lod 2–3; insides keep the fallback mean; the gate opens for every baked file, imported assets included; `editedField` stays for the explainer, and CLAUDE.md's note moves to `sceneField`. Q1 widens your onelog-plan Q1 answer: files now take blocks.
+**Built 2026-11-27** ([edit-saved-log.md](edit-saved-log.md), pictures and a new question there). **Answered 2026-11-27 (§9):** (a) every file that can be edited gets both tools; build A and look at lod 2–3; insides keep the fallback mean; the gate opens for every baked file, imported assets included; `editedField` stays for the explainer, and CLAUDE.md's note moves to `sceneField`. Q1 widens your onelog-plan Q1 answer: files now take blocks.
 
 *2026-11-27. Your answer to [open-questions.md](open-questions.md) §1 Q6: "I would like to be able to edit worlds that have already been edited and saved." What it takes for a baked world to take blocks and drops, read from the code as it stands at 6c01f87. Nothing is built yet: this doc has options and questions.*
 

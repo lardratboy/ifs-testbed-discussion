@@ -33,6 +33,22 @@
    Sums are of integers (counts times 8-bit channels), so the two sides
    agree word for word. The union itself is held to the bake by root id.
 
+   **A baked parent** (docs/edit-saved-plan.md §8, option A, 2026-11-27: a
+   saved world edited again). Over a base with `mean` the scene field keeps
+   one, asked at every lod, and three things hold it, on random baked
+   parents (solidBaked, D = 5 and 6) with random blocks and drops (a baked
+   child, a named one and a colourless one, at scales −1 to +1, any of the
+   48 turns, off the edges) numbered in one log, breaks leaving gaps:
+     1. §3's rule, `===`: every cell at every lod that no op touches has the
+        base's own mean, the bytes a chunk cached before the first op holds;
+     2. every cell at every lod, lod 0 included, against a dense oracle of
+        the owner rule at the cell (a block over its centre voxel, a drop
+        stamped anywhere in it, the later of the two): a block's colour, a
+        baked child's oracleMean unrounded, a named child at its cell's
+        centre, else the base's oracleMean;
+     3. every word expandChunk emits is attrOf8 of that oracle, and
+        fastChunk's bytes are expandChunk's.
+
    Then the mutants: one replaced string of scene-core.js (or chunk-core.js)
    each, written to a numbered temp file and imported, run through a smaller
    suite that must throw. A mutant whose text no longer occurs exactly once
@@ -52,8 +68,8 @@ import { createBaked } from '../baked-core.js';
 import { kitDesc, buildKit } from '../kit-core.js';
 import { rotateOcc, PROPER } from '../scatter-core.js';
 import { colourOf } from '../colours.js';
-import { editedField } from '../edit-core.js';
-import { solidBaked, pyramid, oracleMean } from './baked-worlds.js';
+import { editedField, createBlockTable } from '../edit-core.js';
+import { solidBaked, pyramid, oracleMean, mulberry } from './baked-worlds.js';
 
 const D = 8, N = 256;
 const bytesOf = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
@@ -294,10 +310,160 @@ test('the level reaches every field, and an empty scene is its base', () => {
   editedField((x, y, z, l) => { levels.push(l); return 0; }, table)(1.5, 1.5, 1.5, 3);
   assert.deepEqual(levels, [3], 'editedField passes the level to its base');
   assert.equal(scene.sceneField(S.store, S.base, []), S.base);
+  // A baked parent's scene has a mean (option A); a named one's has none, as before.
   const b = solidBaked(4, 1);
-  assert.throws(() => scene.sceneField(S.store, createBaked(b.store, b.skin, 4, b.words), S.list()), /baked parent/);
+  assert.equal(typeof scene.sceneField(S.store, createBaked(b.store, b.skin, 4, b.words), S.list()).mean, 'function');
+  assert.equal(scene.sceneField(S.store, S.base, S.list()).mean, undefined);
   assert.throws(() => scene.sceneField(S.store, null, S.list()), /parent's field/);
   assert.throws(() => scene.sceneField(S.store, S.base, [{ ...S.list()[0], D: 6 }]), /not D \+ scale/);
+});
+
+/* ---- a baked parent (docs/edit-saved-plan.md §8, option A) ---------------------- */
+const BAKED_PARENTS = new Map();
+function bakedParent(D, seed){
+  const key = `${D}|${seed}`;
+  if (BAKED_PARENTS.has(key)) return BAKED_PARENTS.get(key);
+  const N = 2 ** D, rand = mulberry(seed), par = solidBaked(D, seed), store = par.store;
+  const kb = solidBaked(4, seed + 1), kn = solidBaked(4, seed + 2), kp = solidBaked(3, seed + 3);
+  const kids = [
+    { kind: 'baked', D: 4, world: { store: kb.store, root: kb.root, D: 4, skin: kb.skin }, occ: kb.shape, src: kb, pyr: pyramid(kb.skinOcc, kb.at, 4) },
+    { kind: 'named', D: 4, world: { store: kn.store, root: kn.root, D: 4 }, occ: kn.shape },
+    { kind: 'none', D: 3, world: { store: kp.store, root: kp.root, D: 3 }, occ: kp.shape },
+  ];
+  // Ops in one log's order: blocks and drops, a break now and then (a number
+  // in the log that colours nothing).
+  const drops = [], blocks = [];
+  for (let seq = 0; seq < 18; seq++){
+    const r = rand();
+    if (r < 0.1) continue;
+    if (r < 0.55){
+      const level = [0, 0, 1, 2][Math.floor(rand() * 4)], side = N >> level;
+      blocks.push({ seq, level, X: Math.floor(rand() * side), Y: Math.floor(rand() * side), Z: Math.floor(rand() * side), colour: Math.floor(rand() * 0x1000000) });
+    } else {
+      const k = kids[Math.floor(rand() * 3)], scale = [-1, 0, 0, 1][Math.floor(rand() * 4)], R = 2 ** (k.D + scale);
+      drops.push({ seq, k, at: [0, 1, 2].map(() => Math.floor(rand() * (N + R / 2)) - R / 2), turn: Math.floor(rand() * 48), scale });
+    }
+  }
+  const placements = drops.map(o => ({ world: o.k.world, at: o.at, turn: o.turn, scale: o.scale }));
+  const T = placements.map(p => scene.prepared(store, p).id), root = scene.bakeScene(store, par.root, D, placements);
+  const skinOf = scene.importWorld(store, kids[0].world).skin, counts = createCounts(store);
+
+  // The oracle. Each drop stamped on the parent's grid, with an "any" pyramid
+  // over it; each voxel's latest block by stamping the blocks in order.
+  const stamps = drops.map(o => {
+    const st = stampLocal(o.k, o), g = new Uint8Array(N ** 3);
+    for (let z = 0; z < st.R; z++) for (let y = 0; y < st.R; y++) for (let x = 0; x < st.R; x++){
+      const X = x + o.at[0], Y = y + o.at[1], Z = z + o.at[2];
+      if (st.occ[x + st.R * (y + st.R * z)] && X >= 0 && Y >= 0 && Z >= 0 && X < N && Y < N && Z < N) g[X + N * (Y + N * Z)] = 1;
+    }
+    const pyr = [g];
+    for (let l = 1; l <= D; l++){
+      const n = N >> l, m = 2 * n, Q = pyr[l - 1], P = new Uint8Array(n ** 3);
+      for (let z = 0; z < m; z++) for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) if (Q[x + m * (y + m * z)]) P[(x >> 1) + n * ((y >> 1) + n * (z >> 1))] = 1;
+      pyr.push(P);
+    }
+    return pyr;
+  });
+  const bSeq = new Int32Array(N ** 3).fill(-1), bCol = new Int32Array(N ** 3);
+  for (const b of blocks){
+    const s = 2 ** b.level;
+    for (let z = b.Z * s; z < (b.Z + 1) * s; z++) for (let y = b.Y * s; y < (b.Y + 1) * s; y++) for (let x = b.X * s; x < (b.X + 1) * s; x++){ bSeq[x + N * (y + N * z)] = b.seq; bCol[x + N * (y + N * z)] = b.colour; }
+  }
+  const basePyr = pyramid(par.skinOcc, par.at, D);
+  // The level-l cell (X, Y, Z): who owns it, and its mean as three floats.
+  function oracle(l, X, Y, Z){
+    const side = 2 ** l, h = l ? side / 2 : 0, C = [X * side, Y * side, Z * side], v = (C[0] + h) + N * ((C[1] + h) + N * (C[2] + h)), bs = bSeq[v], n = N >> l;
+    for (let i = drops.length - 1; i >= 0; i--){
+      const p = drops[i], k = p.k;
+      if (p.seq < bs) break;
+      if (!stamps[i][l][X + n * (Y + n * Z)]) continue;
+      if (k.kind === 'none') break;
+      const lc = Math.min(k.D, Math.max(0, l - p.scale)), m = 2 ** (k.D - lc);
+      const K = C.map((c, j) => Math.min(m - 1, Math.max(0, Math.floor((2 * (c - p.at[j]) + side) / 2 ** (p.scale + 1 + lc)))));
+      const si = inverseTurn(m, p.turn)[K[0] + m * (K[1] + m * K[2])], sx = si % m, sy = Math.floor(si / m) % m, sz = Math.floor(si / (m * m));
+      if (k.kind === 'named'){ const w = gradient((sx + 0.5) * 2 ** lc, (sy + 0.5) * 2 ** lc, (sz + 0.5) * 2 ** lc, lc); return { owner: 'named', rgb: [w & 255, w >> 8 & 255, w >> 16 & 255] }; }
+      return { owner: 'baked', rgb: oracleMean(k.src.skinOcc, k.src.at, k.pyr, k.D, 6, lc, sx, sy, sz).slice(0, 3) };
+    }
+    // A colourless drop owns the cell and draws the base under it: touched all the same.
+    const touched = drops.some((p, i) => p.seq > bs && stamps[i][l][X + n * (Y + n * Z)]);
+    if (bs >= 0 && !touched){ const w = bCol[v]; return { owner: 'block', rgb: [w & 255, w >> 8 & 255, w >> 16 & 255] }; }
+    return { owner: touched ? 'none' : 'base', rgb: oracleMean(par.skinOcc, par.at, basePyr, D, 6, l, X, Y, Z).slice(0, 3) };
+  }
+  const P = { D, N, store, root, par, kids, drops, blocks, T, skinOf, counts, oracle, classes: createClasses(store, OH48) };
+  BAKED_PARENTS.set(key, P);
+  return P;
+}
+// Fresh fields every run, as theScene's (a baked field keeps its last walk).
+function bakedFields(P, M){
+  const counts = P.counts, base = createBaked(P.store, P.par.skin, P.D, P.par.words, { counts }), table = createBlockTable();
+  for (const b of P.blocks) table.add(b.level, b.X, b.Y, b.Z, b.colour, b.seq);
+  const fieldOf = k => k.kind === 'baked' ? createBaked(P.store, P.skinOf, k.D, k.src.words, { counts }) : k.kind === 'named' ? gradient : null;
+  const list = P.drops.map((o, i) => ({ T: P.T[i], D: o.k.D, at: o.at, turn: o.turn, scale: o.scale, colour: fieldOf(o.k), seq: o.seq }));
+  return { base, field: M.sceneField(P.store, base, list, table) };
+}
+const BAKED_PARENT_CASES = [[6, 7], [6, 1009], [5, 2026]];
+// 1 and 2: every cell at every level, against the base (untouched) and the oracle (all).
+function bakedCells(M, P, levels){
+  const { base, field } = bakedFields(P, M), got = new Float64Array(3), own = new Float64Array(3), kinds = {};
+  if (typeof field.mean !== 'function') throw new Error(`D = ${P.D}: the scene over a baked parent has no mean`);
+  for (const l of levels){
+    const n = P.N >> l, side = 2 ** l;
+    for (let Z = 0; Z < n; Z++) for (let Y = 0; Y < n; Y++) for (let X = 0; X < n; X++){
+      field.mean(l, X * side, Y * side, Z * side, got);
+      const o = P.oracle(l, X, Y, Z), at = `D = ${P.D} level ${l} cell ${X},${Y},${Z} (${o.owner})`;
+      if (o.owner === 'base'){
+        base.mean(l, X * side, Y * side, Z * side, own);
+        if (got[0] !== own[0] || got[1] !== own[1] || got[2] !== own[2]) throw new Error(`${at}: no op touches it, and its mean ${[...got]} isn't the base's ${[...own]}`);
+      }
+      if (got[0] !== o.rgb[0] || got[1] !== o.rgb[1] || got[2] !== o.rgb[2]) throw new Error(`${at}: mean ${[...got]}, the oracle ${o.rgb}`);
+      const k = `${l ? 'coarse' : 'lod 0'} ${o.owner}`;
+      kinds[k] = (kinds[k] ?? 0) + 1;
+    }
+  }
+  return kinds;
+}
+// 3: the words a job makes, and fastChunk's bytes.
+function bakedWords(M, C, P, cases){
+  const { field } = bakedFields(P, M), cache = createJobCache();
+  let words = 0;
+  for (const [L, rule] of cases){
+    const opts = { lodRule: rule, counts: P.counts, classes: P.classes, seams: true, colour: field };
+    for (const c of C.expandWorld(P.store, P.root, P.D, L, opts)){
+      const o = c.origin.map(v => v / c.cellSize);
+      for (let j = 0; j < c.records.length; j++){
+        const [x, y, z] = C.mortonXYZ(C.cellOf(c.records[j])), { rgb, owner } = P.oracle(L, o[0] + x, o[1] + y, o[2] + z), want = attrOf8(rgb[0], rgb[1], rgb[2]);
+        if (c.attrs[j] !== want) throw new Error(`D = ${P.D} lod ${L} ${rule}: cell ${o[0] + x},${o[1] + y},${o[2] + z} (${owner}) has ${c.attrs[j].toString(16)}, the oracle ${want.toString(16)}`);
+        words++;
+      }
+      const side = 64 * c.cellSize, at = { lod: L, cx: c.origin[0] / side, cy: c.origin[1] / side, cz: c.origin[2] / side };
+      const got = fastChunk(P.store, P.root, P.D, at, { ...opts, cache });
+      for (const k of ['records', 'attrs'])
+        if (!bytesOf(got[k]).equals(bytesOf(c[k]))) throw new Error(`D = ${P.D} lod ${L} ${rule} chunk ${at.cx},${at.cy},${at.cz}: fastChunk's ${k} differ`);
+    }
+  }
+  return words;
+}
+function bakedSuite(M, C, quick = false){
+  const P = bakedParent(...BAKED_PARENT_CASES[quick ? 2 : 0]);
+  bakedWords(M, C, P, quick ? [[0, 'any'], [2, 'shadow']] : [[0, 'any'], [1, 'any'], [2, 'shadow'], [3, 'adaptive']]);
+  bakedCells(M, P, quick ? [0, 1, 2, 3] : Array.from({ length: P.D + 1 }, (_, l) => l));
+}
+
+test('a baked parent: every cell no op touches keeps the base\'s mean, and every cell is the owner rule\'s, at every lod', () => {
+  const all = {};
+  for (const [D, seed] of BAKED_PARENT_CASES){
+    const kinds = bakedCells(scene, bakedParent(D, seed), Array.from({ length: D + 1 }, (_, l) => l));
+    for (const [k, v] of Object.entries(kinds)) all[k] = (all[k] ?? 0) + v;
+  }
+  // Every owner at lod 0 and coarser, so no branch of the mean goes unasked.
+  for (const k of ['base', 'block', 'baked', 'named', 'none']) for (const at of ['lod 0', 'coarse'])
+    assert.ok(all[`${at} ${k}`] > 20, `only ${all[`${at} ${k}`] ?? 0} ${at} cells owned by ${k}: ${JSON.stringify(all)}`);
+});
+
+test('a baked parent: every word expandChunk emits is the oracle\'s, and fastChunk\'s bytes are expandChunk\'s', () => {
+  let words = 0;
+  for (const [D, seed] of BAKED_PARENT_CASES) words += bakedWords(scene, chunk, bakedParent(D, seed), [[0, 'any'], [1, 'any'], [2, 'shadow'], [3, 'adaptive'], [1, 'shadow']]);
+  assert.ok(words > 30000, `${words} words`);
 });
 
 /* ---- the mutants ----------------------------------------------------------------- */
@@ -313,15 +479,24 @@ const MUTANTS = [
   ['scene', 'flip: dropped', 'src[c.P[i]] = c.fl[i] ? n - 1 - K : K;', 'src[c.P[i]] = K;'],
   ['scene', 'flip: read on the source axis', 'src[c.P[i]] = c.fl[i] ? n - 1 - K : K;', 'src[c.P[i]] = c.fl[c.P[i]] ? n - 1 - K : K;'],
   ['scene', 'perm: ignored', 'src[c.P[i]] = c.fl[i]', 'src[i] = c.fl[i]'],
-  ['scene', 'colourless: falls through to the placement under it', 'return c.colour ? childColour(c, l) : base(x, y, z, l);', 'if (c.colour) return childColour(c, l);'],
-  ['scene', 'named: asked at the cell\'s corner', 'return c.colour((src[0] + 0.5) * cs, (src[1] + 0.5) * cs, (src[2] + 0.5) * cs, lc);', 'return c.colour(src[0] * cs, src[1] * cs, src[2] * cs, lc);'],
+  ['scene', 'colourless: the placement under it owns', '      return c;\n    }\n    return block >= 0', '      if (c.colour) return c;\n    }\n    return block >= 0'],
+  ['scene', 'named: asked at the cell\'s corner', 'const w = c.colour((src[0] + 0.5) * cs, (src[1] + 0.5) * cs, (src[2] + 0.5) * cs, lc);', 'const w = c.colour(src[0] * cs, src[1] * cs, src[2] * cs, lc);'],
   ['scene', 'named: no level', '(src[2] + 0.5) * cs, lc);', '(src[2] + 0.5) * cs);'],
-  ['scene', 'baked: the cell index as its corner', 'c.colour.mean(lc, src[0] * cs, src[1] * cs, src[2] * cs, mean);', 'c.colour.mean(lc, src[0], src[1], src[2], mean);'],
+  ['scene', 'baked: the cell index as its corner', 'c.colour.mean(lc, src[0] * cs, src[1] * cs, src[2] * cs, out ?? mean);', 'c.colour.mean(lc, src[0], src[1], src[2], out ?? mean);'],
   ['scene', 'baked: asked at the parent\'s level', 'c.colour.mean(lc, src[0]', 'c.colour.mean(Math.min(c.D, l), src[0]'],
-  ['scene', 'base: no level', '    return base(x, y, z, l);\n  };\n}', '    return base(x, y, z);\n  };\n}'],
+  ['scene', 'base: no level', 'if (c === OWN_BASE) return base(x, y, z, l);', 'if (c === OWN_BASE) return base(x, y, z);'],
   // Both corners: bounds only too wide are a looser filter (boxHits decides),
   // so moving back the low corner alone lived, as scene-core.test's did.
   ['scene', 'bounds: not moved to `at`', 'lo: box ? box.lo.map((v, i) => v + e.at[i]) : null, hi: box ? box.hi.map((v, i) => v + e.at[i]) : null', 'lo: box ? box.lo : null, hi: box ? box.hi : null'],
+  // A baked parent (option A): caught by bakedSuite.
+  ['scene', 'mean: left off', 'if (base.mean) scene.mean =', 'if (false) scene.mean ='],
+  ['scene', 'mean: the base sampled at the centre', 'if (c === OWN_BASE || !c.colour) return base.mean(l, x, y, z, out);',
+   'if (c === OWN_BASE || !c.colour){ const w = base(x + h, y + h, z + h, l); out[0] = w & 255; out[1] = w >> 8 & 255; out[2] = w >> 16 & 255; return out; }'],
+  ['scene', 'mean: no owner asked', 'const h = 2 ** l / 2, c = ownerOf(x + h, y + h, z + h, l);', 'const h = 2 ** l / 2, c = OWN_BASE;'],
+  ['scene', 'mean: the owner asked at the corner', 'const h = 2 ** l / 2, c = ownerOf(', 'const h = 0, c = ownerOf('],
+  ['scene', 'mean: blocks ignored', 'if (c === OWN_BLOCK){ out[0]', 'if (false){ out[0]'],
+  ['scene', 'mean: a child\'s mean rounded', 'childColour(c, l, out);\n    return out;', '{ const w = childColour(c, l); out[0] = w & 255; out[1] = w >> 8 & 255; out[2] = w >> 16 & 255; }\n    return out;'],
+  ['scene', 'mean: a named child\'s channels swapped', 'if (out){ out[0] = w & 255; out[1] = w >> 8 & 255; out[2] = w >> 16 & 255; }', 'if (out){ out[0] = w >> 16 & 255; out[1] = w >> 8 & 255; out[2] = w & 255; }'],
   ['chunk', 'meanUnder: no level', 'c = colour(x + h, y + h, z + h, level);', 'c = colour(x + h, y + h, z + h);'],
 ];
 test('every mutant of the scene field is caught', async t => {
@@ -341,6 +516,7 @@ test('every mutant of the scene field is caught', async t => {
         const S = which === 'scene' ? M : scene, C = which === 'chunk' ? M : chunk;
         checkPoints(S);
         checkWords(S, C, QUICK_CASES, 'mutant');
+        bakedSuite(S, C, true);
       } catch (e){ caught = e; }
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${caught.message.slice(0, 160)}`);
