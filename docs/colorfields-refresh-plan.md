@@ -2,7 +2,7 @@
 
 Asked for on 2026-11-28: "our color-explainer.html is a little bit out of date, please [find the] missing pieces and present a plan of action to update". [colorfields-explainer.html](../colorfields-explainer.html) was written on 2026-11-10 ([colorfields-explainer.md](colorfields-explainer.md)). Since then the only change to it was 49d38bd, which reworded §1's and §9's cards and rows for the one log. Everything else that moved colour since then (the one log, editing a saved world, saving an edited world, A″, three new world kinds, universes) isn't on it.
 
-**What changed a decision:** §7 and §8 are not just incomplete, they say things that are now false. They run on the old edit and scene logs (kept only as `one-log.test.js`'s oracles), and their bullets say a baked world can't be edited, nothing can be dropped into one, and blocks and drops can't share a world. All three stopped being true between 2026-11-12 and 2026-11-27. So the refresh starts with those two sections rather than adding new ones round them. The user's choices on 2026-11-28: drop `editedField` from §7 (one sentence on why it lost) rather than show both roads, and give dungeon, city and math table rows only unless one turns out cheap to build.
+**What changed a decision:** §7 and §8 are not just incomplete, they say things that are now false. They run on the old edit and scene logs (kept only as `one-log.test.js`'s oracles), and their bullets say a baked world can't be edited, nothing can be dropped into one, and blocks and drops can't share a world. All three stopped being true between 2026-11-12 and 2026-11-27. So the refresh starts with those two sections rather than adding new ones round them. Two choices were put on 2026-11-28. On `editedField`, the plan first proposed dropping it from §7. Then the edit-saved plan's Q5 turned up: answered the day before, it keeps `editedField` as this page's teaching wrapper. So §7 shows it as the idea and runs its stage on the one log, with the two held equal live. The dungeon, the city and math were to be table rows unless cheap to build, and all three build in 10–80 ms, so they're lab worlds too.
 
 ## What's out of date
 
@@ -46,4 +46,12 @@ One branch, `feature/colorfields-refresh`, one PR.
 
 ## Progress
 
-(Filled in as the steps land.)
+All steps done 2026-11-28, on `feature/colorfields-refresh`:
+
+0. **Smoke run**: the old page ran clean (53 refs, no errors); the trap's root had moved from 1067 to 1151, so the notes' numbers were stale as expected.
+1. **§7 and §8 on the one log** (0da2745). §7: `createOneLog` + `createOneTable`, the eight words an op shown, `editedField` held to the engine's field (0 voxels apart on four slices after places, a break, an undo and a new place). §8: drop, block or break; the owner read-out is one more `sceneField` with every op coloured by its number; starts with a block and a drop over its corner (212 voxels the block's, 44 the later drop's).
+2. and 3. **§12, a baked world edited and saved** (9d23073). Option A is the real `sceneField` with a table whose `latestIn` asks the centre. A row of blocks side by side didn't show A's bug, since every 4³ cell held an odd block, and the odd one holds the centre. Spaced one to a cell, it shows. The save check first compared every word and failed on the seam tails (225 of 371). flatten-core promises lod 0's records and the skin's words, not the tails', so that's what it checks now.
+4. **Dungeon, city, math** (2a71b66): table rows and lab worlds; the city at 512³ with its slice where the buildings stand.
+5. and 6. **Tint and a flattened file** (f12e651). The flattened unedited ball is the six-bit baked file to the byte.
+7. and 8. **Rules, reading order, what's left out** (309065e): fifteen rules; log-core, `ownerOf`, flatten-core in the reading order; convert/, vdb/ and export/ named.
+9. **Numbers and notes**: [colorfields-explainer.md](colorfields-explainer.md) re-measured and rewritten, modules.md's entry, docs/README.md, the front page's thumbnail.
