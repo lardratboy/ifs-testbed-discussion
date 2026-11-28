@@ -594,7 +594,7 @@ const MUTANTS = [
   ['scene', 'field: the block always wins', 'if (c.seq < after) break;', 'if (after >= 0) break;'],
   ['scene', 'field: drops always win', 'if (c.seq < after) break;', ''],
   ['scene', 'field: a block no drop covers ignored', 'return block >= 0 ? OWN_BLOCK : OWN_BASE;', 'return OWN_BASE;'],
-  ['edit', 'lookup: the seq of no block', 'hit = best;', 'hit = 0;'],
+  ['edit', 'lookup: the seq of no block', 'hit = best;\n      return colour;\n    },\n    /* The colour of the latest', 'hit = 0;\n      return colour;\n    },\n    /* The colour of the latest'],
 ];
 test('every mutant of the one log, its follower and their field is caught', async t => {
   const FILES = { log: 'log-core.js', scene: 'scene-core.js', edit: 'edit-core.js' };
