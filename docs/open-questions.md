@@ -73,6 +73,10 @@ Related: you parked the idea of a zip container for `.vdag` (the same sections a
 
 6. **unanswered** *(new, 2026-11-27, [save-edits-log.md](save-edits-log.md) §5)* **Editing a saved world again.** A saved world is baked, and a baked world takes no blocks or drops: scene-core's `sceneField` refuses a parent with `mean`, and `editedField` drops it (CLAUDE.md's note). Building on a saved world means keeping the baked parent's mean under the edits, plus an oracle in scene-field.test.js. Wanted soon, or is a save a finished world for now?
 
+[BPT: I would like to be able to edit worlds that have already been edited and saved, let's discuss ]
+
+*Discussed in [edit-saved-plan.md](edit-saved-plan.md) (2026-11-27), nothing built: the real blocker is the chunk cache, and the fix is a `mean` on `sceneField` over a baked base that equals the base's wherever no op touches. Its five questions were answered the same day: every editable file gets both tools, option A, insides keep the fallback, every baked file opens, `editedField` stays for the explainer.*
+
 ---
 
 ## 2. Decided, not built
