@@ -593,7 +593,7 @@ const MUTANTS = [
   ['log', 'table: no blocks in the field', 'field: base => sceneField(store, base, list, places ? blocks : null),', 'field: base => sceneField(store, base, list, null),'],
   ['scene', 'field: the block always wins', 'if (c.seq < after) break;', 'if (after >= 0) break;'],
   ['scene', 'field: drops always win', 'if (c.seq < after) break;', ''],
-  ['scene', 'field: a block no drop covers ignored', 'if (block >= 0) return block;', ''],
+  ['scene', 'field: a block no drop covers ignored', 'return block >= 0 ? OWN_BLOCK : OWN_BASE;', 'return OWN_BASE;'],
   ['edit', 'lookup: the seq of no block', 'hit = best;', 'hit = 0;'],
 ];
 test('every mutant of the one log, its follower and their field is caught', async t => {

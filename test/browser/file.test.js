@@ -13,7 +13,9 @@
    skin draws in its colours, and in gamut as its plain shape; it exports to
    the same bytes), an edited world saved (savedStep: flattened, its lod-0
    chunks the workers' word for word, the file drawing the session's lod-0
-   frame byte for byte), and supersession both ways. Then the baked and saved
+   frame byte for byte; then the file edited again, its frame at every lod a
+   fresh install's of the same ops, and saved again and reopened byte for
+   byte: docs/edit-saved-plan.md), and supersession both ways. Then the baked and saved
    steps again on a page with ?workers=0, so the main-thread runner gets the
    words too, and on mutant copies of the page, each of which they must catch.
 
@@ -188,11 +190,28 @@ function savedAsserts(r){
   assert.match(s.refused.said, /can't be saved: [\d,.]+ (thousand |million )?voxels can show/);
   assert.equal(s.status, 'baked', s.dropSaid);
   assert.equal(s.openedVoxels, s.voxels);
-  assert.ok(!s.edit && /baked colour/.test(s.noEdit), `the saved world took edits, or didn't say why not: ${s.noEdit}`);
+  // It takes edits again, with both tools (docs/edit-saved-plan.md, 2026-11-27).
+  assert.deepEqual({ edit: s.edit, noEdit: s.noEdit, tools: s.tools }, { edit: true, noEdit: null, tools: ['blocks', 'scene'] }, 'the saved world should take blocks and worlds');
   assert.ok(s.converged, 'a frame never converged');
   assert.ok(s.lit > 1000, `${s.lit} pixels lit: the view missed the world`);
   assert.equal(s.differRaster, 0, 'the saved world\'s raster frame at lod 0 isn\'t the session\'s');
   assert.equal(s.differRay, 0, 'the saved world\'s ray frame at lod 0 isn\'t the session\'s');
+  // g–i: edited again over chunks cached from the baked base, against a fresh install of the same ops.
+  const a = s.again;
+  assert.ok(a, 'the saved world was never edited again');
+  assert.equal(a.ops, 5, `the second session's ops didn't all land: ${a.ops}`);
+  assert.ok(a.converged && a.reinstalled, `a frame of the second session never converged, or the file didn't reinstall: ${JSON.stringify(a)}`);
+  assert.ok(a.shown > 50 && a.lit > 1000, `the ops didn't show (${a.shown} pixels changed, ${a.lit} lit)`);
+  assert.deepEqual({ raster: a.differRaster, ray: a.differRay, raster0: a.differRaster0, ray0: a.differRay0 }, { raster: 0, ray: 0, raster0: 0, ray0: 0 },
+    'the edited saved world, its chunks cached from the base, isn\'t a fresh install of the same ops (pixels that differ: at the view\'s lods, then locked at 0)');
+  assert.ok(a.runnerChunks > 10 && a.runnerDiffer === 0, `the main-thread runner against a fresh one: ${a.runnerDiffer} of ${a.runnerChunks} chunks differ`);
+  const f2 = a.flat;
+  assert.ok(f2.chunks > 0 && f2.mains === f2.skinVoxels && f2.recordsDiffer === 0 && f2.wordsDiffer === 0, `saved again, against the workers: ${JSON.stringify(f2)}`);
+  assert.match(f2.name, /, edited, edited$/);
+  assert.deepEqual({ status: a.status, voxels: a.openedVoxels, edit: a.edit }, { status: 'baked', voxels: a.flatVoxels, edit: true }, a.dropSaid);
+  assert.ok(a.reopenedConverged, 'the second file\'s frame never converged');
+  assert.equal(a.reopenedRaster, 0, 'the second file\'s raster frame at lod 0 isn\'t the second session\'s');
+  assert.equal(a.reopenedRay, 0, 'the second file\'s ray frame at lod 0 isn\'t the second session\'s');
 }
 test('fileSelftest\'s saved edited world on the main thread (?workers=0)', { skip, timeout: 600000 }, async t => {
   const s = browser.session;
@@ -214,10 +233,13 @@ const PAGE_MUTANTS = [
    "({ root, D, colour } = file); if (colour?.kind === 'baked') colour = { ...colour, words: colour.words.slice().reverse() };"],
 ];
 /* So does the saved step: the flatten sampling the base's field without the log
-   (the blocks' and drops' colours lost), and the buttons left off with edits. */
+   (the blocks' and drops' colours lost), the buttons left off with edits, and a
+   saved world refused edits as it was before docs/edit-saved-plan.md. */
 const SAVED_MUTANTS = [
   ['the save without the one log\'s colours', "const field = table.field(colourOf(w.colour,", "const field = (b => b)(colourOf(w.colour,"],
   ['export and shelf off with edits', "(!!W.file && !edited) || busy;", "edited || busy;"],
+  // docs/edit-saved-plan.md: the saved world takes edits again.
+  ['a saved world still refused', "  if (!e.colour) return 'a world with no colour", "  if (e.colour?.kind === 'baked') return 'a world with baked colour can\\'t take edits';\n  if (!e.colour) return 'a world with no colour"],
 ];
 test('the saved step catches every mutant of the page', { skip, timeout: 600000 }, async t => {
   const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');

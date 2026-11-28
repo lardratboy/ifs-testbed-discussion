@@ -37,10 +37,23 @@
              limit on the skin, not on D: the D = 20 clay's 256 ball is a
              170,000-voxel skin, D = 20 flat ground's top alone is 2^40.
      words   the skin walked in Morton order (octant o = bit 0 x, bit 1 y,
-             bit 2 z: rank order, baked-core's), each voxel's word the
-             field at its centre at level 0, & 0xffffff: what cellAttr asks
-             at lod 0. Walked a level-BLOCK subtree at a time, with a step
-             between.
+             bit 2 z: rank order, baked-core's), each voxel's word what
+             cellAttr asks at lod 0: the field at the voxel's centre at
+             level 0, & 0xffffff, or, for a field with `mean` (a world
+             saved before, edited again: docs/edit-saved-plan.md §6), its
+             mean(0) quantized as the job does (to6) and widened back to
+             eight bits as a six-bit file is read. Walked a level-BLOCK
+             subtree at a time, with a step between.
+
+   **Why the mean road takes a word of its own.** The point road rounds to
+   eight bits (rgb8) and the job then quantizes to six; a field with `mean`
+   is quantized once, unrounded. For a skin word or a block they agree (both
+   integers), but a voxel a break exposed takes baked-core's fallback, a
+   mean of many words, and to6(2.4) is 1 where to6(round(2.4)) is 0. So the
+   word is the six-bit value the session drew, held as round(q · 255 / 63),
+   which vdag-core's six-bit writer narrows back to q and its reader widens
+   to the same: the reopened world draws the session's lod 0 again. It costs
+   nothing, the file holding six bits anyway (FLAT_BITS).
 
    **What it holds.** At lod 0 every voxel that shows draws the word it drew
    in the session, so a lod-0 frame of the file is the session's, byte for
@@ -51,11 +64,15 @@
    chunk whose neighbour isn't drawn: baked-core's fallback, the mean of the
    nearest enclosing cell with skin.
 
-   **What it can't do yet.** A baked world takes no edits (stream-viewer's
-   fileWhyNot: sceneField refuses a parent with `mean`), so a saved world
-   is a finished one until editedField and sceneField keep a baked mean.
+   **Saved again.** A saved world opens as a baked file, and a baked file
+   takes blocks and drops (docs/edit-saved-plan.md, built 2026-11-27): the
+   session's field is then sceneField over the baked base, which keeps a
+   `mean`, and this flattens it as it does any other. Edit, save, open,
+   edit, save: each file has its own skin and words, and coarse lods start
+   fresh from the new skin. No undo crosses a save.
    ===================================================================== */
 import { createStore, createCounts, prune, surfaceOf, EMPTY } from './dag-core.js';
+import { to6 } from './attr-core.js';
 
 /* 2^26 words, 256 MiB as a Uint32Array. The glTF assets at D = 12 were 130–230
    MB of words, shipped to the workers and drawn (glb-colour-log §1), so a
@@ -74,7 +91,7 @@ const BLOCK = 6;
    steps and returns { keys, root, skin, D, words, voxels, skinVoxels, nodes }:
    `keys` a snapshot of a fresh store holding the root and the skin, both ids
    in it. `field(x, y, z, level)` is the world's colour field as the workers
-   build it. Throws, before any word, when the skin is over `max`. */
+   build it, with its `mean` if it has one. Throws, before any word, when the skin is over `max`. */
 export function* flattenSteps(store, root, D, field, { max = FLAT_MAX } = {}){
   if (typeof field !== 'function') throw new Error('flatten: needs the world\'s colour field (a colourless world has nothing to bake)');
   yield { phase: 'prune', done: 0, total: 1 };
@@ -94,9 +111,13 @@ export function* flattenSteps(store, root, D, field, { max = FLAT_MAX } = {}){
   };
   gather(skin, D, 0, 0, 0);
   let n = 0;
+  // The six-bit value the job draws, widened as vdag-core's reader widens it (WIDEN6).
+  const mean = field.mean, acc = new Float64Array(3), wide = v => Math.round(to6(v) * 255 / 63);
+  const wordAt = mean ? (x, y, z) => (mean(0, x, y, z, acc), wide(acc[0]) | wide(acc[1]) << 8 | wide(acc[2]) << 16)
+                      : (x, y, z) => field(x + 0.5, y + 0.5, z + 0.5, 0) & 0xffffff;
   const walk = (id, level, x, y, z) => {
     if (id === EMPTY) return;
-    if (level === 0){ words[n++] = field(x + 0.5, y + 0.5, z + 0.5, 0) & 0xffffff; return; }
+    if (level === 0){ words[n++] = wordAt(x, y, z); return; }
     for (let o = 0; o < 8; o++) walk(flat.child(id, o), level - 1, 2 * x + (o & 1), 2 * y + (o >> 1 & 1), 2 * z + (o >> 2));
   };
   for (let i = 0; i < blocks.length; i += 4){

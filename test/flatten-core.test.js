@@ -23,6 +23,15 @@
      the session's store holds an undone edit's nodes too.
    - **Refusals**: a skin over `max` throws before any word is sampled (the
      field is never called), and a world with no field throws.
+   - **Saved, edited again, saved again** (docs/edit-saved-plan.md §6, §8):
+     the first file, read back at six bits, imported as itself, and edited
+     through a one log of its own (blocks, breaks under the old hole, into
+     the lump and deep into the ground, a baked and a named drop, a break
+     into the drop), its field sceneField over the baked base, with `mean`.
+     The second file draws that session's lod 0 word for word, before and
+     after six bits. The trap §6 names is asserted present: voxels the
+     breaks exposed whose point-road word (rgb8, then six bits) isn't the
+     word the job draws from the mean.
 
    Then mutants of dag-core.js's surfaceOf and of flatten-core.js (the
    one-log.test.js way: one replaced string each, written to a temp file with
@@ -38,13 +47,14 @@ import { pathToFileURL } from 'node:url';
 import * as dag from '../dag-core.js';
 import * as flat from '../flatten-core.js';
 import { createStore, createCounts, prune, storeView, EMPTY } from '../dag-core.js';
-import { expandChunk } from '../chunk-core.js';
+import { expandChunk, mortonXYZ, cellOf } from '../chunk-core.js';
 import { createOneLog, createOneTable } from '../log-core.js';
 import { PALETTE } from '../edit-core.js';
 import { PROPER } from '../scatter-core.js';
 import { buildClay, clayDesc } from '../clay-core.js';
 import { colourOf } from '../colours.js';
-import { writeVdag, readVdag } from '../vdag-core.js';
+import { writeVdag, readVdag, sixBitWords } from '../vdag-core.js';
+import { attrOf8 } from '../attr-core.js';
 import { SHAPES, fieldOf as shapeFieldOf } from '../experiments/shapes.mjs';
 import { solidBaked, mulberry } from './baked-worlds.js';
 
@@ -189,8 +199,74 @@ test('refusals: a skin over the limit before any word, and a world with no colou
   assert.equal(e.skinVoxels, 0); assert.equal(e.words.length, 0);
 });
 
+/* ---- saved, edited again, saved again (docs/edit-saved-plan.md §6, §8) ------------
+   The first file as the page holds it: written at six bits and read back (the
+   writer numbers the keys its own way, so ids are the file's, not the
+   flatten's), its keys imported into a real store id for id (the page's
+   check). Then a one log over it and the session's field as the workers
+   build it. Made once, awaited before any suite asks for it (againReady). */
+let AGAIN = null;
+const readBack = async f => (await readVdag(await writeVdag([flat.flatWorld(f, { name: 'clay, edited' })]))).worlds[0];
+async function againReady(){
+  if (AGAIN) return AGAIN;
+  const E = edited(), f1 = flat.flatten(E.store, E.root, D, E.field), w1 = await readBack(f1);
+  const store = createStore(), ids = store.importKeys(w1.keys);
+  assert.ok(ids.every((v, i) => v === i), 'the first file doesn\'t import as itself');
+  const log = createOneLog(w1.root), b = solidBaked(5, 11), t = createStore();
+  const kids = [
+    { store: b.store, root: b.root, D: 5, skin: b.skin, colour: { kind: 'baked', skin: b.skin, words: b.words }, name: 'balls' },
+    { store: t, root: t.fromField(5, fieldOfShape('torus', 5)).root, D: 5, colour: { kind: 'shape', name: 'torus', D: 5 }, name: 'torus' },
+  ];
+  assert.ok(log.erase(store, D, { level: 3, X: 4, Y: 14, Z: 20 }));                       // under the first file's hole
+  assert.ok(log.erase(store, D, { level: 2, X: 39, Y: 39, Z: 32 }));                      // into the lump's side
+  assert.ok(log.erase(store, D, { level: 4, X: 12, Y: 7, Z: 3 }));                        // deep into the ground
+  assert.ok(log.place(store, D, { level: 1, X: 64, Y: 94, Z: 64 }, PALETTE[6]));         // on top of the lump
+  assert.ok(log.drop(store, D, { world: kids[0], at: [60, 100, 60], turn: PROPER[9], scale: 0 }));   // half buried
+  assert.ok(log.drop(store, D, { world: kids[1], at: [180, 120, 180], turn: PROPER[2], scale: 0 }));
+  assert.ok(log.erase(store, D, { level: 2, X: 19, Y: 28, Z: 19 }));                      // into the baked drop
+  assert.ok(log.place(store, D, { level: 0, X: 66, Y: 140, Z: 66 }, PALETTE[2]));
+  const counts = createCounts(store), table = createOneTable(store, (c, Dc) => colourOf(c, { store, counts: createCounts(store), D: Dc }));
+  table.sync(log.delta());
+  counts.update();
+  const field = table.field(colourOf(w1.colour, { store, counts, D }));
+  return AGAIN = { store, root: log.root, counts, field, f1, w1 };
+}
+const again = () => { if (!AGAIN) throw new Error('again(): await againReady() first'); return AGAIN; };
+let SESSION2 = null;
+const session2 = () => SESSION2 ??= (() => { const A = again(); return chunks(A.store, A.root, A.counts, A.field); })();
+function againSuite(M){
+  const A = again(), f = M.flatten(A.store, A.root, D, A.field), fs = storeView({ keys: f.keys }), fc = createCounts(fs), S = session2();
+  assert.equal(f.voxels, A.counts.of(A.root));
+  assert.equal(f.skinVoxels, S.reduce((a, c) => a + c.borderStart, 0), 'the second skin against the lod-0 main records');
+  sameFrames(chunks(fs, f.root, fc, colourOf({ kind: 'baked', skin: f.skin, words: f.words }, { store: fs, counts: fc, D })), S, 'saved again');
+  return f;
+}
+test('a saved world edited and saved again draws the second session\'s lod 0, word for word', async () => {
+  const A = await againReady();
+  assert.equal(typeof A.field.mean, 'function', 'the scene over a baked world has no mean');
+  // §6's trap is here: exposed insides whose rounded point word draws another word.
+  const S = session2(), N0 = 2 ** D / 64;
+  let trap = 0;
+  S.forEach((c, i) => {
+    const o = [i % N0, Math.floor(i / N0) % N0, Math.floor(i / (N0 * N0))].map(v => 64 * v);
+    for (let j = 0; j < c.borderStart; j++){
+      const [x, y, z] = mortonXYZ(cellOf(c.records[j])), w = A.field(o[0] + x + 0.5, o[1] + y + 0.5, o[2] + z + 0.5, 0);
+      if (attrOf8(w & 255, w >> 8 & 255, w >> 16 & 255) !== c.attrs[j]) trap++;
+    }
+  });
+  assert.ok(trap > 20, `only ${trap} voxels where the point road's word isn't the job's: the trap isn't tested`);
+  againSuite(flat);
+});
+test('and so does the second file, read back from six bits', async () => {
+  const A = await againReady();
+  // The first file came back with the words a six-bit file gives (vdag-core's sixBitWords).
+  same(A.w1.colour.words, sixBitWords(A.f1.words), 'the first file\'s words read back');
+  const w2 = await readBack(flat.flatten(A.store, A.root, D, A.field)), vs = storeView({ keys: w2.keys }), vc = createCounts(vs);
+  sameFrames(chunks(vs, w2.root, vc, colourOf(w2.colour, { store: vs, counts: vc, D })), session2(), 'the second file read back');
+});
+
 /* ---- mutants -------------------------------------------------------------------- */
-const SUITES = { surface: surfaceSuite, flatten: flattenSuite };
+const SUITES = { surface: surfaceSuite, flatten: flattenSuite, again: againSuite };
 const MUTANTS = [
   ['dag', 'surface: the edge counts as solid', 'return rec(D, root, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY, EMPTY);', 'const W = store.solid(D); return rec(D, root, W, W, W, W, W, W);'],
   ['dag', 'surface: +x across the wrong face', 'bx ? ch(px, o ^ 1) : ch(n, o | 1)', 'bx ? ch(px, o) : ch(n, o | 1)'],
@@ -200,6 +276,8 @@ const MUTANTS = [
   ['dag', 'surface: a voxel needs every face open', 'px && mx && py && my && pz && mz ? EMPTY : FULL', 'px || mx || py || my || pz || mz ? EMPTY : FULL'],
   ['flat', 'words: sampled at the corner', 'field(x + 0.5, y + 0.5, z + 0.5, 0)', 'field(x, y, z, 0)'],
   ['flat', 'words: y and z swapped', 'walk(flat.child(id, o), level - 1, 2 * x + (o & 1), 2 * y + (o >> 1 & 1), 2 * z + (o >> 2))', 'walk(flat.child(id, o), level - 1, 2 * x + (o & 1), 2 * y + (o >> 2), 2 * z + (o >> 1 & 1))'],
+  ['flat', 'words: the point road\'s rounded word for a field with mean', 'const mean = field.mean, acc', 'const mean = null, acc'],
+  ['flat', 'words: the mean not quantized before it\'s stored', 'wide = v => Math.round(to6(v) * 255 / 63)', 'wide = v => Math.round(v)'],
   ['flat', 'refuse: the limit ignored', 'if (skinVoxels > max) throw', 'if (false) throw'],
   ['flat', 'prune: the solid nodes kept', 'const out = prune(flat.snapshot().keys, [r, skin]);', 'const out = { keys: flat.snapshot().keys, map: { [r]: r, [skin]: skin } };'],
 ];
@@ -210,6 +288,7 @@ test('every mutant of the skin and the flatten is caught', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'flatten-mutants-'));
   // The refusal mutant is caught by the refusal test's own check, run here as a suite.
   const refusal = M => { const E = edited(); assert.throws(() => M.flatten(E.store, E.root, D, E.field, { max: 1000 }), /can't be saved/); };
+  await againReady();
   try {
     for (const [k, [which, name, from, to]] of MUTANTS.entries()){
       assert.equal(src[which].split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${FILES[which]}`);

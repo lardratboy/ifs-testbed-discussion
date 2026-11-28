@@ -15,7 +15,10 @@
    Edits come by three roads: a block log, a scene log, and the one log for
    both (log-core.js, docs/onelog-plan.md step 2). Each road has its flights
    against a twin rebuilt from scratch, "same stamp, same bytes" on every
-   chunk, one root a frame, and mutants of its tailer and runner. */
+   chunk, one root a frame, and mutants of its tailer and runner. A saved
+   world (a flattened clay, baked) takes the one log too (docs/edit-saved-plan.md
+   §8): its untouched chunks, cached from the baked base before the first op,
+   must equal any chunk built after it. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -44,6 +47,8 @@ import { prune, storeView, importSame } from '../dag-core.js';
 import { PROPER } from '../scatter-core.js';
 import { solidBaked } from './baked-worlds.js';
 import { createOneLog, createOneTable, LOG_WORDS, BLOCK } from '../log-core.js';
+import { flatten } from '../flatten-core.js';
+import { sixBitWords } from '../vdag-core.js';
 
 /* ---- worlds --------------------------------------------------------------- */
 const tb = loadTestbed(), ROWS = rowsOf(tb);
@@ -1628,7 +1633,9 @@ function sceneTwin(w){
     redo(){ live.push(redo.pop()); },
     get live(){ return live; },
     build(){
-      const store = createStore(), { keys, map } = prune(w.store.snapshot().keys, [w.root]), base = store.importKeys(keys)[map[w.root]];
+      // A saved world's base is its baked skin, pruned and imported with the root.
+      const bake = w.snap.colour?.kind === 'baked' ? w.snap.colour : null;
+      const store = createStore(), { keys, map } = prune(w.store.snapshot().keys, bake ? [w.root, bake.skin] : [w.root]), ids = store.importKeys(keys), base = ids[map[w.root]];
       const root = bakeScene(store, base, w.D, live), counts = createCounts(store), fields = new Map();
       const fieldOf = k => {
         if (!fields.has(k)) fields.set(k, k.colour === null ? null : k.colour.kind === 'baked'
@@ -1810,7 +1817,9 @@ function oneTwin(w){
     redo(){ live.push(redo.pop()); },
     get live(){ return live; },
     build(){
-      const store = createStore(), { keys, map } = prune(w.store.snapshot().keys, [w.root]), base = store.importKeys(keys)[map[w.root]];
+      // A saved world's base is its baked skin, pruned and imported with the root.
+      const bake = w.snap.colour?.kind === 'baked' ? w.snap.colour : null;
+      const store = createStore(), { keys, map } = prune(w.store.snapshot().keys, bake ? [w.root, bake.skin] : [w.root]), ids = store.importKeys(keys), base = ids[map[w.root]];
       let root = base;
       for (const op of live){
         if (op.kind === 'block'){ const { level, X, Y, Z } = op.t; root = place(store, root, w.D, level, X, Y, Z, op.colour === BREAK ? EMPTY : store.solid(level)); }
@@ -1827,7 +1836,8 @@ function oneTwin(w){
         if (op.kind === 'drop') list.push({ T: preparedChild(store, op.p).id, D: op.p.world.D, at: op.p.at, turn: op.p.turn, scale: op.p.scale, colour: fieldOf(op.p.world), seq });
         else if (op.colour !== BREAK){ const { level, X, Y, Z } = op.t; table.add(level, X, Y, Z, op.colour, seq); places++; }
       });
-      const field = sceneField(store, colourOf(w.snap.colour), list, places ? table : null);
+      const baseField = bake ? createBaked(store, ids[map[bake.skin]], w.D, bake.words, { counts }) : colourOf(w.snap.colour);
+      const field = sceneField(store, baseField, list, places ? table : null);
       const snap = worldSnapshot(store, root, w.D, { counts, colour: { kind: 'twin' } });
       return { store, root, run: createJobRunner(snap, () => field), world: createWorld(store, root, w.D) };
     },
@@ -1983,6 +1993,91 @@ test('the twin: random blocks and drops on a moving eye rest byte for byte equal
     assertSameAsTwin(st, built, eye, label);
     assert.equal(st.S.stats.failed, 0);
   }
+});
+
+/* ---- a saved world takes the one log (docs/edit-saved-plan.md §8) ----------------
+   Clay at D = 8 on its ground, flattened (flatten-core) with its six-bit words as
+   a file gives them back: a plain baked world, as the page opens a saved one.
+   The trap (plan §2.2): at the first op the runner swaps the baked base for the
+   scene field, and a chunk no op painted keeps the bytes the base made. Unless
+   the scene field keeps a `mean` that is the base's wherever no op touches, a
+   chunk built after the first op (a lod switch, a chunk scrolling in, a
+   restarted worker) is made by sampling points, and two chunks of one frame
+   average their colours by different rules. */
+let SAVED_FILE = null;
+function savedWorld(){
+  if (!SAVED_FILE){
+    const desc = clayDesc({ D: 8, lump: 64, ground: true }), { store, root } = buildClay(desc);
+    SAVED_FILE = flatten(store, root, 8, colourOf(desc));
+  }
+  const f = SAVED_FILE, store = createStore();
+  store.importKeys(f.keys);
+  return editWorld({ store, root: f.root, D: 8, colour: { kind: 'baked', skin: f.skin, words: sixBitWords(f.words), bits: 6 } });
+}
+function savedStampSuite(M){
+  const D = 8, w = savedWorld(), run = M.createJobRunner(w.snap, colourOf), twin = oneTwin(w);
+  const paint = createPaint(D), rand = seeded(2026), chunks = everyChunk(D, [0, 1, 2]), st = { setRoot(){} }, eye = [128, 220, 40];
+  const look = () => new Map(chunks.flatMap(([lod, x, y, z]) => ['records', 'page'].map(kind => {
+    const r = run({ lod, cx: x, cy: y, cz: z, lodRule: lod ? 'shadow' : 'any', kind, root: w.log.root });
+    return [`${lod}:${x},${y},${z}/${kind}`, kind === 'page' ? [r.bits, r.attr, r.attrAt] : [r.records, r.attrs]];
+  })));
+  const stamps = () => new Map(chunks.map(([lod, x, y, z]) => [`${lod}:${x},${y},${z}`, stampOf(w.store, w.log.root, D, lod, x, y, z)]));
+  let before = look(), oldStamp = stamps(), rev = 0, heldBack = 0, changed = 0, steps = 0;
+  const kinds = { place: 0, break: 0, drop: 0, undo: 0, redo: 0 };
+  // Every fourth step a 4³ break from the ground's top 16 voxels, which lays the
+  // baked world's insides open: voxels with no word, drawn by the fallback.
+  const groundBreak = () => {
+    const t = { level: 2, X: Math.floor(rand() * 64), Y: 28 + Math.floor(rand() * 4), Z: Math.floor(rand() * 64) }, c = w.erase(st, t);
+    return c ? (twin.erase(t), { kind: 'break', t, paint: c.paint }) : null;
+  };
+  for (let i = 0; i < 32; i++){
+    const k = i % 4 === 3 ? groundBreak() : randomOneOp(rand, w, twin, st, eye);
+    if (!k) continue;
+    steps++; kinds[k.kind]++; rev++;
+    for (const b of k.paint) paint.touch(b, rev);
+    run.tail(w.tailer());
+    const after = look(), newStamp = stamps();
+    for (const [lod, x, y, z] of chunks){
+      const key = `${lod}:${x},${y},${z}`, same = oldStamp.get(key).every((v, j) => v === newStamp.get(key)[j]) && paint.revOf(lod, x, y, z) < rev;
+      for (const kind of ['records', 'page']){
+        const a = before.get(`${key}/${kind}`), b = after.get(`${key}/${kind}`);
+        const equal = a.every((v, j) => v.length === b[j].length && v.every((u, m) => u === b[j][m]));
+        if (same){ heldBack++; assert.ok(equal, `step ${i} (${k.kind}): ${key} ${kind} has the same stamp and different bytes`); }
+        else if (!equal) changed++;
+      }
+    }
+    before = after; oldStamp = newStamp;
+  }
+  assert.ok(steps > 14 && kinds.place > 3 && kinds.break > 3 && kinds.drop > 3, `only ${steps} steps took: ${JSON.stringify(kinds)}`);
+  assert.ok(heldBack > 500, `only ${heldBack} chunks were held back by their stamps`);
+  assert.ok(changed > 60, `only ${changed} chunks changed`);
+}
+const SAVED_MUTANTS = [
+  ['runner: the scene field handed over without its mean', 'colour = one.field(base);', 'colour = (f => f === base ? f : (x, y, z, l) => f(x, y, z, l))(one.field(base));'],
+];
+test('same stamp, same bytes on a saved world: blocks and drops over a baked base, and the mutant that drops its mean', t => roadMutants(t, savedStampSuite, SAVED_MUTANTS, 'saved'));
+
+test('the twin on a saved world: random blocks and drops on a moving eye rest byte for byte equal to the ops replayed from scratch', () => {
+  const w = savedWorld(), D = w.D, s = 2 ** D, twin = oneTwin(w), rand = seeded(73), label = 'a saved clay';
+  const eye0 = [s * 0.2, s * 0.62, s * 0.15], eye1 = [s * 0.65, s * 0.58, s * 0.4];
+  const st = w.sim.makeStreamer({ ...KEEP, publish: w.publish, kindRule: checkerKinds });
+  settle(w, st, eye0, `${label} start`);
+  const kinds = { place: 0, break: 0, drop: 0, undo: 0, redo: 0, into: 0 };
+  const click = eye => { const k = randomOneOp(rand, w, twin, st, eye); if (k){ kinds[k.kind]++; if (k.into) kinds.into++; } };
+  const path = waitThen(0, eye0, eye1, 0.1 * s);
+  const { log } = w.sim.fly({ cost: TEST_COST, streamer: st, path, frames: 900,
+                              before: (f, _, eye) => { if (f % 7 === 0) click(eye); if (f % 200 === 100){ click(eye); click(eye); } },
+                              check: frameChecker(label, { noHolesAfterTop: true }) });
+  const k = JSON.stringify(kinds);
+  assert.ok(kinds.place > 10 && kinds.break > 8 && kinds.drop > 10 && kinds.undo > 3, `${label}: ${k}`);
+  assert.ok(log[log.length - 1].flips > 20, `${label}: ${log[log.length - 1].flips} flips`);
+  const eye = path(1e9);
+  settle(w, st, eye, `${label} rest`, 1200);
+  assert.equal(w.log.root, st.S.world.root);
+  const built = twin.build();
+  assert.equal(createCounts(built.store).of(built.root), w.counts.of(w.log.root), `${label}: voxels`);
+  assertSameAsTwin(st, built, eye, label);
+  assert.equal(st.S.stats.failed, 0);
 });
 
 test('a still eye never sees two roots at once through a burst of blocks and drops, and every flip is a root the log held', () => {
