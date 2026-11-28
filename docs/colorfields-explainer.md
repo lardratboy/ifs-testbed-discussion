@@ -95,4 +95,4 @@ There's no test file, as with the other explainers. Throwaway scripts on `test/b
 
 The harness's scroll needs `scroll-behavior: auto` set first: with the page's smooth scrolling, headless Chrome never arrived and only §1 initialised.
 
-**Not checked: Safari and Firefox.** The page uses module workers (§9) and `CompressionStream` (§11, §12, through vdag-core), as the viewer does.
+**Safari: looked at, 2026-11-28.** The user swept every section of the refreshed page in Safari on the Mac, and it "seemed good at a glance". That covers what was most likely to break there: the module worker (§9) and `CompressionStream` (§11, §12, through vdag-core), both of which the viewer uses too. It was a look, not every control driven, which only the headless runs did. **Firefox: not checked.**
