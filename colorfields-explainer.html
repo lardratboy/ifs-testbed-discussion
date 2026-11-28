@@ -222,8 +222,9 @@ footer a{color:var(--mid)}
     <li><a href="#s9" data-nav="s9">9 Threads</a></li>
     <li><a href="#s10" data-nav="s10">10 GPU</a></li>
     <li><a href="#s11" data-nav="s11">11 Files</a></li>
-    <li><a href="#s12" data-nav="s12">12 Cost</a></li>
-    <li><a href="#s13" data-nav="s13">13 Read</a></li>
+    <li><a href="#s12" data-nav="s12">12 Saved</a></li>
+    <li><a href="#s13" data-nav="s13">13 Cost</a></li>
+    <li><a href="#s14" data-nav="s14">14 Read</a></li>
   </ol>
 </nav>
 
@@ -887,7 +888,79 @@ footer a{color:var(--mid)}
 
 <!-- ============================ 12 ============================ -->
 <section id="s12">
-  <div class="shead"><span class="snum">12</span><h2>What colour costs</h2></div>
+  <div class="shead"><span class="snum">12</span><h2>A baked world, edited and saved</h2></div>
+
+  <p>Until 2026-11-27 a baked world couldn't be edited: a file opened as a view. Two things were in the way, and both are on this page already. §6: a baked
+  field is only right through its <code>mean</code>, because a point reads one voxel and an inside voxel has no word. §7: a chunk cached before an edit is
+  kept if its stamp and colour revision say nothing moved. Put together, the second asks something hard of the first. <b>A chunk no op painted keeps the
+  bytes the base made before the first op</b>, so every chunk made after it (a lod switch, a chunk scrolling in, a restarted worker) has to make those same
+  bytes. The scene field over a baked base keeps a <code>mean</code>, and it's held to one rule, <code>===</code>
+  (<span class="ref" data-f="scene-core.js" data-q="**A baked parent: the field keeps a `mean`**"></span>):</p>
+  <pre class="code"><span class="c">// for every cell no op touches, at every lod, the scene's mean is the base's mean</span>
+scene.<span class="k">mean</span> = (l, x, y, z, out) =&gt; {
+  <span class="k">const</span> c = ownerOf(<span class="c">/* the cell's centre */</span>, l, <span class="c">/* whole: */</span> <span class="k">true</span>);
+  <span class="k">if</span> (c === OWN_BLOCK) <span class="k">return</span> the block's colour;
+  <span class="k">if</span> (c === OWN_BASE || !c.colour) <span class="k">return</span> base.<span class="k">mean</span>(l, x, y, z, out);   <span class="c">// the base's own, untouched</span>
+  <span class="k">return</span> the child's colour for this cell;
+};</pre>
+
+  <p>Below is a 128³ ball baked the way §6's is, a row of 2³ blocks in the air over it, and a named torus dropped into its side. The picture is what the job
+  draws: <code>cellAttr</code> for every occupied cell of the layer at the chosen lod, which for this field is its <code>mean</code>.</p>
+
+  <div class="stage">
+    <div class="ctrls">
+      <div class="cgroup"><label class="lbl">Tool</label><div class="chips" id="svTool"></div></div>
+      <div class="cgroup"><label class="lbl">Block side</label><div class="chips" id="svSide"></div></div>
+      <div class="cgroup"><label class="lbl">lod</label><div class="chips" id="svLod"></div></div>
+      <div class="cgroup"><label class="lbl">A block owns a coarse cell by</label><div class="chips" id="svRule"></div></div>
+      <div class="cgroup"><label class="lbl" for="svZ">slice z = <span class="val" id="svZV">64</span></label><input type="range" id="svZ" min="0" max="127" step="1" value="64"></div>
+      <div class="cgroup"><label class="lbl">The world</label><div class="chips"><button id="svUndo">undo</button><button id="svSave">save it</button><button id="svOpen">open the file, edit again</button><button id="svReset">start over</button></div></div>
+    </div>
+    <div class="twoL">
+      <div>
+        <canvas id="cvSv" class="paint" data-h="430" tabindex="0" aria-label="A slice of a baked ball with blocks and a drop, drawn at the chosen lod. Click to place, break or drop."></canvas>
+        <div class="read" id="rdSv"></div>
+      </div>
+      <div>
+        <h3>The chunks: does an unpainted one keep its bytes?</h3>
+        <div class="scroll" style="max-height:200px"><table class="dt" id="tbSv"><thead><tr>
+          <th>lod</th><th>chunk</th><th class="n">revision</th><th class="n">words</th><th>against the base's field</th>
+        </tr></thead><tbody></tbody></table></div>
+        <div class="mono" id="svState" style="margin-top:12px"></div>
+      </div>
+    </div>
+    <div class="verdict" id="vdSv"></div>
+  </div>
+  <p class="chipnote">Click to act at the slice. A block goes where you click, a drop centres the torus there. "Against the base's field" expands the chunk twice over
+  the same edited shape, once with the scene field and once with the base's own, and compares every word: a chunk the paint index never touched has to match exactly.</p>
+
+  <ul class="plain">
+    <li><b>A″: a block owns a coarse cell by any voxel in it</b> (2026-11-27). Option A first gave blocks the rule they have over a named world, the cell's
+      centre. Switch to "its centre" at lod 2: the three 2³ blocks on the left miss their 4³ cell's centre, no op owns the cell, and it draws the base's mean of a cell
+      that in the base is all air. That's §6's fallback, the mean of the nearest ancestor with skin: here the ball's own colour under it, so a white block vanishes into the ball (on the clay's ground it was brown, which is how it was found).
+      Over a named world the walk samples sub-cells (§5), so the blocks show anyway; over a baked one nothing samples. Drops already owned by any voxel.
+      The table answers it in one probe, <span class="ref" data-f="edit-core.js" data-q="latestIn(l, X, Y, Z){"></span>, through an index of the latest block
+      in every cell above each block, built the first time it's asked for, so named worlds never pay for it.</li>
+    <li><b>A named drop into a baked world is asked once a coarse cell.</b> Over a named parent the walk averages up to eight samples of the child (§5); here
+      the scene's <code>mean</code> asks the child at the cell's centre. So the torus's bands come out saturated and jumpy at lod 3. Blending the samples
+      instead (A′) is written down and not built, kept for if the edges bother (<code>edit-saved-log.md</code> §3).</li>
+    <li><b>Saving flattens.</b> <span class="ref" data-f="flatten-core.js" data-q="export function* flattenSteps"></span> keeps what the world draws at lod 0
+      and forgets how it was made: the edited shape, pruned into a fresh store, and a word for every voxel with an empty face neighbour, each the word the job
+      drew there. Over a field with <code>mean</code> it's that mean made six bits once, as the job does. Six bits a channel (<code>FLAT_BITS</code>), because
+      every lod-0 word fits in them and the file is smaller.</li>
+    <li><b>No undo crosses a save.</b> The file is a plain baked world: open it and the log starts at op 0 over the new base. Coarse lods start fresh too:
+      a coarse cell of the file is the mean of its new skin, where the session's was the base's mean or an op's colour. What the save holds is lod 0: every record,
+      and the word of every voxel of the skin, which the stage checks. Not the seam tail's words: a tail cell faces a neighbour chunk that isn't drawn, the file
+      has no skin under it, and it takes baked-core's fallback (<span class="ref" data-f="flatten-core.js" data-q="**What it holds.**"></span>).</li>
+    <li><b>A save has a ceiling: the skin.</b> A word a skin voxel, as a <code>Uint32Array</code> every worker gets a copy of, so a skin over
+      <code>FLAT_MAX</code> = 2²⁶ voxels is refused before any word is made. It's a limit on what can show, not on D: D = 20 clay's ball is a 170,000-voxel skin.
+      The kit at D = 10 is 31.8M (in); at D = 12, 885M (out).</li>
+  </ul>
+</section>
+
+<!-- ============================ 13 ============================ -->
+<section id="s13">
+  <div class="shead"><span class="snum">13</span><h2>What colour costs</h2></div>
 
   <p>Since the job got faster, <b>colour is most of a coloured job</b>. The walk of the DAG is cheap now; what's left is calling the field once per lod-0
   record and up to 8 times per coarse one. The numbers below are measured, each with where it came from. Then measure this machine.</p>
@@ -927,9 +1000,9 @@ footer a{color:var(--mid)}
   sits at many positions. That's this page's first sentence again.</p>
 </section>
 
-<!-- ============================ 13 ============================ -->
-<section id="s13">
-  <div class="shead"><span class="snum">13</span><h2>The rules, and where to read</h2></div>
+<!-- ============================ 14 ============================ -->
+<section id="s14">
+  <div class="shead"><span class="snum">14</span><h2>The rules, and where to read</h2></div>
 
   <p>Each of these is a sentence in <code>CLAUDE.md</code> with a test behind it. They're the finer points in the form you'd trip over them.</p>
   <table class="dt">
@@ -1027,6 +1100,7 @@ import { createBaked, BLOCK } from './baked-core.js';
 import { createBlockTable, editedField, PALETTE, BREAK } from './edit-core.js';
 import { createOneLog, createOneTable, LOG_WORDS, BLOCK as LOG_BLOCK, DROP as LOG_DROP } from './log-core.js';
 import { sceneField } from './scene-core.js';
+import { flatten, flatWorld } from './flatten-core.js';
 import { worldSnapshot, createPaint, stampOf, MEAN_DEPTH } from './stream-core.js';
 import { pageAttrBlock, ATTR_NONE, RUN_HEAD } from './ray-core.js';
 import { writeVdag, readVdag, sixBitWords, colourPrint, PRINT_SAMPLES } from './vdag-core.js';
@@ -2089,7 +2163,174 @@ async function flRun(){
 }
 whenSeen('s11', () => { $('flRun').onclick = flRun; flRun(); });
 
-/* ============================ §12 cost =========================================
+/* ============================ §12 a baked world, edited and saved ==============
+   A 128³ ball baked as §6's is (bakeBall), imported into a fresh store id for
+   id, as the viewer imports a file it can edit; the real one log and its
+   follower over the baked field, so the field is sceneField with a `mean`
+   (option A); a createPaint index kept as setRoot keeps it. Then the real
+   flatten, writeVdag and readVdag, and the file opened as the next base.
+
+   What the page adds: "its centre" (A, before 2026-11-27) is the real
+   sceneField handed a block table whose latestIn asks the cell's centre,
+   which is what A did. The chunk table expands each chunk twice over the same
+   edited shape, with the scene field and with the base's own, and compares
+   the words: the rule a chunk the paint index never touched has to keep. */
+const SV = { D: 7, tool: 'block', side: 1, lod: 2, rule: 'any', z: 66, view: null, gen: 0, file: null };
+let BALL7 = null;
+const SV_BLOCK = PALETTE[7];
+// The torus is about y; this turn stands it about z, so its ring lies in the slice.
+const SV_RING = PROPER.find(e => applyG([0, 1, 0], e)[2] !== 0);
+function svTorus(){
+  if (SV.torus) return SV.torus;
+  const store = createStore();
+  return SV.torus = { store, root: store.fromField(5, fieldOf(SHAPES.find(s => s.name === 'torus'), 5)).root, D: 5, colour: { kind: 'shape', name: 'torus', D: 5 } };
+}
+// A base: { keys, root, colour } from the page's bake or from a file, imported id for id.
+function svOpen(src, label){
+  const store = createStore(), ids = store.importKeys(src.keys);
+  if (!ids.every((v, i) => v === i)) throw new Error('the world doesn\'t import as itself, so it would stay a view');
+  const counts = createCounts(store), base = colourOf(src.colour, { store, counts, D: SV.D });
+  Object.assign(SV, { store, counts, root0: src.root, base, label, log: createOneLog(src.root), paint: createPaint(SV.D), rev: 0, ops: [] });
+  SV.one = createOneTable(store, (d, D) => colourOf(d, { store, counts: createCounts(store), D }));
+  svSync();
+}
+function svSync(){
+  SV.one.sync(SV.log.delta(SV.one.epoch, SV.one.seen, SV.one.worldCount));
+  SV.counts.update();
+  SV.engine = SV.one.field(SV.base);
+  // A: the same list over a block table whose latestIn asks the cell's centre.
+  const ops = SV.log.ops();
+  let t = null;
+  for (let i = 0, j = 0; i < SV.log.count; i++, j += LOG_WORDS)
+    if (ops[j] === LOG_BLOCK && ops[j + 5] !== BREAK) (t ??= createBlockTable()).add(ops[j + 1], ops[j + 2], ops[j + 3], ops[j + 4], ops[j + 5], i);
+  const centre = t && { lookup: (x, y, z) => t.lookup(x, y, z), latestIn: (l, X, Y, Z) => t.lookup((X + 0.5) * 2 ** l, (Y + 0.5) * 2 ** l, (Z + 0.5) * 2 ** l), get seq(){ return t.seq; } };
+  SV.optionA = SV.one.list.length || t ? sceneField(SV.store, SV.base, SV.one.list, centre) : SV.base;
+  SV.field = SV.rule === 'any' ? SV.engine : SV.optionA;
+}
+function svAfter(r){ if (r && r.paint.length){ SV.rev++; for (const b of r.paint) SV.paint.touch(b, SV.rev); } svSync(); }
+function svStart(){
+  if (!BALL7){ const b = bakeBall(7); BALL7 = { keys: b.store.snapshot().keys, root: b.root, colour: { kind: 'baked', skin: b.skin, words: b.words } }; }
+  svOpen(BALL7, 'the ball, baked by this page');
+  SV.gen = 0; SV.file = null;
+  // A row of 2³ blocks in the air over the ball, at y 118 and z 66, one to a 4³
+  // cell of lod 2. A cell's centre (4k + 2 in voxels) is in its odd block, so the
+  // three at even X miss it and the three at odd X hold it.
+  for (const X of [26, 28, 30, 33, 35, 37]) svAfter(SV.log.place(SV.store, SV.D, { level: 1, X, Y: 59, Z: 33 }, SV_BLOCK));
+  // A named torus into the ball's side.
+  svAfter(SV.log.drop(SV.store, SV.D, { world: svTorus(), at: [84, 78, 50], turn: SV_RING, scale: 0 }));
+}
+function svDraw(){
+  const l = SV.lod, n = 2 ** (SV.D - l), zc = SV.z >> l, root = SV.log.root, f = SV.field;
+  SV.view.paint(n, (X, Y) => { const id = nodeAt(SV.store, root, SV.D, l, X, Y, zc); return id === EMPTY ? -1 : wordRGB8(cellAttr(SV.store, SV.counts, f, id, l, MEAN_DEPTH, X << l, Y << l, zc << l)); });
+  // The chunks, lods 0 and 1, each against the base's own field over the same shape.
+  const rows = [];
+  let kept = 0, keptOk = 0;
+  for (let lod = 0; lod <= SV.D - 6; lod++){
+    const side = 2 ** (SV.D - 6 - lod);
+    for (let cz = 0; cz < side; cz++) for (let cy = 0; cy < side; cy++) for (let cx = 0; cx < side; cx++){
+      const at = { lod, cx, cy, cz }, o = { counts: SV.counts, lodRule: lod ? 'shadow' : 'any', seams: true, meanDepth: MEAN_DEPTH };
+      const a = expandChunk(SV.store, root, SV.D, at, { ...o, colour: SV.engine }), b = expandChunk(SV.store, root, SV.D, at, { ...o, colour: SV.base });
+      let diff = 0;
+      for (let i = 0; i < a.attrs.length; i++) if (a.attrs[i] !== b.attrs[i]) diff++;
+      const rev = SV.paint.revOf(lod, cx, cy, cz);
+      if (!rev){ kept++; if (!diff) keptOk++; }
+      rows.push(`<tr${rev ? '' : ' class="hi"'}><td class="n">${lod}</td><td style="white-space:nowrap">(${cx}, ${cy}, ${cz})</td><td class="n">${rev}</td><td class="n">${fmt(a.attrs.length)}</td><td>` +
+        (rev ? `painted: ${diff ? `${fmt(diff)} word${diff === 1 ? '' : 's'} differ, so it's remade` : 'painted, though no word moved'}` : diff ? `<span class="bad">✗ ${fmt(diff)} differ</span>` : '<span class="ok">✓</span> every word the base\'s') + `</td></tr>`);
+    }
+  }
+  $('tbSv').tBodies[0].innerHTML = rows.join('');
+  const cnt = SV.log.count;
+  $('svState').innerHTML = `base: <b>${SV.label}</b> &nbsp;·&nbsp; its field has <code>mean</code> ${SV.base.mean ? '✓' : '✗'}<br>` +
+    `log: <b>${cnt}</b> op${cnt === 1 ? '' : 's'} since this base opened, root ${SV.log.root}, colour revision ${SV.rev}<br>` +
+    `the field: ${SV.engine === SV.base ? 'the base itself (no ops)' : `<code>sceneField</code> over the baked base, <code>mean</code> ${SV.engine.mean ? 'kept ✓' : '<span class="bad">lost</span>'}`}` +
+    `${SV.rule === 'any' ? '' : ' (drawn here with A\'s block rule)'}<br>` +
+    `unpainted chunks: <b>${keptOk} of ${kept}</b> keep every word ${keptOk === kept ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>'}`;
+  $('svUndo').disabled = !SV.log.canUndo;
+  $('svOpen').disabled = !SV.file;
+}
+async function svSave(){
+  $('vdSv').innerHTML = 'flattening…'; await later();
+  try {
+    const t0 = performance.now(), f = flatten(SV.store, SV.log.root, SV.D, SV.engine), ms = performance.now() - t0;
+    const bytes = await writeVdag([flatWorld(f, { name: 'ball, edited' })]), w = (await readVdag(bytes)).worlds[0];
+    // Lod 0 of the file against lod 0 of the session, every chunk, records and words; then lod 1's words.
+    const fs = createStore(), ids = fs.importKeys(w.keys), fc = createCounts(fs), ff = colourOf(w.colour, { store: fs, counts: fc, D: SV.D });
+    const same = ids.every((v, i) => v === i);
+    let l0 = 0, l0ok = 0, tail = 0, tailDiff = 0, l1 = 0, l1diff = 0;
+    for (let lod = 0; lod <= SV.D - 6; lod++){
+      const side = 2 ** (SV.D - 6 - lod);
+      for (let cz = 0; cz < side; cz++) for (let cy = 0; cy < side; cy++) for (let cx = 0; cx < side; cx++){
+        const at = { lod, cx, cy, cz }, o = { lodRule: lod ? 'shadow' : 'any', seams: true, meanDepth: MEAN_DEPTH };
+        const a = expandChunk(SV.store, SV.log.root, SV.D, at, { ...o, counts: SV.counts, colour: SV.engine }), b = expandChunk(fs, w.root, SV.D, at, { ...o, counts: fc, colour: ff });
+        const recs = a.records.length === b.records.length && a.records.every((v, i) => v === b.records[i]);
+        // Lod 0 is held for every record and every main record's word. The seam tail of a chunk
+        // whose neighbour isn't drawn is baked-core's fallback in the file (flatten-core's note).
+        let diff = 0, tdiff = 0;
+        if (recs) for (let i = 0; i < a.attrs.length; i++) if (a.attrs[i] !== b.attrs[i]){ if (i < a.borderStart) diff++; else tdiff++; }
+        if (lod === 0){ l0++; if (recs && !diff) l0ok++; tail += a.attrs.length - a.borderStart; tailDiff += tdiff; } else { l1 += a.attrs.length; l1diff += diff + tdiff; }
+      }
+    }
+    SV.gen++;
+    SV.file = { keys: w.keys, root: w.root, colour: w.colour, label: `file ${SV.gen}: ${fmt(w.colour.words.length)} words at ${w.colour.bits} bits, ${kb(bytes.length)}` };
+    $('vdSv').innerHTML = `<b>Saved</b> (flatten ${ms.toFixed(0)} ms, then <code>writeVdag</code> and <code>readVdag</code> in memory): ${fmt(bytes.length)} bytes, ` +
+      `${fmt(f.voxels)} voxels, a skin of <b>${fmt(f.skinVoxels)}</b> with a word each, ${fmt(f.nodes)} nodes after the prune, colour status <b>${esc(w.colourStatus)}</b>, ${w.colour.bits} bits a channel.<br>` +
+      `Lod 0, the file against the session: <b>${l0ok} of ${l0}</b> chunks the same records, and the same word for every voxel of the skin ${l0ok === l0 ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>'}. ` +
+      (tailDiff ? `The seam tails' words aren't held: ${fmt(tailDiff)} of ${fmt(tail)} differ, cells the file has no skin under, so they take the fallback. `
+                : `The seam tails' words aren't held, though here all ${fmt(tail)} came out the same. `) +
+      (l1diff ? `Lod 1: ${fmt(l1diff)} of ${fmt(l1)} words differ, because the file's coarse cells are the means of its own skin, not the session's.`
+              : `Lod 1: all ${fmt(l1)} words the same, since nothing was edited since the base opened.`) +
+      (same ? '' : ' <span class="bad">The file doesn\'t import as itself.</span>') + ` Press <b>open the file, edit again</b> to make it the base.`;
+  } catch (e){ $('vdSv').innerHTML = `<span class="bad">Refused:</span> ${esc(e.message)}`; }
+  svDraw();
+}
+function initSaved(){
+  SV.view = sliceView($('cvSv'));
+  svStart();
+  chipRow($('svTool'), [['block', 'block'], ['break', 'break'], ['drop', 'drop a torus']], t => { SV.tool = t; }, SV.tool);
+  chipRow($('svSide'), [0, 1, 2, 3].map(l => [l, `${2 ** l}³`]), l => { SV.side = l; }, SV.side);
+  chipRow($('svLod'), [0, 1, 2, 3].map(l => [l, String(l)]), l => { SV.lod = l; svDraw(); }, SV.lod);
+  chipRow($('svRule'), [['any', 'any voxel (A″, the engine)'], ['centre', 'its centre (A)']], r => { SV.rule = r; svSync(); svDraw(); }, SV.rule);
+  slider('svZ', v => { SV.z = v; svDraw(); });
+  $('svZ').value = SV.z; $('svZV').textContent = SV.z;
+  $('cvSv').addEventListener('click', ev => {
+    const c = SV.view.cell(ev); if (!c) return;
+    const s = 2 ** SV.lod, x = Math.floor((c[0] + 0.5) * s), y = Math.floor((c[1] + 0.5) * s), l = SV.side, T = { level: l, X: x >> l, Y: y >> l, Z: SV.z >> l };
+    let r;
+    try {
+      r = SV.tool === 'block' ? SV.log.place(SV.store, SV.D, T, SV_BLOCK) : SV.tool === 'break' ? SV.log.erase(SV.store, SV.D, T)
+        : SV.log.drop(SV.store, SV.D, { world: svTorus(), at: [x - 16, y - 16, SV.z - 16], turn: SV_RING, scale: 0 });
+    } catch (e){ $('vdSv').innerHTML = `<span class="bad">Refused:</span> ${esc(e.message)}`; return; }
+    svAfter(r);
+    $('vdSv').innerHTML = r ? `<b>Op ${SV.log.count - 1}</b>: it painted ${r.paint.length} block${r.paint.length === 1 ? '' : 's'}, colour revision ${SV.rev}. Every chunk it didn't paint still has to make the base's words: the table says.`
+      : `<b>That changed nothing</b>, so it isn't an op.`;
+    svDraw();
+  });
+  $('cvSv').addEventListener('mousemove', ev => {
+    const c = SV.view.cell(ev); if (!c) return;
+    const l = SV.lod, zc = SV.z >> l, id = nodeAt(SV.store, SV.log.root, SV.D, l, c[0], c[1], zc);
+    if (id === EMPTY){ $('rdSv').innerHTML = `<span>cell (${c[0]}, ${c[1]}, ${zc}) of lod ${l}: empty</span>`; return; }
+    const at = [c[0] << l, c[1] << l, zc << l], m = new Float64Array(3), b = new Float64Array(3);
+    SV.field.mean(l, ...at, m); SV.base.mean(l, ...at, b);
+    const same = m[0] === b[0] && m[1] === b[1] && m[2] === b[2], w = attrOf8(m[0], m[1], m[2]);
+    $('rdSv').innerHTML = `<span>cell (${c[0]}, ${c[1]}, ${zc}) of lod ${l}</span><span>the field's mean ${sw(wordRGB8(w))} (${[...m].map(v => v.toFixed(1)).join(', ')})</span>` +
+      `<span>${same ? 'the base\'s own mean, untouched' : `the base's alone ${sw(wordRGB8(attrOf8(b[0], b[1], b[2])))}`}</span>`;
+  });
+  $('svUndo').onclick = () => { const r = SV.log.undo(); svAfter(r); $('vdSv').innerHTML = r ? `<b>Undone.</b> Undo goes back as far as this base opened, and no further.` : ''; svDraw(); };
+  $('svSave').onclick = svSave;
+  $('svOpen').onclick = () => {
+    if (!SV.file) return;
+    svOpen(SV.file, SV.file.label); SV.file = null;
+    $('vdSv').innerHTML = `<b>Opened.</b> The file is the base now: a plain baked world, its field a <code>createBaked</code> over its own skin. The log starts at op 0, so nothing before the save can be undone. Edit it, and save again.`;
+    svDraw();
+  };
+  $('svReset').onclick = () => { svStart(); $('vdSv').innerHTML = ''; svDraw(); };
+  svDraw();
+  $('vdSv').innerHTML = `A row of six 2³ white blocks in the air over the ball, at lod 2, and a named torus dropped into its side. Switch the block rule to "its centre" to see what option A drew. Then save, open the file, and edit again.`;
+  redraws.push(svDraw);
+}
+whenSeen('s12', initSaved);
+
+/* ============================ §13 cost =========================================
    The job itself (job-core's fastChunk, what a worker runs) on every chunk of a
    lab world, without colour and at three mean depths. One run, main thread. */
 const CT = { key: 'terrain', busy: false };
@@ -2119,9 +2360,9 @@ async function ctRun(){
     `"µs a word" is the added time over the records made, so it folds in up to 8 field calls a coarse word. One run: the small numbers are noisy.`;
   $('ctRun').disabled = false; CT.busy = false;
 }
-whenSeen('s12', () => { chipRow($('ctWorld'), LAB_KEYS, key => { CT.key = key; }, CT.key); $('ctRun').onclick = ctRun; });
+whenSeen('s13', () => { chipRow($('ctWorld'), LAB_KEYS, key => { CT.key = key; }, CT.key); $('ctRun').onclick = ctRun; });
 
-window.__colour = { lab, LAB, JR, FD, NM, MN, BK, ED, SC, TH, GP, CT, ball, seen, thRun, flRun, ctRun, edAfter, edDraw, edTrap, scDrop, scBlock, scDraw };
+window.__colour = { lab, LAB, JR, FD, NM, MN, BK, ED, SC, TH, GP, CT, ball, seen, thRun, flRun, ctRun, edAfter, edDraw, edTrap, scDrop, scBlock, scDraw, SV, svDraw, svSave };
 
 </script>
 </body>
