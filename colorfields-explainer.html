@@ -240,7 +240,7 @@ footer a{color:var(--mid)}
   <div class="hero" aria-label="Headline numbers">
     <div><div class="n">32</div><div class="l">bits a word, 18 of them colour</div></div>
     <div><div class="n">1</div><div class="l">word per shown cube</div></div>
-    <div><div class="n">7 + 1</div><div class="l">named kinds, and baked</div></div>
+    <div><div class="n">10 + 1</div><div class="l">named kinds, and baked</div></div>
     <div><div class="n">≤ 8</div><div class="l">samples a coarse word</div></div>
     <div><div class="n">≤ 126</div><div class="l">words read, a baked mean</div></div>
     <div><div class="n">7 + 1</div><div class="l">ids and a revision: a stamp</div></div>
@@ -248,13 +248,15 @@ footer a{color:var(--mid)}
 
   <div class="formula"><span class="d">name    </span><span class="k">descriptor    </span>{ kind, … } in the snapshot: data, never a function          <span class="d">§4, §9</span>
 <span class="d">field   </span><span class="k">colourOf      </span>(x, y, z, level) → r | g &lt;&lt; 8 | b &lt;&lt; 16                      <span class="d">§2</span>
-<span class="d">wrap    </span><span class="k">editedField   </span>the latest block over the point, else the field              <span class="d">§7</span>
-<span class="d">        </span><span class="k">sceneField    </span>the latest dropped world solid in the cell, else the field   <span class="d">§8</span>
+<span class="d">wrap    </span><span class="k">createOneLog  </span>blocks and drops in one list, eight int32 an op             <span class="d">§7</span>
+<span class="d">        </span><span class="k">sceneField    </span>the latest op solid in the cell, else the field             <span class="d">§8</span>
+<span class="d">        </span><span class="k">scene.mean    </span>over a baked world: its own mean wherever no op owns        <span class="d">§12</span>
 <span class="d">reduce  </span><span class="k">cellAttr      </span>lod 0: one sample · coarse: the count-weighted mean          <span class="d">§5</span>
 <span class="d">        </span><span class="k">field.mean    </span>baked: the exact mean of a rank range                        <span class="d">§6</span>
 <span class="d">pack    </span><span class="k">attrOf8       </span>8-bit floats → 6 bits a channel, rounded once                <span class="d">§3</span>
 <span class="d">carry   </span><span class="k">attrs         </span>a word per record · a run per brick on the ray path          <span class="d">§10</span>
-<span class="d">decode  </span><span class="k">GLSL_ATTR     </span>attrRGB(w) / 63, then light and fog                          <span class="d">§10</span></div>
+<span class="d">decode  </span><span class="k">GLSL_ATTR     </span>attrRGB(w) / 63, then a universe's tint, light and fog      <span class="d">§10</span>
+<span class="d">save    </span><span class="k">flatten       </span>the edited world as a plain baked one, six bits             <span class="d">§12</span></div>
 </header>
 
 <!-- ============================ 1 ============================ -->
@@ -422,6 +424,9 @@ footer a{color:var(--mid)}
       <tr><td class="k">kit</td><td>the kit's own descriptor, with <code>colourLevel</code></td><td>walks the plan down to the level-<i>c</i> entry holding the point, un-turning as it goes, and returns the position in that entry's frame <span class="ref" data-f="kit-core.js" data-q="export function kitColour"></span></td><td>the plan, rebuilt from the descriptor (a few ms)</td></tr>
       <tr><td class="k">caves</td><td><code>D</code>, <code>seed</code>, <code>G</code></td><td>sea, pool water or lava if the voxel is one; the surface ramp on a column's top three voxels; rock strata elsewhere <span class="ref" data-f="cave-core.js" data-q="export function caveColour"></span></td><td>the plan, rebuilt (~0.6 s at D = 12)</td></tr>
       <tr><td class="k">clay</td><td><code>D</code>, <code>lump</code>, <code>shape</code>, <code>ground</code></td><td>ground below the centre plane (with a 16-voxel checker), clay above, a small jitter per voxel <span class="ref" data-f="clay-core.js" data-q="export function clayColour"></span></td><td>nothing</td></tr>
+      <tr><td class="k">dungeon</td><td><code>D</code>, <code>seed</code>, <code>floors</code>, and a <code>table</code>: the collapse's tile code for each 16³ cell</td><td>the tile's material at the point (wall, flagstone, step, pillar, water, lava…), tinted by floor from warm sandstone at the top to cold stone below, a small jitter a voxel <span class="ref" data-f="dungeon-core.js" data-q="export function dungeonColour"></span></td><td>the table, so a worker needn't run the collapse again</td></tr>
+      <tr><td class="k">city</td><td><code>D</code>, <code>seed</code></td><td>the material of the 8³ tile at the point, and the palette of the building it belongs to: facades, glass, roofs, rooms, roads, water <span class="ref" data-f="city-core.js" data-q="export function cityColour"></span></td><td>the plan, rebuilt (10–90 ms; a floor plan is made the first time it's read). No table: a D = 12 city is 20 million tiles</td></tr>
+      <tr><td class="k">math</td><td>the layout, and a <code>table</code>: each object's shape, size and yaw</td><td>in an object's box, the gamut of its own frame, once or <code>repeat</code> times an axis; else the hills' colour <span class="ref" data-f="math-core.js" data-q="export function mathColour"></span></td><td>the table</td></tr>
       <tr><td class="k">baked</td><td><code>skin</code>, <code>words</code>, <code>bits</code></td><td>looks the voxel's word up by its rank in the skin (§6)</td><td>the words themselves: this one is data, not a name</td></tr>
       <tr><td class="k">null</td><td>—</td><td>no field: jobs emit no words, and the viewer draws in gamut mode</td><td>—</td></tr>
     </tbody>
@@ -448,7 +453,7 @@ footer a{color:var(--mid)}
   </div>
 
   <ul class="plain">
-    <li><b>The gamut fields colour by frame, not by place.</b> Scatter, lattice and kit all return "where am I inside my own piece", un-turned. So a turned copy
+    <li><b>The gamut fields colour by frame, not by place.</b> Scatter, lattice, kit and math all return "where am I inside my own piece", un-turned. So a turned copy
       shows the same colours turned with it, and a repeated piece shows as a repeated colour. On the kit, switch <code>colourLevel</code>: at 0 every 16³ part is
       its own rainbow, at 1 every 64³ assembly is, at 2 the whole 256³ world is one. <b>The shape doesn't change</b>, only the name.</li>
     <li><b>The kit's field caches frames.</b> Walking the plan for every point made colour most of a kit job (30 ms a chunk against 6.4 without). Entries sit
@@ -1109,6 +1114,9 @@ import { clayDesc, buildClay } from './clay-core.js';
 import { latticeDesc, buildLattice } from './lattice-core.js';
 import { caveDesc, buildCaves } from './cave-core.js';
 import { PROPER } from './scatter-core.js';
+import { dungeonDesc, buildDungeon } from './dungeon-core.js';
+import { cityDesc, buildCity } from './city-core.js';
+import { mathDesc, buildMath } from './math-core.js';
 import { SHAPES, fieldOf } from './experiments/shapes.mjs';
 
 /* ---- small things ---------------------------------------------------------- */
@@ -1208,8 +1216,11 @@ fillRefs();
 
 /* ---- the lab's worlds ----------------------------------------------------------
    Small real worlds, one per kind of named field that builds in a blink: four
-   shapes, a kit, a lattice, the caves and clay on ground, all 256³ but the
-   lattice (128³). Each is { store, root, D, desc, counts, field }, where desc is
+   shapes, a kit, a lattice, the caves, clay on ground, a dungeon of four floors
+   and the math world, all 256³ but the lattice (128³) and the city (512³, its
+   smallest; 2026-11-28 measured it, the dungeon and math at 10–80 ms). The math
+   world is asked for objects of 32–64 at a pitch of 80, so nine stand on 256³
+   where its defaults would fit one. Each is { store, root, D, desc, counts, field }, where desc is
    the colour descriptor the viewer would put in the snapshot and field is
    colourOf(desc). The scatter world (its smallest is D = 9, a second or two) and
    the rows (they'd need sol-v4's page sliced) are described in §4 and not built:
@@ -1218,7 +1229,8 @@ fillRefs();
    The kit is asked for colourLevel 1: at D = 8 a kit has two levels, so the
    default (2) is the whole world's gamut and shows no repeats. */
 const LAB = new Map();
-const LAB_KEYS = [['terrain', 'terrain'], ['sphere', 'sphere'], ['blob', 'blob'], ['gyroid', 'gyroid'], ['kit', 'kit'], ['lattice', 'lattice'], ['caves', 'caves'], ['clay', 'clay']];
+const LAB_KEYS = [['terrain', 'terrain'], ['sphere', 'sphere'], ['blob', 'blob'], ['gyroid', 'gyroid'], ['kit', 'kit'], ['lattice', 'lattice'], ['caves', 'caves'], ['clay', 'clay'],
+  ['dungeon', 'dungeon'], ['city', 'city'], ['math', 'math']];
 function lab(key){
   if (LAB.has(key)) return LAB.get(key);
   let w;
@@ -1226,9 +1238,18 @@ function lab(key){
   else if (key === 'clay'){ const desc = clayDesc({ D: 8, lump: 64, ground: true }), c = buildClay(desc); w = { store: c.store, root: c.root, D: 8, desc }; }
   else if (key === 'caves'){ const desc = caveDesc({ D: 8, G: 48 }), c = buildCaves(desc); w = { store: c.store, root: c.root, D: 8, desc }; }
   else if (key === 'lattice'){ const d = latticeDesc({ R: 12, n: [8, 8, 8] }), l = buildLattice(d); w = { store: l.store, root: l.root, D: l.D, desc: { ...d, table: l.table } }; }
+  else if (key === 'dungeon'){ const d = dungeonDesc({ D: 8, floors: 4 }), g = buildDungeon(d); w = { store: g.store, root: g.root, D: 8, desc: { ...d, table: g.plan.codes } }; }
+  else if (key === 'city'){ const desc = cityDesc({ D: 9 }), c = buildCity(desc); w = { store: c.store, root: c.root, D: 9, desc }; }
+  else if (key === 'math'){ const d = mathDesc({ D: 8, rMin: 32, rMax: 64, pitch: 80 }), m = buildMath(d); w = { store: m.store, root: m.root, D: 8, desc: { ...d, table: m.table } }; }
   else { const shape = SHAPES.find(s => s.name === key), store = createStore(), D = 8; w = { store, root: store.fromField(D, fieldOf(shape, D)).root, D, desc: { kind: 'shape', name: key, D } }; }
   w.key = key; w.R = 2 ** w.D; w.counts = createCounts(w.store); w.field = colourOf(w.desc);
   w.solid = (x, y, z) => w.store.query(w.root, w.D, x, y, z) === 1;
+  // The city's middle can be a street. Its slice is the one with the most standing
+  // over the ground (sampled every 4 voxels), so the buildings show.
+  if (key === 'city'){
+    let best = -1;
+    for (let z = 4; z < w.R; z += 8){ let n = 0; for (let y = 16; y < w.R; y += 4) for (let x = 0; x < w.R; x += 4) n += w.solid(x, y, z); if (n > best){ best = n; w.z0 = z; } }
+  }
   LAB.set(key, w);
   return w;
 }
@@ -1327,7 +1348,7 @@ function jrSteps(){
 function initJourney(){
   JR.view = sliceView($('cvJr'));
   const z = slider('jrZ', v => { JR.z = v; jrDraw(); });
-  const pick = key => { JR.key = key; const w = lab(key); JR.z = w.R >> 1; z.set(JR.z, w.R - 1); JR.sel = null; jrDraw(); jrSteps(); };
+  const pick = key => { JR.key = key; const w = lab(key); JR.z = w.z0 ?? w.R >> 1; z.set(JR.z, w.R - 1); JR.sel = null; jrDraw(); jrSteps(); };
   chipRow($('jrWorld'), LAB_KEYS, pick, JR.key);
   $('cvJr').addEventListener('click', ev => { const c = JR.view.cell(ev); if (!c) return; JR.sel = [c[0], c[1], Math.min(JR.z, lab(JR.key).R - 1)]; jrDraw(); jrSteps(); });
   pick(JR.key);
@@ -1368,7 +1389,7 @@ function fdTime(){
 function initField(){
   FD.view = sliceView($('cvFd'));
   const z = slider('fdZ', v => { FD.z = v; fdDraw(); });
-  const pick = key => { FD.key = key; const w = lab(key); FD.z = Math.min(w.R - 1, key === 'kit' ? 40 : w.R >> 1); z.set(FD.z, w.R - 1); fdDraw(); fdTime(); };
+  const pick = key => { FD.key = key; const w = lab(key); FD.z = w.z0 ?? Math.min(w.R - 1, key === 'kit' ? 40 : w.R >> 1); z.set(FD.z, w.R - 1); fdDraw(); fdTime(); };
   chipRow($('fdWorld'), LAB_KEYS, pick, FD.key);
   chipRow($('fdMode'), [['everywhere', 'everywhere'], ['voxels', 'only on the voxels'], ['shape', 'the shape alone']], m => { FD.mode = m; fdDraw(); }, FD.mode);
   $('cvFd').addEventListener('mousemove', ev => {
@@ -1459,12 +1480,15 @@ function nmDraw(){
     : NM.key === 'lattice' ? `Each 12³ specimen is coloured by position in its own frame. The <code>table</code> holds 6 int32 a specimen (recipe, turn, corner, fingerprint): it says where the specimens are, and the field does the rest.`
     : NM.key === 'caves' ? `The caves' field rebuilds the whole plan (heights, chambers, pools) from three numbers. The plan is cached per descriptor, so only the first <code>colourOf</code> on a side pays for it.`
     : NM.key === 'clay' ? `Clay above the centre plane, ground below it, with a per-voxel jitter so a one-voxel edit can be found, and a 16-voxel checker so the ground gives a sense of scale.`
+    : NM.key === 'dungeon' ? `The table is the collapse's answer: one int32 tile code for each 16³ cell of each floor. The field reads the tile under the point and the material it has there, so the wave function collapse runs once, where the world is built, and never in a worker. A coarse cell whose centre is air takes the wall's or the rock's colour, as its tile says.`
+    : NM.key === 'city' ? `Two numbers. The field rebuilds the city's plan from them (districts, buildings, the river), and makes a building's floor plan the first time a point inside it is asked, so <code>colourOf</code> is quick and the first samples pay. No table: at D = 12 it would be 20 million tiles. This one is 512³, the city's smallest.`
+    : NM.key === 'math' ? `The table says what stands where: each object's shape, size and yaw. Inside an object's box the colour is the gamut of the object's own frame, un-turned, so a turned object keeps its colours, as the kit's parts do. Outside, the hills' own colour.`
     : `A shape's descriptor is two fields. The colour is code beside the shape in <code>experiments/shapes.mjs</code>, defined over (−1, 1)³ and scaled to the world's side by <code>colourFieldOf</code>.`;
 }
 function initNamed(){
   NM.view = sliceView($('cvNm'));
   const z = slider('nmZ', v => { NM.z = v; nmDraw(); });
-  const pick = key => { NM.key = key; const w = lab(key); NM.z = Math.min(w.R - 1, key === 'kit' ? 40 : key === 'lattice' ? 9 : w.R >> 1); z.set(NM.z, w.R - 1); nmDraw(); };
+  const pick = key => { NM.key = key; const w = lab(key); NM.z = w.z0 ?? Math.min(w.R - 1, key === 'kit' ? 40 : key === 'lattice' ? 9 : w.R >> 1); z.set(NM.z, w.R - 1); nmDraw(); };
   chipRow($('nmWorld'), LAB_KEYS, pick, NM.key);
   chipRow($('nmLevel'), [[0, '0 · parts, 16³'], [1, '1 · assemblies, 64³'], [2, '2 · the world, 256³']], l => { NM.level = l; nmDraw(); }, NM.level);
   $('cvNm').addEventListener('mousemove', ev => {
@@ -1539,7 +1563,7 @@ function mnCell(){
 function initMean(){
   MN.view = sliceView($('cvMn'));
   const z = slider('mnZ', v => { MN.z = v; mnDraw(); });
-  const reset = () => { const w = lab(MN.key), n = w.R >> Math.min(MN.lod, w.D - 2); MN.z = Math.min(MN.z, n - 1); z.set(Math.min(n - 1, n >> 1), n - 1); MN.z = z.value; MN.sel = null; mnDraw(); mnFirst(); };
+  const reset = () => { const w = lab(MN.key), n = w.R >> Math.min(MN.lod, w.D - 2); MN.z = Math.min(MN.z, n - 1); z.set(Math.min(n - 1, w.z0 !== undefined ? w.z0 >> Math.min(MN.lod, w.D - 2) : n >> 1), n - 1); MN.z = z.value; MN.sel = null; mnDraw(); mnFirst(); };
   // Start on the cell whose weighted and unweighted means differ most: a surface cell.
   const mnFirst = () => {
     const w = lab(MN.key), lod = Math.min(MN.lod, w.D - 2), n = w.R >> lod, zc = Math.min(MN.z, n - 1), cs = 2 ** lod;
