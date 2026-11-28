@@ -46,7 +46,7 @@ Eight pieces of [ifsandwhats.md §8.5 / §11](ifsandwhats.md) so far:
 
 **The LOD explainer** (2026-11-09): `lod-explainer.html`, level of detail taken apart into its five decisions (where, what, seams, when, colour), each running live on the real cores, with 2D models where a picture needs one. See [lod-explainer.md](lod-explainer.md).
 
-**The colour fields explainer** (2026-11-10): `colorfields-explainer.html`, colour followed top to bottom: a world's name for its colour (the descriptor), the field it turns into, the wrappers edits and drops put over it, `cellAttr`'s reduction to one word a cube, baked fields by rank, stamps and colour revisions, the road across threads, both paths to the GPU, and files. Each step runs live on the real cores. See [colorfields-explainer.md](colorfields-explainer.md).
+**The colour fields explainer** (2026-11-10): `colorfields-explainer.html`, colour followed top to bottom: a world's name for its colour (the descriptor), the field it turns into, the wrappers edits and drops put over it, `cellAttr`'s reduction to one word a cube, baked fields by rank, stamps and colour revisions, the road across threads, both paths to the GPU, and files. Each step runs live on the real cores. Refreshed 2026-11-28 for the one log, editing and saving baked worlds, A″, the new worlds and the universe tint ([colorfields-refresh-plan.md](colorfields-refresh-plan.md)). See [colorfields-explainer.md](colorfields-explainer.md).
 
 **The locked lod** (2026-11-20): the stream viewer's lod rule menu takes `locked`, with a slider: every chunk drawn at one lod, near or far, within max chunks; the cut's `lock` option (stream-core `splitsAt`), the cells shadow's, moved live with no reload. See [lod-locked.md](lod-locked.md).
 
