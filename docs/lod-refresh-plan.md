@@ -1,0 +1,41 @@
+# Refreshing the LOD explainer
+
+Asked for on 2026-11-28, after the colour explainer's refresh ([colorfields-refresh-plan.md](colorfields-refresh-plan.md), PR #165): "is the lod explainer out of date too?", then "yes, save the plan in docs and start". [lod-explainer.html](../lod-explainer.html) was written on 2026-11-09 (8323344, 13:15) and hasn't been touched since. Its notes are [lod-explainer.md](lod-explainer.md).
+
+**What changed a decision:** the page is out of date at its centre. The shadow rule landed ten hours after it (9eedd26, 2026-11-09 23:19) and has been the viewer's default lod rule since 2026-11-10 ([lodacne.md](lodacne.md)). So §4–§7, "five rules", leave out the rule the viewer draws with, and §2–§3 measure the cut at detail K = 2, where the viewer opens at 4. The refresh starts there, not with the newer features round the edge (the locked lod, universes, occlusion, the preview's plan). The work is planned for a fresh session: this plan and the colour refresh's are what it needs.
+
+## What's out of date
+
+**Now false.**
+
+1. **"Five rules"** (§4, §5, §6, §7, the reading order). chunk-core's `LOD_RULES` is `['any', 'majority', 'volume', 'opacity', 'adaptive', 'shadow']`, and `PER_BRICK` holds the last four. `shadow` is adaptive's count plus the brick's shadow (`addShadow`): see-through holes closed, fewer cells than `any`.
+2. **The defaults.** stream-core's `DEFAULTS.detail` is 2, but the viewer opens at `detail` 4 (`stream-viewer.html`, `params.get('detail') || 4`) with lod rule `shadow`. lod-explainer.md's "at the default K = 2 … a leaf's cell is 3–7 px" describes a setting the viewer doesn't use.
+
+**Missing.**
+
+3. **Lod acne** (2026-11-09, [lodacne.md](lodacne.md), `experiments/lod-acne.mjs`, [lodacne-results.md](lodacne-results.md)): holes at coarse lods, why adaptive makes them, how shadow closes them. Also the decisions round it: assets built solid (`--hollow` dropped), the ARGS section (not built).
+4. **The locked lod** (2026-11-20, [lod-locked.md](lod-locked.md)): a different cut, not a cell rule. stream-core's `lock` splits every chunk down to one lod, near or far, and the shadow cells are kept.
+5. **One cut over a forest** (universes, 2026-11-19, [universe-log.md](universe-log.md)): `selectChunks` over many instances, and the endless lattice.
+6. **Occlusion culling** ([occlusion.md](occlusion.md), `occlusion-core.js`): hidden chunks skipped without changing the cut; a skip must never change a frame at rest.
+7. **The placement preview's lod plan** (gizmo-core's `previewPlan`): a lod is drawn only when all its chunks are made, "complete beats finer" in a second place.
+
+**Probably stale numbers.** The ground crusts went 64 → 8 → 2 after the page (shapes.mjs `CRUST`, 2026-11-13 to 11-20), so §6's coverage measures on its ten worlds, §8's seam-cost table and §9's convergence count (444 chunks on terrain) likely moved. Not yet run.
+
+**Unchanged, as far as read:** the DAG as the pyramid, the cut by distance over size, per-brick choice and `TIE_RANK`, seams (open side, tail, full test), the cover's exact / coarser / finer / hole, a coarse cell's colour (§10).
+
+## Plan
+
+0. **Smoke run.** Every section scrolled into view headless (`test/browser/harness.js`; set `document.documentElement.style.scrollBehavior = 'auto'` first, or only §1 initialises), exceptions, console errors and unresolved `.ref`s recorded. Note today's values of the numbers lod-explainer.md quotes.
+1. **A sixth rule everywhere.** `shadow` in §4's 2D model (`rule2D`, with 2D's exponents, said to be a model), §5's curve and cases, §6's 3D comparison on its ten worlds, §7, the header and the reading order (`addShadow`).
+2. **A new section: lod acne.** Adaptive's holes against shadow on a world that shows them (§6's foam or sheet, or a small asset-like world), the holes marked, with counts of kept cells for any, adaptive and shadow. Read lodacne.md and `experiments/lod-acne.mjs` first and reuse their measure.
+3. **§2 and §3 at the viewer's defaults** (detail 4, shadow), with K = 2 kept as a chip and the reason both exist. A "locked at lod" control on the cut (`lock`), with lod-locked.md's point that it's a cut, not a cell rule.
+4. **§2: one cut over several worlds.** A small universe through `selectChunks`, if it builds in a blink; else a paragraph and a picture.
+5. **§9: occlusion and the preview's plan**, as notes beside the cover (no live occlusion: it needs GL queries the page doesn't run).
+6. **Rules and reading order**: CLAUDE.md's lod rules ("a new `lodRule` needs its formula in `ruleDownsample`, the dense oracle, a sparse case and `fastChunk`'s masks"), the locked lod, occlusion's "a skip must never change a frame at rest", with their tests.
+7. **Re-measure and write up.** lod-explainer.md refreshed, led by a two-paragraph summary of what changed; modules.md's entry; docs/README.md; the front page's thumbnail (`node test/browser/index-shots.mjs index lod-explainer`).
+
+Done as for the colour explainer: one branch (`feature/lod-refresh`, which holds this plan), a commit per step, every new stage driven headless and screenshotted, a live check wherever the page claims the engine does something. One PR, merged by the user's say-so.
+
+## Progress
+
+(Filled in as the steps land.)
