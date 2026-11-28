@@ -110,6 +110,6 @@ The tests went less simply than "with their tests and mutants". Most tests on th
 
 ## 8. Never seen on a real screen
 
-- The [lod](lod-explainer.md) and [colour-field](colorfields-explainer.md) explainers were only checked headless. A look on your Mac would tell whether they work as pages.
+- The [lod](lod-explainer.md) explainer was only checked headless. A look on your Mac would tell whether it works as a page. (The [colour-field](colorfields-explainer.md) explainer has been looked at: you swept its sections in Safari on 2026-11-28, after its refresh, and they seemed good at a glance.)
 - The gamepad's look rates are guesses until a real pad tries them ([gamepad.md](gamepad.md)).
 - `?actors=1000` has never run on your GPU (actors draw one call each; [actors-log.md](actors-log.md)).
