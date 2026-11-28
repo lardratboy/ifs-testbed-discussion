@@ -581,14 +581,18 @@ footer a{color:var(--mid)}
   <div class="shead"><span class="snum">07</span><h2>Edits: ids can't see colour</h2></div>
 
   <p>Edit mode places coloured blocks. The shape change goes into the DAG. The colour can't, so it goes into a <b>table beside the field</b>, and the field the
-  job uses becomes a wrapper (<span class="ref" data-f="edit-core.js" data-q="export const editedField"></span>):</p>
+  job uses becomes a wrapper. In four lines (<span class="ref" data-f="edit-core.js" data-q="export const editedField"></span>):</p>
   <pre class="code"><span class="k">editedField</span> = (base, table) =&gt; (x, y, z, level) =&gt; {
   <span class="k">const</span> c = table.lookup(x, y, z);          <span class="c">// the latest block over this point, or −1</span>
   <span class="k">return</span> c &gt;= 0 ? c : base(x, y, z, level);   <span class="c">// else the world's own field</span>
 };</pre>
+  <p>That's the whole idea, and the plainest way to see it. <b>The engine doesn't call it any more.</b> Since 2026-11-12 blocks and drops go into
+  <b>one log</b> (<span class="ref" data-f="log-core.js" data-q="export function createOneLog"></span>), and a worker follows it with
+  <span class="ref" data-f="log-core.js" data-q="export function createOneTable"></span>, which folds the same block table into §8's scene field.
+  Only that field keeps a baked world's <code>mean</code> (§12). For blocks alone over a named world the two are one function, and the stage checks that on every click.</p>
 
-  <p>The world below is real clay on flat ground, in a real store, with the real edit log. Click the slice to place or break. Then press
-  <b>the trap</b>, which is the reason this whole section exists.</p>
+  <p>The world below is real clay on flat ground, in a real store, with the real one log and a follower made from its deltas, as a worker's is. Click the slice
+  to place or break. Then press <b>the trap</b>, which is the reason this whole section exists.</p>
 
   <div class="stage">
     <div class="ctrls">
@@ -604,9 +608,9 @@ footer a{color:var(--mid)}
         <div class="read" id="rdEd"></div>
       </div>
       <div>
-        <h3>The log: every op, in order</h3>
+        <h3>The one log: eight int32 an op</h3>
         <div class="scroll" style="max-height:230px"><table class="dt" id="tbOps"><thead><tr>
-          <th class="n">#</th><th>op</th><th>block</th><th>colour</th><th class="n">root after</th><th>note</th>
+          <th class="n">#</th><th>op</th><th>block</th><th>colour</th><th>the eight words</th><th class="n">root after</th><th>note</th>
         </tr></thead><tbody></tbody></table></div>
         <div class="mono" id="edState" style="margin-top:12px"></div>
       </div>
@@ -624,17 +628,21 @@ footer a{color:var(--mid)}
       answers "which revision touches this chunk" without scanning the log: blocks are snapped, so a block and a chunk overlap only if one holds the other.</li>
     <li><b>Colour needs only the chunk's own revision, where ids need the neighbours'.</b> A word reads the field only inside its own chunk's box: cell centres,
       or a coarse mean's sub-cells, or a baked climb of at most 6 levels. That's the second half of the stamp rule, and every field on this page keeps it.</li>
+    <li><b>A block op is eight words because a drop is.</b> <code>BLOCK</code>, then level, X, Y, Z and the colour (or <code>BREAK</code>), then two zeros.
+      A drop (§8) needs all eight. One shape for both means a worker takes the whole log as one <code>Int32Array</code>.</li>
     <li><b>A break isn't in the table.</b> It removes voxels, and a voxel that's gone has no colour to look up. What it uncovers is the base field's colour,
-      which never moved. So a break paints nothing, and the table holds places only.</li>
+      which never moved. So a break paints nothing, and the follower keeps places only. (A voxel solid after a break was filled by a later op, which colours it.)</li>
     <li><b>A click that changes no voxel isn't an op.</b> Try placing over solid ground: nothing is logged. So a block placed over solid can't recolour it. That
       was decided (2026-11-05): recolouring is a brush's job, when there is one.</li>
-    <li><b>The latest block wins, by sequence number.</b> The table is keyed by (level, X, Y, Z) and keeps each block's place in the log. A lookup tries each
-      block size in use and takes the hit with the highest sequence. An undo can uncover an older block's colour, which can't be done in place, so <b>an undo
-      starts a new epoch</b> and a table seeing a new epoch rebuilds from op 0.</li>
-    <li><b>Epoch and count, never count alone.</b> Undo then place something else leaves the same count with a different op on the end. A worker comparing
-      counts would keep the old colour for that one block.</li>
-    <li><b>The wrapper has no <code>mean</code>.</b> So an edited baked world would lose its exact means and walk a field that has no words off the skin. No
-      baked world can be edited today (files open as views); the edited field has to keep <code>mean</code> before one can.</li>
+    <li><b>The latest block wins, by its place in the log.</b> The table is keyed by (level, X, Y, Z) and keeps each block's op number. A lookup tries each
+      block size in use and takes the hit with the highest number. <b>"Latest" counts from op 0 of the log on both sides</b>: a follower numbers each op by its
+      place in the log, never by its place in the delta it came in, or two followers fed differently would disagree on which block is newer.</li>
+    <li><b>Epoch and count, never count alone.</b> An undo can uncover an older block's colour, which can't be done in place, so <b>an undo starts a new
+      epoch</b> and a follower seeing one rebuilds from op 0. Undo then place something else leaves the same count with a different op on the end: a worker
+      comparing counts would keep the old colour for that one block.</li>
+    <li><b>Why the engine left the wrapper: it has no <code>mean</code>.</b> A baked world's field is only right through its <code>mean</code> (§6): a point
+      reads one voxel, and an inside voxel has no word. Wrapped by <code>editedField</code>, an edited baked world would be sampled at points and lose
+      its exact means. The scene field keeps the base's <code>mean</code>, so a baked world takes edits through it (§12).</li>
   </ul>
 </section>
 
@@ -653,12 +661,18 @@ footer a{color:var(--mid)}
       own grid, then go back through the turn. Turns are the 48 cube symmetries and offsets are whole voxels, so cells map to cells exactly.</li>
     <li><b>Ask the child</b>: a baked child for that cell's exact skin mean, a named child at that cell's centre. No owner: the parent's field.</li>
   </ul>
+  <p><b>Blocks share the log</b> (<span class="ref" data-f="log-core.js" data-q="**The colour rule**"></span>). A drop is an op in §7's one log, eight words like a
+  block, and a voxel takes the colour of the latest op that made it solid, whichever kind it was. So the owner is the later of two answers: the latest block over
+  the cell's centre (§7's table) and the latest placement solid in the cell (the test above). Here the tool can be a block too: drop the ball, put a block
+  through it, then drop the torus over both.</p>
 
   <div class="stage">
     <div class="ctrls">
+      <div class="cgroup"><label class="lbl">Tool</label><div class="chips" id="scTool"></div></div>
       <div class="cgroup"><label class="lbl">Child to drop</label><div class="chips" id="scChild"></div></div>
       <div class="cgroup"><label class="lbl">Turn about z</label><div class="chips" id="scTurn"></div></div>
       <div class="cgroup"><label class="lbl">Scale</label><div class="chips" id="scScale"></div></div>
+      <div class="cgroup"><label class="lbl">Block</label><div class="chips" id="scBlock"></div></div>
       <div class="cgroup"><label class="lbl" for="scLevel">sample level <span class="val" id="scLevelV">0</span></label><input type="range" id="scLevel" min="0" max="4" step="1" value="0"></div>
       <div class="cgroup"><label class="lbl">Pass the level</label><div class="chips"><button id="scPass">on</button></div></div>
       <div class="cgroup"><label class="lbl" for="scZ">slice z = <span class="val" id="scZV">64</span></label><input type="range" id="scZ" min="0" max="127" step="1" value="64"></div>
@@ -666,20 +680,20 @@ footer a{color:var(--mid)}
     </div>
     <div class="twoL">
       <div>
-        <canvas id="cvSc" class="paint" data-h="430" tabindex="0" aria-label="A slice of terrain with dropped worlds, coloured by the scene field. Click to drop the chosen child."></canvas>
+        <canvas id="cvSc" class="paint" data-h="430" tabindex="0" aria-label="A slice of terrain with dropped worlds and blocks, coloured by the scene field. Click to drop the chosen child, or place or break a block."></canvas>
         <div class="read" id="rdSc"></div>
       </div>
       <div>
-        <h3>The drops: seven int32 each</h3>
+        <h3>The one log: blocks and drops, eight int32 each</h3>
         <div class="scroll" style="max-height:230px"><table class="dt" id="tbDrops"><thead><tr>
-          <th class="n">#</th><th>child</th><th>at</th><th class="n">turn</th><th class="n">scale</th><th class="n">T</th><th class="n">paint</th><th class="n">root after</th>
+          <th class="n">#</th><th>op</th><th>at</th><th class="n">turn</th><th class="n">scale</th><th class="n">T</th><th class="n">paint</th><th class="n">root after</th>
         </tr></thead><tbody></tbody></table></div>
         <div class="mono" id="scState" style="margin-top:12px"></div>
       </div>
     </div>
     <div class="verdict" id="vdSc"></div>
   </div>
-  <p class="chipnote">Click to drop: the page centres the child's cube on the click, in the slice's plane. (The viewer's <code>dropAt</code> puts it against the face you hit,
+  <p class="chipnote">Click to drop or to place: the page centres the child's cube on the click, in the slice's plane. (The viewer's <code>dropAt</code> puts it against the face you hit,
   <code>scene-log.md</code> §4.) The picture is the field's answer for each occupied level-<i>l</i> cell of the layer, which is what the coarse walk's floor asks it.
   The slice cuts through the middle of what you drop, so it shows <b>insides the viewer never draws</b>. A baked ball's inside voxels have no word: the blocky colours in its
   middle are §6's fallback, each the mean of the nearest ancestor cell with skin. Its rim is its own words.</p>
@@ -689,20 +703,26 @@ footer a{color:var(--mid)}
       two things go wrong, both on a dropped child's rim. A cell the child only partly fills fails the owner test whenever the voxel at its centre isn't the
       child's, and takes the parent's colour for a point in air: the pale cells. And where the test does pass, a baked child answers for that one voxel, often
       an inside one with no word, where with the level it gives the exact mean of the whole child cell. This is the one field that reads the fourth argument,
-      and anything that wraps it has to pass it on (<code>editedField</code> does).</li>
+      and anything that wraps it has to pass it on.</li>
     <li><b>A drop into solid is still an op.</b> Drop a small child deep underground: the root doesn't change at all, and the drop is logged anyway, because the
       colours there are the child's now. A drop with no voxel inside the world isn't.</li>
     <li><b>A drop carries T, the child already turned and scaled, as an id in the parent's store.</b> A worker can't intern, so it can't prepare the child
       itself. The new nodes go in the same tail, ahead of the drop that names them. A baked child's words cross once per world, in the first tail after its first drop.</li>
     <li><b>Paint is bounds, never shape.</b> A drop repaints every 64-voxel block its content box touches. Over-painting only costs a redone chunk; missing a
       block would leave a wrong colour on screen.</li>
-    <li><b>The scene field has no <code>mean</code>, and refuses a parent that has one.</b> A field with <code>mean</code> is asked it at every lod, and a named
-      parent has none to give. So nothing can be dropped into a baked world yet. With no drops, it hands the parent's field back untouched: undo everything and the bytes are the parent's own.</li>
+    <li><b>Over a named parent it has no <code>mean</code>; over a baked one it keeps the parent's</b> (option A, 2026-11-27). A field with <code>mean</code> is
+      asked it at every lod, so a scene over a baked world answers a whole cell at once: the owner at the cell, and the parent's own <code>mean</code> wherever
+      no op owns it. That's what lets a saved world take edits again (§12). With no ops it hands the parent's field back untouched: undo everything and the bytes are the parent's own.</li>
     <li><b>It keeps a short list.</b> The first version tested every placement for every sample: 16 placements cost 1.5–2× a job's colour, nearly all in chunks
       no placement touches. Now it keeps the placements meeting the sample's 64-voxel block and rebuilds the list only when a sample lands in another block:
       1.15–1.5× (<code>scene-log.md</code> §2.2).</li>
-    <li><b>Blocks and drops in one world are refused.</b> "The latest op wins" would need one log ordering both. Two tables wrapped either way round would each
-      be wrong somewhere, so the runner throws instead (<code>scene-plan.md</code> §4 Q3).</li>
+    <li><b>One log, because "the latest op wins" needs one list ordering both kinds.</b> Until 2026-11-12 a world had a block log or a scene log and the
+      runner refused both, since two tables wrapped either way round would each be wrong somewhere (<code>scene-plan.md</code> §4 Q3). Now every op has one
+      number, and each placement in the field's list carries it as <code>seq</code>: the list is latest first, so the walk stops at the first placement
+      older than the block. A coarse cell keeps each kind's rule over a named parent: a block by the cell's centre, a drop by any voxel in it (§12 has the
+      baked parent's, where that difference showed).</li>
+    <li><b>The root is the ops in order.</b> A block is one <code>place</code>, a drop a <code>bakeScene</code> of that one placement onto the root so far. So
+      a drop after a break fills the hole it covers, and a break after a drop cuts the child. One undo stack takes back the latest op of either kind.</li>
   </ul>
 </section>
 
@@ -1004,8 +1024,9 @@ import { fastChunk, createJobCache } from './job-core.js';
 import { attrOf8, attrRGB, to6, rgb8, R_SHIFT, G_SHIFT, B_SHIFT } from './attr-core.js';
 import { colourOf } from './colours.js';
 import { createBaked, BLOCK } from './baked-core.js';
-import { createEditLog, createBlockTable, editedField, PALETTE, OP_WORDS, BREAK } from './edit-core.js';
-import { createSceneLog, createSceneTable, sceneField, SCENE_WORDS } from './scene-core.js';
+import { createBlockTable, editedField, PALETTE, BREAK } from './edit-core.js';
+import { createOneLog, createOneTable, LOG_WORDS, BLOCK as LOG_BLOCK, DROP as LOG_DROP } from './log-core.js';
+import { sceneField } from './scene-core.js';
 import { worldSnapshot, createPaint, stampOf, MEAN_DEPTH } from './stream-core.js';
 import { pageAttrBlock, ATTR_NONE, RUN_HEAD } from './ray-core.js';
 import { writeVdag, readVdag, sixBitWords, colourPrint, PRINT_SAMPLES } from './vdag-core.js';
@@ -1634,36 +1655,60 @@ function initBaked(){
 whenSeen('s6', initBaked);
 
 /* ============================ §7 edits ========================================
-   Real clay on ground in a real store, the real edit log and block table, and
-   editedField over clay's own field. What the page keeps itself is the colour
-   revision: stream-core's setRoot bumps one only when an op paints, and marks
-   the painted blocks in a createPaint index. ED.rev and ED.paint do the same. */
+   Real clay on ground in a real store, the real one log (log-core's
+   createOneLog) and a follower made from its deltas (createOneTable), whose
+   field is what a worker's job asks. Beside it, the page keeps editedField over
+   a block table filled from the same ops: the four-line idea the section
+   teaches, held equal to the engine's field over every solid voxel of the
+   slice after each op (blocks only, over a named base, they're one function:
+   test/one-log.test.js holds the same). What the page keeps itself is the
+   colour revision: stream-core's setRoot bumps one only when an op paints, and
+   marks the painted blocks in a createPaint index. ED.rev and ED.paint do the
+   same. */
 const ED = { z: 130, level: 3, tool: 'place', colour: PALETTE[5], view: null };
 function edNew(){
   const desc = clayDesc({ D: 8, lump: 64, ground: true }), c = buildClay(desc), base = colourOf(desc);
-  Object.assign(ED, { store: c.store, D: 8, start: c.root, base, log: createEditLog(c.root), table: createBlockTable(), paint: createPaint(8), rev: 0 });
-  ED.field = editedField(base, ED.table);
+  Object.assign(ED, { store: c.store, D: 8, start: c.root, base, log: createOneLog(c.root), paint: createPaint(8), rev: 0, agree: null });
+  ED.one = createOneTable(ED.store, (d, D) => colourOf(d, { store: ED.store, D }));
+  edAfter(null);
+}
+// The block table and editedField the section teaches, from the log's own ops.
+function edTwin(){
+  const ops = ED.log.ops(), blocks = createBlockTable();
+  for (let i = 0, j = 0; i < ED.log.count; i++, j += LOG_WORDS) if (ops[j] === LOG_BLOCK && ops[j + 5] !== BREAK) blocks.add(ops[j + 1], ops[j + 2], ops[j + 3], ops[j + 4], ops[j + 5], i);
+  return { blocks, field: editedField(ED.base, blocks) };
 }
 function edAfter(r){
-  ED.table.sync(ED.log.delta(ED.table.epoch, ED.table.seen));
+  ED.one.sync(ED.log.delta(ED.one.epoch, ED.one.seen, ED.one.worldCount));
+  ED.field = ED.one.field(ED.base);
+  ED.twin = edTwin();
   if (r && r.paint.length){ ED.rev++; for (const b of r.paint) ED.paint.touch(b, ED.rev); }
 }
 const edSolid = (x, y, z) => ED.store.query(ED.log.root, ED.D, x, y, z) === 1;
 function edDraw(){
   const z = ED.z;
-  ED.view.paint(256, (x, y) => edSolid(x, y, z) ? wordRGB8(wordOf(ED.field(x + 0.5, y + 0.5, z + 0.5, 0))) : -1);
+  let cells = 0, differ = 0;
+  ED.view.paint(256, (x, y) => {
+    if (!edSolid(x, y, z)) return -1;
+    const c = ED.field(x + 0.5, y + 0.5, z + 0.5, 0);
+    cells++; if (c !== ED.twin.field(x + 0.5, y + 0.5, z + 0.5, 0)) differ++;
+    return wordRGB8(wordOf(c));
+  });
+  ED.agree = { cells, differ };
   const ops = ED.log.ops(), n = ED.log.count, rows = [];
   for (let i = 0; i < n; i++){
-    const j = i * OP_WORDS, l = ops[j], col = ops[j + 4], root = ED.log.rootAt(i + 1);
+    const j = i * LOG_WORDS, l = ops[j + 1], col = ops[j + 5], root = ED.log.rootAt(i + 1);
     let note = root === ED.start ? '= the start' : '';
     if (!note) for (let k = 0; k < i; k++) if (ED.log.rootAt(k + 1) === root){ note = `= after op ${k + 1}`; break; }
-    rows.push(`<tr${note ? ' class="hi"' : ''}><td class="n">${i + 1}</td><td>${col === BREAK ? 'break' : 'place'}</td><td>level ${l} (${ops[j + 1]}, ${ops[j + 2]}, ${ops[j + 3]})</td>` +
-      `<td>${col === BREAK ? '—' : sw(col) + hex(col)}</td><td class="n">${root}</td><td>${note}</td></tr>`);
+    rows.push(`<tr${note ? ' class="hi"' : ''}><td class="n">${i}</td><td>${col === BREAK ? 'break' : 'place'}</td><td>level ${l} (${ops[j + 2]}, ${ops[j + 3]}, ${ops[j + 4]})</td>` +
+      `<td>${col === BREAK ? '—' : sw(col)}</td><td class="mono" style="font-size:11px;white-space:nowrap" title="${hex(col >>> 0, 8)}">${Array.from(ops.subarray(j, j + LOG_WORDS)).join(' ')}</td><td class="n">${root}</td><td>${note}</td></tr>`);
   }
-  $('tbOps').tBodies[0].innerHTML = rows.join('') || '<tr><td colspan="6" style="color:var(--dim)">No ops yet. Click the slice.</td></tr>';
+  $('tbOps').tBodies[0].innerHTML = rows.join('') || '<tr><td colspan="7" style="color:var(--dim)">No ops yet. Click the slice.</td></tr>';
+  const tick = differ ? `<span class="bad">✗ ${fmt(differ)} differ</span>` : '<span class="ok">✓</span>';
   $('edState').innerHTML =
     `root now <b>${ED.log.root}</b>${ED.log.root === ED.start ? ' (the start)' : ''} &nbsp;·&nbsp; log: <b>${n}</b> op${n === 1 ? '' : 's'}, epoch <b>${ED.log.epoch}</b>${ED.log.canRedo ? ', redo waiting' : ''}<br>` +
-    `table: <b>${ED.table.used}</b> block${ED.table.used === 1 ? '' : 's'}, sizes in use [${ED.table.sizes.map(l => 2 ** l).join(', ')}], has seen ${ED.table.seen} op${ED.table.seen === 1 ? '' : 's'} at epoch ${ED.table.epoch}<br>` +
+    `follower: has seen ${ED.one.seen} op${ED.one.seen === 1 ? '' : 's'} at epoch ${ED.one.epoch}, <b>${ED.one.places}</b> place${ED.one.places === 1 ? '' : 's'}, ${ED.twin.blocks.used} block${ED.twin.blocks.used === 1 ? '' : 's'} live, sizes [${ED.twin.blocks.sizes.map(l => 2 ** l).join(', ')}]<br>` +
+    `its field: ${ED.field === ED.base ? 'the base itself (no places)' : '<code>sceneField(store, base, [], blocks)</code>'}; <code>editedField</code> over the same ops, on the ${fmt(cells)} solid voxels of this slice: ${tick}<br>` +
     `colour revision <b>${ED.rev}</b> &nbsp;·&nbsp; store: ${fmt(ED.store.size)} nodes (ids only ever append)`;
   $('edUndo').disabled = !ED.log.canUndo; $('edRedo').disabled = !ED.log.canRedo;
 }
@@ -1671,7 +1716,7 @@ const edStamp = (cx, cy, cz) => Array.from(stampOf(ED.store, ED.log.root, ED.D, 
 function edTrap(){
   edNew();
   const T = { level: 3, X: 5, Y: 17, Z: 16 }, C = [0, 2, 2], P = [44.5, 140.5, 132.5], red = PALETTE[5], blue = PALETTE[4];
-  const snap = () => ({ root: ED.log.root, stamp: edStamp(...C), rev: ED.paint.revOf(0, ...C), colour: ED.table.lookup(...P) });
+  const snap = () => ({ root: ED.log.root, stamp: edStamp(...C), rev: ED.paint.revOf(0, ...C), colour: ED.field(...P, 0) });
   const s0 = snap();
   edAfter(ED.log.place(ED.store, ED.D, T, red)); const s1 = snap();
   edAfter(ED.log.erase(ED.store, ED.D, T)); const s2 = snap();
@@ -1681,10 +1726,10 @@ function edTrap(){
   $('vdEd').innerHTML =
     `<b>The trap</b>, on an 8³ block in the air at (40…47, 136…143, 128…135), which is in lod-0 chunk (${C.join(', ')}).<br>` +
     `start &nbsp;: root <b>${s0.root}</b>, chunk stamp [${s0.stamp.join(', ')}], colour revision ${s0.rev}<br>` +
-    `1 place ${sw(red)}: root <b>${s1.root}</b>, stamp [${s1.stamp.join(', ')}], revision <b>${s1.rev}</b>, the table says ${sw(s1.colour)}<br>` +
-    `2 break &nbsp;&nbsp;&nbsp;&nbsp;: root <b>${s2.root}</b> ${tick(s2.root === s0.root)} the start's id again; nothing painted, revision stays ${s2.rev}<br>` +
-    `3 place ${sw(blue)}: root <b>${s3.root}</b> ${tick(s3.root === s1.root)} step 1's id again, stamp [${s3.stamp.join(', ')}] ${tick(same)} the same seven ids, revision <b>${s3.rev}</b>, the table says ${sw(s3.colour)}<br>` +
-    `A chunk cached at step 1 has step 3's exact stamp. By ids alone it would be kept, and stay red. Its colour revision is ${s1.rev}, the chunk's is now ${s3.rev}: it's remade.`;
+    `0 place ${sw(red)}: root <b>${s1.root}</b>, stamp [${s1.stamp.join(', ')}], revision <b>${s1.rev}</b>, the field says ${sw(s1.colour)}<br>` +
+    `1 break &nbsp;&nbsp;&nbsp;&nbsp;: root <b>${s2.root}</b> ${tick(s2.root === s0.root)} the start's id again; nothing painted, revision stays ${s2.rev}<br>` +
+    `2 place ${sw(blue)}: root <b>${s3.root}</b> ${tick(s3.root === s1.root)} op 0's id again, stamp [${s3.stamp.join(', ')}] ${tick(same)} the same seven ids, revision <b>${s3.rev}</b>, the field says ${sw(s3.colour)}<br>` +
+    `A chunk cached after op 0 has op 2's exact stamp. By ids alone it would be kept, and stay red. Its colour revision is ${s1.rev}, the chunk's is now ${s3.rev}: it's remade.`;
   edDraw();
 }
 function initEdits(){
@@ -1707,13 +1752,13 @@ function initEdits(){
   });
   $('cvEd').addEventListener('mousemove', ev => {
     const c = ED.view.cell(ev); if (!c) return;
-    const cx = c[0] >> 6, cy = c[1] >> 6, cz = ED.z >> 6, hit = ED.table.lookup(c[0] + 0.5, c[1] + 0.5, ED.z + 0.5);
-    $('rdEd').innerHTML = `<span>voxel (${c[0]}, ${c[1]}, ${ED.z}): ${edSolid(c[0], c[1], ED.z) ? (hit >= 0 ? `<b>a block's colour</b> ${sw(hit)}` : 'the base field') : 'air'}</span>` +
+    const cx = c[0] >> 6, cy = c[1] >> 6, cz = ED.z >> 6, hit = ED.twin.blocks.lookup(c[0] + 0.5, c[1] + 0.5, ED.z + 0.5), seq = ED.twin.blocks.seq;
+    $('rdEd').innerHTML = `<span>voxel (${c[0]}, ${c[1]}, ${ED.z}): ${edSolid(c[0], c[1], ED.z) ? (hit >= 0 ? `<b>op ${seq}'s colour</b> ${sw(hit)}` : 'the base field') : 'air'}</span>` +
       `<span>lod-0 chunk <b>(${cx}, ${cy}, ${cz})</b>: stamp [${edStamp(cx, cy, cz).join(', ')}], colour revision <b>${ED.paint.revOf(0, cx, cy, cz)}</b></span>`;
   });
   const step = (f, what) => () => { const r = f(); edAfter(r); $('vdEd').innerHTML = r ? what() : ''; edDraw(); };
-  $('edUndo').onclick = step(() => ED.log.undo(), () => `<b>Undone.</b> Every undo starts a new epoch (now ${ED.log.epoch}), so the table threw its entries away and rebuilt from op 0: an undo can uncover an older block's colour, and that can't be patched in place.`);
-  $('edRedo').onclick = step(() => ED.log.redo(), () => `<b>Redone.</b> Redo appends what was there, so the epoch stays ${ED.log.epoch} and the table just takes the one op.`);
+  $('edUndo').onclick = step(() => ED.log.undo(), () => `<b>Undone.</b> Every undo starts a new epoch (now ${ED.log.epoch}), so the delta starts at op 0 and the follower threw its table away and rebuilt: an undo can uncover an older block's colour, and that can't be patched in place.`);
+  $('edRedo').onclick = step(() => ED.log.redo(), () => `<b>Redone.</b> Redo appends what was there, so the epoch stays ${ED.log.epoch} and the follower just takes the one op.`);
   $('edTrap').onclick = edTrap;
   $('edReset').onclick = () => { edNew(); $('vdEd').innerHTML = ''; edDraw(); };
   edTrap();
@@ -1723,14 +1768,17 @@ whenSeen('s7', initEdits);
 
 /* ============================ §8 scenes ========================================
    A 128³ terrain in a real store, three small children (a named torus, a baked
-   ball, a blob with no colour), the real scene log, and a follower built from
-   its delta exactly as a worker's is. After each change the page rebuilds the
-   follower from scratch (delta(−1, 0, 0)): a real one takes only what's new.
+   ball, a blob with no colour), the real one log, and a follower built from
+   its delta exactly as a worker's is (createOneTable). After each change the
+   page rebuilds the follower from scratch (delta(−1, 0, 0)): a real one takes
+   only what's new.
 
-   The owner under the pointer comes from scene-core too. For each placement
-   the page makes sceneField(store, () => 0, [that placement, coloured 1]):
-   it answers 1 exactly where that placement passes the owner test. */
-const SC = { D: 7, child: 'ball', turn: 0, scale: 0, level: 0, pass: true, z: 64, view: null, kids: null };
+   The owner under the pointer comes from scene-core too: the page makes one
+   more sceneField over the same list and a block table of the same places,
+   with every op's colour replaced by its number + 1 and a base of 0. Its
+   answer is the owning op's number + 1, by the real owner rule. */
+const SC = { D: 7, tool: 'drop', child: 'ball', turn: 0, scale: 0, block: 3, level: 0, pass: true, z: 64, view: null, kids: null };
+const SC_BLOCK = PALETTE[6];
 const Z_TURNS = PROPER.filter(e => { const v = applyG([0, 0, 1], e); return v[0] === 0 && v[1] === 0 && v[2] === 1; })
   .map(e => { const u = applyG([1, 0, 0], e); return [e, (Math.round(Math.atan2(u[1], u[0]) * 180 / Math.PI) + 360) % 360]; }).sort((a, b) => a[1] - b[1]);
 function scKids(){
@@ -1745,78 +1793,113 @@ function scKids(){
 }
 function scNew(){
   const store = createStore(), D = SC.D, root = store.fromField(D, fieldOf(SHAPES.find(s => s.name === 'terrain'), D)).root;
-  Object.assign(SC, { store, start: root, base: colourOf({ kind: 'shape', name: 'terrain', D }), log: createSceneLog(root), counts: createCounts(store), drops: [] });
+  Object.assign(SC, { store, start: root, base: colourOf({ kind: 'shape', name: 'terrain', D }), log: createOneLog(root), counts: createCounts(store), ops: [] });
   scSync();
 }
 function scSync(){
   SC.counts.update();
-  const table = createSceneTable(SC.store, (desc, D) => colourOf(desc, { store: SC.store, counts: SC.counts, D }));
+  const table = createOneTable(SC.store, (desc, D) => colourOf(desc, { store: SC.store, counts: SC.counts, D }));
   table.sync(SC.log.delta(-1, 0, 0));
   SC.list = table.list; SC.field = table.field(SC.base);
-  SC.probes = SC.list.map(e => sceneField(SC.store, () => 0, [{ ...e, colour: () => 1 }]));
+  // The owner field: the same list and places, each op coloured by its number + 1.
+  const ops = SC.log.ops();
+  let blocks = null;
+  for (let i = 0, j = 0; i < SC.log.count; i++, j += LOG_WORDS)
+    if (ops[j] === LOG_BLOCK && ops[j + 5] !== BREAK) (blocks ??= createBlockTable()).add(ops[j + 1], ops[j + 2], ops[j + 3], ops[j + 4], i + 1, i);
+  SC.owner = sceneField(SC.store, () => 0, SC.list.map(e => ({ ...e, colour: () => e.seq + 1 })), blocks);
 }
-const scAsk = (X, Y, Z, l) => { const s = 2 ** l, x = (X + 0.5) * s, y = (Y + 0.5) * s, z = (Z + 0.5) * s; return SC.pass ? SC.field(x, y, z, l) : SC.field(x, y, z); };
+const scAt = (X, Y, Z, l) => { const s = 2 ** l; return [(X + 0.5) * s, (Y + 0.5) * s, (Z + 0.5) * s]; };
+const scAsk = (f, X, Y, Z, l) => { const [x, y, z] = scAt(X, Y, Z, l); return SC.pass ? f(x, y, z, l) : f(x, y, z); };
 function scDraw(){
   const l = SC.level, n = 2 ** (SC.D - l), zc = SC.z >> l;
-  SC.view.paint(n, (X, Y) => nodeAt(SC.store, SC.log.root, SC.D, l, X, Y, zc) === EMPTY ? -1 : wordRGB8(wordOf(scAsk(X, Y, zc, l))));
+  SC.view.paint(n, (X, Y) => nodeAt(SC.store, SC.log.root, SC.D, l, X, Y, zc) === EMPTY ? -1 : wordRGB8(wordOf(scAsk(SC.field, X, Y, zc, l))));
   const ops = SC.log.ops(), cnt = SC.log.count, rows = [];
+  let nb = 0, nd = 0;
   for (let i = 0; i < cnt; i++){
-    const j = i * SCENE_WORDS, d = SC.drops[i] || {}, root = SC.log.rootAt(i + 1), prev = SC.log.rootAt(i);
-    rows.push(`<tr${root === prev ? ' class="hi"' : ''}><td class="n">${i + 1}</td><td>${d.name || ''}</td><td>(${ops[j + 1]}, ${ops[j + 2]}, ${ops[j + 3]})</td><td class="n">${ops[j + 4]}</td><td class="n">${ops[j + 5] > 0 ? '+' : ''}${ops[j + 5]}</td>` +
-      `<td class="n">${ops[j + 6]}</td><td class="n">${d.paint ?? ''}</td><td class="n">${root}${root === prev ? ' (unchanged)' : ''}</td></tr>`);
+    const j = i * LOG_WORDS, d = SC.ops[i] || {}, root = SC.log.rootAt(i + 1), prev = SC.log.rootAt(i), same = root === prev;
+    if (ops[j] === LOG_BLOCK){
+      nb++;
+      const side = 2 ** ops[j + 1], col = ops[j + 5];
+      rows.push(`<tr${same ? ' class="hi"' : ''}><td class="n">${i}</td><td>${col === BREAK ? 'break' : 'block ' + sw(col)} ${side}³</td><td>(${ops[j + 2] * side}, ${ops[j + 3] * side}, ${ops[j + 4] * side})</td><td></td><td></td><td></td>` +
+        `<td class="n">${d.paint ?? ''}</td><td class="n">${root}${same ? ' (unchanged)' : ''}</td></tr>`);
+    } else {
+      nd++;
+      rows.push(`<tr${same ? ' class="hi"' : ''}><td class="n">${i}</td><td>drop: ${d.name || ''}</td><td>(${ops[j + 2]}, ${ops[j + 3]}, ${ops[j + 4]})</td><td class="n">${ops[j + 5]}</td><td class="n">${ops[j + 6] > 0 ? '+' : ''}${ops[j + 6]}</td>` +
+        `<td class="n">${ops[j + 7]}</td><td class="n">${d.paint ?? ''}</td><td class="n">${root}${same ? ' (unchanged)' : ''}</td></tr>`);
+    }
   }
-  $('tbDrops').tBodies[0].innerHTML = rows.join('') || '<tr><td colspan="8" style="color:var(--dim)">No drops yet. Click the slice.</td></tr>';
-  $('scState').innerHTML = `root now <b>${SC.log.root}</b>${SC.log.root === SC.start ? ' (the parent alone)' : ''} &nbsp;·&nbsp; ${cnt} drop${cnt === 1 ? '' : 's'}, epoch ${SC.log.epoch}, ${SC.log.worldCount} world${SC.log.worldCount === 1 ? '' : 's'} registered<br>` +
-    `the parent's store: ${fmt(SC.store.size)} nodes &nbsp;·&nbsp; ` + (cnt ? `the field is <code>sceneField(store, base, ${cnt} placement${cnt === 1 ? '' : 's'})</code>` : `no placements: <code>sceneField</code> hands back the parent's field itself ${SC.field === SC.base ? '<span class="ok">✓</span>' : ''}`);
+  $('tbDrops').tBodies[0].innerHTML = rows.join('') || '<tr><td colspan="8" style="color:var(--dim)">No ops yet. Click the slice.</td></tr>';
+  $('scState').innerHTML = `root now <b>${SC.log.root}</b>${SC.log.root === SC.start ? ' (the parent alone)' : ''} &nbsp;·&nbsp; ${cnt} op${cnt === 1 ? '' : 's'} (${nd} drop${nd === 1 ? '' : 's'}, ${nb} block op${nb === 1 ? '' : 's'}), epoch ${SC.log.epoch}, ${SC.log.worldCount} world${SC.log.worldCount === 1 ? '' : 's'} registered<br>` +
+    `the parent's store: ${fmt(SC.store.size)} nodes &nbsp;·&nbsp; ` + (cnt ? `the field is <code>sceneField(store, base, ${SC.list.length} placement${SC.list.length === 1 ? '' : 's'}${nb ? ', blocks' : ''})</code>` : `no ops: the follower hands back the parent's field itself ${SC.field === SC.base ? '<span class="ok">✓</span>' : ''}`);
   $('scUndo').disabled = !SC.log.canUndo; $('scRedo').disabled = !SC.log.canRedo;
 }
+function scLogged(info){ SC.ops.length = SC.log.count - 1; SC.ops.push(info); }
 function scDrop(x, y, say = true){
   const kid = scKids()[SC.child], side = 2 ** (kid.world.D + SC.scale), half = side / 2, at = [Math.round(x - half), Math.round(y - half), Math.round(SC.z - half)];
   const before = SC.log.root, nodes = SC.store.size;
   let r;
   try { r = SC.log.drop(SC.store, SC.D, { world: kid.world, at, turn: SC.turn, scale: SC.scale }); }
   catch (e){ $('vdSc').innerHTML = `<span class="bad">Refused:</span> ${esc(e.message)}`; return; }
-  if (r){ SC.drops.length = SC.log.count - 1; SC.drops.push({ name: kid.label, paint: r.paint.length }); }
+  if (r) scLogged({ name: kid.label, paint: r.paint.length });
   scSync(); scDraw();
   if (!say) return;
   $('vdSc').innerHTML = r === null ? `<b>No voxel of it lands in the world</b>, so it isn't an op.`
-    : `<b>Dropped</b> a ${kid.label} (${side}³) at (${at.join(', ')}). ` + (SC.log.root === before
+    : `<b>Dropped</b> a ${kid.label} (${side}³) at (${at.join(', ')}), op ${SC.log.count - 1}. ` + (SC.log.root === before
         ? `The root is still <b>${before}</b>: every voxel of it landed in solid ground, so the DAG didn't change at all. It's an op anyway. Raise the slice or dig to it and the colours there are the child's. `
         : `The root went ${before} → <b>${SC.log.root}</b>, with ${fmt(SC.store.size - nodes)} new nodes. `) +
       `It repaints ${r.paint.length} block${r.paint.length === 1 ? '' : 's'} of 64³: its content box, not its shape.`;
 }
+function scBlock(x, y){
+  const l = SC.block, T = { level: l, X: Math.floor(x) >> l, Y: Math.floor(y) >> l, Z: SC.z >> l };
+  const r = SC.tool === 'block' ? SC.log.place(SC.store, SC.D, T, SC_BLOCK) : SC.log.erase(SC.store, SC.D, T);
+  if (r) scLogged({ paint: r.paint.length });
+  scSync(); scDraw();
+  $('vdSc').innerHTML = r === null ? `<b>That changed no voxel</b>, so it isn't an op. ${SC.tool === 'block' ? 'A block over solid can\'t recolour it, even over a drop: the drop keeps its colours.' : 'There was nothing there to break.'}`
+    : SC.tool === 'block' ? `<b>Placed</b> a ${2 ** l}³ block, op ${SC.log.count - 1}. Where it fills air its voxels are its colour; drop something over it and the later op wins.`
+    : `<b>Broken</b>, op ${SC.log.count - 1}. It paints nothing: the voxels it uncovers keep whatever owned them.`;
+}
 function initScenes(){
   SC.view = sliceView($('cvSc'));
   scKids(); scNew();
+  chipRow($('scTool'), [['drop', 'drop'], ['block', 'block'], ['break', 'break']], t => { SC.tool = t; }, SC.tool);
   chipRow($('scChild'), Object.entries(SC.kids).map(([k, v]) => [k, v.label]), k => { SC.child = k; }, SC.child);
   chipRow($('scTurn'), Z_TURNS.map(([e, deg]) => [e, deg + '°']), e => { SC.turn = e; }, SC.turn);
   chipRow($('scScale'), [[-1, '½ · 16³'], [0, '1 · 32³'], [1, '2 · 64³']], s => { SC.scale = s; }, SC.scale);
+  chipRow($('scBlock'), [1, 2, 3, 4].map(l => [l, `${2 ** l}³`]), l => { SC.block = l; }, SC.block);
   slider('scLevel', v => { SC.level = v; scDraw(); });
   slider('scZ', v => { SC.z = v; scDraw(); });
   toggle($('scPass'), SC.pass, on => { SC.pass = on; scDraw(); });
-  $('cvSc').addEventListener('click', ev => { const c = SC.view.cell(ev); if (!c) return; const s = 2 ** SC.level; scDrop((c[0] + 0.5) * s, (c[1] + 0.5) * s); });
+  $('cvSc').addEventListener('click', ev => {
+    const c = SC.view.cell(ev); if (!c) return;
+    const [x, y] = scAt(c[0], c[1], 0, SC.level);
+    if (SC.tool === 'drop') scDrop(x, y); else scBlock(x, y);
+  });
   $('cvSc').addEventListener('mousemove', ev => {
     const c = SC.view.cell(ev); if (!c) return;
-    const l = SC.level, s = 2 ** l, zc = SC.z >> l, x = (c[0] + 0.5) * s, y = (c[1] + 0.5) * s, z = (zc + 0.5) * s;
+    const l = SC.level, zc = SC.z >> l, [x, y, z] = scAt(c[0], c[1], zc, l);
     if (nodeAt(SC.store, SC.log.root, SC.D, l, c[0], c[1], zc) === EMPTY){ $('rdSc').innerHTML = `<span>cell (${c[0]}, ${c[1]}, ${zc}) of level ${l}: empty</span>`; return; }
-    let owner = -1;
-    for (let k = SC.probes.length - 1; k >= 0; k--) if (SC.probes[k](x, y, z, l) === 1){ owner = k; break; }
-    const v = scAsk(c[0], c[1], zc, l), base = SC.base(x, y, z, l);
-    $('rdSc').innerHTML = `<span>cell (${c[0]}, ${c[1]}, ${zc}) of level ${l}, centre (${x}, ${y}, ${z})</span><span>owner: <b>${owner < 0 ? 'the parent' : `drop ${owner + 1}, ${SC.drops[owner]?.name || ''}`}</b></span>` +
+    const o = scAsk(SC.owner, c[0], c[1], zc, l) - 1, v = scAsk(SC.field, c[0], c[1], zc, l), base = SC.base(x, y, z, l);
+    const who = o < 0 ? 'the parent' : (SC.log.ops()[o * LOG_WORDS] === LOG_BLOCK ? `op ${o}, a block` : `op ${o}, the drop of a ${SC.ops[o]?.name || ''}`);
+    $('rdSc').innerHTML = `<span>cell (${c[0]}, ${c[1]}, ${zc}) of level ${l}, centre (${x}, ${y}, ${z})</span><span>owner: <b>${who}</b></span>` +
       `<span>the field says ${sw(v)}${hex(v)}</span><span>the parent's alone ${sw(base)}${hex(base)}</span>`;
   });
   const step = f => () => { f(); scSync(); scDraw(); $('vdSc').innerHTML = ''; };
   $('scUndo').onclick = step(() => SC.log.undo());
   $('scRedo').onclick = step(() => SC.log.redo());
   $('scClear').onclick = () => { scNew(); $('vdSc').innerHTML = ''; scDraw(); };
-  // Three to start with: a baked ball on the surface, a turned torus beside it,
-  // and a small ball dropped wholly into rock.
+  // Five to start with: a baked ball on the surface, a turned torus beside it,
+  // a small ball dropped wholly into rock, then a block in the air over the first
+  // ball and a small ball dropped over the block's corner, so both kinds own cells.
   const top = x => { for (let y = 127; y >= 0; y--) if (SC.store.query(SC.start, SC.D, x, y, SC.z) === 1) return y; return 40; };
   SC.child = 'ball'; scDrop(40, top(40) + 6, false);
   SC.child = 'torus'; SC.turn = Z_TURNS[1][0]; SC.scale = 1; scDrop(92, top(92) + 14, false);
   SC.child = 'ball'; SC.turn = 0; SC.scale = -1; scDrop(64, 12, false);
-  SC.scale = 0; scDraw();
-  $('vdSc').innerHTML = `Three drops to start: a baked ball and a turned, doubled, named torus on the surface, and a small ball dropped wholly into the rock near the bottom (its row is lit: the root didn't change). Hover the slice for a cell's owner, and click to drop more.`;
+  const by = (top(40) + 26) >> 3 << 3;   // in the air: the ball's top is top(40) + 22
+  SC.tool = 'block'; SC.block = 3; scBlock(40, by);
+  SC.scale = -1; scDrop(48, by + 8, false);
+  SC.tool = 'drop'; SC.scale = 0; scDraw();
+  $('vdSc').innerHTML = `Five ops to start: a baked ball and a turned, doubled, named torus on the surface, a small ball dropped wholly into the rock near the bottom (its row is lit: the root didn't change), ` +
+    `then a gold block in the air over the first ball and a small ball dropped over the block's corner. Where the two meet, the later op, the drop, owns the voxels. Hover the slice for a cell's owner, click to drop more, or switch the tool to a block.`;
   redraws.push(scDraw);
 }
 whenSeen('s8', initScenes);
@@ -2038,7 +2121,7 @@ async function ctRun(){
 }
 whenSeen('s12', () => { chipRow($('ctWorld'), LAB_KEYS, key => { CT.key = key; }, CT.key); $('ctRun').onclick = ctRun; });
 
-window.__colour = { lab, LAB, JR, FD, NM, MN, BK, ED, SC, TH, GP, CT, ball, seen, thRun, flRun, ctRun };
+window.__colour = { lab, LAB, JR, FD, NM, MN, BK, ED, SC, TH, GP, CT, ball, seen, thRun, flRun, ctRun, edAfter, edDraw, edTrap, scDrop, scBlock, scDraw };
 
 </script>
 </body>
