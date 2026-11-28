@@ -2,7 +2,7 @@
 
 *Collected 2026-11-26 from every "Questions", "Open" and "Not done" section in `docs/*.md`, `vdb/README.md` and `destroy/README.md` (about 95 sections). Questions you answered aren't repeated here; each item links to the doc it came from, so the details are a click away.*
 
-**Saving an edited world is now cheap to build, by one of three roads.** The question was asked four times and never answered: densecolor §12 Q4, scene-plan Q4 ("wait for `SCNE`"), scenegraph §11.5, and convert.md's "we should discuss SCNE again". Since then the one log has made every edit eight int32 words, and log-core's `replayLog` already rebuilds a root from a base, the ops and the child worlds. So "the op log as a section" is a new tag in vdag-core plus a call that exists. §1 costs the three roads against what's built now and asks four questions.
+**Saving an edited world: answered and built (2026-11-27).** You chose road 2: a saved world opens as a plain file anywhere, with no undo across a save, and a world too large to save is refused. "Export this world" and "add this world" now flatten an edited world into a baked one (`flatten-core.js`, [save-edits-log.md](save-edits-log.md)). Referenced children, `ACTR`, ARGS and the zip container wait for later discussions. §1 keeps the costing and your answers. It was asked four times before that: densecolor §12 Q4, scene-plan Q4, scenegraph §11.5 and convert.md's "we should discuss SCNE again".
 
 **Several decisions were made and never built, and a few docs have gone stale.** The word's RGB888 + material byte, typed leaves, E4, the ARGS section and the player as an actor were all decided and none was started (§2). The old ledger in ifsandwhats.md §11 said "start static" and "WebGPU core" while the engine edits in WebGL2; it was brought up to date on 2026-11-26 and points here now. The rest are grouped by subject, with your "let me think" items marked. Maintenance I'd suggest, which you haven't asked about, is in [maintenance.md](maintenance.md).
 
@@ -16,9 +16,11 @@
 
 ---
 
-## 1. Saving edited worlds (the one you flagged)
+## 1. Saving edited worlds (the one you flagged): answered, built
 
-**Where it stands.** In the stream viewer, `fileExport` and `shelfAdd` are disabled while a world has edits (`hasEdits()`, stream-viewer.html). CLAUDE.md gives the reason: neither could hold the edits' colours. Each of these deferred it:
+**Answered 2026-11-27, built the same day** ([save-edits-log.md](save-edits-log.md)). Road 2, flattened: the shape plus one colour word for every voxel that can show, sampled from the field the workers draw. It opens as a baked world in the stream viewer, export/, explore/ and destroy/. No undo across a save, and the file holds only what the edited root reaches. **The limit is on the skin, not on D**: at most 2^26 (67M) voxels that can show. Clay at D = 20 (a 170,000-voxel skin), the kit at D = 10, the city at D = 11 and clay at D = 12 on its ground all save. The kit at D = 12, the city at D = 13 and D = 20 flat ground don't (flat ground's top alone is 2^40), and the page says how many voxels it would take. At lod 0 the file draws the session's frame byte for byte; coarse lods average the skin. **New question (Q6 below):** a saved world takes no edits, because a baked world can't yet be a parent.
+
+**Where it stood** (before 2026-11-27). In the stream viewer, `fileExport` and `shelfAdd` are disabled while a world has edits (`hasEdits()`, stream-viewer.html). CLAUDE.md gives the reason: neither could hold the edits' colours. Each of these deferred it:
 
 - [realtimecsg.md](realtimecsg.md) §11.8 step 9 planned "an edited world, with its op log as a new section".
 - [scene-plan.md](scene-plan.md) §4 Q4: export stays off until `SCNE` (you agreed).
@@ -46,12 +48,30 @@
 **Questions:**
 
 1. **Road 1 first?** Or would you rather a saved world open as a plain file anywhere (road 2), and accept the depth limit?
+
+[BPT: I think saved world opening as a plain file anwhere (road 2) and accepting the depth limit for things that can't be reasonably saved is fine ]
+
 2. **Undo across a save?** Road 1 keeps it for free. Or should a save drop undone ops and the undo stack, which makes the file smaller?
+
+[BPT: No undo across save, bake/prune for efficency on save ]
+
 3. **Referenced children.** Your `SCNE` answer was "both" (embedded and referenced). Embedding is all road 1 needs. Is referencing another file (`{ ref, print }`) wanted soon, or later?
+
+[BPT: Actors can be ignored for now, and referencing other files is a future discussion ]
+
 4. **`ACTR` with it?** Should a population save with its world in the same step, or later?
+
+[BPT: not saved for now ]
+
 5. *(from [lodacne.md](lodacne.md) §8, **decided, not built**)* **ARGS** (string keys and values a world, for its lod rule and the like) would be the natural place for a saved view's settings. When it's built: should export write every setting, or only those set on purpose? And should ARGS record what made the file (mesh-vdag's `hollow`, `bits`)?
 
+[BPT: Let's hold off and discuss later we can add it when we need it no need to engineer things that aren't used ]
+
 Related: you parked the idea of a zip container for `.vdag` (the same sections as zip entries) on 2026-11-12. It was never written up in a doc, and nothing above needs it.
+
+[BPT: future discussion ]
+
+6. **unanswered** *(new, 2026-11-27, [save-edits-log.md](save-edits-log.md) §5)* **Editing a saved world again.** A saved world is baked, and a baked world takes no blocks or drops: scene-core's `sceneField` refuses a parent with `mean`, and `editedField` drops it (CLAUDE.md's note). Building on a saved world means keeping the baked parent's mean under the edits, plus an oracle in scene-field.test.js. Wanted soon, or is a save a finished world for now?
 
 ---
 

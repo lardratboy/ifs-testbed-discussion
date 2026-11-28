@@ -1,6 +1,6 @@
 # Notes on the testbed work
 
-**Open questions** (2026-11-26): every question still waiting on an answer, from every doc, grouped by subject with a link back to where each was asked, is in [open-questions.md](open-questions.md). It starts with saving edited worlds. Upkeep nobody asked for (CLAUDE.md's size, stale notes, old results, CI) is in [maintenance.md](maintenance.md).
+**Open questions** (2026-11-26): every question still waiting on an answer, from every doc, grouped by subject with a link back to where each was asked, is in [open-questions.md](open-questions.md). Its first section, saving edited worlds, was answered and built on 2026-11-27 ([save-edits-log.md](save-edits-log.md)). Upkeep nobody asked for (CLAUDE.md's size, stale notes, old results, CI) is in [maintenance.md](maintenance.md).
 
 **Kept as written, not kept up to date** ([archive/](archive/)): [hereandnow.md](archive/hereandnow.md), the catch-up of 2026-11-01 (each experiment to that date: what it asked, built, found and decided); [follow-ups.md](archive/follow-ups.md), the radix-4 port's loose threads; and the CLAUDE.md before 2026-11-26.
 
@@ -425,3 +425,7 @@ Answered the same day: both tools only on clay and flat ground, the inside stays
 # The world menu
 
 2026-11-12, asked for before gizmo-plan step 5: [world-picker.md](world-picker.md). The menu listed sol-v4's 194 testbed rows one by one. It holds one entry for them now, plus the row on screen, and the entry opens a picker: a filter, a chip and a section an axis, the rows with fill variants as a table. `test/browser/picker.test.js` holds it to the rows worked out in the test, with 8 mutants.
+
+# Saving an edited world
+
+2026-11-27, open-questions.md §1, answered: road 2. A world with edits saves **flattened**, as a plain baked world that opens anywhere a glTF asset does. The file holds the shape plus a colour word for every voxel that can show, sampled from the field the workers draw. There is no undo across a save, and the file holds only what the edited root reaches. See [save-edits-log.md](save-edits-log.md). `flatten-core.js` and dag-core's `surfaceOf` (the voxels that can show) are held by `test/flatten-core.test.js`: the skin against a dense grid, and a flattened edited clay world drawing the session's lod-0 chunks record for record and word for word, before and after the file, with 10 mutants. The page is held by `fileSelftest`'s `savedStep`: the workers' own runner against the file's, and the reopened file's frame with the lod locked at 0 against the session's, byte for byte, with 2 page mutants. The limit is on the skin (2^26 voxels that can show), not on D. Clay at D = 20, the kit at D = 10 and the city at D = 11 save; the kit at D = 12, the city at D = 13 and D = 20 flat ground are refused, and the page says how many voxels it would take (`node experiments/flatten-cost.mjs`).

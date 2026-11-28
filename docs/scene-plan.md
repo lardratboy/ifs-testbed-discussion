@@ -179,6 +179,8 @@ Each step ends tested.
 
 [BPT: fine we will wait until `SCNE` ]
 
+*Overtaken 2026-11-27 (open-questions.md §1): a world with placements saves flattened, as a baked world, with no `SCNE`. Built: [save-edits-log.md](save-edits-log.md).*
+
 ## 5. Step 1, as built
 
 See [scene-log.md](scene-log.md) §1. Step 2, the scene field, is §2 there, and step 3, the log, the tail and the runner, is §3. Step 4, the viewer, is §4: the landing and the snap went into scene-core (`dropAt`, `snapRef`, `Y_TURNS`) so Node holds them, and one tool a world (clay blocks, the kit worlds) until Q3's one log. Step 5, the try, is §5: the knight with colour in the D = 14 kit, pictures, what a drop costs in the page and in Node against §11.1, the place memo counted and given a floor and a cap, and four questions. One choice the plan left open: when `at` doesn't divide a coarse cell's side, a parent cell straddles child cells, and it takes the child cell holding its centre (exact at lod 0 and wherever the snap aligns).

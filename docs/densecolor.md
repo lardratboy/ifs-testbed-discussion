@@ -283,6 +283,8 @@ Steps 1–2 are imported assets alone and change no other world. Steps 3–5 are
 
 4. **An edited world saves how?** Layers (small, a named base stays named), flattened (opens anywhere as a plain baked world), or the op log (keeps undo)? Or layers with the op log as an option?
 
+   *Answered 2026-11-27 (open-questions.md §1): flattened, no undo across a save. Built: [save-edits-log.md](save-edits-log.md).*
+
 5. **Cross-origin isolation?** Serving the page with COOP/COEP lets workers share one copy of the words. Is that fine for where you'll host it?
 
 6. **Is "a label names a word" right?** It would make the material byte and the colour one table, so a painted region has one colour and one material. Or should colour and material be separate DAGs?
