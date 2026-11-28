@@ -405,6 +405,29 @@ table.dt td.bad{color:#ff9ca5}
   <i>S</i>/2 of <i>c</i>, so <i>c</i> is less than K·<i>S</i>/2 + <i>S</i>/2 from the eye. But <i>c</i> is a leaf, so it is at least K·<i>S</i> away. Both hold only if K &lt; 1.
   (The first version of this comment said √3, which is the bound for boxes touching at a corner. The test found it slack: seams only meet across faces.)
   <span class="ref" data-f="stream-core.js" data-q="Face neighbours differ by at most one lod"></span></p>
+
+  <h3 style="margin-top:30px">One cut over several worlds</h3>
+  <p>A <b>universe</b> (2026-11-19, <code>universe-log.md</code>) draws worlds as instances, never baked into one DAG: a world, the corner of its cube, one of the 48 turns,
+  and 2<sup>scale</sup> universe voxels a world voxel. Its cut is <span class="ref" data-f="stream-core.js" data-q="export function selectForest"></span>: each instance's top chunk is a tree,
+  and every tree's chunks go in <b>one heap</b>. Nothing else is new, because the rank <code>dist / size</code> is the same number in either frame. A scale multiplies both,
+  and a turn moves neither. So worlds of different depths and scales each get the right lod with the eye taken into their own voxels (<code>toLocal</code>), and
+  <b>one maxChunks is spent where it shows most across the whole universe</b>: a near chunk of a small world and a far chunk of a big one are compared as they look.</p>
+  <div class="stage" id="uniStage">
+    <div class="ctrls">
+      <div class="cgroup"><label class="lbl">Eye</label><div class="chips" id="uniEye"></div></div>
+      <div class="cgroup"><label class="lbl">K, lock, minLod, maxChunks</label><div class="mono" id="uniCfg">from the cut above</div></div>
+    </div>
+    <table class="dt" id="tbUni"><thead><tr><th class="n">#</th><th>instance</th><th class="n">side, universe voxels</th><th>leaves by lod</th><th class="n">leaves</th><th>the same as selectChunks alone</th></tr></thead><tbody><tr><td colspan="6">…</td></tr></tbody></table>
+    <div class="read" id="rdUni"></div>
+    <div class="verdict" id="vdUni"></div>
+  </div>
+  <p class="chipnote">Built here, when this table is first seen, with the real <code>buildKit</code>, <code>createUniverse</code> and <code>selectForest</code>: the renderer explainer's six instances of three kits
+  (a D = 10 kit as it is, turned a quarter about y, mirrored and at ×2, another D = 10 kit, and a D = 12 kit at ¼, as big on the plane as the D = 10 ones). The last column runs
+  <code>selectChunks</code> on each world alone, with the eye in that world's voxels, and compares the leaves key for key, as <code>test/stream-core.test.js</code> does. It can only agree
+  while the shared cap doesn't bind. <a href="renderer-explainer.html#s11">The renderer explainer's §11</a> draws these instances from above, with the cache's view of them.</p>
+  <p>Two things to try. At K = 4 from the low eye the cap binds and the instances near the eye take most of it (431 and 419 leaves against 24 for the far copy);
+  at K = 2, or with maxChunks raised, it doesn't, and every tree is its world's own cut. And lock the lod at 3: <b>a lock is a lod of each world, not a size in the
+  universe</b>, so the D = 12 kit at ¼ draws 264 chunks of 2-voxel cells where each D = 10 kit draws 8 of 8-voxel ones.</p>
 </section>
 
 <!-- ============================ 3 ============================ -->
@@ -904,10 +927,11 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
    the 256³ worlds take a moment each to build. */
 import { createStore, createCounts, census, isFull, surfaceOf, COUNT_EXACT_LEVEL, EMPTY, FULL, FIRST_NODE } from './dag-core.js';
 import { expandChunk, expandWorld, nodeAt, mortonOf, cellAttr, keepCount, adaptiveDepth, TIE_RANK } from './chunk-core.js';
-import { createWorld, selectChunks, createStreamer, createJobRunner, worldSnapshot, chunkFootprint, keyOf, SIDES, DEFAULTS, clearance } from './stream-core.js';
+import { createWorld, selectChunks, selectForest, createStreamer, createJobRunner, worldSnapshot, chunkFootprint, keyOf, SIDES, DEFAULTS, clearance } from './stream-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
 import { attrRGB, packAttr, to6 } from './attr-core.js';
 import { kitDesc, buildKit } from './kit-core.js';
+import { createUniverse, toLocal } from './universe-core.js';
 import { SHAPES, fieldOf, colourFieldOf } from './experiments/shapes.mjs';
 
 /* ---- small things ---------------------------------------------------------- */
@@ -1583,6 +1607,73 @@ function cutRead(){
     : `${sel.leaves.length} leaves over ${lods.length} lods, at most ${Math.max(...lods.map(l => leaves.get(l) || 0))} in any one. No face neighbours two lods apart${sel.capped ? ', though the cap is refusing splits, so that is luck, not a promise' : ''}.`;
 }
 initCut();   // at load: §3 and §10 read its world and cut
+
+/* ---- §2's forest: one cut over several worlds ------------------------------------
+   The renderer explainer's universe (its §11), built here when the table is first
+   seen: six instances of three kits, cut by the real selectForest with §2's K,
+   lock, minLod and cap. Each tree is held to selectChunks run on its world alone,
+   with the eye in that world's voxels (toLocal) and no cap, key for key: the claim
+   stream-core's header makes and its tests hold. With the shared cap binding the
+   two needn't agree, and the column says so instead of comparing. */
+const UNI_WORLDS = [['kit:1', 10, 1], ['kit:2', 10, 2], ['kit:3 D12', 12, 3]];
+const UNI_INSTANCES = [
+  { world: 'kit:1', at: [0, 0, 0], name: 'kit:1' },
+  { world: 'kit:1', at: [1152, 0, 0], turn: 41, name: 'kit:1, turned ¼ about y' },
+  { world: 'kit:1', at: [2304, 0, 0], turn: 1, name: 'kit:1, mirrored' },
+  { world: 'kit:2', at: [0, 0, 1152], name: 'kit:2' },
+  { world: 'kit:3 D12', at: [1152, 0, 1152], scale: -2, name: 'kit:3, D = 12 at ¼' },
+  { world: 'kit:1', at: [2304, 0, 1152], scale: 1, name: 'kit:1 at ×2' },
+];
+const UNI_EYES = [
+  ['low', 'low, by kit:1 and its turned copy', [1088, 40, 512]],
+  ['d12', 'low, over the D = 12 kit', [1664, 60, 1664]],
+  ['high', 'high above the middle', [1700, 3000, 1150]],
+];
+const UNI = { u: null, eye: UNI_EYES[0][2], buildMs: 0, ms: 0, fsel: null };
+function initUni(){
+  chipRow($('uniEye'), UNI_EYES.map(([k, label]) => [k, label]), k => { UNI.eye = UNI_EYES.find(e => e[0] === k)[2]; uniCut(); }, 'low');
+  $('vdUni').textContent = 'building three kits…';
+  setTimeout(() => {
+    const t0 = performance.now(), worlds = new Map();
+    for (const [key, D, seed] of UNI_WORLDS){ const b = buildKit(kitDesc({ D, seed })); worlds.set(key, { store: b.store, root: b.root, D }); }
+    UNI.u = createUniverse(worlds, UNI_INSTANCES);
+    UNI.buildMs = performance.now() - t0;
+    uniCut();
+    DW.listeners.push(what => { if (what === 'cut') uniCut(); });
+  }, 20);
+}
+function uniCut(){
+  if (!UNI.u) return;
+  const opts = { detail: CUT.K, maxChunks: CUT.cap, minLod: CUT.minLod, lock: CUT.lock }, t0 = performance.now();
+  const F = UNI.fsel = selectForest(UNI.u, UNI.eye, opts);
+  UNI.ms = performance.now() - t0;
+  $('uniCfg').innerHTML = `${CUT.lock != null ? `locked at <b>${CUT.lock}</b>` : `K = <b>${CUT.K}</b>`}, minLod ${CUT.minLod}, maxChunks <b>${fmt(CUT.cap)}</b>`;
+  let agree = 0, compared = 0;
+  const rows = F.trees.map((t, i) => {
+    const lods = new Map();
+    for (const c of t.sel.leaves) lods.set(c.lod, (lods.get(c.lod) || 0) + 1);
+    const byLod = [...lods.keys()].sort((a, b) => a - b).map(l => `<span style="color:${lodHex(l)}">${l}: ${lods.get(l)}</span>`).join(' · ');
+    let same = '– the shared cap binds';
+    if (!F.capped){
+      const w = UNI.u.worlds.get(t.inst.world), alone = selectChunks(createWorld(w.store, w.root, w.D), toLocal(t.inst.frame, UNI.eye), { ...opts, maxChunks: Infinity });
+      const a = new Set(alone.leaves.map(c => c.key)), ok = a.size === t.sel.leaves.length && t.sel.leaves.every(c => a.has(c.key));
+      compared++; if (ok) agree++;
+      same = ok ? `<span style="color:#7fe0a8">yes, ${fmt(a.size)} keys</span>` : `<span style="color:#ff9ca5">no: ${fmt(a.size)} alone</span>`;
+    }
+    const side = t.inst.cube.hi[0] - t.inst.cube.lo[0];
+    return `<tr><td class="n">${i}</td><td>${UNI_INSTANCES[i].name}</td><td class="n">${fmt(side)}</td><td class="mono">${byLod || '–'}</td><td class="n">${fmt(t.sel.leaves.length)}</td><td>${same}</td></tr>`;
+  });
+  document.querySelector('#tbUni tbody').innerHTML = rows.join('');
+  const per = F.trees.map(t => t.sel.leaves.length), sum = per.reduce((a, b) => a + b, 0);
+  $('rdUni').innerHTML = `<span>leaves in all <b>${fmt(sum)}</b></span><span>world chunks <b>${fmt(F.leaves.length)}</b></span><span>refused by the cap <b>${fmt(F.capped)}</b></span>` +
+    `<span>cut in <b>${UNI.ms.toFixed(1)} ms</b></span><span>three kits built in <b>${fmt(UNI.buildMs)} ms</b></span>`;
+  const most = per.indexOf(Math.max(...per)), least = per.indexOf(Math.min(...per));
+  $('vdUni').textContent = (F.capped
+    ? `The cap binds: ${fmt(CUT.cap)} leaves for the whole universe, spent by rank. Instance ${most} took ${per[most]} and instance ${least} ${per[least]}, because a split is ranked by dist / size, whatever world it's in. `
+    : `The cap doesn't bind here, so every tree is the cut its world would get alone: ${agree} of ${compared} agree key for key${agree === compared ? '' : ', which breaks the forest\'s promise; please say so'}. `) +
+    `${fmt(sum)} leaves across the trees are ${fmt(F.leaves.length)} world chunks: copies that want the same chunk of the same world want it once.`;
+}
+whenSeen('uniStage', initUni);
 whenSeen('s2', () => {});   // only to keep `seen` up to date for §2
 
 /* ================= §3: pixels per cell ============================================== */
@@ -2591,7 +2682,7 @@ function coCell(){
 whenSeen('s11', initColour);
 
 // For the console and for checking the page: every section's state.
-window.__lod = { PY, CUT, DW, L2, AD, R3, TIE, AC, SM, CV, CO, labWorld, acWorld, seen,
+window.__lod = { PY, CUT, DW, UNI, L2, AD, R3, TIE, AC, SM, CV, CO, labWorld, acWorld, seen,
   measure: (w, lod) => Object.fromEntries(RULES.map(r => { const e = expandAll(w, lod, r, { cells: true }); return [r, [e.kept, +volumeRatio(w, e).toFixed(3), +coverageOf(w, e).toFixed(3)]]; })) };
 
 
