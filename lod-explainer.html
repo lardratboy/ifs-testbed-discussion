@@ -809,6 +809,21 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
     <li><b>Order matters.</b> The queue asks for the pinned chunk, then holes, then everything else nearest-looking first (<code>dist / size</code>),
       so a region a fallback already covers can wait.</li>
   </ul>
+
+  <h3 style="margin-top:26px">Two more filters, not on this page</h3>
+  <p><b>Occlusion culling skips what the cover draws, without changing it</b> (<code>occlusion.md</code>, <span class="ref" data-f="occlusion-core.js" data-q="export function createOcclusion"></span>).
+  After the raster pass, the viewer draws each raster chunk's box, grown by one of its cells, inside a WebGL2 occlusion query, depth-tested with every write off. A chunk
+  whose box passed nothing is skipped in later frames and its box asked again, so it comes back once something stops hiding it. Like the frustum test, it filters what's
+  drawn: the cut, the cover and what's resident are decided as before, and <code>stream-core.js</code> knows nothing of it. Its rule is <b>a skip must never change a frame at rest</b>.
+  A cube inside the grown box is at least a cell behind the box's front faces along every ray, so a box that passes nowhere holds no cube that could win a pixel, and
+  <code>occlusionSelftest</code> holds the frames drawn with skips to the frames drawn without, byte for byte. The price is time, not pixels at rest: a result describes a past
+  frame, so a chunk the eye's move reveals can be missing for up to 2L − 1 frames when results are L frames late. It's on by default in the caves, the kit, the dungeon, the city and
+  both universes, and off on open worlds, where every query is pure cost. This page runs no GL queries, so it isn't live here.</p>
+  <p><b>The placement preview has its own lod plan, and "complete beats finer" again</b> (<span class="ref" data-f="gizmo-core.js" data-q="export function previewPlan"></span>). While you
+  place a world with the box (<code>gizmo-log.md</code>), its preview is drawn from the child's own lods, made a few milliseconds a frame and kept, under <i>any</i>, the bake's rule. One
+  chunk of its coarsest lod comes first, whole, so there is always something to draw. At rest it draws the finest lod whose chunks are <em>all</em> made, and asks for the next finer one
+  (about four times the cubes, so the steps before cost a third of the last). Moving, it makes nothing and draws the finest complete lod of at most 2<sup>18</sup> cubes. A lod with
+  one chunk missing is never drawn, for the same reason <code>coverOf</code> never mixes a chunk with its descendants: the picture changes only when a replacement is whole.</p>
 </section>
 
 <!-- ============================ 11 ============================ -->
