@@ -251,12 +251,12 @@ table.dt td.bad{color:#ff9ca5}
     <div><div class="n">8 B</div><div class="l">a voxel count per node</div></div>
     <div><div class="n">K = 2</div><div class="l">the cut's one knob</div></div>
     <div><div class="n">8³</div><div class="l">cells: the unit of choice</div></div>
-    <div><div class="n">0.97–1.02</div><div class="l">adaptive's coverage, medians</div></div>
+    <div><div class="n">0</div><div class="l">holes along an axis, under shadow</div></div>
     <div><div class="n">1</div><div class="l">lod apart, face neighbours</div></div>
   </div>
 
   <div class="formula"><span class="d">where?   </span><span class="k">selectChunks</span>  split a chunk while  dist &lt; K · size           <span class="d">§2–3</span>
-<span class="d">what?    </span><span class="k">lodRule</span>       per 8³ brick, keep the k fullest cells          <span class="d">§4–7</span>
+<span class="d">what?    </span><span class="k">lodRule</span>       per 8³ brick, the k fullest + each column's best <span class="d">§4–7</span>
 <span class="d">seams?   </span><span class="k">uOpenSides</span>    + the seam tail, for neighbours one lod apart  <span class="d">§8</span>
 <span class="d">when?    </span><span class="k">coverOf</span>       complete beats finer                           <span class="d">§9</span>
 <span class="d">colour?  </span><span class="k">cellAttr</span>      the count-weighted mean, quantized once         <span class="d">§10</span></div>
@@ -414,7 +414,7 @@ table.dt td.bad{color:#ff9ca5}
 
 <!-- ============================ 4 ============================ -->
 <section id="s4">
-  <div class="shead"><span class="snum">04</span><h2>What a coarse cell is: five rules</h2></div>
+  <div class="shead"><span class="snum">04</span><h2>What a coarse cell is: six rules</h2></div>
 
   <p>The cut says which lod; the next question is what a cell at that lod <em>shows</em>. At lod 0 there's nothing to decide. At lod <i>l</i> a cell holds
   <i>c</i> of its 8<sup>l</sup> voxels, and a <b>lod rule</b> decides whether to draw it. Cells are binary, drawn or not, so a coarse rule can only choose
@@ -426,7 +426,8 @@ table.dt td.bad{color:#ff9ca5}
       <tr><td class="k">majority</td><td>cells at least half full</td><td>the fewest wrong voxels per cell</td><td>anything thinner than half a cell vanishes: coverage 0.00 on sheets, wires and most testbed rows from lod 2</td></tr>
       <tr><td class="k">volume</td><td>per brick: the round(<i>C</i> / 8<sup>l</sup>) fullest cells</td><td>volume, to within half a cell</td><td>thin things: fewer, fuller cells block less light (0.46 on sheets)</td></tr>
       <tr><td class="k">opacity</td><td>per brick: as many cells as a ray through 2<sup>l</sup> independent voxels would hit</td><td>1-voxel sheets</td><td>almost never acts: real content is lumpy, so it caps back to <i>any</i></td></tr>
-      <tr><td class="k">adaptive</td><td>per brick: the same, with the depth <i>measured</i> from the brick (§5)</td><td>everything tested but two cases (medians 0.97–1.02)</td><td>1-voxel sheets (0.49 at lod 3) and dust on a lattice (3.7×)</td></tr>
+      <tr><td class="k">adaptive</td><td>per brick: the same, with the depth <i>measured</i> from the brick (§5)</td><td>everything tested but two cases (medians 0.97–1.02)</td><td>1-voxel sheets (0.49 at lod 3) and dust on a lattice (3.7×). At several pixels a cell, its dropped cells are see-through holes</td></tr>
+      <tr class="hi"><td class="k">shadow</td><td>per brick: adaptive's cells, plus the fullest cell of every column of the brick, along x, y and z, that holds anything</td><td>no see-through hole along an axis, ever; fewer cells than <i>any</i>. <b>The viewer's rule</b> since 2026-11-10</td><td>coverage: exactly <i>any</i>'s, by construction (1.01–1.09 on smooth solids, 1.11–1.24 on 1-voxel content, lods 1–3). Oblique views aren't promised</td></tr>
     </tbody>
   </table>
   <p style="margin-top:14px">What "right" means here is <b>coverage</b>, the measure <code>coverage-plan.md</code> decision 8 chose: along each axis, cut every column into
@@ -453,12 +454,15 @@ table.dt td.bad{color:#ff9ca5}
     </div>
   </div>
   <p class="chipnote">A 2D teaching model, 128 × 128 pixels: a cell holds 4<sup>l</sup> pixels (not 8<sup>l</sup>), a brick is 8 × 8 cells, and adaptive's
-  root is a square root (a ray crosses √s of s samples in 2D, the cube root in 3D). The rules are otherwise written as <code>keepCount</code> has them.
+  root is a square root (a ray crosses √s of s samples in 2D, the cube root in 3D). <i>shadow</i>'s columns are the brick's rows and columns, two axes, not three.
+  The rules are otherwise written as <code>keepCount</code> and <code>addShadow</code> have them.
   Paint on the left panel (drag; shift or right button erases). §6 runs the real 3D code.</p>
 
   <p>Try the 1-pixel walls under each rule, then the foam, then the lattice dust. The wall is 2D's version of the 3D sheet: <i>majority</i> deletes it,
   <i>volume</i> keeps a dashed line, and <i>adaptive</i> keeps a sparser dash than <i>opacity</i>. On the lattice dust, <i>volume</i> is the only rule that's
-  right. Neither failure is a bug in a formula; both come from one number per brick standing in for a correlation that depends on direction (§5).</p>
+  right. Neither failure is a bug in a formula; both come from one number per brick standing in for a correlation that depends on direction (§5).
+  Then <i>shadow</i>: it keeps every wall whole, since each of a wall's cells is alone in its column across the wall, and a column's fullest cell is always kept.
+  What it gives back is <i>any</i>'s over-coverage, which the table shows. Why the engine chose that trade is §8's story.</p>
 </section>
 
 <!-- ============================ 5 ============================ -->
@@ -505,6 +509,9 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
   independent noise would hit. Everything real is in between, and adaptive reads where. The flat-sheet case is the failure written out: <i>q</i> = 1/8 and
   <i>p</i> = 1/32 read as about 4 samples a cell, so <i>m</i> ≈ 1.6, and 26 of the sheet's 64 cells survive where face-on the sheet is opaque. The
   test suite holds that 26 by hand.</p>
+  <p><b><i>shadow</i> starts from this same count</b> (<code>keepCount</code> gives it adaptive's <i>k</i>), then adds back the fullest cell of every column of the brick, along each
+  axis, in which the <i>k</i> left nothing. How many that adds depends on where the cells sit, which none of these numbers says, so the curve can't show it. On the sheet
+  every cell is its own column along the normal, so <i>shadow</i> keeps all 64; on a solid lump the front cells already fill every column, and it adds almost nothing.</p>
 </section>
 
 <!-- ============================ 6 ============================ -->
@@ -538,6 +545,9 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
   <i>adaptive</i> keeping the foam's coverage near 1.00 while drawing fewer cubes than <i>any</i>; and the two places adaptive is wrong: the flat sheet
   (it thins it out) and the lattice dust (it over-covers). Those two are the deferred "anisotropic adaptive" question, which measures correlation per axis.
   Dust isn't a target (your call, 2026-10-10: the content will be custom fields).</p>
+  <p>And <i>shadow</i>, the rule the viewer draws with: on every world its coverage is <i>any</i>'s to the last digit, while it draws fewer cubes. That isn't luck. Slab
+  coverage counts brick-deep segments along the axes, and a brick-deep segment is a column of one brick, whose fullest cell <i>shadow</i> always keeps. The read-out checks
+  the equality on each world as it measures. So <i>shadow</i> buys its missing holes with <i>any</i>'s over-coverage; binary cells can't have both (§8).</p>
 </section>
 
 <!-- ============================ 7 ============================ -->
@@ -554,8 +564,11 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
       path stores each distinct brick once in its atlas. <code>CLAUDE.md</code> calls this the lod-rule rule: a rule that looked outside its brick would make
       both caches silently wrong, and <code>ray-core.test.js</code> checks the property.</li>
     <li><b>A full cell always survives.</b> If a cell is completely full, <i>k</i> ≥ round(<i>n</i>·<i>p</i>) is at least the number of full cells, and
-      full cells sort first. §8's seam proof needs that.</li>
+      full cells sort first. §8's seam proof needs that. <i>shadow</i> keeps everything <i>adaptive</i> keeps, so it holds there too.</li>
   </ul>
+  <p><b><i>shadow</i>'s columns are the brick's</b>, for the same reasons. Its second pass (<span class="ref" data-f="chunk-core.js" data-q="export function addShadow"></span>)
+  reads the brick's own cells and counts and nothing else, so all three hold for it, and <code>fastChunk</code>'s cached masks pick the same cells. A column through
+  the world crosses several bricks and each keeps its own, so the world keeps them all.</p>
 
   <p>Inside a brick, ties are common: every cell a flat sheet crosses holds exactly the same count. Breaking them by Morton index would always drop the brick's
   high corner first. So <span class="ref" data-f="chunk-core.js" data-q="export const TIE_RANK"></span> is a fixed shuffle of the 512 positions, the same in every brick.</p>
@@ -567,14 +580,14 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
         <canvas id="cvTie" data-h="112" aria-label="TIE_RANK shown as eight 8 by 8 slices of a brick, coloured by rank."></canvas>
       </div>
       <div>
-        <h3>A 1-voxel sheet at lod 2, adaptive: one 64 × 64 layer of cells</h3>
+        <h3>A 1-voxel sheet at lod 2: one 64 × 64 layer of cells</h3>
         <div class="chips" id="tieMode" style="margin-bottom:8px"></div>
         <canvas id="cvSheet" data-h="300" aria-label="The cells a flat sheet keeps at lod 2, with ties broken by TIE_RANK or by Morton order."></canvas>
       </div>
     </div>
     <div class="verdict" id="vdTie"></div>
   </div>
-  <p class="chipnote">The TIE_RANK layer is the real <code>expandChunk</code>'s output. The Morton layer is this page's: the same 26 cells a brick, taken in Morton order instead.</p>
+  <p class="chipnote">The TIE_RANK and shadow layers are the real <code>expandChunk</code>'s output, under <i>adaptive</i> and <i>shadow</i>. The Morton layer is this page's: the same 26 cells a brick, taken in Morton order instead.</p>
 </section>
 
 <!-- ============================ 8 ============================ -->
@@ -623,7 +636,7 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
   <table class="dt" id="tbSeam" style="max-width:900px"><thead><tr>
     <th class="n">lod</th><th class="n">chunks</th><th class="n">records</th><th class="n">buried only by the apron</th><th class="n">in the tail</th><th class="n">dropped by the full test</th><th class="n">tail ÷ records</th>
   </tr></thead><tbody><tr><td colspan="7">…</td></tr></tbody></table>
-  <p class="chipnote">"Buried only by the apron" is <code>border: 'closed'</code>'s records less the apron's: cells that show a face only when outside counts as empty.
+  <p class="chipnote">Each lod under the viewer's rule (<i>any</i> at lod 0, <i>shadow</i> above). "Buried only by the apron" is <code>border: 'closed'</code>'s records less the apron's: cells that show a face only when outside counts as empty.
   At lod 2 and up a 256³ world is one chunk, with no neighbours, so lods 0 and 1 are the ones with seams.</p>
 </section>
 
@@ -731,12 +744,12 @@ k = min(round(n · (1 − (1 − p)^m)), occupied)</pre>
       <tr><td>1</td><td><span class="ref" data-f="chunk-core.js" data-q="---- addressing"></span></td><td>A chunk at lod <i>l</i> is a node at level <i>l</i> + 6: <code>nodeAt</code>, <code>chunkNode</code>, and the world smaller than a chunk.</td></tr>
       <tr><td>2</td><td><span class="ref" data-f="dag-core.js" data-q="export function createCounts"></span> <span class="ref" data-f="dag-core.js" data-q="export function isFull"></span></td><td>The one word per node every rule needs, and the exact full test past level 17.</td></tr>
       <tr><td>3</td><td><span class="ref" data-f="stream-core.js" data-q="---- 1. the cut"></span></td><td><code>selectChunks</code>: the heap, the cap, minLod, the one-lod proof.</td></tr>
-      <tr><td>4</td><td><span class="ref" data-f="chunk-core.js" data-q="---- coarse cells: which ones a lod keeps"></span></td><td>The five rules, <code>TIE_RANK</code>, <code>adaptiveDepth</code> and <code>keepCount</code>.</td></tr>
+      <tr><td>4</td><td><span class="ref" data-f="chunk-core.js" data-q="---- coarse cells: which ones a lod keeps"></span></td><td>The six rules, <code>TIE_RANK</code>, <code>adaptiveDepth</code> and <code>keepCount</code>; then <span class="ref" data-f="chunk-core.js" data-q="export function addShadow"></span>, <i>shadow</i>'s columns.</td></tr>
       <tr><td>5</td><td><span class="ref" data-f="chunk-core.js" data-q="function walk(ctx"></span> <span class="ref" data-f="chunk-core.js" data-q="function brick(ctx"></span></td><td>Where the walk hands a brick to the per-brick rule, and the sort.</td></tr>
       <tr><td>6</td><td><span class="ref" data-f="chunk-core.js" data-q="---- seams between lods"></span> <span class="ref" data-f="chunk-core.js" data-q="const coarseFull"></span></td><td><code>boundaryBits</code>, <code>shownMask</code>, the tail and its full test.</td></tr>
       <tr><td>7</td><td><span class="ref" data-f="chunk-glsl.js" data-q="uint  recShown"></span></td><td>The shader's half of seams: one line.</td></tr>
       <tr><td>8</td><td><span class="ref" data-f="stream-core.js" data-q="---- 2. the cover"></span></td><td><code>coverOf</code>: complete beats finer, the four states, and <code>open</code>.</td></tr>
-      <tr><td>9</td><td><span class="ref" data-f="stream-core.js" data-q="lodRuleOf:"></span></td><td>Where the decided rule is chosen per lod: <i>any</i> at 0, <i>adaptive</i> above.</td></tr>
+      <tr><td>9</td><td><span class="ref" data-f="stream-core.js" data-q="lodRuleOf:"></span> <span class="ref" data-f="stream-viewer.html" data-q="const cellRule"></span></td><td>Where the rule is chosen per lod: the streamer's default is <i>any</i> at 0 and <i>adaptive</i> above (its tests run that); the viewer hands it <i>shadow</i> above.</td></tr>
       <tr><td>10</td><td><span class="ref" data-f="chunk-core.js" data-q="---- attributes: a shown cell's word"></span></td><td><code>cellAttr</code>, <code>meanUnder</code>, and the baked field's <code>mean</code> hook.</td></tr>
       <tr><td>11</td><td><span class="ref" data-f="job-core.js" data-q="createJobCache"></span></td><td>The fast job's per-node brick masks, which rest on §7's rule.</td></tr>
       <tr><td>12</td><td><span class="ref" data-f="docs/coverage-findings.md" data-q="## 3. *adaptive*"></span> <span class="ref" data-f="docs/stream-plan.md" data-q="Why a full cell needs no tail record"></span></td><td>The measurements and proofs behind §4–8.</td></tr>
@@ -799,8 +812,13 @@ const si = n => n >= 1e12 ? (n / 1e12).toFixed(2) + ' T' : n >= 1e9 ? (n / 1e9).
 const kb = b => b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(2) + ' MB';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const f2 = v => Number.isFinite(v) ? v.toFixed(2) : '–';
-const RULES = ['any', 'majority', 'volume', 'opacity', 'adaptive'];
-const RULE_HEX = { any: '#c9a24a', majority: '#e0707a', volume: '#62b0e8', opacity: '#a888f0', adaptive: '#4fd2a0' };
+const RULES = ['any', 'majority', 'volume', 'opacity', 'adaptive', 'shadow'];
+const RULE_HEX = { any: '#c9a24a', majority: '#e0707a', volume: '#62b0e8', opacity: '#a888f0', adaptive: '#4fd2a0', shadow: '#c8e86a' };
+/* The viewer's cell rule (stream-viewer.html's lodRuleOf): any at lod 0, where
+   a cell is a voxel, and shadow above since 2026-11-10 (docs/lodacne.md). The
+   streamer's own default, DEFAULTS.lodRuleOf, is still adaptive above, and its
+   tests run that; this page draws what the viewer draws. */
+const VIEWER_RULE = lod => lod === 0 ? 'any' : 'shadow';
 const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
 /* One colour per lod, the same in every section: cyan for the finest, through
    blue and violet to warm for the coarse rings. */
@@ -1220,7 +1238,7 @@ function initPyramid(){
   PY.view = createCubeView($('cvPy'));
   if (PY.view.failed) $('rdPy').textContent = 'No WebGL2 here: the read-outs still run.';
   chipRow($('pyWorld'), [['sphere', 'sphere'], ['terrain', 'terrain'], ['gyroid', 'gyroid'], ['foam', 'foam']], k => { PY.world = k; pyLadder(); pyRun(); }, PY.world);
-  chipRow($('pyRule'), [['any', 'any'], ['adaptive', 'adaptive (the decided rule)']], k => { PY.rule = k; pyRun(); }, PY.rule);
+  chipRow($('pyRule'), [['any', 'any'], ['adaptive', 'adaptive (the streamer\'s default)'], ['shadow', 'shadow (the viewer\'s)']], k => { PY.rule = k; pyRun(); }, PY.rule);
   $('pyLod').oninput = () => { PY.lod = +$('pyLod').value; $('pyLodV').textContent = PY.lod; pyLadder(); pyRun(); };
   toggle($('pyEdges'), true, on => { PY.view.edges = on ? 1 : 0; PY.view.dirty = true; });
   $('f64L').oninput = f64;
@@ -1488,12 +1506,14 @@ function pxDraw(){
 }
 whenSeen('s3', initPx);
 
-/* ================= §4: the five rules, in a 2D model ================================
+/* ================= §4: the six rules, in a 2D model =================================
    rule2D is keepCount and chunk-core's brick() written again for a plane: a cell
    holds 4^lod pixels, a brick is 8 × 8 cells, and adaptive's m is the square root of
    s (a ray crosses √s of s independent samples in 2D; the cube root in 3D). Ties go
    by a fixed shuffle of the brick's 64 positions (TIE_RANK's hash) or by Morton
-   order. The coverage and error are coverage.mjs's measures, in 2D. */
+   order. shadow is adaptive plus the best cell (most pixels, then the same tie
+   order) of each of the brick's 8 rows and 8 columns, as addShadow does along
+   three axes. The coverage and error are coverage.mjs's measures, in 2D. */
 const N2 = 128;
 const L2 = { px: new Uint8Array(N2 * N2), lod: 2, rule: 'adaptive', ties: 'shuffle', brush: 1, preset: 'walls', hover: null, all: null, geo: null };
 const SHUF64 = (() => {
@@ -1527,6 +1547,17 @@ function rule2D(px, lod, rule, ties){
       info.k = k;
       list.sort((a, b) => b.k - a.k || rank[a.local] - rank[b.local]);
       for (let t = 0; t < k; t++) keep[list[t].ci] = 1;
+      if (rule === 'shadow'){
+        // The list is in the sort's order, so a line's first entry is its best.
+        const row = new Uint8Array(8), col = new Uint8Array(8);
+        let added = 0;
+        for (const e of list){
+          const i = e.local & 7, j = e.local >> 3;
+          if (!row[j]){ row[j] = 1; if (!keep[e.ci]){ keep[e.ci] = 1; added++; } }
+          if (!col[i]){ col[i] = 1; if (!keep[e.ci]){ keep[e.ci] = 1; added++; } }
+        }
+        info.added = added; info.k = k + added;
+      }
     }
     bricks.push(info);
   }
@@ -1689,7 +1720,7 @@ function l2Brick(){
   host.innerHTML = `brick (${bx}, ${by}): C = <b>${fmt(b.C)}</b> pixels, n = 64 cells, <b>${b.occ}</b> occupied<br>` +
     `p = C / (n · ${4 ** L2.lod}) = <b>${b.p.toFixed(4)}</b> · q = occupied / n = <b>${b.q.toFixed(3)}</b><br>` +
     `s = log(1 − q) / log(1 − p) = <b>${Number.isFinite(b.s) ? b.s.toFixed(2) : '∞ (q = 1: no evidence)'}</b> · adaptive's m = √s, clamped to [1, ${1 << L2.lod}] = <b>${b.mAd.toFixed(2)}</b><br>` +
-    `kept: ${ks}`;
+    `kept: ${ks}${b.added != null ? ` (shadow: adaptive's ${b.k - b.added} + ${b.added} for empty rows and columns)` : ''}`;
 }
 whenSeen('s4', initL2);
 
@@ -1700,7 +1731,7 @@ function adNumbers(){
   const lo = Math.max(1, Math.ceil(C / v)), hi = Math.min(n, C), occ = Math.round(lo + AD.t * (hi - lo)), p = C / (n * v), q = occ / n;
   const s = q >= 1 || p >= 1 ? Infinity : Math.log(1 - q) / Math.log(1 - p);
   return { n, v, C, lo, hi, occ, p, q, s, m: adaptiveDepth(C, n, AD.lod, occ),
-           k: { volume: keepCount('volume', C, n, AD.lod, occ), opacity: keepCount('opacity', C, n, AD.lod, occ), adaptive: keepCount('adaptive', C, n, AD.lod, occ), any: occ },
+           k: { volume: keepCount('volume', C, n, AD.lod, occ), opacity: keepCount('opacity', C, n, AD.lod, occ), adaptive: keepCount('adaptive', C, n, AD.lod, occ), shadow: keepCount('shadow', C, n, AD.lod, occ), any: occ },
            qInd: 1 - (1 - p) ** v };
 }
 function adSet(lod, C, occ){
@@ -1752,14 +1783,15 @@ function adDraw(){
     `independent voxels would occupy q = ${A.qInd.toFixed(3)} (${Math.round(A.n * A.qInd)} cells)<br>` +
     `s = log(1 − q) / log(1 − p) = <b>${Number.isFinite(A.s) ? A.s.toFixed(2) : '∞'}</b> samples a cell<br>` +
     `m = clamp(∛s, 1, ${top}) = <b>${A.m.toFixed(3)}</b><br><br>` +
-    `keeps: any <b>${A.k.any}</b> · volume <b>${A.k.volume}</b> · opacity <b>${A.k.opacity}</b> · adaptive <b>${A.k.adaptive}</b>`;
+    `keeps: any <b>${A.k.any}</b> · volume <b>${A.k.volume}</b> · opacity <b>${A.k.opacity}</b> · adaptive <b>${A.k.adaptive}</b>` +
+    ` · shadow <b>${A.k.shadow}</b> + the best of each empty column`;
   const where = A.m <= 1.0001 ? 'one solid lump, so adaptive keeps the volume' : A.m >= top - 1e-9 ? 'as scattered as independent noise (or more), so adaptive keeps what opacity keeps' : `between a lump (m = 1) and noise (m = ${top})`;
   $('vdAd').textContent = `This brick reads as ${where}. ${A.k.opacity === A.occ && A.k.adaptive < A.occ ? 'Opacity hits the cap here and keeps every occupied cell, like any: that is "almost never acts".' : ''}`;
 }
 whenSeen('s5', initAd);
 
 /* ================= §6: the rules in 3D ================================================ */
-const R3 = { world: 'foam', lod: 2, rule: 'adaptive', view: null, token: 0 };
+const R3 = { world: 'foam', lod: 2, rule: 'shadow', view: null, token: 0 };
 function initR3(){
   R3.view = createCubeView($('cvR3'));
   chipRow($('r3World'), LAB_DEFS.map(d => [d.id, d.label]), k => { R3.world = k; r3Run(); for (const f of labListeners) f(); }, R3.world);
@@ -1794,9 +1826,18 @@ async function r3Run(){
     if (r === R3.rule) r3Show(w);
   }
   const best = RULES.reduce((a, b) => Math.abs(rows[a].cov - 1) <= Math.abs(rows[b].cov - 1) ? a : b);
+  const same = rows.shadow.cov === rows.any.cov;
   $('vdR3').textContent = `Closest coverage to 1.00 here: ${best} (${f2(rows[best].cov)}). Adaptive draws ${fmt(rows.adaptive.cubes)} cubes against any's ${fmt(rows.any.cubes)}, ` +
-    `with coverage ${f2(rows.adaptive.cov)} against ${f2(rows.any.cov)}.` +
-    (R3.world === 'sheet' ? ' The sheet is face-on opaque, and adaptive thins it: this is the documented failure.' : R3.world === 'lattice' ? ' Lattice dust lines up in columns, which adaptive reads as independent: it over-covers, and volume is exactly right.' : '');
+    `with coverage ${f2(rows.adaptive.cov)} against ${f2(rows.any.cov)}. Shadow, the viewer's rule, draws ${fmt(rows.shadow.cubes)}, and its coverage is ` +
+    (same ? `any's exactly (${rows.any.cov.toFixed(6)}), as it must be.` : `${rows.shadow.cov.toFixed(6)}, not any's ${rows.any.cov.toFixed(6)}: that breaks the rule's promise, so please say so.`) +
+    (R3.world === 'sheet' ? ' The sheet is face-on opaque, and adaptive thins it: this is the documented failure.' : R3.world === 'lattice'
+      /* Measured on this world (2026-11-28): volume keeps nothing at any lod, since a
+         brick's budget is a fraction of a cell; adaptive keeps nothing at lods 1–2 and
+         over-covers 4× and 8× at lods 3–4. "Volume is exactly right" is §4's 2D model's. */
+      ? ` Lattice dust is one voxel every 16, so a brick's budget is a fraction of a cell: volume keeps ${rows.volume.cubes ? fmt(rows.volume.cubes) + ' cubes' : 'nothing'}` +
+        (rows.adaptive.cov > 1.25 ? `, and adaptive reads points that line up in columns as independent noise, so it over-covers (${f2(rows.adaptive.cov)}).`
+          : rows.adaptive.cubes ? '.' : ', and so does adaptive.') + ' Shadow keeps a cell in every column any does.'
+      : '');
 }
 function r3Show(w){
   const e = expandAll(w, R3.lod, R3.rule, { cells: true });
@@ -1807,7 +1848,7 @@ whenSeen('s6', initR3);
 /* ================= §7: bricks and ties ================================================ */
 const TIE = { mode: 'tie', sheet: null };
 function initTie(){
-  chipRow($('tieMode'), [['tie', 'TIE_RANK (the code)'], ['morton', 'Morton order (what it avoids)']], k => { TIE.mode = k; tieDraw(); }, TIE.mode);
+  chipRow($('tieMode'), [['tie', 'adaptive, TIE_RANK (the code)'], ['morton', 'adaptive, Morton order (what it avoids)'], ['shadow', 'shadow (the viewer\'s)']], k => { TIE.mode = k; tieDraw(); }, TIE.mode);
   addEventListener('resize', tieDraw);
   later(() => {
     // The real job: the sheet world at lod 2 is one chunk; its sheet is cell layer y = 101 >> 2.
@@ -1819,7 +1860,10 @@ function initTie(){
       const bx = b & 7, bz = b >> 3;
       for (let t = 0; t < perBrick[b]; t++){ const i = order[t]; morton[(bx * 8 + (i & 7)) + 64 * (bz * 8 + (i >> 3))] = 1; }
     }
-    TIE.sheet = { real, morton, perBrick, m: adaptiveDepth(1024, 512, 2, 64) };
+    // The same layer under shadow, the viewer's rule: the real job again.
+    const es = expandChunk(w.store, w.root, w.D, { lod: 2 }, { counts: w.counts, lodRule: 'shadow', cells: true }), shadow = new Uint8Array(64 * 64);
+    for (let i = 0; i < es.cells.length; i++){ const p = es.cells[i]; if ((p >> 8 & 255) === Y) shadow[(p & 255) + 64 * (p >> 16)] = 1; }
+    TIE.sheet = { real, morton, shadow, perBrick, nShadow: shadow.reduce((a, b) => a + b, 0), m: adaptiveDepth(1024, 512, 2, 64) };
   }).then(tieDraw);
   tieDraw();
 }
@@ -1839,9 +1883,9 @@ function tieDraw(){
   }
   const { g, w, h } = fit($('cvSheet')), S = Math.min(w, h - 4), cs = S / 64, ox = (w - S) / 2;
   if (!TIE.sheet){ g.fillStyle = '#6f7a90'; g.font = '11px ui-monospace, monospace'; g.fillText('expanding…', ox + 8, 20); return; }
-  const grid = TIE.mode === 'tie' ? TIE.sheet.real : TIE.sheet.morton;
+  const grid = TIE.sheet[TIE.mode === 'tie' ? 'real' : TIE.mode];
   for (let z = 0; z < 64; z++) for (let x = 0; x < 64; x++){
-    g.fillStyle = grid[x + 64 * z] ? RULE_HEX.adaptive : '#1e2634';
+    g.fillStyle = grid[x + 64 * z] ? RULE_HEX[TIE.mode === 'shadow' ? 'shadow' : 'adaptive'] : '#1e2634';
     g.fillRect(ox + x * cs, z * cs, cs - (cs > 4 ? 0.6 : 0), cs - (cs > 4 ? 0.6 : 0));
   }
   g.strokeStyle = 'rgba(230,250,255,.5)'; g.lineWidth = 1; g.beginPath();
@@ -1849,7 +1893,9 @@ function tieDraw(){
   g.stroke();
   const pb = TIE.sheet.perBrick, ks = [...new Set(pb)];
   $('vdTie').textContent = `Every brick the sheet crosses has C = 1,024 voxels in 64 equally full cells, so adaptive reads m = ${TIE.sheet.m.toFixed(2)} and keeps ${ks.join(' or ')} of the 64. ` +
-    (TIE.mode === 'tie'
+    (TIE.mode === 'shadow'
+      ? `Under shadow the same job keeps ${fmt(TIE.sheet.nShadow)} of the layer's 4,096 cells: every cell of the sheet is alone in its column along y, so it is that column's fullest cell, and shadow keeps it. The sheet is whole, as any would draw it.`
+      : TIE.mode === 'tie'
       ? 'With TIE_RANK the kept cells scatter over the brick. The shuffle is the same in every brick, so the pattern repeats every 8 cells: at a cell a pixel it reads as an even grey, which is what a per-brick dither can do.'
       : 'In Morton order the same counts pile into the low half of each brick, leaving a regular stripe of holes every 8 cells, which is what TIE_RANK was added to avoid (coverage-plan.md decision 7).');
 }
@@ -1990,7 +2036,7 @@ async function seamTable(){
   tb.innerHTML = `<tr><td colspan="7">measuring ${w.def.label}…</td></tr>`;
   const rows = [];
   for (const lod of [0, 1]){
-    const rule = DEFAULTS.lodRuleOf(lod);
+    const rule = VIEWER_RULE(lod);
     const r = await later(() => {
       const seams = expandWorld(w.store, w.root, w.D, lod, { counts: w.counts, lodRule: rule, seams: true });
       const closed = expandWorld(w.store, w.root, w.D, lod, { counts: w.counts, lodRule: rule, border: 'closed' });
@@ -2012,7 +2058,7 @@ whenSeen('s8', initSeam);
    in the viewer: only the counts matter here. */
 const CV = { s: null, run: null, rate: 4, splits: true, fly: false, jobs: 0, batchMs: 0, map: null, dir: 1, eyeDirty: true, last: 0 };
 function cvReset(){
-  CV.s = createStreamer({ detail: CUT.K, maxChunks: CUT.cap, minLod: CUT.minLod, splitsResident: CV.splits });
+  CV.s = createStreamer({ detail: CUT.K, maxChunks: CUT.cap, minLod: CUT.minLod, splitsResident: CV.splits, lodRuleOf: VIEWER_RULE });
   CV.s.setWorld(DW.world);
   CV.run = createJobRunner(worldSnapshot(DW.store, DW.root, DW.D, { counts: DW.counts }));
   CV.jobs = 0; CV.eyeDirty = true;
@@ -2261,7 +2307,8 @@ function coCell(){
 whenSeen('s10', initColour);
 
 // For the console and for checking the page: every section's state.
-window.__lod = { PY, CUT, DW, L2, AD, R3, TIE, SM, CV, CO, labWorld, seen };
+window.__lod = { PY, CUT, DW, L2, AD, R3, TIE, SM, CV, CO, labWorld, seen,
+  measure: (w, lod) => Object.fromEntries(RULES.map(r => { const e = expandAll(w, lod, r, { cells: true }); return [r, [e.kept, +volumeRatio(w, e).toFixed(3), +coverageOf(w, e).toFixed(3)]]; })) };
 
 
 
