@@ -311,6 +311,16 @@ footer a{color:var(--mid)}
   it is composed directly, with no unions. The prune still matters, because <code>buildKit</code> makes every
   library entry, and an entry no one picked is dropped. Every chunk worker gets a copy of the store, so
   dead nodes cost memory several times over.</p>
+
+  <p><b>Editing grows the store the same way.</b> In the viewer a block, a carve and a drop are ops in one log
+  (<code>log-core.js</code>), and each one interns the nodes its change needs into the live store and moves the root. Nothing
+  is overwritten, so the old root is still whole, which is what an undo goes back to. That is also why a worker can follow an
+  edit cheaply. Ids only grow, so the worker needs just the new end of the keys: a <b>tail</b>, under 1 KB a click on clay and
+  terrain, against a whole snapshot (79 MB for the D = 12 caves). The tail goes on the same port as the jobs, before any job
+  can name the new root, so a job never runs against nodes from its future (<code>createTailer</code>,
+  <code>stream-core.js</code>). The dead nodes an edit leaves are pruned where a world leaves the page: a save writes only
+  what its root reaches (<code>flatten-core.js</code>, <code>vdag-core.js</code>), and a placement prunes the child's
+  keys before interning them (<code>importSteps</code>, §9).</p>
 </section>
 
 <!-- ============================ 3 ============================ -->
