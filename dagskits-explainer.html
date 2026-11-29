@@ -168,6 +168,8 @@ table.dt tr.hi td{color:#e6faff;background:rgba(0,229,255,.05)}
 details{margin-top:12px;font-family:var(--mono);font-size:11px;color:var(--mid)}
 details summary{cursor:pointer;color:var(--dim);letter-spacing:.1em}
 
+.ref{font-family:var(--mono);font-size:.82em;color:#8fb7cc;border-bottom:1px dotted rgba(143,183,204,.45);cursor:copy;white-space:nowrap}
+.ref:hover{color:#e6faff}
 footer{padding:60px 0 0;font-family:var(--mono);font-size:11px;color:var(--dim);line-height:1.9}
 footer a{color:var(--mid)}
 
@@ -192,6 +194,7 @@ footer a{color:var(--mid)}
     <li><a href="#s8" data-nav="s8">8 · Colour</a></li>
     <li><a href="#s9" data-nav="s9">9 · Placed copies</a></li>
     <li><a href="#s10" data-nav="s10">10 · Universes</a></li>
+    <li><a href="#s11" data-nav="s11">11 · Where to read</a></li>
   </ol>
 </nav>
 
@@ -819,12 +822,65 @@ footer a{color:var(--mid)}
   ornament library is one library for every seed already, so it would be the first layer.</p>
 </section>
 
+<!-- ============================ 11 ============================ -->
+<section id="s11">
+  <div class="shead"><span class="snum">11</span><h2>The rules, and where to read</h2></div>
+
+  <p>Each has a test behind it, and most are a sentence in <code>CLAUDE.md</code>. They're the finer points of the sections above, in the form you'd trip over them.</p>
+  <table class="dt">
+    <thead><tr><th>rule</th><th>why</th><th>held by</th></tr></thead>
+    <tbody>
+      <tr><td class="k">ids are interned children-first</td><td><code>createClasses</code>, <code>census</code> and <code>prune</code> walk ids in order on the strength of it; <code>union</code>, <code>graft</code>, <code>importKeys</code> and <code>prune</code> keep it, like every builder (§2)</td><td><code>dag-core.test.js</code>: importKeys "children first and merged", prune "in order"; <code>kit-core.test.js</code>: "ids are children-first"</td></tr>
+      <tr><td class="k">never compare a count to 8<sup>level</sup>: ask <code>isFull</code></td><td>counts are float64, and past level 17 a node one voxel short of full has the full count (§10's ruler)</td><td><code>edit-core.test.js</code>: "isFull against exact counts", where a job once differed from <code>expandChunk</code>; <code>export-core.test.js</code> at D = 20</td></tr>
+      <tr><td class="k">a kit is its descriptor</td><td>the plan is rebuilt from a few numbers anywhere, so nothing else is sent to a worker, and <code>kit:5</code> names a world (§6, §10)</td><td><code>kit-core.test.js</code>: "the plan is its descriptor"; the D = 10 pin there, in <code>vdag-core.test.js</code> and in the browser's <code>stream.test.js</code></td></tr>
+      <tr><td class="k">a kit's draws come in a fixed order</td><td>adding a draw anywhere moves every later choice, and so every kit (§6)</td><td><code>kit-core.test.js</code>: "the default kits are unchanged by the share and the library", "the ornament share: one draw"</td></tr>
+      <tr><td class="k">a stamp checks the composition, not the plan's promises</td><td>the first floors had holes and the dense stamp passed (§5)</td><td><code>kit-core.test.js</code>: "a grounded world is solid for y &lt; 4, edge to edge", "the plan: floors, upright top levels"</td></tr>
+      <tr><td class="k"><code>specimen-core.js</code> is a verbatim port</td><td>the ornaments are block-showroom's specimens; goldens come only from builds that equal the sibling's (§5)</td><td><code>specimen-core.test.js</code>: the goldens, and byte for byte against the sibling when it's beside the repo</td></tr>
+      <tr><td class="k">an aligned copy costs only the levels above its alignment</td><td>a level-<i>k</i> node of a copy is the child cut at Δ mod 2<sup><i>k</i></sup> (§9)</td><td><code>scene-core.test.js</code>: "an aligned copy costs only the levels above it"; this page, live</td></tr>
+      <tr><td class="k">a placement's two forms hold each other</td><td><code>bakeScene</code> and <code>compositeWorld</code> share nothing but <code>boxHits</code> and <code>child()</code>, so each checks the other (§9)</td><td><code>scene-core.test.js</code>: "every bake is the dense stamp, and the composite answers as the bake does", and its mutants</td></tr>
+      <tr><td class="k">an instance draws its bake's frame</td><td>instances that a bake could also make must draw the bake's frame, byte for byte; one plain instance draws the plain world's (§10)</td><td>the browser's <code>universe.test.js</code>: "instances as their bake, one as the plain world"</td></tr>
+      <tr><td class="k">a cell's world is a function of (seed, i, j)</td><td>the same seed makes the same universe whichever way you fly in; the origin moves by whole voxels, so nothing on screen does (§10)</td><td><code>universe-core.test.js</code>: "the endless lattice", 63 mutants; <code>endlessSelftest</code>: a frame unchanged by the origin, byte for byte</td></tr>
+      <tr><td class="k">a tail reaches a worker before any job naming its root</td><td>on the jobs' own port, in order; anywhere else a job could read a table from its future (§2)</td><td><code>stream-core.test.js</code>: "a runner fed tails equals a runner given a fresh snapshot", for blocks and drops too</td></tr>
+    </tbody>
+  </table>
+
+  <h3 style="margin-top:34px">Reading order for the code</h3>
+  <p>Line numbers are looked up as the page loads, so they're right for the files you're serving. Click one to copy <code>file:line</code>.</p>
+  <table class="dt" style="max-width:980px">
+    <thead><tr><th>#</th><th>where</th><th>what to read for</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><span class="ref" data-f="dag-core.js" data-q="export function createStore"></span></td><td><code>intern</code>: a node is its key, looked up before it's made (§1); and the store's other builders.</td></tr>
+      <tr><td>2</td><td><span class="ref" data-f="dag-core.js" data-q="export function prune"></span></td><td>One sweep from the top id down, with no stack (§2).</td></tr>
+      <tr><td>3</td><td><span class="ref" data-f="dag-core.js" data-q="export function createClasses"></span></td><td>Oh classes under a group of transforms: what labelled edges would save (§3).</td></tr>
+      <tr><td>4</td><td><span class="ref" data-f="dag-core.js" data-q="export function createCounts"></span> <span class="ref" data-f="dag-core.js" data-q="export function isFull"></span></td><td>A count a node, and the exact full test past level 17.</td></tr>
+      <tr><td>5</td><td><span class="ref" data-f="kit-core.js" data-q="export function kitPlan"></span></td><td>The plan: masks, children and turns, drawn in a fixed order; floors and upright levels (§5, §6).</td></tr>
+      <tr><td>6</td><td><span class="ref" data-f="kit-core.js" data-q="export function buildKit"></span></td><td>Composition by <code>intern</code> alone, then the prune (§4).</td></tr>
+      <tr><td>7</td><td><span class="ref" data-f="kit-core.js" data-q="export function kitColour"></span></td><td>Colour frames, and the affine map cached per frame cell (§8).</td></tr>
+      <tr><td>8</td><td><span class="ref" data-f="scene-core.js" data-q="export function bakeScene"></span> <span class="ref" data-f="scene-core.js" data-q="export function compositeWorld"></span></td><td>A placement baked into the parent's DAG, and the same placement asked in its own frame (§9).</td></tr>
+      <tr><td>9</td><td><span class="ref" data-f="universe-core.js" data-q="export function frameOf"></span> <span class="ref" data-f="universe-core.js" data-q="export function turnMatrix"></span></td><td>An instance's frame and the 3×3 the shader turns it by (§9, §10).</td></tr>
+      <tr><td>10</td><td><span class="ref" data-f="universe-core.js" data-q="---- the endless lattice"></span> <span class="ref" data-f="universe-core.js" data-q="export function cellOf"></span></td><td>Districts, pools of seeds, the window and the rolling origin (§10).</td></tr>
+      <tr><td>11</td><td><span class="ref" data-f="stream-core.js" data-q="---- 4b. tails"></span></td><td>Why a tail is enough to follow an edit, and why its order matters (§2).</td></tr>
+      <tr><td>12</td><td><span class="ref" data-f="docs/kit-findings.md" data-q="## 1."></span> <span class="ref" data-f="docs/scenegraph.md" data-q="### 11.1 Baking the knight into the kit"></span> <span class="ref" data-f="docs/universe-plan.md" data-q="## 1. Why instances, not a bake"></span> <span class="ref" data-f="docs/clay-log.md" data-q="## 3. Where depth stops working"></span></td><td>The measurements behind §7, §9 and §10.</td></tr>
+    </tbody>
+  </table>
+
+  <h3 style="margin-top:34px">What this page leaves out</h3>
+  <ul class="plain">
+    <li>How a DAG becomes pixels: the chunk job, the cut, seams and the cover are the <a href="renderer-explainer.html">renderer explainer</a>'s and the <a href="lod-explainer.html">LOD explainer</a>'s.</li>
+    <li>Colour beyond the kit's gamut: named and baked fields, the one log's paint, saving an edited world, in the <a href="colorfields-explainer.html">colour fields explainer</a>.</li>
+    <li>The DAG drawn as a graph above its world: <a href="explore/">explore/</a>.</li>
+    <li>Labelled edges: measured (§3), never built. The DAG the workers walk is still the plain one.</li>
+  </ul>
+</section>
+
 <footer>
   Companion to <b>kit-plan.md</b>, <b>kit-findings.md</b>, <b>kit-results.md</b>, <b>kit-log.md</b>,
-  <b>hashcons-findings.md</b>, <b>labels-and-bricks.md</b> and <b>universekit.md</b> (all in <code>docs/</code>).<br>
-  §5–7's live builds import <code>dag-core.js</code> and <code>kit-core.js</code> unchanged; serve the folder
-  (<code>npm run serve</code>) and open <code>/dagskits-explainer.html</code>.<br>
-  Sections 1–4 and 8 are 2D teaching models of the 3D code: same algorithms, 4 children instead of 8, D4 instead of Oh.
+  <b>hashcons-findings.md</b>, <b>labels-and-bricks.md</b>, <b>scenegraph.md</b>, <b>universe-plan.md</b> and <b>universe-log.md</b> (all in <code>docs/</code>);
+  its own notes are <b>dagskits-explainer.md</b>.<br>
+  §5–7, §9 and §10's live parts import <code>dag-core.js</code>, <code>kit-core.js</code>, <code>scene-core.js</code>, <code>universe-core.js</code> and
+  <code>tile-worlds.js</code> unchanged; serve the folder (<code>npm run serve</code>) and open <code>/dagskits-explainer.html</code>.<br>
+  Sections 1–4 and 8 are 2D teaching models of the 3D code: same algorithms, 4 children instead of 8, D4 instead of Oh.<br>
+  Written 2026-11-04; refreshed 2026-11-28 against main at 223b3ea.
 </footer>
 
 </div>
@@ -833,9 +889,10 @@ footer a{color:var(--mid)}
 <script>
 'use strict';
 /* =====================================================================
-   Sections 1–4, 8, 9 and the nav: plain script, no imports, so they work
-   even when the page is opened from disk. The kit sections are the
-   module script at the end (they import the repo's own cores).
+   Sections 1–4, 8, §10's ruler, the source refs and the nav: plain script,
+   no imports, so they work even when the page is opened from disk. §5–7, §9
+   and §10's map are the module script at the end (they import the repo's own
+   cores).
    ===================================================================== */
 const REDUCED = window.matchMedia('(prefers-reduced-motion:reduce)').matches;
 const TREE_C = '#b98220', DAG_C = '#1d9db4', LIVE = '#00e5ff';
@@ -1452,6 +1509,25 @@ const S1 = (() => {
   document.getElementById('s10d').oninput = e => { D = +e.target.value; draw(); };
   window.addEventListener('resize', draw);
   draw();
+})();
+
+/* ================= source references (the LOD explainer's) =================
+   A .ref names a file and a string in it, and shows file:line, looked up now, so
+   line numbers can't go stale. Click to copy. */
+(() => {
+  const sources = new Map();
+  const sourceOf = f => { if (!sources.has(f)) sources.set(f, fetch('./' + f).then(r => r.ok ? r.text() : '').catch(() => '')); return sources.get(f); };
+  (async () => {
+    for (const el of document.querySelectorAll('.ref[data-f]')){
+      const { f, q } = el.dataset, base = f.replace(/^.*\//, '');
+      el.textContent = base; el.title = 'copy ' + f;
+      el.onclick = () => { navigator.clipboard?.writeText(el.dataset.at || f); el.style.color = '#ffc44f'; setTimeout(() => { el.style.color = ''; }, 400); };
+      const text = await sourceOf(f), i = q ? text.indexOf(q) : -1;
+      if (i < 0){ el.title = `${f}: "${q}" not found`; continue; }
+      const line = text.slice(0, i).split('\n').length;
+      el.textContent = `${base}:${line}`; el.dataset.at = `${f}:${line}`; el.title = `copy ${f}:${line}`;
+    }
+  })();
 })();
 
 /* ================= nav highlight ================= */
