@@ -26,8 +26,10 @@ mkdirSync(out, { recursive: true });
 //  { worlds: world cards to wait for, scroll: the element scrolled into view, its bottom 16 px up }]
 // The arena's picture is its own shots.mjs's blast (a rocket mid-explosion
 // needs the page driven by __destroy, and a fixed wait would show the card),
-// so run destroy/test/browser/shots.mjs first when the arena changes.
-const COPIES = [['destroy', 'destroy/images/destroy-blast.jpg']];
+// so run destroy/test/browser/shots.mjs first when the arena changes. The
+// painter's is its own too (an empty editor is an empty cube): run
+// editor/test/browser/shots.mjs, which paints a scene with the page's tools.
+const COPIES = [['destroy', 'destroy/images/destroy-blast.jpg'], ['editor', 'editor/images/editor.jpg']];
 const PAGES = [
   ['stream-viewer', 'stream-viewer.html?world=city:1', 20000],
   ['explore', 'explore/index.html', 3000, 'worlds/kit-d10.vdag'],
