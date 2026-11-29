@@ -201,7 +201,7 @@ footer a{color:var(--mid)}
 <div class="wrap">
 
 <header>
-  <div class="eyebrow">dag-core.js &nbsp;·&nbsp; kit-core.js &nbsp;·&nbsp; interactive companion</div>
+  <div class="eyebrow">dag-core.js &nbsp;·&nbsp; kit-core.js &nbsp;·&nbsp; scene-core.js &nbsp;·&nbsp; universe-core.js &nbsp;·&nbsp; interactive companion</div>
   <h1>DAGs &amp; Kits</h1>
   <p class="lede" style="margin-top:22px">The kit world is 65,536 voxels on a side and holds
   3.4 trillion solid voxels. It is stored in fewer nodes than a 100×100 thumbnail has pixels, and built in
@@ -685,7 +685,8 @@ footer a{color:var(--mid)}
     <li><b>A copy shares every level below the largest power of two dividing Δ.</b> Moved by Δ, a level-<i>k</i>
       node of the copy is the child cut at (Δ mod 2<sup><i>k</i></sup>), so where 2<sup><i>k</i></sup> divides Δ it is the
       first copy's node again. Δ = 258 is 2 × 129: only voxels and level 1 are shared, and the copy costs most of a
-      copy (85% for the knight). Δ = 272 = 16 × 17 shares levels 0–4 and costs 1.9%.</li>
+      copy (85% for the knight, 82% for this kit). Δ = 272 = 16 × 17 shares levels 0–4: 1.9% for the knight, 21% here,
+      where more of the kit's nodes sit above level 4.</li>
     <li><b>Alignment is relative.</b> Put the first copy off the grid and the rule still holds, because it is about the
       offset <em>between</em> copies. For level design: snap each placement to a grid relative to the others of its kind.</li>
     <li><b>A turn pays for every node the world doesn't already hold in that turn.</b> A turned node is a different node (§3),

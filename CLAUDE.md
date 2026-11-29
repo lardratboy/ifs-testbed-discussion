@@ -165,7 +165,7 @@ Full entries are in `docs/modules.md`, in the same order.
 - `clay-core.js`: clay and flat ground. docs/clay-log.md.
 
 **Explainers and films** (serve the folder)
-- `dagskits-explainer.html`, `renderer-explainer.html`, `lod-explainer.html`, `colorfields-explainer.html`: interactive explainers on the live cores (the last three have a `docs/*-explainer.md`).
+- `dagskits-explainer.html`, `renderer-explainer.html`, `lod-explainer.html`, `colorfields-explainer.html`: interactive explainers on the live cores, each with a `docs/*-explainer.md`.
 - `animation/`: the explainer film (animation/README.md). `renderanim/`: the render film, whose code panels are the source (renderanim/README.md).
 
 **Tools in the browser**
