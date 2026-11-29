@@ -16,6 +16,12 @@
        pointer, F puts it on the face under the pointer;
      - the slice panel: a click paints the cell it shows there (v up where
        v is y), and Tab's big slice paints too;
+     - RGB666: the picker, the hex box and a palette swatch give six-bit
+       colours (the swatch drawn as the colour it paints, the levels in the
+       header), and a pasted PNG's colours are snapped;
+     - extrude: Alt+⇧↑ carries a layer 4 up over a layer with its own
+       voxels, as paint-core's extrudeLayer says, in one undo; depth 3 makes
+       a click three layers deep, away from the eye, as applyDeep says;
      - DPaint's right button: a click erases the brush's shape, a drag with
        the built-in brush erases the stamp along the line, and off the plane
        a right-drag still orbits;
@@ -177,7 +183,59 @@ async function probe(){
   check(await E('__editor.render()') === 0, 'a GL error');
   // A mutant can leave the page where a later step can't go on (no brush picked up): that's a catch, not a crash.
   try { await brushProbe(check, { E, at, mouse, hoverTo, key, view }); } catch (e){ check(false, `the brush probe stopped: ${String(e.message).split('\n')[0]}`); }
+  try { await colourExtrudeProbe(check, { E, at, mouse, hoverTo, key }); } catch (e){ check(false, `the RGB666 and extrude probe stopped: ${String(e.message).split('\n')[0]}`); }
   return fails;
+}
+
+/* RGB666 and extrude. The oracle is paint-core, imported in the page. */
+async function colourExtrudeProbe(check, { E, at, mouse, hoverTo, key }){
+  // The picker and the hex box give six-bit colours; a swatch is drawn as the colour it paints.
+  const pick = await E(`(async () => { const P = await import('./paint-core.js'), out = {};
+    const pk = document.getElementById('picker'); pk.value = '#010203'; pk.dispatchEvent(new Event('input'));
+    out.picker = __editor.state.colour === P.cellRgb(1, 2, 3) && P.rgbOf(__editor.state.colour).join() === '0,0,4';
+    const hx = document.getElementById('hex'); hx.value = '#fe7f81'; hx.dispatchEvent(new Event('change'));
+    out.hex = __editor.state.colour === P.cellRgb(254, 127, 129) && hx.value === P.hexOf(P.cellRgb(254, 127, 129));
+    // The first swatch, #111317, isn't a six-bit colour (0x11 is level 4, read back as 0x10): it must show and paint #101014.
+    const sw = document.querySelector('#palette .sw');
+    sw.click();
+    out.swatch = sw.classList.contains('on') && P.hexOf(__editor.state.colour) === sw.dataset.hex && P.cellOfHex(sw.dataset.hex) === __editor.state.colour;
+    out.levels = document.getElementById('hexOut').textContent.endsWith(P.levelsOf(__editor.state.colour).join(' '));
+    return JSON.stringify(out); })()`);
+  check(!/false/.test(pick), `the picker, hex box and palette give RGB666 colours (${pick})`);
+  // A pasted image's colours snap too: a PNG of (1, 2, 3) and (130, 129, 250) through the real clipboard.
+  const mod = process.platform === 'darwin' ? 4 : 2;
+  await E(`(async () => { const c = document.createElement('canvas'); c.width = 2; c.height = 1;
+    c.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.of(1, 2, 3, 255, 130, 129, 250, 255), 2, 1), 0, 0);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png')); await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); __editor.setCustom(null); return 1; })()`);
+  await browser.session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: mod, commands: ['paste'] });
+  await browser.session.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: mod });
+  const snapped = await browser.session.waitFor(`(async () => { const P = await import('./paint-core.js'), b = __editor.brush; return !!b && b.w === 2 && b.px[0] === P.cellRgb(1, 2, 3) && b.px[1] === P.cellRgb(130, 129, 250); })()`, { timeout: 10000, label: 'the snapped paste' }).catch(() => false);
+  check(snapped, 'a pasted image\'s colours are snapped to RGB666');
+
+  // Alt+⇧↑: the layer y = 3 (a pattern, with air) extruded 4 layers over a layer y = 5 that has its own voxels.
+  await E(`(async () => { const P = await import('./paint-core.js'), N = 64, c = new Uint32Array(N ** 3);
+    for (let z = 0; z < N; z++) for (let x = 0; x < N; x++){ if ((x + 2 * z) % 5 < 2) c[x + N * (3 + N * z)] = P.cellRgb(x * 4, 90, z * 4); if ((x * z) % 7 === 1) c[x + N * (5 + N * z)] = P.cellRgb(250, 250, 0); }
+    __editor.newGrid(N, c); __editor.setPlane(1, 3); window.__before = __editor.grid.cells.slice();
+    document.getElementById('extrudeN').value = 4; document.getElementById('extrudeN').dispatchEvent(new Event('change')); return 1; })()`);
+  await key('ArrowUp', 'ArrowUp', 38, 1 | 8);
+  const ex = await E(`(async () => { const P = await import('./paint-core.js'), g = P.createGrid(64, __before.slice()), st = P.createStroke(g);
+    P.extrudeLayer(st, P.createPlane(1, 3), 4, 1); let bad = 0; for (let i = 0; i < g.cells.length; i++) if (g.cells[i] !== __editor.grid.cells[i]) bad++;
+    return { bad, plane: __editor.plane.k, undo: __editor.history.undo }; })()`);
+  check(ex.bad === 0 && ex.plane === 7 && ex.undo === 1, `Alt+⇧↑ extrudes the layer 4 up in one stroke (${JSON.stringify(ex)})`);
+  await key('z', 'KeyZ', 90, 2);
+  check(await E(`__editor.grid.cells.every((c, i) => c === __before[i])`), 'one undo takes the whole extrude back');
+
+  // Depth 3: a click on the plane y = 20, seen from above, paints layers 20, 19, 18.
+  await E(`(async () => { const P = await import('./paint-core.js'); __editor.newGrid(64); __editor.setPlane(1, 20); __editor.setTool('brush'); __editor.setSize(3); __editor.useColour(P.cellRgb(40, 200, 90));
+    const d = document.getElementById('depth'); d.value = 3; d.dispatchEvent(new Event('input')); return 1; })()`);
+  const dp = await at([30.5, 20.5, 30.5]);
+  await hoverTo(dp); await mouse('mousePressed', dp); await mouse('mouseReleased', dp);
+  const deep = await E(`(async () => { const P = await import('./paint-core.js'), g = P.createGrid(64), st = P.createStroke(g), fp = P.createFootprint(64);
+    fp.stamp(30, 30, P.stampOf(3, true)); P.applyDeep(st, P.createPlane(1, 20), fp.cells, 'paint', P.cellRgb(40, 200, 90), 3, -1);
+    let bad = 0; for (let i = 0; i < g.cells.length; i++) if (g.cells[i] !== __editor.grid.cells[i]) bad++;
+    const d = document.getElementById('depth'); d.value = 1; d.dispatchEvent(new Event('input'));
+    return { bad, count: __editor.grid.count }; })()`);
+  check(deep.bad === 0 && deep.count === 15, `depth 3 paints three layers going away from the eye (${JSON.stringify(deep)})`);
 }
 
 /* DPaint's brush, and the clipboard. The oracle is paint-core itself,
@@ -233,7 +291,7 @@ async function brushProbe(check, { E, at, mouse, hoverTo, key, view }){
   await key('F3', 'F3', 114);
   const rp = await at([10.5, 5.5, 9.5]);
   await hoverTo(rp); await mouse('mousePressed', rp); await mouse('mouseReleased', rp);
-  check(await E(`(() => { const g = __editor.grid, N = 64; return __editor.state.mode === 'replace' && g.cells[10 + N * (5 + N * 9)] === ((0xff000000 | 200 | 100 << 8 | 50 << 16) >>> 0) && g.cells[11 + N * (5 + N * 9)] === 0; })()`), 'F3 Replace writes the brush\'s air');
+  check(await E(`(async () => { const P = await import('./paint-core.js'), g = __editor.grid, N = 64; return __editor.state.mode === 'replace' && g.cells[10 + N * (5 + N * 9)] === P.cellRgb(200, 100, 50) && g.cells[11 + N * (5 + N * 9)] === 0; })()`), 'F3 Replace writes the brush\'s air');
   await key('F1', 'F1', 112);
   // A right-drag with B cuts: the brush is the rectangle, and the rectangle is air.
   await E(`(() => { const N = 64, c = new Uint32Array(N ** 3); for (let x = 20; x < 30; x++) for (let z = 20; z < 30; z++) c[x + N * (5 + N * z)] = (0xff000000 | x << 3 | z << 11) >>> 0; __editor.newGrid(N, c); __editor.setPlane(1, 5); return 1; })()`);
@@ -318,9 +376,9 @@ test('saving and opening through the real button and file input', { skip, timeou
   const s = browser.session, dir = mkdtempSync(join(tmpdir(), 'editor-save-'));
   try {
     await s.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
-    await s.evaluate(`(() => {
-      const N = 64, c = new Uint32Array(N ** 3);
-      for (let z = 0; z < N; z++) for (let y = 0; y < 20; y++) for (let x = 0; x < N; x++) if ((x * 7 + y * 13 + z * 3) % 11 < 3 || y < 2) c[x + N * (y + N * z)] = (0xff000000 | (x * 4) | (y * 12) << 8 | (z * 4) << 16) >>> 0;
+    await s.evaluate(`(async () => {
+      const P = await import('./paint-core.js'), N = 64, c = new Uint32Array(N ** 3);
+      for (let z = 0; z < N; z++) for (let y = 0; y < 20; y++) for (let x = 0; x < N; x++) if ((x * 7 + y * 13 + z * 3) % 11 < 3 || y < 2) c[x + N * (y + N * z)] = P.cellRgb(x * 4, y * 12, z * 4);
       __editor.newGrid(N, c); __editor.download = true; return 1; })()`);
     const b = await s.evaluate(`(() => { const e = document.getElementById('save'); e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
     for (const type of ['mousePressed', 'mouseReleased']) await s.send('Input.dispatchMouseEvent', { type, x: b[0], y: b[1], button: 'left', clickCount: 1 });
@@ -397,7 +455,10 @@ const PAGE_MUTANTS = [
   ['replace key', "setMode(['matte', 'color', 'replace'][Number(k[1]) - 1]);", "setMode(['matte', 'color', 'matte'][Number(k[1]) - 1]);"],
   ['cut', 'if (d.cut){ const s = createStroke(grid);', 'if (false){ const s = createStroke(grid);'],
   ['right erases', "const opFor = ev => ev.button === 2 ? 'erase' : opOf();", 'const opFor = ev => opOf();'],
-  ['right drag op', 'uv[0], uv[1]), drag.op, state.colour);', 'uv[0], uv[1]), opOf(), state.colour);'],
+  ['right drag op', 'uv[0], uv[1]), drag.op);', 'uv[0], uv[1]), opOf());'],
+  ['depth dir', 'const depthDir = () => -cutSide(plane, eyeOf());', 'const depthDir = () => cutSide(plane, eyeOf());'],
+  ['extrude keys', 'if (ev.altKey && ev.shiftKey) extrude(Math.sign(s));', 'if (ev.altKey && ev.shiftKey) extrude(-Math.sign(s));'],
+  ['swatch unsnapped', 'const h = hexOf(cellOfHex(h0)), b = document.createElement(\'button\');', 'const h = h0, b = document.createElement(\'button\');'],
   ['right routing', 'const right = rightUses(ev) && !spaceHeld;', "const right = state.tool === 'pickup' && ev.button === 2 && !spaceHeld;"],
   ['copy what', 'const b = layer || !state.custom ? layerBrush() : state.custom, what', 'const b = layerBrush(), what'],
   ['paste threshold', 'ctx.getImageData(0, 0, c.width, c.height).data, 128, state.handleMode)', 'ctx.getImageData(0, 0, c.width, c.height).data, 1, state.handleMode)'],

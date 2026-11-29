@@ -6,7 +6,8 @@
      - the file: writeGrid then openGrid gives back the grid cell for cell,
        the view, at lod 0 at the origin, at 32, 64 and 256 (sparse); the
        file reads in vdag-core as one baked world named `editor N³` with
-       eight-bit words; an empty grid is refused;
+       six-bit words (the colours are RGB666); an empty grid is refused; an
+       eight-bit file from before RGB666 opens with every colour snapped;
      - any other world: a ball written in Node with no colour opens centred
        across x and z on y = 0 at the least size that holds it, each cell
        the gamut of its place; a box too big for 256 opens at lod 1, every
@@ -75,7 +76,7 @@ const CHECKS = {
       const { worlds } = await readVdag(bytes);
       assert.equal(worlds.length, 1);
       assert.equal(worlds[0].name, `editor ${N}³`);
-      assert.equal(worlds[0].colour.kind, 'baked'); assert.equal(worlds[0].colour.bits, 8);
+      assert.equal(worlds[0].colour.kind, 'baked'); assert.equal(worlds[0].colour.bits, 6, 'saved at six bits: the colours are RGB666');
       assert.equal(worlds[0].voxels, g.count);
       const o = await F.openGrid(bytes);
       assert.equal(o.grid.N, N); assert.equal(o.lod, 0); assert.deepEqual(o.at, [0, 0, 0]); assert.equal(o.saved, true);
@@ -84,6 +85,15 @@ const CHECKS = {
       assert.deepEqual(o.view, view);
     }
     assert.throws(() => F.gridWorld(createGrid(32)), /empty/);
+    // An editor file from before RGB666 (eight-bit words, colours off the six-bit levels) opens snapped.
+    const old = createGrid(32);
+    for (let i = 0; i < 500; i++) writeCell(old, (i * 7919) % 32 ** 3, (0xff000000 | (i * 3) & 255 | ((i * 7) & 255) << 8 | ((i * 13) & 255) << 16) >>> 0);
+    const w8 = F.gridWorld(old);
+    w8.colour.bits = 8;
+    const o8 = await F.openGrid(await writeVdag([w8]));
+    let bad = 0;
+    for (let i = 0; i < old.cells.length; i++){ const c = old.cells[i]; if ((c ? cellRgb(c & 255, c >>> 8 & 255, c >>> 16 & 255) : 0) !== o8.grid.cells[i]) bad++; }
+    assert.equal(bad, 0, 'an eight-bit file opens with every colour snapped');
   },
   async foreign(F){
     // A ball in a D = 6 world, no colour: 23 across, so a 32 grid.
@@ -136,6 +146,7 @@ const CHECKS = {
 for (const [name, check] of Object.entries(CHECKS)) test(`file-core: ${name}`, { timeout: 120000 }, async () => { await check(REAL); });
 
 const MUTANTS = [
+  ['save bits', 'export const SAVE_BITS = 6;', 'export const SAVE_BITS = 8;'],
   ['full count', 'return s === 0 ? 0 : s === 8 ** k ? 1 : -1;', 'return s === 0 ? 0 : s === 8 ** k - 1 ? 1 : -1;'],
   ['pyramid', 'c[(x >> 1) + n * ((y >> 1) + n * (z >> 1))] += q[x + p * (y + p * z)];', 'c[(x >> 1) + n * ((z >> 1) + n * (y >> 1))] += q[x + p * (y + p * z)];'],
   ['word order', 'walk(store.child(id, o), level - 1, 2 * x + (o & 1), 2 * y + (o >> 1 & 1), 2 * z + (o >> 2));\n  };\n  walk(root, D, 0, 0, 0);\n  if (r !== grid.count)',
