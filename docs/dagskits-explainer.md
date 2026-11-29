@@ -63,7 +63,7 @@ There's no test file. As with the other explainers, it was checked with `test/br
 - every `.ref` resolved to a line (19 of them; the old page had none);
 - driven controls: the lab at D = 6, 8 and 10 in the street and outside views; §9's ten Δ with the first copy at 0 and at 5, and its five turns at Δ = 256, 258 and 512; §10's map hovered and clicked (a kit and the scatter built), the seed, and the ruler at D = 8, 17, 18, 23 and 30.
 
-**Not checked: Safari or Firefox**, and no person has looked at the refresh yet. A scatter or math cell takes about a second to build on the main thread when clicked, and the page doesn't say so until the tooltip does.
+**Safari:** you ran the refreshed page in Safari on 2026-11-28 and it worked. **Not checked: Firefox.** A scatter or math cell takes about a second to build on the main thread when clicked, and the page doesn't say so until the tooltip does.
 
 ## Open
 
