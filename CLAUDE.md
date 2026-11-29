@@ -8,13 +8,13 @@ Single-file pages, no build step, no dependencies. Serve the folder over HTTP.
 
 ## Commands
 
-- `npm test`: the Node suite (`test/`, `destroy/test/`, `vdb/test/`), about half an hour. The slow files are stream-core, actor-core, vdb, job-core, math-core and city-core (2–5 min each). Run one file with `node --test test/<name>.test.js`. Parts that need `../block-showroom` skip without it (`BLOCK_SHOWROOM=/path`).
+- `npm test`: the Node suite (`test/`, `destroy/test/`, `vdb/test/`, `editor/test/`), about half an hour. The slow files are stream-core, actor-core, vdb, job-core, math-core and city-core (2–5 min each). Run one file with `node --test test/<name>.test.js`. Parts that need `../block-showroom` skip without it (`BLOCK_SHOWROOM=/path`).
 - **CI is nightly** (`.github/workflows/nightly.yml`): `npm test` on GitHub's runner (2 cores, 7.9 GB, ~48 min) at 08:23 UTC when main moved that day, or by *Run workflow*. The browser suite stays local. A run that ends "The operation was canceled" ran out of memory: its last `MEM` line names the file.
 - `npm run test:browser`: headless Chrome **on the machine's GPU** (`--enable-gpu --headless=new`; `TESTBED_GL=software` for SwiftShader, several times slower). The 90 tests take about 44 min on the Apple GPU (2026-11-27; the old "42 in 11 min" predates many files). It skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip). Run one file with `node --test test/browser/<name>.test.js`.
-- **Pointing a suite at a copy of a page**, for mutation checks: `TESTBED_PAGE` (sol-v4: lockstep, ui), `CHUNK_PAGE` (chunk), `STREAM_PAGE` (stream, ray, edit, scene and the other stream-viewer suites), `CONVERT_PAGE`, `EXPORT_PAGE`, `EXPLORE_PAGE`. **A copy under the wrong variable runs the real page and passes.** Shorter runs: `TESTBED_QUICK=1` (lockstep), `EDIT_QUICK=1`, `SCENE_QUICK=1`.
+- **Pointing a suite at a copy of a page**, for mutation checks: `TESTBED_PAGE` (sol-v4: lockstep, ui), `CHUNK_PAGE` (chunk), `STREAM_PAGE` (stream, ray, edit, scene and the other stream-viewer suites), `CONVERT_PAGE`, `EXPORT_PAGE`, `EXPLORE_PAGE`, `EDITOR_PAGE`. **A copy under the wrong variable runs the real page and passes.** Shorter runs: `TESTBED_QUICK=1` (lockstep), `EDIT_QUICK=1`, `SCENE_QUICK=1`.
 - `npm run serve` (`serve.py`, `no-store`, so a reload never mixes fresh and cached modules), then `http://localhost:8000/` (the front page), `/sol-v4-tower-contact-sheet.html` (`?selftest` quick or `?selftest=full` runs the probes on this GPU), `/stream-viewer.html` (`?selftest` runs `streamSelftest()`).
 - `node renderanim/check.mjs` holds the render film to the code: run it after changing a line a code panel names, `install()`, `FACE_OFF` or the cube index. `node animation/check.mjs` holds the explainer film's numbers.
-- `node test/browser/index-shots.mjs [outdir] [filter]` (~2.5 min) remakes the front page's thumbnails, `index/*.jpg`. **A new page needs a card in `index.html` and a line in that script.**
+- `node test/browser/index-shots.mjs [outdir] [filter]` (~2.5 min) remakes the front page's thumbnails, `index/*.jpg`. **A new page needs a card in `index.html` and a line in that script.** destroy/'s and editor/'s pictures come from their own `test/browser/shots.mjs`, which it copies.
 - `experiments/*.mjs` regenerate the results docs and print the sketches' numbers (each in testing.md). **A script that measures times runs on an idle machine.** `docs/{hashcons,records,coverage,stream,ray,attrs,path-cost,labels,labels-kit,labels-mesh,lodacne}-results.md` are generated: never edit them. Readings go in the matching findings doc (testing.md names each). New bench times go in `experiments/path-cost.mjs`'s `VIEWS`, then re-fit. A bench from another browser goes in as `check: true`, since Chrome costs about twice what Safari does on the same GPU.
 
 ## Rules
@@ -174,6 +174,7 @@ Full entries are in `docs/modules.md`, in the same order.
 - `explore/`: the DAG explorer, drawing the graph in 3D above the world. docs/explore.md.
 - `destroy/`: the destruction arena, a dense grid where mass is exact. destroy/README.md.
 - `vdb/`: OpenVDB to vdag, with no third-party code. vdb/README.md.
+- `editor/`: the voxel painter, paint tools and DPaint's brushes on a plane in a dense ≤ 256³ grid, files as .vdag. editor/README.md.
 
 **Corpora and notes**
 - `experiments/`: measurements and corpora (`shapes.mjs`, `testbed-corpus.mjs`, `stream-sim.mjs`, the mesh tools).

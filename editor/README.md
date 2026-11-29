@@ -4,7 +4,7 @@ A paint program whose canvas is a cube of voxels. You draw on a **plane**, one l
 
 **Brushes are DPaint's, and each plane is a canvas** (added the same day: *"a brush system like dpaint, and the ability to copy and paste as RGBA8888 canvas with alpha so you could interop with normal paint programs what you pickup in one plane can be placed down in another"*). A layer is an N × N picture whose air is transparent. **B** picks up a rectangle of it as a custom brush. DPaint's keys turn and scale the brush, and every drawing tool stamps it in Matte, Color or Replace mode, on any layer of any axis. **⌘/Ctrl C** puts the brush (⇧: the whole layer) on the system clipboard as an RGBA PNG, and **⌘/Ctrl V** makes any pasted image the brush, alpha 128 and over a voxel. That changed two keys: drawing moved from B to **D**, and the plane axes from X/Y/Z to **⇧X/⇧Y/⇧Z**, because x, y, z, h and H are DPaint's brush keys.
 
-**Two decisions shape it.** First, it does **not** use the engine's renderer. The painted world is a dense grid of at most 256³, a size where one ray march through a 3D texture costs 1.5 ms a frame at 64³ and 3.8 ms at 256³ (M2 Max, headless Chrome on the GPU, 948 × 792, readback included). A stroke then uploads only the box it touched. The chunk streamer, records and lod rules would add machinery that a grid this small doesn't need. Second, **files are .vdag**, written and read through the repo's own `dag-core`, `vdag-core` and `colours.js`, which it only imports. A painting opens in the stream viewer (and its edit mode), and any .vdag opens here, at the finest lod that fits 256³. Nothing outside `editor/` was changed: not `index.html`'s cards, not `npm test`, not CLAUDE.md. Those wait until you decide to keep it.
+**Two decisions shape it.** First, it does **not** use the engine's renderer. The painted world is a dense grid of at most 256³, a size where one ray march through a 3D texture costs 1.5 ms a frame at 64³ and 3.8 ms at 256³ (M2 Max, headless Chrome on the GPU, 948 × 792, readback included). A stroke then uploads only the box it touched. The chunk streamer, records and lod rules would add machinery that a grid this small doesn't need. Second, **files are .vdag**, written and read through the repo's own `dag-core`, `vdag-core` and `colours.js`, which it only imports. A painting opens in the stream viewer (and its edit mode), and any .vdag opens here, at the finest lod that fits 256³. It was built inside `editor/` alone until you decided to keep it (2026-11-28). Since then it has a card on the front page (its picture painted by `test/browser/shots.mjs`), its tests run in `npm test` and `npm run test:browser`, and CLAUDE.md, `docs/modules.md` and `docs/testing.md` have their entries.
 
 ## Running it
 
@@ -133,10 +133,37 @@ Three mutants first tried here were **equivalent**, which is worth knowing:
 
 Each was swapped for a fault the checks can see.
 
-## Not done, and what to decide
+## Not done, and what to decide (answered 2026-11-28)
 
 - **Keep it?** If so, it needs a card on the front page (`index.html`, `test/browser/index-shots.mjs`), its tests in `npm test` / `npm run test:browser`, a CLAUDE.md map line and a `docs/modules.md` section.
+
+[BPT: keep it makes a nice addition to our mix of tools ]
+
+**Done:** a card on the front page under Apps, `index/editor.jpg` from `editor/test/browser/shots.mjs` (copied by `index-shots.mjs`, like destroy/'s), `editor/test/*.test.js` in `npm test`, `editor/test/browser/*.test.js` in `npm run test:browser`, `EDITOR_PAGE` for mutation checks, a CLAUDE.md map line, a modules.md section and testing.md entries.
+
 - **Bigger than 256³.** Past that, a dense grid and one texture stop being cheap (512³ is 512 MB of cells). Growing would mean painting into a DAG (the stream viewer's edit road) rather than a grid.
+
+[BPT: 256^3 is fine for now while we design ]
+
+**Kept** at 256³.
+
 - **More of DPaint**: the other modes (Smear, Shade, Blend, Cycle), bending and stretching a brush to any size, rotating by any angle, the brush as a fill pattern, a spare page (J), and DPaint's tool letters throughout (only its brush keys are here: its v, c, e and f would move the line, ellipse and fill keys).
+
+[BPT: the basic brush operations we currently have are enough, spare j page would just confuse I think ]
+
+**Kept** as they are: no more modes, no spare page.
+
 - **More paint-program features**: a layer-range "extrude", gradients, a 3D brush (a ball, or a stack of layers picked up at once), painting on surfaces rather than on the plane, and `.vox` export (the palette is unbounded here; .vox has 255 colours).
+
+[BPT: extrude and a general perpendicular along the view axis might be nice ]
+
+**Open: two readings to choose between before building.** *Extrude* is clear enough: Alt+↑ already carries a layer up one step, and an extrude would carry it (or the brush) through n layers in one stroke, one undo. *Perpendicular along the view axis* could mean either:
+- (a) the plane **follows the view**: as you orbit, it turns to whichever of x, y, z is nearest the view direction, through the cell under the pointer. This is cheap, and everything else stays as it is.
+- (b) a **truly oblique plane**, square to the view: a tilted slab of voxels (the cells whose centres lie within half a cell of it), painted by projecting the brush onto it. This is a bigger change: a tilted plane's cells aren't a grid, so the slice panel, the brush image and fill all need redefining on it.
+- It could also mean an extrude **along the view direction**: the stroke pushed away from the eye into the cube.
+
 - **The palette** is 32 colours of my own plus a picker and the last 8 used. There is no palette file.
+
+[BPT: is RGB666 an option? ]
+
+**Yes, and it fits the engine.** The stream viewer draws six bits a channel: the attribute word is 18-bit RGB (attr-core.js, Q13), and vdag-core already writes baked words at six bits (`bits: 6`, each channel `to6` of the byte, widened back to round(q · 255 / 63)). Today the editor keeps eight bits, so two colours that differ only in their low two bits look different here and the same in the viewer. An RGB666 editor would snap every colour that comes in (picker, hex box, palette, eyedropper, a pasted or loaded PNG, an opened file) to the 64 levels a channel the viewer has, and save at `bits: 6`. Then what you paint is exactly what the viewer shows. A snapped colour snaps to itself, so a copy and paste still round-trips exactly. Files get smaller too, though flat painted colours already gzip well. The cost: an image pasted from another program loses its low two bits, which the viewer would drop anyway. Not built yet: it changes what every colour is, so it waits for a yes.
