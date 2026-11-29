@@ -413,7 +413,10 @@ footer a{color:var(--mid)}
   structural ones and, by default, four block-showroom specimens as ornaments. <b>Each level above</b> is a
   library of assemblies. An assembly picks a <em>mask</em> (which of its 64 slots are filled) and, for each filled slot,
   an entry of the level below and one of the 24 rotations. The top level has one entry, which is the world.
-  Since parts are 2⁴ on a side and each level is two binary levels, <b>D = 4 + 2L</b>.</p>
+  Since parts are 2⁴ on a side and each level is two binary levels, <b>D = 4 + 2L</b>. The smallest kit,
+  D = 6, is one level: a single 64³ assembly of parts standing on its floors. The viewer opens the kit at
+  D = 8 (two levels, in level-1 colour frames), and the endless lattice's kits are D = 8 too. D = 14 is
+  <code>kitDesc</code>'s default, which the experiments and this page's numbers use.</p>
 
   <div class="warnbox" id="modfail"></div>
 
@@ -523,8 +526,11 @@ footer a{color:var(--mid)}
   from the descriptor in a fraction of a millisecond, so nothing but the descriptor ever needs to be sent anywhere. A chunk
   worker gets <code>{ kind: 'kit', … }</code> and rebuilds the colour field itself. The draws come in a fixed order
   (the mask, a skyline's heights, then each filled slot's child and turn), so adding one draw anywhere
-  moves every later choice. That is why <code>stream.test.js</code> pins the D = 10 kit to 76,250,785 voxels and 3,092
-  nodes.</p>
+  moves every later choice. That is why the D = 10 kit is pinned to 76,250,785 voxels and 3,092
+  nodes, in Node (<code>kit-core.test.js</code>, and <code>vdag-core.test.js</code>'s fixture) and in the browser
+  (<code>test/browser/stream.test.js</code>, the viewer's own build). The same descriptor names a kit in a
+  universe: <code>kit:5</code> in the endless lattice is <code>kitDesc({ D: 8, seed: 5 })</code>, built by every
+  world worker from those few numbers (§10).</p>
 </section>
 
 <!-- ============================ 7 ============================ -->
@@ -1466,6 +1472,7 @@ function rebuildKit(){
   const t0 = performance.now(), plan = kitPlan(desc), planMs = performance.now() - t0;
   const k = buildKit(desc, plan);
   lab.k = k; lab.plan = plan; lab.planMs = planMs;
+  clearStreet();
   lab.voxels = createCounts(k.store).of(k.root);
   lab.colour = kitColour(desc, rgb8);
   lab.classes = null;
@@ -1522,7 +1529,12 @@ const chips = (host, items, cur, on) => {
     host.appendChild(b);
   }
 };
-chips(document.getElementById('kD'), [10, 12, 14, 16].map(d => [d, `${d} · ${fmt(2 ** d)}³`]), lab.D, d => { lab.D = d; setView(lab.view, false); schedule(); });
+/* D = 6 and 8 joined the viewer's menu on 2026-11-14 (KIT_LIMITS.D starts at 6,
+   kit-log §9). The viewer opens at D = 8 in level-1 frames (its KIT_OPENING), and the
+   endless lattice's kits are D = 8 too; 14 is kitDesc's default and the experiments'. */
+const D_NOTE = { 8: ' · the viewer\'s', 14: ' · kitDesc\'s' };
+chips(document.getElementById('kD'), [6, 8, 10, 12, 14, 16].filter(d => d >= KIT_LIMITS.D[0] && d <= KIT_LIMITS.D[1]).map(d => [d, `${d} · ${fmt(2 ** d)}³${D_NOTE[d] || ''}`]), lab.D,
+  d => { lab.D = d; if (d === 8 && lab.colourLevel === 2) lab.colourLevel = 1; setView(lab.view, false); schedule(); });
 chips(document.getElementById('kLibP'), Object.keys(LIB_PRESETS).map(k => [k, k]), 'default', k => { lab.libs = LIB_PRESETS[k] && LIB_PRESETS[k].slice(); schedule(); });
 chips(document.getElementById('kView'), [['street', 'street'], ['outside', 'outside'], ['above', 'above']], lab.view, v => setView(v, true));
 document.getElementById('kSeed').onchange = e => { lab.seed = Math.max(1, Math.min(65535, e.target.value | 0)); schedule(); };
@@ -1543,7 +1555,26 @@ function setView(v, go){
   lab.view = v;
   const V = VIEWS[v](lab.D);
   lab.eye = V.eye; lab.yaw = V.yaw; lab.pitch = V.pitch;
+  if (lab.k && lab.k.D === lab.D) clearStreet();
   if (go) render();
+}
+/* The street eye is a fixed fraction of the side, and on a small kit that point can
+   be inside a solid (D = 8 was: the first picture was all one wall). So, as the
+   experiments do (kit.mjs, kit-log §7), raise it a 256th of the side at a time until
+   a cube of min(16, side/16) voxels round it is empty. The D = 12–16 eyes are clear already. */
+function emptyBox(store, id, k, x, y, z, lo, hi){
+  const s = 2 ** k;
+  if (x >= hi[0] || y >= hi[1] || z >= hi[2] || x + s <= lo[0] || y + s <= lo[1] || z + s <= lo[2] || id === EMPTY) return true;
+  if (id === FULL) return false;
+  const h = s / 2;
+  for (let o = 0; o < 8; o++)
+    if (!emptyBox(store, store.child(id, o), k - 1, x + (o & 1) * h, y + (o >> 1 & 1) * h, z + (o >> 2) * h, lo, hi)) return false;
+  return true;
+}
+function clearStreet(){
+  if (lab.view !== 'street') return;
+  const { store, root, D } = lab.k, side = 2 ** D, r = Math.min(16, side / 16), e = lab.eye;
+  while (e[1] < side && !emptyBox(store, root, D, 0, 0, 0, e.map(v => v - r), e.map(v => v + r))) e[1] += Math.max(1, side / 256);
 }
 setView('street', false);
 
@@ -1601,6 +1632,7 @@ function render(quick = false){
   if (!lab.k) return;
   const my = ++job, { store, root, D } = lab.k, trace = makeTracer(store, root, D), colour = lab.colour;
   const dpr = Math.min(devicePixelRatio || 1, 1.5), cssW = cvK.clientWidth, cssH = K_CSS_H;
+  if (!cssW) return;   // a resize while the canvas has no width (a screenshot beyond the viewport does it)
   const W = Math.min(720, Math.round(cssW * dpr)), H = Math.round(W * cssH / cssW);
   cvK.width = W; cvK.height = H; cvK.style.height = cssH + 'px';
   rw = W; rh = H;
