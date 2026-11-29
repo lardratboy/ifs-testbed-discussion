@@ -30,6 +30,8 @@ import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as REAL from '../paint-core.js';
+import { to6 as ENGINE_TO6 } from '../../attr-core.js';
+import { sixBitWords } from '../../vdag-core.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), SRC = join(HERE, '..', 'paint-core.js');
 
@@ -59,15 +61,28 @@ function randomGrid(P, N, r, fill = 0.08){
 /* ---- the checks, each a function of the module (the real one, or a mutant) ---- */
 const CHECKS = {
   cells(P){
+    // RGB666: every 8-bit value snaps to what a six-bit file gives back (vdag-core's
+    // sixBitWords) and to the engine's level (attr-core's to6), and a snapped value to itself.
+    const engine = sixBitWords(Uint32Array.from({ length: 256 }, (_, v) => v));
+    const levels = new Set();
+    for (let v = 0; v < 256; v++){
+      assert.equal(P.snap8(v), engine[v], `snap of ${v}`);
+      assert.equal(P.to6(v), ENGINE_TO6(v), `level of ${v}`);
+      assert.equal(P.snap8(P.snap8(v)), P.snap8(v), 'a snapped value snaps to itself');
+      assert.equal(P.from6(P.to6(v)), P.snap8(v));
+      levels.add(P.snap8(v));
+    }
+    assert.equal(levels.size, 64, 'sixty-four levels a channel');
     const r = rng(1);
     for (let i = 0; i < 500; i++){
-      const rgb = [int(r, 256), int(r, 256), int(r, 256)], c = P.cellRgb(...rgb);
+      const rgb = [int(r, 256), int(r, 256), int(r, 256)], c = P.cellRgb(...rgb), snapped = rgb.map(v => engine[v]);
       assert.ok(c >>> 24 === 255, 'a solid cell has alpha 255');
-      assert.deepEqual(P.rgbOf(c), rgb);
+      assert.deepEqual(P.rgbOf(c), snapped);
+      assert.deepEqual(P.levelsOf(c), rgb.map(ENGINE_TO6));
       assert.equal(P.cellOfHex(P.hexOf(c)), c);
       // Little-endian bytes are R, G, B, A: what the 3D texture reads.
       const bytes = new Uint8Array(Uint32Array.of(c).buffer);
-      assert.deepEqual(Array.from(bytes), [...rgb, 255]);
+      assert.deepEqual(Array.from(bytes), [...snapped, 255]);
     }
   },
   plane(P){
@@ -325,6 +340,33 @@ const CHECKS = {
   },
 };
 
+/* Extrude: a layer carried ahead (Matte), and a tool's cells on `depth` layers. */
+CHECKS.extrude = P => {
+  const r = rng(31), N = 32;
+  for (let n = 0; n < 40; n++){
+    const g = randomCells(P, N, r), plane = P.createPlane(int(r, 3), int(r, N)), count = 1 + int(r, 10), dir = r() < 0.5 ? 1 : -1, before = g.cells.slice(), st = P.createStroke(g);
+    const last = P.extrudeLayer(st, plane, count, dir);
+    const want = Math.max(0, Math.min(N - 1, plane.k + dir * count));
+    assert.equal(last, want, 'the last layer reached');
+    for (let i = 0; i < N ** 3; i++){
+      const p = [i % N, (i / N | 0) % N, i / (N * N) | 0], k = p[plane.axis], ahead = (k - plane.k) * dir;
+      const src = before[i + (plane.k - k) * [1, N, N * N][plane.axis]];
+      // A layer ahead within reach takes the source's voxel where there is one, and keeps its own elsewhere.
+      const expect = ahead >= 1 && ahead <= count && src ? src : before[i];
+      if (g.cells[i] !== expect){ assert.fail(`extrude: cell ${p} is ${g.cells[i]}, want ${expect}`); }
+    }
+    // applyDeep: the cells on `depth` layers from the plane, stepping dir, clipped at the slice's end.
+    const h = P.createGrid(N), s2 = P.createStroke(h), depth = 1 + int(r, 6), cells = [[int(r, N), int(r, N)], [int(r, N), int(r, N)]], c = P.cellRgb(9, 99, 199);
+    P.applyDeep(s2, plane, cells, 'paint', c, depth, dir);
+    let got = 0;
+    for (let i = 0; i < N ** 3; i++) if (h.cells[i]) got++;
+    const layers = [...Array(depth).keys()].map(i => plane.k + dir * i).filter(k => k >= 0 && k < N);
+    const distinct = new Set(cells.map(([u, v]) => u + N * v)).size;
+    assert.equal(got, layers.length * distinct, 'depth: every layer, no more');
+    for (const k of layers) for (const [u, v] of cells) assert.equal(h.cells[P.planeIndex(h, { axis: plane.axis, k }, u, v)], c);
+  }
+};
+
 /* The custom brush (DPaint's), its transforms, its stamps and RGBA. */
 CHECKS.brush = P => {
   const r = rng(21), N = 32;
@@ -423,6 +465,11 @@ for (const [name, check] of Object.entries(CHECKS)) test(`paint-core: ${name}`, 
 
 /* Each mutant's text must occur exactly once in paint-core.js (CLAUDE.md). */
 const MUTANTS = [
+  ['snap', 'export const from6 = q => Math.round(q * 255 / 63);', 'export const from6 = q => q * 4 + (q >> 4);'],
+  ['snap in cells', 'export const cellRgb = (r, g, b) => (0xff000000 | SNAP[r & 255] | SNAP[g & 255] << 8 | SNAP[b & 255] << 16) >>> 0;', 'export const cellRgb = (r, g, b) => (0xff000000 | (r & 255) | SNAP[g & 255] << 8 | SNAP[b & 255] << 16) >>> 0;'],
+  ['extrude matte', 'for (let v = 0; v < N; v++) for (let u = 0; u < N; u++){ const c = g.cells[planeIndex(g, plane, u, v)]; if (c) src.push([u, v, c]); }', 'for (let v = 0; v < N; v++) for (let u = 0; u < N; u++){ const c = g.cells[planeIndex(g, plane, u, v)]; src.push([u, v, c]); }'],
+  ['extrude reach', 'for (let i = 1; i <= n; i++){\n    const k = plane.k + dir * i;', 'for (let i = 1; i < n; i++){\n    const k = plane.k + dir * i;'],
+  ['depth dir', 'const k = plane.k + dir * i;\n    if (k < 0 || k >= s.g.N) break;', 'const k = plane.k - dir * i;\n    if (k < 0 || k >= s.g.N) break;'],
   ['u/v table', 'export const U_AXIS = [2, 0, 0], V_AXIS = [1, 2, 1];', 'export const U_AXIS = [2, 0, 0], V_AXIS = [1, 2, 2];'],
   ['plane middle', 'const t = (plane.k + 0.5 - o[a]) / d[a];', 'const t = (plane.k - o[a]) / d[a];'],
   ['plane bounds', 'if (!(fu >= 0 && fv >= 0 && fu < N && fv < N)) return null;', 'if (!(fu >= 0 && fv >= 0 && fu <= N && fv < N)) return null;'],
