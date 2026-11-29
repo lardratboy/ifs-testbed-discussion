@@ -416,6 +416,10 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 `node experiments/morebricks-sketch.mjs <file.vdag ...>` (~35 s for twelve files) prints docs/morebricks.md's table: each baked world's words in memory today (4 bytes a word plus block sums), in bricks.md's 4³ bricks over the skin's box (a dense directory, five modes), and in rank blocks of 64 with the same modes but axis (block sums kept). Exact byte counts, no timing. Prints only.
 
+#### node experiments/astravdag-sketch.mjs [path/to/tsvdag]
+
+`node experiments/astravdag-sketch.mjs [path/to/tsvdag]` (~5 s; the default path is `../../openai/tsvdag` from the repo) prints docs/astravdag.md §2's table. It copies that project's `src/` to a temporary folder, changes two lines of its `dag.js` so that turns and shifts can be switched off (it stops if either line has moved), and counts the nodes of 48 surface tiles and 96 underground ones, with every transform setting and with all tiles interned into one table. It checks the full-transform copy against the unpatched build node for node. It skips if the folder isn't there. Exact counts, no timing. Prints only.
+
 #### node experiments/dense-colour-sketch.mjs [file.vdag]
 
 `node experiments/dense-colour-sketch.mjs [file.vdag]` (~10 s) prints docs/densecolor.md's numbers: the D = 8 knight (`worlds/scene/knight-d8.vdag` by default) with a word for every voxel (the nearest skin word filled inward), its skin, a 256-colour palette and a painted stand-in, each as words by rank (raw, gzip, packed in blocks of 64), as a colour DAG with air as don't-care, and as a lossy octree; then occupied cells at levels 1–4 at D = 8 and 10 (the inside at a coarser grain). Dense, so its tables take D ≤ 8. Prints only.
