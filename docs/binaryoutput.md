@@ -2,6 +2,8 @@
 
 *Asked 2026-11-05: "I am once again wondering about the DAG and the data contained, we spoke about a binary format that can capture the entire document structure. I'm wanting to see how we store a billion potential voxels inside this graph."*
 
+*The format as built is specified in one place in [fileformat.md](fileformat.md) (2026-11-30). This note keeps the design and the measurements.*
+
 *This picks up the `.vdag` sketch in [nodesastuples.md](nodesastuples.md) §4, which guessed at sizes and which you set aside in §9 to build another scene type first. Those guesses are now measured. I took "a billion potential voxels" to mean **D = 10: 1024³ = 1,073,741,824 cells**, and "the entire document structure" to mean one file that holds everything needed to bring a world back. Numbers are from `node experiments/binaryoutput.mjs` ([binaryoutput-results.md](binaryoutput-results.md)). Nothing in the viewer reads these files yet.*
 
 ## The short version

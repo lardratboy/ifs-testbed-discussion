@@ -139,7 +139,7 @@ Full entries are in `docs/modules.md`, in the same order.
 - `walk-core.js`: walking and climbing. docs/dungeon-log.md §11.
 
 **World files**
-- `vdag-core.js` + `vdag-worker.js`: `.vdag` read and write (sections, baked ATTR, six bits). docs/binaryoutput.md.
+- `vdag-core.js` + `vdag-worker.js`: `.vdag` read and write (sections, baked ATTR, six bits). docs/fileformat.md (the specification), binaryoutput.md.
 - `flatten-core.js`: an edited world as a plain baked world (the save), over dag-core's `surfaceOf`. docs/save-edits-log.md; saved worlds edited again, docs/edit-saved-log.md.
 
 **Editing, scenes and universes**
