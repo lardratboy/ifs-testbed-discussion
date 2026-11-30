@@ -16,6 +16,11 @@
      - strokes and undo: random strokes undone to the start and redone to
        the end, the count and the dirty box kept, a stroke that ends where
        it started making no entry, the history's cell limit;
+     - the bricks: each level's count and occ (4³ and 16³) against counts
+       of their own after strokes, undo and redo; the ray on sparse grids
+       (most bricks empty) and through brick corners against the brute
+       force and the plain march; one step a 16³ brick across an empty cube,
+       and under a step every two cells on scattered dots;
      - the slice operations and planeOfFace, cell by cell;
      - the custom brush: flips, the quarter turn, double and halve, the
        handles, RGBA out and in, the three modes as stamps, row 0 the top
@@ -160,6 +165,130 @@ const CHECKS = {
         }
       }
     }
+  },
+  /* The bricks: each level's count and occ against a count of their own, after
+     random writes, strokes, undo and redo, and after createGrid over cells
+     written by hand (recount). Then the ray over sparse grids, where most
+     bricks are empty and a skip that went wrong would show, against the
+     same brute force as above: blobs only at 64³, rays from anywhere, rays
+     along brick faces and corners (whole-number origins, axis-aligned and
+     45° directions, where the exit's ties are), and the step count: a
+     ray across an empty 256³ cube takes one step a brick. */
+  bricks(P){
+    const r = rng(11);
+    // Each level's counts by division, at sizes 4 and 16 written here.
+    const own = (g, B) => {
+      const N = g.N, nb = N / B, n = new Array(nb ** 3).fill(0);
+      for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++)
+        if (g.cells[x + N * (y + N * z)]) n[Math.floor(x / B) + nb * (Math.floor(y / B) + nb * Math.floor(z / B))]++;
+      return n;
+    };
+    const same = (g, why) => {
+      assert.deepEqual(g.levels.map(L => 1 << L.shift), [4, 16], 'the levels are 4³ and 16³, fine first');
+      for (const L of g.levels){
+        const n = own(g, 1 << L.shift);
+        for (let b = 0; b < n.length; b++){
+          assert.equal(L.count[b], n[b], `${why}: ${1 << L.shift}³ brick ${b} counts ${L.count[b]}, has ${n[b]}`);
+          assert.equal(L.occ[b], n[b] ? 255 : 0, `${why}: ${1 << L.shift}³ brick ${b} occ ${L.occ[b]} with ${n[b]} voxels`);
+        }
+      }
+    };
+    for (const N of [32, 64]){
+      const g = P.createGrid(N), h = P.createHistory();
+      same(g, 'empty');
+      for (let k = 0; k < 30; k++){
+        const s = P.createStroke(g), c = [int(r, N), int(r, N), int(r, N)], R = 1 + int(r, 6), v = r() < 0.4 ? 0 : P.cellRgb(int(r, 256), 9, 9);
+        for (let z = c[2] - R; z <= c[2] + R; z++) for (let y = c[1] - R; y <= c[1] + R; y++) for (let x = c[0] - R; x <= c[0] + R; x++)
+          if (P.inside(N, x, y, z)) P.strokeWrite(s, P.indexOf(N, x, y, z), v);
+        h.push(P.endStroke(s));
+        if (r() < 0.3) h.undo(g);
+        if (r() < 0.2) h.redo(g);
+      }
+      same(g, `strokes at ${N}`);
+      while (h.undo(g));
+      same(g, `all undone at ${N}`);
+      const cells = new Uint32Array(N ** 3);
+      for (let i = 0; i < 40; i++) cells[int(r, N ** 3)] = 0xff000001;
+      // And a solid 6³ block, so a brick holds many (a coarse count is voxels, not bricks).
+      for (let z = 3; z < 9; z++) for (let y = 3; y < 9; y++) for (let x = 3; x < 9; x++) cells[x + N * (y + N * z)] = 0xff000002;
+      same(P.createGrid(N, cells), `createGrid over cells at ${N}`);
+    }
+    const N = 64;
+    for (let gI = 0; gI < 5; gI++){
+      const g = randomGrid(P, N, r, 0), solids = [];
+      for (let i = 0; i < g.cells.length; i++) if (g.cells[i]) solids.push([i % N, (i / N | 0) % N, i / (N * N) | 0]);
+      for (let i = 0; i < 250; i++){
+        let o, d;
+        const kind = i % 3;
+        if (kind === 0){ o = [0, 1, 2].map(() => -N + r() * 3 * N); const c = [r() * N, r() * N, r() * N]; d = c.map((v, a) => v - o[a]); }
+        else if (kind === 1){ o = [0, 1, 2].map(() => 8 * int(r, 13) - 16 + (r() < 0.5 ? 0.5 : 7.5)); d = [0, 1, 2].map(() => [-1, 0, 1][int(r, 3)]); if (!d.some(x => x)) d[int(r, 3)] = 1; }
+        else { o = [r() * N, r() * N, r() * N]; d = [r() - 0.5, r() - 0.5, r() - 0.5]; }
+        const l = Math.hypot(...d); d = d.map(x => x / l);
+        const cut = r() < 0.4 ? { plane: P.createPlane(int(r, 3), int(r, N)), side: r() < 0.5 ? 1 : -1 } : null;
+        const hidden = cut ? p => P.hiddenBy(cut.plane, cut.side, p) : null;
+        // Each visible solid cell's entry t, and whether the ray crosses it (t0 < t1) or only touches it
+        // along an edge or at its far face (t0 = t1, or t1 = 0), which the exact-tie rays do.
+        let best = Infinity, bestCells = [];
+        const touched = new Map();
+        for (const c of solids){
+          if (hidden && hidden(c)) continue;
+          let t0 = -Infinity, t1 = Infinity;
+          for (let a = 0; a < 3; a++){
+            if (d[a] === 0){ if (o[a] < c[a] || o[a] >= c[a] + 1){ t0 = Infinity; } continue; }
+            let ta = (c[a] - o[a]) / d[a], tb = (c[a] + 1 - o[a]) / d[a];
+            if (ta > tb) [ta, tb] = [tb, ta];
+            t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+          }
+          if (t0 > t1 + 1e-12 || t1 < 0) continue;
+          const te = Math.max(0, t0);
+          touched.set(keyOf(c), te);
+          if (t0 >= t1 - 1e-12 || t1 <= 1e-12) continue;
+          if (te < best - 1e-9){ best = te; bestCells = [c]; } else if (Math.abs(te - best) <= 1e-9) bestCells.push(c);
+        }
+        const h = P.raycast(g, o, d, hidden);
+        const why = `(o ${o}, d ${d})`;
+        if (kind === 1){
+          // Through cell corners exactly, the step's tie order may take a cell the ray only touches. Then:
+          // a solid cell it touches, at that cell's own entry, with no cell crossed before it.
+          if (h){
+            assert.ok(touched.has(keyOf(h.cell)), `sparse tie: hit ${h.cell}, which the ray doesn't touch ${why}`);
+            assert.ok(Math.abs(h.t - touched.get(keyOf(h.cell))) < 1e-7, `sparse tie: t ${h.t} vs its entry ${touched.get(keyOf(h.cell))} ${why}`);
+            assert.ok(h.t <= best + 1e-7, `sparse tie: hit ${h.cell} at ${h.t}, past ${bestCells.map(keyOf)} at ${best} ${why}`);
+          } else assert.ok(!bestCells.length, `sparse tie: missed ${bestCells[0]} at t ${best} ${why}`);
+          continue;
+        }
+        // Off the ties, the skip changes nothing: the same ray with every brick marked full (the plain march) hits the same cell.
+        const plain = P.raycast({ ...g, levels: g.levels.map(L => ({ ...L, occ: new Uint8Array(L.occ.length).fill(255) })) }, o, d, hidden);
+        assert.deepEqual(h && h.cell, plain && plain.cell, `sparse: the skip hit ${h && h.cell}, the plain march ${plain && plain.cell} ${why}`);
+        if (!bestCells.length){ assert.equal(h, null, `sparse: a miss came back as ${h && h.cell} ${why}`); continue; }
+        assert.ok(h, `sparse: missed ${bestCells[0]} at t ${best} ${why}`);
+        assert.ok(bestCells.some(c => keyOf(c) === keyOf(h.cell)), `sparse: hit ${h.cell}, brute force ${bestCells.map(keyOf).join(' | ')} ${why}`);
+        assert.ok(Math.abs(h.t - best) < 1e-7, `sparse: t ${h.t} vs ${best}`);
+      }
+    }
+    // The steps: one a 16³ brick across an empty cube (at most 3 · 16 + 3 on a diagonal), and the same
+    // ray finds a voxel in the far corner by the 4³ bricks of the last 16³ one (at most 3 · 4 + 3 more)
+    // and the cells of the last 4³ one (3 · 4 more).
+    const g = P.createGrid(256), st = {}, diag = [1, 1, 1].map(x => x / Math.sqrt(3));
+    assert.equal(P.raycast(g, [-1, -0.5, -0.25], diag, null, st), null);
+    assert.ok(st.steps <= 3 * 16 + 3, `an empty 256³ diagonal took ${st.steps} steps (one a 16³ brick is at most 51)`);
+    P.writeCell(g, P.indexOf(256, 254, 254, 255), 0xff0000ff);
+    const far = P.raycast(g, [-1, -0.5, -0.25], diag, null, st);
+    assert.deepEqual(far && far.cell, [254, 254, 255]);
+    assert.ok(st.steps <= 3 * 16 + 3 + 3 * 4 + 3 + 3 * 4, `the far corner took ${st.steps} steps`);
+    assert.equal(P.raycast(g, [3.5, 300, 3.5], [0, -1, 0], null, st), null);
+    assert.equal(st.steps, 16, 'straight down an empty column: 16 bricks');
+    // Dots (0.2% of cells) leave most 16³ bricks occupied: the 4³ level still skips, well under a cell a step.
+    const dots = P.createGrid(256), q = rng(5);
+    for (let i = 0; i < 256 ** 3 * 0.002; i++) P.writeCell(dots, int(q, 256 ** 3), 0xff0000ff);
+    let steps = 0, cellsCrossed = 0;
+    for (let i = 0; i < 40; i++){
+      const o = [-1, q() * 256, q() * 256], d = [1, (q() - 0.5) * 0.6, (q() - 0.5) * 0.6], l = Math.hypot(...d);
+      const h = P.raycast(dots, o, d.map(x => x / l), null, st);
+      steps += st.steps;
+      cellsCrossed += h ? h.cell[0] : 256;
+    }
+    assert.ok(steps < cellsCrossed / 2, `on dots the march took ${steps} steps for ${cellsCrossed} cells along x`);
   },
   stamp(P){
     assert.deepEqual([1, 2, 3, 4, 5].map(s => P.stampOf(s, true).length), [1, 4, 5, 12, 21]);
@@ -504,7 +633,18 @@ const MUTANTS = [
   ['alpha threshold', 'if (data[4 * i + 3] >= threshold) px[i]', 'if (data[4 * i + 3] > threshold) px[i]'],
   ['first old', 'if (!s.before.has(i)) s.before.set(i, s.g.cells[i]);', 's.before.set(i, s.g.cells[i]);'],
   ['undo order', 'for (let j = e.idx.length - 1; j >= 0; j--) writeCell(g, e.idx[j], e.old[j]);', 'for (let j = 0; j < e.idx.length; j++) writeCell(g, e.idx[j], e.nu[j]);'],
-  ['count', "g.count += (v ? 1 : 0) - (old ? 1 : 0);", "g.count += (v ? 1 : 0);"],
+  ['count', "g.count += v ? 1 : -1;", "g.count += v ? 1 : 0;"],
+  ['brick sizes', 'export const BRICK_SHIFTS = [2, 4];', 'export const BRICK_SHIFTS = [3, 4];'],
+  ['brick of', 'export const brickOf = (L, x, y, z) => (x >> L.shift) + L.nb * ((y >> L.shift) + L.nb * (z >> L.shift));', 'export const brickOf = (L, x, y, z) => (x >> L.shift) + L.nb * ((z >> L.shift) + L.nb * (y >> L.shift));'],
+  ['brick emptied', 'else if (--L.count[b] === 0) L.occ[b] = 0;', 'else --L.count[b];'],
+  ['brick recount', 'for (let x = 0; x < N; x++, i++) if (cells[i]){ n++; F.count[row + (x >> F.shift)]++; }', 'for (let x = 0; x < N; x++, i++) if (cells[i]){ n++; }'],
+  ['coarse recount', 'C.count[(x >> r) + C.nb * ((y >> r) + C.nb * (z >> r))] += F.count[b];', 'C.count[(x >> r) + C.nb * ((y >> r) + C.nb * (z >> r))] += F.count[b] ? 1 : 0;'],
+  ['brick skip off', 'if (!L.occ[brickOf(L, c[0], c[1], c[2])]){', 'if (false){'],
+  ['coarse only', 'const L = g.levels[1].occ[brickOf(g.levels[1], c[0], c[1], c[2])] ? g.levels[0] : g.levels[1];', 'const L = g.levels[1];'],
+  ['brick exit face', '(lo[a] + hb + hb * step[a] - o[a]) / d[a]', '(lo[a] + size - o[a]) / d[a]'],
+  // (Its tie order, < for <=, is equivalent: either way through an exact corner is a right answer.)
+  ['brick exit axis', 'axis = tb[0] < tb[1] ? (tb[0] < tb[2] ? 0 : 2) : (tb[1] < tb[2] ? 1 : 2);', 'axis = tb[0] < tb[1] ? (tb[0] < tb[2] ? 0 : 2) : (tb[1] < tb[2] ? 2 : 1);'],
+  ['brick exit carry', "c[a] = a === axis ? lo[a] + hb + hb * step[a] - (step[a] < 0 ? 1 : 0) :", "c[a] = a === axis ? Math.floor(o[a] + d[a] * t) :"],
   ['dirty box', 'if (x >= hi[0]) hi[0] = x + 1;', 'if (x > hi[0]) hi[0] = x;'],
   ['cell limit', 'while (undo.length > 1 && (undo.length > limit || cells > cellLimit)) cells -= size(undo.shift());', ''],
   ['copy slice', 'strokeWrite(s, planeIndex(s.g, dst, u, v), s.g.cells[planeIndex(s.g, src, u, v)]);', 'strokeWrite(s, planeIndex(s.g, dst, u, v), s.g.cells[planeIndex(s.g, src, v, u)]);'],

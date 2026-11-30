@@ -5,6 +5,7 @@ worlds/
 test-3d-models/
 mutant-*.html
 mutant-*.js
+bench-noskip.html
 .vscode/
 .ply-mutants-*/
 .vox-mutants-*/
