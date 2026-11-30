@@ -281,8 +281,10 @@ async function brushProbe(check, { E, at, mouse, hoverTo, key, view }){
     return 1; })()`);
   const gp = await at([20.5, 30.5, 20.5]);
   await hoverTo(gp);
+  // The plane hidden: its tint shows the overlay's colours too, and this is the march's ghost (over
+  // empty bricks, which the brick skip must not skip in the plane's layer).
   const px = await E(`(() => { const v = document.getElementById('view').getBoundingClientRect(), s0 = __editor.screenOf([20.5, 30.5, 20.5]), s1 = __editor.screenOf([21.5, 30.5, 20.5]);
-    return [__editor.pixel(...s0), __editor.pixel(...s1)]; })()`);
+    __editor.state.showPlane = false; const out = [__editor.pixel(...s0), __editor.pixel(...s1)]; __editor.state.showPlane = true; return out; })()`);
   check(px[0][2] > px[0][0] + 60 && px[0][2] > px[0][1] + 40 && px[1][1] > px[1][0] + 60 && px[1][1] > px[1][2] + 60, `the ghost in the brush's own colours (${JSON.stringify(px)})`);
   // F3: Replace writes the brush's air too. A 2 × 1 brush (a cell, then air) over two painted cells.
   await E(`(async () => { const P = await import('./paint-core.js'); const N = 64, c = new Uint32Array(N ** 3);
@@ -446,6 +448,12 @@ const PAGE_MUTANTS = [
   // mutant holds the CPU's entry; README, "Tests".)
   ['cut side uniform', 'gl.uniform1f(u.uCutSide, cutSide(plane, eye));', 'gl.uniform1f(u.uCutSide, -cutSide(plane, eye));'],
   ['march length', 'if (i > 3 * uN + 3 || outside(c)) break;', 'if (i > uN || outside(c)) break;'],
+  // The brick skip (docs/editor-speed.md). (Not here: the 4³ level turned off, which is only slower.)
+  ['brick ghost layer', 'emC = texelFetch(uOccC, bC, 0).r < 0.5 && !(uGhost == 1 && along(bC) == (uK >> CS));', 'emC = texelFetch(uOccC, bC, 0).r < 0.5;'],
+  ['brick exit carry', 'c = axis == 0 ? ivec3(e.x, f.y, f.z) : axis == 1 ? ivec3(f.x, e.y, f.z) : ivec3(f.x, f.y, e.z);', 'c = f;'],
+  ['brick exit face', 'vec3 tb = (vec3(lo + hb + hb * st) - ro) * inv;', 'vec3 tb = (vec3(lo + 2 * hb) - ro) * inv;'],
+  ['occupancy upload', 'gl.pixelStorei(gl.UNPACK_SKIP_IMAGES, blo[2]);', 'gl.pixelStorei(gl.UNPACK_SKIP_IMAGES, blo[1]);'],
+  ['coarse unit', 'gl.uniform1i(u.uOccC, 3);', 'gl.uniform1i(u.uOccC, 2);'],
   ['partial upload', 'gl.pixelStorei(gl.UNPACK_SKIP_IMAGES, d.lo[2]);', 'gl.pixelStorei(gl.UNPACK_SKIP_IMAGES, d.lo[1]);'],
   ['slice flip', 'return [u, flipV() ? N - 1 - row : row];', 'return [u, row];'],
   ['pick-up corners', 'const b = pickUp(grid, plane, d.anchor[0], d.anchor[1], d.cur[0], d.cur[1], state.handleMode);', 'const b = pickUp(grid, plane, d.anchor[0], d.anchor[1], d.cur[1], d.cur[0], state.handleMode);'],
