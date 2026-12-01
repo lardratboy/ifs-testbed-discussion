@@ -130,6 +130,10 @@ These counts are pinned in the tests. A change to a world's layout, plan, recipe
 
 `npm test` also runs `test/math-core.test.js` (~2.5 min): every shape in a padded box at R = 32 and 128 and three yaws (nothing outside), solids voxel for voxel against `inside` turned by the test's own rotation, sheets against a fine gradient at the point (only within 6% of the shell's edge, the Clebsch cubic at R = 32 the worst, and on under 6% of voxels), surfaces and curves against a dense sampling of their own (every patch, an undrawn point undrawn in both; the fit the raw formula turned and scaled, no gap a half-voxel cell wide, tight and covered), quarter turns against an index map (and a half cube at odd R, the exact turns' only witness), one piece each after the test's own dust rule (the Borromean rings three), the Hilbert curve, the layout, two D = 8 worlds against a dense stamp with the resting rule checked, three parts against one, colour at repeats 1, 2, 4, a `.vdag` round trip, the D = 9 pin; then **22 mutants** of math-core.js's text (`mutant-math-<k>.js` beside it, gitignored, removed after).
 
+### test/fractal-shapes.test.js
+
+`npm test` also runs `test/fractal-shapes.test.js` (~66 s): the depth study's shapes (`experiments/fractal-shapes.mjs`, docs/fractal-findings.md §7). Every shape's voxels at D = 7 against an oracle of the test's own: the Mandelbulb in trig form; the octahedra as six copies tried recursively; the sponge's base-3 digits in integers; the Julia set by full quaternion products; the ball and the Mandelbox written plainly, with a slack of 2 voxels for hypot's rounding, none needed so far. The DAG built with each shape's shortcuts equals the brute-force one by root id. Each root's Oh stabilizer equals the |G| its comment works out. Eight pinned D = 9 "pole cells", which the radial-only Mandelbulb estimate called empty with voxels in them, stay open. Then **11 mutants** of the shapes' text, run as `experiments/mutant-fractal-<k>.js` (gitignored, removed after) at D = 6, the Mandelbox's voxels at D = 7 (at D = 6 it is one solid cube).
+
 ### test/lattice-core.test.js
 
 `npm test` also runs `test/lattice-core.test.js` (~3 s): the lattice against a dense stamp (R = 5, 7, 12, 33), uniqueness by classes, traits, the cap, the merge, the budget's promise.
@@ -352,6 +356,10 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 `node experiments/stream.mjs` (~4.5 min; last run 2026-11-27) regenerates `docs/stream-results.md` and `docs/data/stream.json`; `--quick` (~20 s) prints only. It measures job times, so **run it on an idle machine**.
 
+#### node experiments/fractal-sharing.mjs
+
+`node experiments/fractal-sharing.mjs --from=6 --check=10 --pic=10` (~60 min on 11 workers, peak ~3 GB) regenerates `docs/fractal-results.md`, `docs/data/fractal.json` and `docs/images/fractal-shapes.png`: the fractal depth study (docs/fractal-plan.md). Seven shapes from `experiments/fractal-shapes.mjs` are built top down at D = 6 to each one's `deep` (11–13), with per-level tree, DAG and Oh classes, the skin, an SVDAG byte model and the voxels asked. Each is checked at `--check` D against a brute-force build, same root id. `--D=` caps every shape's depth, `--only=` picks shapes, `--print` writes nothing, and `--report` remakes the results doc from the JSON without building. Its build times are reported, so **run it on an idle machine**. `experiments/fractal-report.mjs` writes the doc. Readings in `docs/fractal-findings.md`.
+
 #### npm run hashcons
 
 `npm run hashcons` (~2 min, ~1.1 GB) regenerates `docs/hashcons-results.md` and `docs/data/hashcons.json`; `node experiments/hashcons.mjs --quick` (~5 s) prints R ≤ 64 to the terminal and writes nothing.
@@ -494,4 +502,4 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 ## Generated results
 
-`docs/{hashcons,records,coverage,stream,ray,attrs,path-cost,labels,labels-kit,labels-mesh,lodacne}-results.md` are generated; the readings go in the matching `-findings.md` (`expand-findings.md` for records, `path-occupancy.md` for path-cost, `labels-log.md` for labels, `labels-kit-log.md` for labels-kit, `labels-mesh-log.md` for labels-mesh, `lodacne.md` for lodacne).
+`docs/{hashcons,records,coverage,stream,ray,attrs,path-cost,labels,labels-kit,labels-mesh,lodacne,fractal}-results.md` are generated; the readings go in the matching `-findings.md` (`expand-findings.md` for records, `path-occupancy.md` for path-cost, `labels-log.md` for labels, `labels-kit-log.md` for labels-kit, `labels-mesh-log.md` for labels-mesh, `lodacne.md` for lodacne).
