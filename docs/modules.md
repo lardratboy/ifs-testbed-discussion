@@ -386,6 +386,23 @@ The tests and scripts are in [testing.md](testing.md), with the worlds whose cou
 
 `experiments/`: the measurements. Corpora: block-showroom specimens (`../block-showroom`, or `BLOCK_SHOWROOM=/path`), simple shapes (`shapes.mjs`, each with a Lipschitz bound for `fromField`; the heightfields have a `height`, and `crustOf(shape, D, depth)` cuts one to a crust, which the stream viewer's terrain and hills and the scatter's ground are, `CRUST` = 2 (exported; 64 on 2026-11-13, then 8, then 2 on 2026-11-20 so the hills stop swamping the objects' voxel counts; `scatter-core.test.js` holds it closed), docs/clay-log.md §7; clay's flat ground is its own `GROUND_DEPTH` = 64 (clay's descriptor takes an optional `depth`, left out at 64; the universes' flat ground is universe-core's `flatDesc(k)`, `FLAT_DEPTH` = 2, the hills' crust (8 from 2026-11-19 to 11-20)); `SHAPES` itself stays solid to the floor) and sol-v4's rows (`testbed-corpus.mjs`, re-exporting `testbed-rows.js`). `stream-sim.mjs` runs the streamer on a virtual clock with simulated workers.
 
+### experiments/fractal-shapes.mjs + fractal-sharing.mjs + fractal-report.mjs
+
+The fractal depth study (docs/fractal-plan.md, fractal-findings.md, 2026-12-01).
+
+`fractal-shapes.mjs` is pure, with no imports. It holds seven shapes, each in [−b, b]³ with voxel centres at (2i + 1 − R)·(b/R) so mirrors negate exactly:
+
+- a ball with an exact box test;
+- an octahedral dyadic IFS whose distance estimate is a proved lower bound;
+- the Menger sponge sampled on the binary grid, with an exact box test;
+- Mandelbulbs of power 8 and 9 in a trig-free form (Chebyshev for nθ, complex squaring for nφ and rⁿ, 3.8× the trig form), whose estimate counts the φ stretch max(1, |U₍ₙ₋₁₎|);
+- the scale-2 Mandelbox, solid where r/dr ≤ half a voxel;
+- the quaternion Julia set.
+
+Each shape has `inside`, `de` or `box`, `sym` (its |G| in Oh, argued in its comment) and `deep`.
+
+`fractal-sharing.mjs` builds each shape top down, `fromField`'s rule. The main thread classifies down to D − 4, worker threads build the jobs (bottom 2³ cells eight centres at a time), and the main thread interns their new keys through a map per worker. It counts per level and ray casts a picture through the DAG. `fractal-report.mjs` writes `docs/fractal-results.md`. Held by `test/fractal-shapes.test.js`.
+
 ### .github/workflows/nightly.yml
 
 The nightly CI (maintenance.md §6, 2026-11-27): `npm test` on GitHub's `ubuntu-latest`, Node 22, at 08:23 UTC, only when main has a commit in the last 26 hours (a skipped night is one billed minute); `workflow_dispatch` runs it at once. It prints a memory line a minute beside the suite, because a runner out of memory reports only "The operation was canceled". Its runs, timings and the memory story are in [testing.md](testing.md), "CI".

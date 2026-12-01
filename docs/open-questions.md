@@ -195,6 +195,8 @@ All answered. What's left is marked "future" or "hold off":
 - **Detail synthesis**: how is a material chosen per leaf below the data? [ifsandwhats.md](ifsandwhats.md) §11 Q8.
 - **Parked ideas**, each with its questions: [instantvoxels.md](instantvoxels.md) §12 (8, "a use for the idea comes first"), [dagconvolutions.md](dagconvolutions.md) §9 (6, "just a tangent"), deferred rendering (§4 above).
 
+- **Fractals at depth** (2026-12-01, [fractal-findings.md](fractal-findings.md) §8, **parked** the same day: too compute-heavy to play with regularly, "solid masses with noise" without something amazingly clever, best left to other approaches; the results stay as a reminder). The questions were: step 2's direction (a dyadic IFS page built by a memo, escape-time fractals as worlds at D ≤ 11, both, or stop); an "all in" test for escape-time shapes; the Mandelbox as its estimator's shape; and whether the Mandelbulb's step count should follow D.
+
 ---
 
 ## 10. Maintenance
