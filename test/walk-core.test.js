@@ -125,6 +125,40 @@ async function suite(M, { quick = false } = {}){
     M.stepWalk(b, buried.solid, {}, 1 / 60);
     if (b.p[1] < 7 || overlaps(buried.at, o, b.p)) throw new Error(`a buried walker is at y ${b.p[1]}`);
   }
+  // drop: where a fall with no wish stops, the walker flush and standing, in about
+  // log2(height) questions. Random worlds through openWorld (pillars, ledges, holes
+  // through the floor), the walker anywhere over them, outside the world's sides
+  // too (it lands on the plain at y = 0), at integer and fractional heights.
+  { let n = 0, out = 0, plain = 0;
+    for (let k = 0; k < (quick ? 3 : 12); k++){
+      const S = 32, W = denseWorld(S, () => false), cols = [];
+      for (let i = 0; i < 40; i++) cols.push([Math.floor(r() * S), Math.floor(r() * S), Math.floor(r() * S), 1 + Math.floor(r() * 5), Math.floor(r() * 6)]);
+      for (let z = 0; z < S; z++) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++){
+        const hole = (x >> 3) + (z >> 3) * 4 === k % 16;
+        if ((y < 3 && !hole) || cols.some(([cx, top, cz, wd, h]) => x >= cx && x < cx + wd && z >= cz && z < cz + wd && y < top && y >= top - h)) W.g[x + S * (y + S * z)] = 1;
+      }
+      const world = M.openWorld(W.solid, S);
+      for (let i = 0; i < 60; i++){
+        const eye = [r() * (S + 16) - 8, 2 + r() * 60, r() * (S + 16) - 8];
+        if (i % 3 === 0) eye[1] = Math.floor(eye[1]);
+        const a = M.createWalker(eye), b = M.createWalker(eye);
+        let asks = 0;
+        const counted = (lo, hi) => { asks++; return world(lo, hi); };
+        if (M.inside(world, o, a.p)){
+          if (M.drop(a, counted) !== false || a.p.some((v, j) => v !== b.p[j])) throw new Error(`drop moved a walker inside something at ${b.p}`);
+          continue;
+        }
+        if (M.drop(a, counted) !== true) throw new Error(`drop refused a free walker at ${b.p}`);
+        for (let f = 0; f < 600 && !b.ground; f++) M.stepWalk(b, world, {}, 1 / 60);
+        if (!b.ground || a.p.some((v, j) => v !== b.p[j]) || !a.ground || a.v.some(v => v !== 0))
+          throw new Error(`drop from ${eye.map(v => v.toFixed(2))}: at ${a.p}, a fall at ${b.p}`);
+        const hit = overlaps((x, y, z) => y < 0 || (x >= 0 && z >= 0 && x < S && z < S && y < S && W.at(x, y, z)), o, a.p);
+        if (hit) throw new Error(`drop left the walker in ${hit}`);
+        if (asks > Math.ceil(Math.log2(eye[1] + 2)) + 2) throw new Error(`drop from ${eye[1].toFixed(2)} asked ${asks} times`);
+        n++; if (eye[0] < 0 || eye[2] < 0 || eye[0] > S || eye[2] > S) out++; if (a.p[1] === 0) plain++;
+      }
+    }
+    if (n < (quick ? 60 : 300) || !out || !plain) throw new Error(`drop: only ${n} drops, ${out} outside, ${plain} to the plain`); }
   // Steps: a stair of one voxel a step up +x, then a step of two.
   { const stairs = denseWorld(48, (x, y, z) => y < 4 || (x >= 10 && x < 20 && y < 4 + (x - 9)) || (x >= 20 && x < 30 && y < 14) || (x >= 30 && y < 16) || x === 47);
     const w = M.createWalker([5.5, 4 + o.eye, 8.5]);
@@ -441,7 +475,10 @@ const MUTANTS = [
   ['climbs at walking speed', "v1 = o.climb * (input.sprint ? o.sprint : 1);", "v1 = o.speed * (input.sprint ? o.sprint : 1);"],
   ['no climbing run', "v1 = o.climb * (input.sprint ? o.sprint : 1);", "v1 = o.climb;"],
   ['soft on the wall', 'w.ground || w.climbing ? o.accel : o.airAccel', 'w.ground ? o.accel : o.airAccel'],
-  ['strafe backwards', 'let x = forward * s - strafe * c, z = forward * c + strafe * s;', 'let x = forward * s + strafe * c, z = forward * c - strafe * s;'],
+  ['drop lands a layer high', 'p[1] = a + 1;\n  w.v[0]', 'p[1] = a + 2;\n  w.v[0]'],
+  ['drop: no rock under the world', 'let a = -1, b = Math.floor(p[1] + EPS) - 1;', 'let a = 0, b = Math.floor(p[1] + EPS) - 1;'],
+  ['drop: the halving off by one', 'if (world(lo, hi)) a = m; else b = m - 1;', 'if (world(lo, hi)) a = m; else b = Math.max(a, m - 2);'],
+  ['strafe backwards','let x = forward * s - strafe * c, z = forward * c + strafe * s;', 'let x = forward * s + strafe * c, z = forward * c - strafe * s;'],
 ];
 test('every mutant of the walker is caught', async t => {
   const src = readFileSync(join(HERE, '..', 'walk-core.js'), 'utf8');

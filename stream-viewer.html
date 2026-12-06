@@ -370,7 +370,7 @@ import { createUniverse, planeOf, flatGround, flatKey, flatDesc, toLocal, dirToL
          endlessOf, endlessWindow, recentre, cellAt, cellOf, districtOf, worldsToDrop, ENDLESS, ENDLESS_KINDS } from './universe-core.js';
 import { tileGrounds, buildTile } from './tile-worlds.js';
 import { TileBuilder } from './endless-build.js';
-import { createWalker, stepWalk, walkerEye, wishOf, lookBy, openWorld, withHoles, inside as walkerInside, settle as settleWalker, WALK } from './walk-core.js';
+import { createWalker, stepWalk, walkerEye, wishOf, lookBy, openWorld, withHoles, inside as walkerInside, settle as settleWalker, drop as dropWalker, WALK } from './walk-core.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('gl');
@@ -3196,7 +3196,9 @@ function cameraEase(dt){
 
    **The eye is the walker's.** Each frame the eye is put at walkerEye; if anything
    else moved it in between (a link, a new world, a seed, the home view, a selftest),
-   the walker is put where the eye now is, and falls from there. The mouse looks
+   the walker is put where the eye now is, and falls from there. But a new world
+   opened walking lands at once where its opening view looks (landWalker, below;
+   dungeon-log §11.5), since that view is a flier's, far over the ground. The mouse looks
    (lookBy) instead of orbiting: a drag of either button, or with the pointer locked
    by a click (Esc frees it), the mouse alone. The wheel doesn't dolly. Edit mode
    still works: the tools aim from the eye as they do flying.
@@ -3215,7 +3217,7 @@ function cameraEase(dt){
    hangs. It was a key of its own for a day, Alt and then Ctrl, but alt-W closed the
    tab in the user's Chrome, and ctrl-W does the same on Windows and Linux; a page
    can stop neither. */
-const walk = { on: params.get('walk') === '1', w: null, eye: null, world: null, of: null, store: null, root: null, holes: 0, moving: false, note: '' };
+const walk = { on: params.get('walk') === '1', w: null, eye: null, world: null, of: null, store: null, root: null, holes: 0, moving: false, note: '', landed: null };
 // A dungeon's secret doors, from its descriptor's table (a file of one has it too).
 function doorsOf(colour){
   if (colour?.kind !== 'dungeon' || !colour.table) return null;
@@ -3254,6 +3256,39 @@ function setWalk(on){
   if (on) say(edit.on ? 'walking: WASD, space jumps, shift runs and climbs, a drag looks (C flies)' : 'walking: WASD, space jumps, shift runs and climbs; click to look with the mouse (C flies)');
   else if (walk.note) say(walk.note); else say('flying (C walks)');
 }
+/* A new world opened walking (2026-12-05, the user's report: "the next world you
+   switch to you will be in walk and sometimes there is no floor so you end up falling
+   for a long time"). Walking carries across a switch, and the walker used to start at
+   the world's opening view, which is a flier's: up to 1.1 sides over the ground and
+   often outside the world's corner. A kit at D = 8 fell for 2.6 s, a D = 12 world 40 s
+   (maxFall is 120 a second), and from outside the corner it landed on the plain
+   beside the world, which isn't drawn. Now loadWorld, when it puts the eye at the
+   opening view, lands the walker at once where that view looks:
+     - the middle of the view's first hit (centreHit, the orbit camera's), backed off
+       LAND_BACK voxels toward the eye, so you stand in front of what the view showed,
+       not on top of it; no hit, the eye itself;
+     - pulled into the world's footprint, so a view from outside the corner lands on
+       the world's edge, not on the plain beside it;
+     - settled up out of anything it's in, or put over the world's top if 64 voxels
+       aren't enough, then walk-core's drop: straight down onto the first ground, in
+       about log2(side) questions, so it costs nothing at any depth. openWorld's rock
+       below y = 0 means there is always ground;
+     - level (pitch 0): a flier's view looks down on the world, a walker's along it.
+   A link with ?eye= keeps its eye (it was saved where the walker stood), and C in
+   mid-air still falls: that's asked for. */
+const LAND_BACK = 8;
+function landWalker(){
+  const world = walkWorld(), d = fwd(), hit = centreHit(), back = hit ? Math.max(0, hit.t - LAND_BACK) : 0;
+  const eye = cam.eye.map((v, a) => v + back * d[a]);
+  for (const a of [0, 2]) eye[a] = Math.min(Math.max(eye[a], WALK.half), W.side - WALK.half);
+  const w = createWalker(eye);
+  if (!settleWalker(w, world)) w.p[1] = Math.max(w.p[1], W.side);
+  dropWalker(w, world);
+  cam.pitch = 0;
+  cam.eye = walkerEye(w);
+  walk.w = w; walk.eye = cam.eye.slice(); walk.moving = false;
+  walk.landed = { of: W.id, from: eye, at: w.p.slice() };
+}
 const lookTo = (dx, dy) => { const l = lookBy(cam, dx, dy, innerHeight); cam.yaw = l.yaw; cam.pitch = l.pitch; };
 // One frame of walking, dt in ms. `p` is the pad's reading (or null).
 function walkStep(dt, p){
@@ -3277,7 +3312,8 @@ function walkStep(dt, p){
 // For test/browser/walk.test.js: what walking is doing, and an eye moved from outside (as a link or a selftest moves it).
 window.__walk = {
   state: () => ({ on: walk.on, ground: walk.w ? walk.w.ground : null, climbing: walk.w ? walk.w.climbing : null, p: walk.w ? walk.w.p.slice() : null, lift: walk.w ? walk.w.lift : 0,
-                  eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch, holes: walk.holes, url: new URLSearchParams(location.search).get('walk'), height: innerHeight }),
+                  eye: cam.eye.slice(), yaw: cam.yaw, pitch: cam.pitch, holes: walk.holes, url: new URLSearchParams(location.search).get('walk'), height: innerHeight,
+                  landed: walk.landed, world: W?.id ?? null }),
   eyeTo: e => { cam.eye = e.slice(); },
 };
 const touchPair = () => {
@@ -4736,6 +4772,9 @@ function loadWorld(resetView){
       if (gen !== buildGen || !await buildWorld(ac.signal, gen)) return resolve(false);
       if (resetView === true || (!resetView && !params.has('eye'))){
         const v = defaultView(); cam.eye = v.eye; cam.yaw = v.yaw; cam.pitch = v.pitch;
+        // Walking into a new world: on its ground at once, not a fall from the flying view.
+        if (walk.on && W.D > ACTOR_MAX_D) setWalk(true);
+        if (walk.on) landWalker();
       }
       saveView();
       resolve(true);
