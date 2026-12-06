@@ -20,6 +20,9 @@
      - the dungeon's secret doors are holes;
      - C again flies: W then moves the eye along the view, pitch and all, and
        the link forgets;
+     - a new world opened walking (the kit, from the menu) lands the walker at
+       once, level, exactly where Node lands it on the same kit (2026-12-05: it
+       used to fall from the flier's opening view);
      - flying in rock (2026-11-21): the fly speed's scale is how deep the eye is
        (stream-core's solidDepth, worked out here on the same dungeon built in
        Node), not the clearance's 0, which held the keys at their floor of 2
@@ -39,6 +42,9 @@ import { buildDungeon, dungeonDesc } from '../../dungeon-core.js';
 import { solidDepth } from '../../stream-core.js';
 import { pick, leaveSolid } from '../../edit-core.js';
 import * as camera from '../../camera-core.js';
+import { buildKit, kitDesc } from '../../kit-core.js';
+import { dagWorld } from '../../actor-core.js';
+import { openWorld, createWalker, settle, drop, walkerEye, WALK } from '../../walk-core.js';
 
 const chrome = findChrome();
 const skip = chrome ? false : 'no Chrome found (TESTBED_CHROME=/path/to/chrome to point at one, =0 to skip)';
@@ -179,6 +185,34 @@ async function walkInput(s, { wait = 30000 } = {}){
     assert.ok(Math.abs(b.radius - deep.past) < 1e-9, `in rock, the pan's radius ${b.radius}, Node's pick past the rock ${deep.past}`);
     assert.ok(Math.abs(b.radius - centre) <= 0.75, `in rock, the pan's radius ${b.radius}, the raster's distance at the middle pixel ${centre}`);
     for (let k = 0; k < 3; k++) assert.ok(Math.abs(b.eye[k] - panned.eye[k]) < 1e-9 * Math.max(1, Math.hypot(...panned.eye)), `in rock, a right drag took the eye to ${b.eye}, camera-core's pan ${panned.eye}`); }
+
+  // A new world opened walking (2026-12-05): the kit from the menu, walking. The walker
+  // stands at once where Node lands it on the same kit, not falling from the flier's view.
+  await press('KeyC');
+  { assert.ok((await st()).on, 'C didn\'t walk again');
+    await ev(`(() => { const sel = document.getElementById('world'); sel.value = [...sel.options].find(o => o.value.startsWith('kit:')).value; sel.dispatchEvent(new Event('change')); return true; })()`);
+    await s.waitFor(`window.__stream?.world?.id === 'kit:1'`, { timeout: 120000, label: 'the kit to open' });
+    await until(`__walk.state().landed?.of === 'kit:1'`, 'the walker to land in the kit');
+    const w = await st(), want = kitLanding();
+    assert.ok(w.on && w.ground && w.pitch === 0, `in the kit: walking ${w.on}, on the ground ${w.ground}, pitch ${w.pitch}`);
+    assert.deepEqual(w.p, want.p, `the walker landed in the kit at ${w.p}, Node's ${want.p}`);
+    assert.ok(w.eye.every((v, a) => v === want.eye[a]), `the eye ${w.eye} isn't the landed walker's ${want.eye}`); }
+}
+// Where the page lands a walker opening the kit (kit:1 at D = 8, the menu's): the
+// kit's opening view (defaultView's, written out), the middle of the view's first
+// voxel by edit-core's pick, LAND_BACK (8) back toward the eye, into the footprint,
+// settled, and dropped, all on the kit built here.
+function kitLanding(){
+  const k = buildKit(kitDesc({ seed: 1, D: 8, colourLevel: 1 })), s = 256, world = openWorld(dagWorld(k.store, k.root, 8).solid, s);
+  const eye0 = [-0.35 * s, 0.9 * s, -0.45 * s], yaw = 0.68, pitch = -0.5;
+  const d = [Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw)], hit = pick(k.store, k.root, 8, eye0, d);
+  assert.ok(hit && hit.t > 8, 'the kit\'s opening view sees nothing');
+  const eye = eye0.map((v, a) => v + (hit.t - 8) * d[a]);
+  for (const a of [0, 2]) eye[a] = Math.min(Math.max(eye[a], WALK.half), s - WALK.half);
+  const w = createWalker(eye);
+  if (!settle(w, world)) w.p[1] = Math.max(w.p[1], s);
+  assert.ok(drop(w, world) && w.p[1] + WALK.eye < eye0[1] && w.p[1] > 0, `Node's landing in the kit is at ${w.p}`);
+  return { p: w.p, eye: walkerEye(w) };
 }
 // The page's world (dungeon:1 at D = 9, 3 floors), built here, and its deepest rock on a grid.
 let deepMemo = null;
@@ -225,6 +259,8 @@ const WALK_MUTANTS = [
   ['no lock', "&& document.pointerLockElement !== canvas) canvas.requestPointerLock?.();", '&& false) canvas.requestPointerLock?.();'],
   ['rock flies at the floor', 'const flyScale = () => view.clear > 0 ? view.clear : depthHere();', 'const flyScale = () => view.clear;'],
   ['no depth in rock', 'view.depth = view.clear > 0 ? 0 : depthHere();', 'view.depth = 0;'],
+  ['a new world falls from the flier\'s view', '        if (walk.on) landWalker();\n', '\n'],
+  ['a new world lands where the eye is', 'hit = centreHit(), back = hit ? Math.max(0, hit.t - LAND_BACK) : 0;', 'hit = null, back = 0;'],
   ['a pan in rock about the rock', 'return pick(W.store, root, W.D, o, d, { tMin: leaveSolid(W.store, root, W.D, o, d) ?? 0 });', 'return hit;'],
 ];
 test('the walk test catches every mutant of the page', { skip, timeout: 900000 }, async t => {

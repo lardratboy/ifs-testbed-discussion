@@ -363,6 +363,24 @@ The dungeon on foot runs every stair and spiral of two worlds up again at a run,
 
 **What it doesn't do.** It doesn't climb down: let go of shift to drop, since there's no fall damage. It doesn't get round an overhang: stopped under one, you hang until you let go or slide sideways. It doesn't climb a world's outer edge from outside, because outside is air.
 
+### 11.5 Landing in a new world (2026-12-05)
+
+**What changed a decision: a new world opened while walking no longer starts the walker at the flier's view. It lands at once, on the ground where that view looks.** The user's report: "When walking is enabled by the url the next world you switch to you will be in walk and sometimes there is no floor so you end up falling for a long time... can we make it so you always land on something when switching to a new world and are in walk mode." Walking stays on across a world switch, and the walker was put where the eye was (§11's "the walker follows the eye"). Each world's opening view (`defaultView`) is a flier's: up to 1.1 sides over the ground, often outside the world's low corner, looking down at all of it. So the kit at D = 8 fell for 2.6 s, a D = 12 world for about 40 s (`maxFall` is 120 voxels a second), and from outside the corner the walker landed on the plain beside the world, which isn't drawn. That's the "no floor". There always was ground in the end, since `openWorld` makes y < 0 rock.
+
+The fix has two parts. walk-core's new `drop` puts the walker straight down onto the first ground under it, exactly where a fall with no wish would stop, but in about log₂(height) questions to the world rather than one a layer, so a D = 22 world lands as fast as the dungeon. The page's `landWalker` picks where to drop from. It runs only when `loadWorld` puts the eye at the opening view with walking on. A link with `?eye=` keeps its eye, which was saved where the walker stood, and `C` pressed in mid-air still falls, as Minecraft's does.
+
+**Where it lands** (`landWalker`):
+1. The middle of the view's first hit (`centreHit`, the orbit camera's pick, which works in universes too), backed off `LAND_BACK` = 8 voxels toward the eye. You stand in front of what the opening view showed, not on top of it. With no hit, it uses the eye itself.
+2. Pulled into the world's footprint (x and z within the side, less the walker's half width). A view from outside the corner with nothing in it lands on the world's edge, not on the plain beside it.
+3. Settled up out of anything it's in (walk-core's `settle`, 64 voxels). If that isn't enough, it starts over the world's top.
+4. `drop`, then level: pitch 0. A flier's view looks down on the world; a walker's looks along it.
+
+A world past D = 22 (actor-core's `MAX_D`, which `dagWorld` refuses) turns walking off with the note `setWalk` already gives, rather than throwing in `walkStep` every frame.
+
+**Why not other ways.** One option was a walking opening view per world, written into `defaultView` (eleven cases, and every new world needs one). Another was to keep the fall and cap it (still a fall, and still onto the plain beside the world). A third was to drop straight down from the eye: the kit's, the rows' and the shapes' views are outside the world, so that lands on the undrawn plain. Landing where the view looks needs nothing per world, and you see from the ground what the opening view showed from the air.
+
+**The tests.** `test/walk-core.test.js` drops walkers on random worlds through `openWorld`: pillars and ledges, an 8 × 8 hole through the floor, the walker over the world and outside its sides, at integer and fractional heights. Each `drop` must equal a real fall's end exactly (`stepWalk` with no wish until it stands), stand flush and never inside, refuse a walker inside something, and ask at most ⌈log₂(height + 2)⌉ + 2 questions. Three more mutants are caught: landing a layer high, no rock under the world, and the halving off by one. `test/browser/walk.test.js` ends its walk in the D = 9 dungeon by pressing `C` and opening the kit from the menu. The walker must be standing, level, at exactly the place Node lands it on the same kit, built in the test from the kit's opening view written out. Two page mutants are caught: not landing at all (the walker falls from the view), and landing under the eye instead of where the view looks.
+
 ## 12. Questions
 
 1. **Corridor.** 54% of the open cells became 37%. Most of what's left is the tunnels that join the rooms. Is that enough, or should it go further, for example by joining pieces through rooms rather than rock?
