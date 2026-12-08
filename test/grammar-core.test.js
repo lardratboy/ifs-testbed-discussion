@@ -28,6 +28,7 @@ import { createStore, createClasses, applyG, MUL, INV, OH48, FIRST_NODE } from '
 import * as REAL from '../grammar-core.js';
 import { fractalByName } from '../experiments/fractal-shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
+import * as TWISTS from '../experiments/grammar-twists.mjs';
 
 const SQRT3 = Math.sqrt(3);
 const { RX, RY, RZ } = REAL;
@@ -184,6 +185,56 @@ test('the twist reaches 12 turns a level, alternating halves of the rotations', 
   assert.ok(T.has(0) && [...T].every(a => [...T].every(b => T.has(MUL[a * 48 + b]))), 'the even levels\' turns are a group');
   assert.equal(new Set([...lv[3], ...lv[4]]).size, 24, 'together, all 24 rotations');
   assert.ok([...T].every(t => { const d = applyG([1, 2, 3], t); return d[0] * d[1] * d[2] > 0 === (d.map(Math.abs).join() === '1,2,3' || d.map(Math.abs).join() === '2,3,1' || d.map(Math.abs).join() === '3,1,2'); }), 'every turn is a rotation');
+});
+
+test('the twist sketch\'s strut candidates: memo = oracle, stabilizers, turns and nodes a level', () => {
+  /* experiments/grammar-twists.mjs, read in grammar-findings §8 (Q2's
+     sketch). Each candidate's turns mix both parities (a joint keeps its
+     parent's turn, a strut cell takes a quarter), so a grammar level
+     reaches all 24 rotations, and a copy level holds 24 ÷ (the rotations
+     keeping a turned copy) nodes: 24 for the two ten-strut sets, whose
+     only symmetry is a mirror, 8 for the pinwheel, whose turns leave C3 of
+     its D3. The counts are the DAG's, walked here; the stabilizers are the
+     classes'. */
+  const SK = TWISTS.candidateGrammars(), want = { frame10: 1, frame100: 2, gym10: 1, gym100: 2, pinwheel9: 3, pinwheel90: 6 };
+  const perLevel = { frame10: [24, 192], gym10: [24, 192], pinwheel9: [8, 64] };
+  const dagByLevel = (s, root, D) => {
+    const out = new Array(D + 1).fill(0), seen = new Set(), st = [root], solid = new Set(Array.from({ length: D }, (_, k) => s.solid(k + 1)));
+    while (st.length){
+      const id = st.pop();
+      if (id < FIRST_NODE || seen.has(id) || solid.has(id)) continue;
+      seen.add(id); out[s.levelOf(id)]++;
+      for (let o = 0; o < 8; o++) st.push(s.child(id, o));
+    }
+    return out;
+  };
+  const lv16 = {};
+  for (const g of SK){
+    const W = REAL.validate(g);
+    for (const D of [2, 4, 6]){
+      const s = createStore();
+      assert.equal(REAL.buildGrammar(s, W, D).root, viaOracle(REAL, s, W, D), `${g.name} at D = ${D}: memo ≠ oracle`);
+    }
+    for (const D of [6, 8]){
+      const s = createStore(), r = REAL.buildGrammar(s, W, D).root;
+      assert.equal(createClasses(s, OH48).stabOfNode(r), want[g.name], `${g.name} at D = ${D}: root stabilizer`);
+    }
+    // Turns a grammar level, from the rules' own turns.
+    const es = [...new Set(W.syms[0].rules.map(r => r.e))], lv = [new Set([0])];
+    for (let j = 1; j <= 5; j++){ const nx = new Set(); for (const t of lv[j - 1]) for (const e of es) nx.add(MUL[t * 48 + e]); lv.push(nx); }
+    assert.equal(lv[5].size, g.control ? 24 : 1, `${g.name}: turns at grammar level 5`);
+    const s = createStore(), d = dagByLevel(s, REAL.buildGrammar(s, W, 16).root, 16);
+    lv16[g.name] = d;
+    const [a, b] = perLevel[g.name] || [1, 8];
+    // Nine levels below the top every turn is reached (the frames need four
+    // grammar levels); above that a level holds fewer. Level 2 is a copy at
+    // 4³ voxels, its cells alone, untwisted, which the pinwheel's whole D3
+    // keeps (4 nodes); its turned copies inside, which leave C3, start at 4.
+    for (let k = 4; k <= 6; k += 2) assert.deepEqual([d[k], d[k + 1]], [a, b], `${g.name} at D = 16: nodes at levels ${k}, ${k + 1}`);
+  }
+  // Swapping 0 ↔ 1 and 2 ↔ 3 on each axis carries the frame's edges onto the
+  // jungle gym's rods, commutes with Oh and keeps every octant: same counts.
+  assert.deepEqual(lv16.gym10, lv16.frame10);
 });
 
 test('a build can start from any situation', () => {

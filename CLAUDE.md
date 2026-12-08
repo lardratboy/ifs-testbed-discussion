@@ -179,6 +179,6 @@ Full entries are in `docs/modules.md`, in the same order.
 **Corpora and notes**
 - `experiments/`: measurements and corpora (`shapes.mjs`, `testbed-corpus.mjs`, `stream-sim.mjs`, the mesh tools).
 - `experiments/fractal-*.mjs`: the fractal depth study (Mandelbulb, Mandelbox, Julia, IFSs at D = 11–13). docs/fractal-plan.md, fractal-findings.md.
-- `grammar-core.js` + `experiments/grammar-sharing.mjs`: the cyclic grammar world's step 1 (rules, the situation memo, the oracle; no page yet). docs/cyclicworld.md, grammar-log.md, grammar-findings.md.
+- `grammar-core.js` + `experiments/grammar-sharing.mjs`: the cyclic grammar world's step 1 (rules, the situation memo, the oracle; no page yet). docs/cyclicworld.md, grammar-log.md, grammar-findings.md. `experiments/grammar-twists.mjs`: the strut candidates for the twisting lattice (findings §8).
 - `docs/`: notes. Start at `docs/README.md`.
 - `.github/workflows/nightly.yml`: the nightly `npm test` on GitHub (testing.md, "CI").

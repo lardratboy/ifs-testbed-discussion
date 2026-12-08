@@ -6,6 +6,8 @@
 
 **Four things change what step 2 should be.** (1) **From outside, the 56/64 sponge is a plain cube.** It keeps every outer cell at every level, so all of its holes are sealed cavities inside it. At D = 20 more than half its voxels are skin (1.7×10¹⁷ of 3.0×10¹⁷), and none of that skin can be seen from outside: the picture at D = 8 is a smooth box. As a world it would show nothing until an edit opened it (Q4). (2) **The twisting lattice is 12× its untwisted control a level, not the plan's "up to 24×".** A quarter turn is an odd permutation of the cube's four body diagonals. So the turns reached at one level are all even (the 12 rotations of the tetrahedral group T) or all odd (the other 12), alternating by level. `grammars.md`'s "24 of 48" is over all depths; any one level holds 12. The Oh classes fold the twist back to exactly that: DAG ÷ Oh is 12 at every middle level (§4). (3) **The twisting lattice as I designed it is a thread, not a lattice.** Cube bodies can't show a turn, so the asymmetry had to go in the rules, and I put the copies on a chiral path of three edges. Ten quarter-size copies make a curve of dimension 1.66, and the picture shows a tangle, not struts (Q2). (4) **Quarter-size grammars at odd D end on 2³ cubes.** A copy that would make children smaller than a voxel stops and fills its box, so the sponge at D = 13 is the D = 12 sponge with every voxel doubled. Step 2's depth control should step by 2 for them, or say so (Q1).
 
+**The strut sketch for Q2 (§8) changes how H4 reads.** Three strut-like candidates, each a cube frame or a jungle gym of rods with one or two struts taken away so that no rotation keeps it, reach **all 24 rotations a level, so a copy level holds 24× its control's nodes**, the plan's "up to 24×". The thread reached 12 only because every one of its copies is turned a quarter, so each level is one parity. In a frame, the joints keep their parent's turn and the struts take a quarter, so both parities meet in one level. With Oh labels the price stays small (classes 1.27× the control's), and D = 20 is 1,472 nodes in 8 ms. A symmetry the turns can't break still absorbs them: the three-fold pinwheel frame keeps C3, and holds 8 nodes a copy level, not 24. My recommendation for step 2 is the frame less two edges (Q5).
+
 ## 1. H1–H6, measured
 
 | | prediction (plan §5) | measured | verdict |
@@ -13,7 +15,7 @@
 | **H1** | every dyadic grammar grows by a constant number of nodes per level, equal to its reachable situations; the flake 28 a level, D = 20 in milliseconds and ~500 nodes | flake +28 a level, 501 nodes at D = 20 in 11 ms; sponge +9, twist +60, twist0 +5 per two levels; situations = DAG for the three cell-aligned grammars, DAG + 224 for the flake | **holds**, with one correction: the flake's situations exceed its nodes by 224 at level 0, so "equal" holds above the voxels (§2) |
 | **H2** | overlap costs situations, not depth | the one overlapping grammar (the flake) has a constant excess of 224 situations and lists at most 9 copies a situation, against 7 for the sponge and 3 for the twist | **holds for the flake**; one overlapping grammar can't show "more overlap, bigger constant" (§3) |
 | **H3** | mixed scales stay bounded | not measured: no two-scale grammar in this step | **open** (step 1 was the three you chose) |
-| **H4** | the twist is up to 24× the untwisted DAG, its Oh classes fold it back, its stabilizer is the proper subgroup's share | 12× a level (60 nodes against 5 per two levels), DAG ÷ Oh = 12 at the middle levels, root stabilizer 1 (the control's 2) | **holds at half the size**: 12 turns a level, by the parity of quarter turns (§4) |
+| **H4** | the twist is up to 24× the untwisted DAG, its Oh classes fold it back, its stabilizer is the proper subgroup's share | 12× a level (60 nodes against 5 per two levels), DAG ÷ Oh = 12 at the middle levels, root stabilizer 1 (the control's 2) | **holds at half the size** for the thread: 12 turns a level, by the parity of quarter turns (§4). **Holds in full** for the strut sketch, whose joints keep their parent's turn: 24 a level (§8) |
 | **H5** | variety has a price per key | not measured: stochastic families are a later project (your answer to §7 Q5) | **later** |
 | **H6** | non-dyadic grammars share like surfaces above 16³ | the fractal study's sampled Menger already shows it: tree ÷ DAG 1.02 at 32³ and 1.00 above, 2.85M nodes at D = 12 ([fractal-findings.md](fractal-findings.md) §2); not re-run | **holds, by the earlier measurement** |
 
@@ -44,7 +46,7 @@ Per level at D = 20, the twist is exactly 12× its control at every middle level
 
 **The Oh classes fold it back exactly.** DAG ÷ Oh is 12.00 at every middle level, so each level's 12 turned copies are one class. Over the whole DAG the ratio is 9.65 at D = 20, rising toward 12, held back by the top levels. The control's classes are 1 and 2 a level: a copy of the path is its own class, and its four octant nodes make two classes because the half turn h0 swaps them in pairs.
 
-The whole-DAG ratio against the control is 9.26 at D = 20, climbing toward 12 as D grows. In classes it's 1.6 (48 against 30). So with Oh labels a twisting grammar costs about what its untwisted control does, and without them at most 12× a level, not the 24× I predicted. **The prediction's 24 counted the turns reached over all depths, and any one level reaches half.** The root's stabilizer is 1, the control's 2, as argued (log §3).
+The whole-DAG ratio against the control is 9.26 at D = 20, climbing toward 12 as D grows. In classes it's 1.6 (48 against 30). So with Oh labels a twisting grammar costs about what its untwisted control does, and without them at most 12× a level, not the 24× I predicted. **The prediction's 24 counted the turns reached over all depths, and any one level of the thread reaches half.** A rule set that mixes turned and unturned copies reaches all 24 in one level (§8). The root's stabilizer is 1, the control's 2, as argued (log §3).
 
 ## 5. What the cross-checks say
 
@@ -62,6 +64,81 @@ The whole-DAG ratio against the control is 9.26 at D = 20, climbing toward 12 as
 ## 7. Questions
 
 1. **Odd D for the quarter-size grammars.** The sponge and the twist at an odd D end on 2³ cubes: the world at D − 1 with every voxel doubled. In step 2, should the depth control offer only even D for them, or offer every D and let odd ones be doubled? *My recommendation: even D only, so a depth always means one more level of the grammar.*
+
+[BPT: Even D only is good ]
+
 2. **The twisting lattice's shape.** As built, it's ten copies on a chiral path of three edges, which comes out as a tangled thread (dimension 1.66; see the picture). Is that what you want to see turning? With cube bodies a turn shows only where the rule set has no symmetry to absorb it, so a frame or a lattice of struts has to be asymmetric somewhere, and how much of the turning survives is a measurement. *My recommendation: keep the thread for step 1's numbers. If you'd like something more like struts, I'll sketch two or three candidates with pictures and their DAG ÷ Oh before step 2 picks one.*
+
+[BPT: waiting on the sketch]
+
+**Sketched (2026-12-08), §8:** three strut candidates with pictures and counts. They're all frames or lattices of struts with the one or two struts that would make them symmetric taken away. Your pick is Q5.
+
 3. **The flake's body and the dive.** For a seamless re-root (H9), a body has to be the coarse image of its own expansion. The flake's 2³ core isn't: one level more puts six cores where it was, and their coarse image is much more than the core. Step 4 would need the fixed-point body the plan describes, a 4³ pattern found by iterating the lod rule, and that's no longer the fractal study's octahedron. Is it fine for the flake's step 4 body to differ from its step 1 body? *My recommendation: yes. Step 1 needed the octahedron for the cross-check, and step 4 needs the fixed point. The catalogue can carry both as two named grammars.*
+
+[BPT: let's go with your recommendation ]
+
 4. **The 56/64 sponge from outside.** Built as the row you chose, its outer cells are all kept, so it's a cube with sealed cavities. As a world it shows a box until something cuts into it. Keep it (it's the row cross-check, and an edit opens it), or put a sponge that opens to the outside in the step 2 menu beside it? One option is the ··EV row: the 32 edge and corner cells of the 4³ grid, a cube frame open on every face, dimension 2.5. *My recommendation: keep ·FEV as the checked one, and add ··EV to the menu. Both are rows and both are grammars, so it needs no new code.*
+
+[BPT: let's go with your recommendation ]
+
+## 8. Strut-like candidates for the twisting lattice (Q2's sketch)
+
+*`node experiments/grammar-twists.mjs` (4 s) prints the tables below and writes the picture. `--search` prints the census of subsets. `test/grammar-core.test.js` holds the candidates' memo against the oracle, their stabilizers and their nodes a level.*
+
+![the three candidates and the thread: twisted and control at D = 4, then at D = 6](images/grammar-twists.png)
+
+*One row per candidate: frame10, gym10, pinwheel9, then the thread. Left to right: twisted at D = 4, its control (the same cells, no turns) at D = 4, twisted at D = 6, control at D = 6. At D = 4 each strut is one copy of the whole frame at a voxel a strut, so you can read the turns off the picture: the gaps in each small frame sit somewhere else in the twisted column.*
+
+**Why a frame needs something taken away.** A turn shows only where no rotation keeps the copy, and the cube frame (··EV, Q4) is kept by all 48 elements of Oh, so turning its copies moves no voxel. The same holds for the jungle gym, the 4³ grid's three central 2×2 bars. The candidates keep as much of a frame as they can while no rotation keeps what's left. Both families are twelve struts of four quarter cells: the frame's along the cube's edges, the jungle gym's as four 1×1 rods per bar through the middle. `--search` walks all 4,096 subsets of each family (connected, all three axes). **The fullest that no rotation keeps has ten struts**, and its only symmetry is a mirror. A mirror isn't a turn, so it absorbs none. Eleven struts always keep a half turn.
+
+**The turns.** Each cell on one strut is turned a quarter about that strut's axis, the thread's rule. A joint (a frame's corner, or the jungle gym's central 2³, where struts cross) keeps its parent's turn.
+
+### The three candidates
+
+- **frame10**: the cube frame less two edges, y and z at the corner (3, 3, 3). 28 cells, dimension 2.40. From outside it's a frame of frames, like ··EV with a notch. Copies meet their neighbours along the edges.
+- **gym10**: the jungle gym less two rods, y and z through the cell (2, 2, 2). 28 cells, dimension 2.40. Its struts meet in the middle of each copy and reach every face, so copies meet face to face, a cubic lattice of struts. **From outside it's a cauliflower**: the rod tips crowd the silhouette, and the 1×1 rods fuse into 2×2 bars. The lattice only shows from inside, which the viewer can fly into but a picture can't.
+- **pinwheel9**: the cube frame less three edges in a pinwheel: the x edge at (y, z) = (0, 3) and its two images under a third of a turn about the diagonal from (0, 0, 0) to (3, 3, 3). 26 cells, dimension 2.35. The cells are kept by D3's six rotations, and the turned copies keep three of them (C3). It's the one with a visible three-fold look.
+
+### The numbers
+
+Per level at D = 20, a copy level (6) and the octant level above it (7), deep enough that every turn a level can reach is reached:
+
+| grammar | cells | dim | cells kept by (rotations + others) | root stab | DAG: copy, octant level | Oh: copy, octant | DAG ÷ Oh, copy level | + per two levels | DAG at D = 20 | situations | build |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| frame10 | 28 | 2.40 | 1 + 1 | 1 | 24, 192 | 1, 8 | 24 | +216 | 1,472 | 1,620 | 8.1 ms |
+| frame10's control | 28 | 2.40 | 1 + 1 | 2 | 1, 8 | 1, 6 | 1 | +9 | 90 | 90 | 0.8 ms |
+| gym10 | 28 | 2.40 | 1 + 1 | 1 | 24, 192 | 1, 8 | 24 | +216 | 1,472 | 1,620 | 7.6 ms |
+| gym10's control | 28 | 2.40 | 1 + 1 | 2 | 1, 8 | 1, 6 | 1 | +9 | 90 | 90 | 0.8 ms |
+| pinwheel9 | 26 | 2.35 | 6 + 0 | 3 | 8, 64 | 1, 4 | 8 | +72 | 576 | 1,620 | 7.3 ms |
+| pinwheel9's control | 26 | 2.35 | 6 + 0 | 6 | 1, 8 | 1, 2 | 1 | +9 | 90 | 90 | 0.8 ms |
+| thread (twist) | 10 | 1.66 | 2 + 0 | 1 | 12, 48 | 1, 4 | 12 | +60 | 463 | 475 | 1.6 ms |
+| twist0 | 10 | 1.66 | 2 + 0 | 2 | 1, 4 | 1, 2 | 1 | +5 | 50 | 50 | 0.3 ms |
+
+Whole DAG and Oh classes against the control:
+
+| grammar | DAG ÷ control at D = 12, 16, 20 | Oh ÷ control at D = 12, 16, 20 |
+|---|---|---|
+| frame10, gym10 | 11.3, 14.4, 16.4 (toward 24) | 1.26, 1.26, 1.27 |
+| pinwheel9 | 5.3, 6.0, 6.4 (toward 8) | 1.56, 1.58, 1.60 |
+| thread | 7.4, 8.6, 9.3 (toward 12) | 1.56, 1.58, 1.60 |
+
+Build times are one run on a machine that wasn't kept idle: read them as "milliseconds", not to the tenth.
+
+### What the numbers say
+
+- **24 a level, where the thread had 12.** A quarter turn is odd on the four body diagonals (§4). The thread turns every copy, so a level is all even or all odd. A frame's joints keep the parent's turn while its struts take a quarter, so both parities meet in one level and all 24 rotations are reached (it takes four grammar levels: 1, 4, 11, 20, then 24 copy nodes). So H4's "up to 24×" was right after all, for rule sets that mix turned and unturned copies. §4's "12, by parity" holds for rule sets that turn every copy.
+- **The Oh classes fold it back.** DAG ÷ Oh is exactly 24 at a copy level: the 24 turned copies are one class. Over the whole DAG the twisted frame has 1.27× its control's classes. With Oh labels, a twisting frame costs about what a plain one does.
+- **A symmetry the turns can't break still absorbs them.** pinwheel9's cells are kept by D3. The quarter turns break its three half turns but not its three-fold axis, so the root keeps C3 and a copy level holds 24 ÷ 3 = 8. At level 2 a copy is only its cells, untwisted, and the whole D3 keeps it: 4 nodes there.
+- **frame10 and gym10 have the same counts, level for level.** Swapping 0 ↔ 1 and 2 ↔ 3 on each axis carries the frame's edges onto the jungle gym's rods and its corners onto the centre 2³. It commutes with Oh and keeps every octant, so the two have the same situations. They are different worlds with one table of numbers.
+- **The memo can't see a copy's own symmetry.** It keys on the turn, so pinwheel9 makes 1,620 memo entries for 576 nodes: all 24 turns a level, which C3 folds into 8. The frames' 148 extra sit at level 1, as the thread's 12 did (§2). At these sizes that's nothing. If a symmetric copy ever made the memo too big, keying on the turn's coset (the turn up to the copy's stabilizer) would close the gap.
+- **Still cheap.** D = 20 is 1,472 nodes and 8 ms for the frames, 3× the thread. Constant growth holds: +216 per two levels from D = 12 on.
+
+### Q5. Which one for step 2?
+
+The choice is between how it looks and what it measures:
+
+- **frame10** reads as struts from outside, reaches all 24 turns, and sits next to ··EV (Q4's addition to the menu) as its twisted relative: the same frame, notched, with the twist. Its D = 4 pair shows the turns plainly.
+- **gym10** has the same numbers, and is the "lattice" reading: struts meeting in the middle, copies face to face. It only looks like one from inside.
+- **pinwheel9** is the three-fold one, two-fifths the nodes, and the test case for "symmetry absorbs turns".
+
+*My recommendation: frame10 in the step 2 menu as the twisting lattice, and keep the thread in the catalogue as step 1's measured grammar, with its pins and its argument in the test. pinwheel9 and gym10 stay in the sketch, one line each if you want them in the menu later.*
