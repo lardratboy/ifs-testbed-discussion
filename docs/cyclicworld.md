@@ -101,6 +101,7 @@ This is the part that's cyclic at runtime.
   2. **Whether the new world's edge shows.** The old world's content outside the new box is gone.
   
   For the hitch, the fix if needed is to build the next world early and swap when its cut is resident. That's the universes' "many DAGs active at once" in its smallest form. For the edge, options are a margin, re-rooting by one level at a time, or drawing the old world behind the new one as a scaled instance. Each re-root needs a frame invariant in `frameChecker` and the page's `invariants()`, as every new streamer decision does.
+- **Coverage as alpha, measured here** (findings Q8, parked until this step). The dive spends its time at lods 4 and coarser on a world it can't draw at lod 0, which is where step 3's fill-in either shows or doesn't. Look for it on the dive first; if it shows, the next move is findings §10.5 option (a), a Node sketch on the coverage corpus, before any viewer work.
 - **What's off.** An edited grammar world doesn't re-root, because an edit breaks self-similarity. That's a new `W.noEdit`-style reason in the other direction, with its case in `toolSelftest`.
 
 ### Step 5: options, each decided after step 4

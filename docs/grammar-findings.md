@@ -243,6 +243,12 @@ The measurement says the idea is sound for these worlds. To build it, following 
 
 8. **Coverage as alpha.** Along the axes it fixes the fill-in exactly for the grammars. In the viewer's frames the fill-in barely shows, except on the thread, and the views that might show it (lods 4+) are unmeasured. Options: (a) a Node sketch on the coverage corpus first (does *max* hold for content that isn't self-similar, and what does the reduction cost on a big baked world?); (b) a viewer prototype behind a toggle; (c) park it with these numbers. *My recommendation: (c) until step 4. The dive spends its time at lods 4 and coarser on a world it can't draw at lod 0, and that's where this either shows or doesn't. Then (a).*
 
+[BPT: agree with your recommendation ]
+
 9. **The thread.** *shadow* thickens it (1.4–2.25×), *adaptive* dashes it. Leave it under the viewer's rule, or give grammar worlds a rule of their own? *My recommendation: leave it. A thicker thread reads as the same thread, a dashed one doesn't, and one rule for every world is simpler.*
 
+[BPT: leave it ]
+
 10. **The sealed sponge under *any*.** *any* would draw 15–42% fewer of its cubes than *shadow*, but more of the frames' (1.1–1.9×). *My recommendation: no per-world exception. The sponge is the worst case on purpose (Q7), and a frame costs more under *any* than the sponge saves.*
+
+[BPT: agree no per-world exception ]
