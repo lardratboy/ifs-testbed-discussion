@@ -423,6 +423,10 @@ Everything is integers: boxes are corners and power-of-two sides, centres are do
 
 `experiments/grammar-twists.mjs` is the sketch for findings §7 Q2 (§8): strut-like twisting lattices made from subsets of twelve struts on the 4³ grid, the frame's (`FRAME`, the cube's edges) or the jungle gym's (`GYM`, four rods per central bar), by `strutGrammar` (strut cells turned a quarter about their axis, joints not). `CANDIDATES` holds frame10, gym10 and pinwheel9, and `candidateGrammars()` gives each with its untwisted control. They aren't in `GRAMMARS`, so nothing step 1 pinned moves. It prints the tables and writes `docs/images/grammar-twists.png`. `--search` prints the census of subsets by stabilizer.
 
+`experiments/grammar-lod.mjs` is step 3's measurement (findings §10): every menu grammar at one uniform lod under every rule, the silhouette along each axis (fill against the true ink, error against the binary floor, holes), slab coverage, records, kept volume, and what a per-cell alpha composites to (`composites`, max and independent). The fine side is exact through per-node projections memoized per axis (`projector`), never a dense grid. It exports `measure`, which the test imports. It writes `docs/grammar-lod-results.md`.
+
+`experiments/grammar-lod-shots.mjs` draws the stream viewer's frames of each grammar at D = 10 from three distances under *shadow*, *any* and *adaptive* beside a lod-0 reference (locked, 2× the pixels, filtered in linear light, overlays hidden), and reads each frame's ink against it. It writes `docs/images/grammar-lod-*.png`.
+
 ### .github/workflows/nightly.yml
 
 The nightly CI (maintenance.md §6, 2026-11-27): `npm test` on GitHub's `ubuntu-latest`, Node 22, at 08:23 UTC, only when main has a commit in the last 26 hours (a skipped night is one billed minute); `workflow_dispatch` runs it at once. It prints a memory line a minute beside the suite, because a runner out of memory reports only "The operation was canceled". Its runs, timings and the memory story are in [testing.md](testing.md), "CI".
