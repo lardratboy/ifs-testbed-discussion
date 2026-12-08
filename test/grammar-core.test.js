@@ -1,0 +1,272 @@
+/* The cyclic grammar world's core (grammar-core.js; docs/cyclicworld.md,
+   step 1, and docs/grammar-log.md).
+
+   What the sketch's numbers rest on, each held against something the memo
+   doesn't share:
+   - the memo's build is the oracle's voxels: fromDense over oracleOf, the
+     same root id in one store, for every catalogue grammar and two fixtures
+     of the test's own whose bodies are chiral patterns (the flake's body is
+     the symmetric 2³ core, so without them a turned pattern body would be
+     untested);
+   - the flake is the fractal study's octahedral IFS, built top down here
+     with its distance bound (fractal-shapes.mjs), by root id;
+   - the 56/64 sponge is sol-v4's shells row ·FEV (uniform) through
+     fromRadix4, by root id, up to the testbed's L = 8;
+   - each root's stabilizer under the 48 Oh labels is the group argued from
+     the rules, the twist's argument worked here with MUL;
+   - the counts: store and situations pinned at D = 12 and 16, and growth
+     by a constant a level (or two, for the k = 2 grammars) up to D = 20;
+   - the validator's refusals.
+   Then mutants of grammar-core.js's text, each written beside it as
+   mutant-grammar-<k>.js (gitignored, removed after), each of which the
+   quick suite must catch. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { createStore, createClasses, applyG, MUL, INV, OH48, FIRST_NODE } from '../dag-core.js';
+import * as REAL from '../grammar-core.js';
+import { fractalByName } from '../experiments/fractal-shapes.mjs';
+import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
+
+const SQRT3 = Math.sqrt(3);
+const { RX, RY, RZ } = REAL;
+
+/* Two fixtures with chiral pattern bodies and turns, improper ones too.
+   `chiral`: one symbol, a 4³ body whose stabilizer in Oh is trivial, three
+   overlapping half-size copies. `pair`: two symbols with bodies of
+   different sizes, A at 4³ and B at 2³ (the L tromino, stabilizer 2: no 2³
+   pattern has a trivial one). A makes A and B; B makes only B, since a
+   2³-bodied symbol can't make a 4³-bodied one at half size. `steps`: half-
+   size copies, each a quarter step off on one axis, with a cube body that
+   stops at 2³, so a stopped cube sits a voxel off the grid of nodes its
+   size on one axis only, half over a node and fully across it on the other
+   two. That's the only way the cube shortcut is asked about a box it
+   doesn't cover: the catalogue's cubes stop at 1 or 2 voxels, aligned, and
+   the flake's offsets (cube-bodied, the "cross of crosses") put two axes
+   off the grid, never one. */
+const CHIRAL_BODY = [0x0061011f, 0];
+const FIXTURES = [
+  { name: 'steps', axiom: 'A', grid: 2, symbols: { A: { body: { m: 1, bits: [255, 0] }, rules: [
+    [0, 0, 1], [2, 0, 0], [1, 2, 2], [0, 2, 1], [2, 1, 2]].map(off => ({ sym: 'A', e: 0, off, k: 1 })) } } },
+  { name: 'chiral', axiom: 'A', grid: 2, symbols: { A: { body: { m: 2, bits: CHIRAL_BODY }, rules: [
+    { sym: 'A', e: RX, off: [0, 0, 0], k: 1 }, { sym: 'A', e: 1, off: [1, 2, 1], k: 1 }, { sym: 'A', e: 29, off: [2, 1, 2], k: 1 } ] } } },
+  { name: 'pair', axiom: 'A', grid: 2, symbols: {
+    A: { body: { m: 2, bits: CHIRAL_BODY }, rules: [
+      { sym: 'B', e: RY, off: [0, 0, 0], k: 1 }, { sym: 'A', e: RZ, off: [1, 1, 2], k: 1 }, { sym: 'A', e: 5, off: [2, 1, 0], k: 1 }, { sym: 'B', e: 27, off: [2, 2, 1], k: 1 } ] },
+    B: { body: { m: 1, bits: [0b1011, 0] }, rules: [
+      { sym: 'B', e: RZ, off: [0, 0, 0], k: 1 }, { sym: 'B', e: 1, off: [2, 0, 2], k: 1 }, { sym: 'B', e: 33, off: [1, 2, 1], k: 1 } ] } } },
+];
+
+/* ---- the independent builds -------------------------------------------------- */
+const viaOracle = (M, store, V, D) => {
+  const R = 2 ** D, occ = new Uint8Array(R ** 3), O = M.oracleOf(V, D);
+  for (let z = 0, i = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++, i++) occ[i] = O(x, y, z);
+  return store.fromDense(occ, R).root;
+};
+// The fractal study's rule (fractal-sharing.mjs): empty where the octahedra's
+// distance bound beats the cell's half-diagonal, voxels by their centres.
+function octahedral(store, D){
+  const f = fractalByName('octahedral').make(D), R = 2 ** D, u = 1 / R, c = i => (2 * i + 1 - R) * u;
+  return store.fromField(D, (k, x, y, z) => {
+    if (k === 0) return f.inside(c(x), c(y), c(z));
+    const s = 2 ** k, m = v => (2 * v * s + s - R) * u;
+    return f.de(m(x), m(y), m(z)) > (s - 1) * u * SQRT3 ? 0 : -1;
+  }).root;
+}
+const core = loadTestbed();
+const FEV = rowsOf(core).find(r => r.axis === 0 && r.label === '·FEV' && r.depth === 'uniform');
+function spongeRow(store, D){
+  const a = automatonOf(core, FEV.cfgFor(D / 2));
+  return store.fromRadix4(D / 2, a.start, a.step, a.accept, a.keyOf).root;
+}
+
+/* Measured with the sketch (docs/grammar-results.md), pinned so a change to
+   the memo's keys or the catalogue shows: [D, store size after the build,
+   situations]. The store holds no census or skin nodes here. */
+const PINS = {
+  flake: [[12, 277, 501], [16, 389, 613]],
+  sponge56: [[12, 54, 54], [16, 72, 72]],
+  twist: [[12, 223, 235], [16, 343, 355]],
+  twist0: [[12, 30, 30], [16, 40, 40]],
+};
+/* Growth: store size D → D + p is the same step for every D from 12 to 20,
+   with p = 1 (the flake) or 2 (the quarter-size grammars, whose odd D end
+   on 2³ cubes). */
+const STEP = { flake: [1, 28], sponge56: [2, 9], twist: [2, 60], twist0: [2, 5] };
+
+/* The suite, on a module: everything quick enough for a mutant. */
+function suite(M, { quick = false } = {}){
+  const by = M.grammarByName, V = Object.fromEntries(M.GRAMMARS.map(g => [g.name, M.validate(g)]));
+  // What validate() worked out: the size each symbol expands from.
+  assert.deepEqual(V.flake.E, [3], 'flake: expands from 2^3 (children 4³ at their body)');
+  assert.deepEqual(V.sponge56.E, [2], 'sponge56: expands from 2^2');
+  assert.deepEqual(V.twist.E, [2], 'twist: expands from 2^2');
+  assert.deepEqual(V.sponge56.syms[0].rules.length, 56);
+  // The memo against the oracle, every grammar and fixture.
+  const Dtop = quick ? 5 : 7;
+  for (const g of [...M.GRAMMARS, ...FIXTURES]){
+    const W = M.validate(g), from = W.syms[W.axiom].cube ? 0 : W.syms[W.axiom].m;
+    for (let D = from; D <= Dtop; D++){
+      const s = createStore(), a = viaOracle(M, s, W, D), b = M.buildGrammar(s, W, D);
+      assert.equal(b.root, a, `${g.name} at D = ${D}: the memo's build isn't the oracle's voxels`);
+    }
+  }
+  // The flake is the fractal study's octahedra; the sponge is the testbed's row.
+  for (let D = 2; D <= (quick ? 6 : 9); D++){
+    const s = createStore();
+    assert.equal(M.buildGrammar(s, V.flake, D).root, octahedral(s, D), `flake at D = ${D}: not fractal-shapes' octahedral(D − 2)`);
+  }
+  for (let D = 2; D <= (quick ? 8 : 2 * core.MAXL); D += 2){
+    const s = createStore();
+    assert.equal(M.buildGrammar(s, V.sponge56, D).root, spongeRow(s, D), `sponge56 at D = ${D}: not the ·FEV row`);
+  }
+  // The symmetry, and the pinned counts.
+  for (const g of M.GRAMMARS) for (const D of quick ? [6] : [6, 7, 8, 9]){
+    const s = createStore(), r = M.buildGrammar(s, V[g.name], D).root;
+    assert.ok(r >= FIRST_NODE);
+    assert.equal(createClasses(s, OH48).stabOfNode(r), by(g.name).sym, `${g.name} at D = ${D}: the root's stabilizer isn't ${by(g.name).sym}`);
+  }
+  for (const [name, pins] of Object.entries(PINS)) for (const [D, size, sit] of pins){
+    const s = createStore(), b = M.buildGrammar(s, V[name], D);
+    assert.deepEqual([s.size, b.situations], [size, sit], `${name} at D = ${D}: [store, situations]`);
+  }
+  for (const [name, [p, step]] of Object.entries(STEP)){
+    const size = D => { const s = createStore(); M.buildGrammar(s, V[name], D); return s.size; };
+    for (let D = 12; D + p <= (quick ? 14 : 20); D++)
+      assert.equal(size(D + p) - size(D), step, `${name}: D = ${D} → ${D + p} adds ${step} nodes`);
+  }
+}
+
+test('grammars: memo = oracle, the two cross-checks, stabilizers and counts', () => suite(REAL));
+
+test('the twist breaks the path\'s half turn, and the control keeps it', () => {
+  /* The argument, worked with MUL rather than read off the classes. The
+     occupied cells of the root's 4³ grid are the path P (each holds a
+     non-empty copy), so a symmetry h of the world maps P to itself: h is 1
+     or h0, the half turn (x, y, z) → (3 − z, 3 − y, 3 − x), found here as
+     the one non-identity element that does. If h0 kept the world, the copy
+     at cell p (turn e_p) would land on the copy at h0(p): h0·e_p·A =
+     e_h0(p)·A, so e_h0(p)⁻¹ ∘ h0 ∘ e_p keeps A, and Stab(A) ⊆ {1, h0}. */
+  const argue = name => {
+    const rules = REAL.validate(REAL.grammarByName(name)).syms[0].rules;
+    const img = (r, h) => applyG(r.off.map(v => 2 * v - 3), h).map(v => (v + 3) / 2).join();
+    const at = new Map(rules.map(r => [r.off.join(), r.e]));
+    const keeps = Array.from({ length: 48 }, (_, h) => h).filter(h => rules.every(r => at.has(img(r, h))));
+    assert.equal(keeps.length, 2, `${name}: the path's cells are kept by two elements`);
+    const h0 = keeps.find(h => h !== 0);
+    assert.deepEqual(applyG([1, 2, 3], h0), [-3, -2, -1], 'h0 is (x, y, z) → (−z, −y, −x) about the centre');
+    return rules.map(r => MUL[INV[at.get(img(r, h0))] * 48 + MUL[h0 * 48 + r.e]]).map(g => g === 0 || g === h0);
+  };
+  // Some copy lands on one turned another way, outside {1, h0} ⊇ Stab(A):
+  // h0 is no symmetry of the twist, whose stabilizer is then 1.
+  assert.ok(argue('twist').includes(false));
+  // Without the turns every conjugate is h0 itself, so the control keeps it
+  // (by induction down the levels): its stabilizer is 2.
+  assert.ok(argue('twist0').every(Boolean));
+});
+
+test('the twist reaches 12 turns a level, alternating halves of the rotations', () => {
+  /* Why the twist is 12× its control a level and not 24× (grammar-findings
+     §4): a quarter turn is an odd permutation of the cube's four diagonals,
+     so a product of j of them is even or odd with j. The turns copies carry
+     at grammar level j are the products of j of Rx, Ry, Rz: from level 3 on,
+     a subgroup of 12 (T, even levels) and its coset (odd levels). */
+  const es = [RX, RY, RZ];
+  const lv = [new Set([0])];
+  for (let j = 1; j <= 8; j++){ const nx = new Set(); for (const t of lv[j - 1]) for (const e of es) nx.add(MUL[t * 48 + e]); lv.push(nx); }
+  for (let j = 3; j <= 6; j++){
+    assert.equal(lv[j].size, 12, `level ${j}: 12 turns`);
+    assert.ok([...lv[j]].every(t => !lv[j + 1].has(t)), `levels ${j} and ${j + 1} share no turn`);
+    assert.deepEqual([...lv[j]].sort(), [...lv[j + 2]].sort(), `level ${j + 2} is level ${j} again`);
+  }
+  const T = lv[4];
+  assert.ok(T.has(0) && [...T].every(a => [...T].every(b => T.has(MUL[a * 48 + b]))), 'the even levels\' turns are a group');
+  assert.equal(new Set([...lv[3], ...lv[4]]).size, 24, 'together, all 24 rotations');
+  assert.ok([...T].every(t => { const d = applyG([1, 2, 3], t); return d[0] * d[1] * d[2] > 0 === (d.map(Math.abs).join() === '1,2,3' || d.map(Math.abs).join() === '2,3,1' || d.map(Math.abs).join() === '3,1,2'); }), 'every turn is a rotation');
+});
+
+test('a build can start from any situation', () => {
+  const V = REAL.validate(REAL.grammarByName('twist'));
+  const s = createStore();
+  const a = REAL.buildGrammar(s, V, 10).root, b = REAL.buildGrammar(s, V, 10, [[0, 0, 0, 0, 0, 10]]).root;
+  assert.equal(a, b, 'the axiom spelled out is the default start');
+  // A start turned by Rx is the world turned by Rx.
+  const c = REAL.buildGrammar(s, V, 10, [[0, RX, 0, 0, 0, 10]]).root;
+  assert.equal(c, s.transform(a, RX));
+});
+
+test('the validator refuses what a build could get wrong', () => {
+  const base = () => ({ name: 't', axiom: 'A', grid: 2, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [0, 0, 0], k: 1 }] } } });
+  const bad = (what, change, re) => {
+    const g = base(); change(g);
+    assert.throws(() => REAL.validate(g), re, what);
+  };
+  assert.doesNotThrow(() => REAL.validate(base()));
+  bad('no symbols', g => { g.symbols = {}; }, /no symbols/);
+  bad('the axiom', g => { g.axiom = 'Z'; }, /axiom/);
+  bad('grid 0', g => { g.grid = 0; }, /grid/);
+  bad('a body of 8³', g => { g.symbols.A.body = { m: 3, bits: [1, 0] }; }, /body is 2\^3/);
+  bad('a bit past 1³', g => { g.symbols.A.body = { m: 0, bits: [2, 0] }; }, /past its 1 voxels/);
+  bad('a bit past 2³', g => { g.symbols.A.body = { m: 1, bits: [0x100, 0] }; }, /past its 8 voxels/);
+  bad('an empty body', g => { g.symbols.A.body = { m: 2, bits: [0, 0] }; }, /empty/);
+  bad('no rules', g => { g.symbols.A.rules = []; }, /no rules/);
+  bad('an unknown symbol', g => { g.symbols.A.rules[0].sym = 'Q'; }, /names no symbol/);
+  bad('a turn of 48', g => { g.symbols.A.rules[0].e = 48; }, /Oh element/);
+  bad('size 2^0', g => { g.symbols.A.rules[0].k = 0; }, /size/);
+  bad('size finer than the grid', g => { g.symbols.A.rules[0].k = 3; }, /size/);
+  bad('a fractional offset', g => { g.symbols.A.rules[0].off = [0.5, 0, 0]; }, /whole grid steps/);
+  bad('out past the high side', g => { g.symbols.A.rules[0].off = [4, 0, 0]; g.symbols.A.rules[0].k = 2; }, /leaves its parent/);
+  bad('out past the low side', g => { g.symbols.A.rules[0].off = [0, -1, 0]; }, /leaves its parent/);
+  // Half size on a grid of eighths, cube body: at the smallest parent (2
+  // voxels) an offset of one eighth is a quarter voxel.
+  bad('between voxels', g => { g.grid = 3; g.symbols.A.rules[0].off = [2, 0, 0]; }, /between voxels/);
+  assert.doesNotThrow(() => { const g = base(); g.grid = 3; g.symbols.A.rules[0].off = [4, 0, 0]; REAL.validate(g); }, 'four eighths is a voxel');
+  // A pattern body that a copy can't stop at: the flake at D = 1.
+  const flake = REAL.validate(REAL.grammarByName('flake'));
+  assert.throws(() => REAL.buildGrammar(createStore(), flake, 1), /stops at 2\^1, its body is 2\^2/);
+  assert.throws(() => REAL.voxelOf(flake, 1, 0, 0, 0), /stops at 2\^1, its body is 2\^2/);
+});
+
+/* Each mutant: [name, the text, what replaces it]. */
+const MUTANTS = [
+  ['children turned child first', 'MUL[t * 48 + r.e]', 'MUL[r.e * 48 + t]'],
+  ['offset turned by the child', 'w = applyG(lc, t)', 'w = applyG(lc, MUL[t * 48 + r.e])'],
+  ['corner from the wrong side', 'cx + (H + w[0] - s) / 2', 'cx + (H - w[0] - s) / 2'],
+  ['oracle turns forward', 'applyG([a, b, d], INV[r.e])', 'applyG([a, b, d], r.e)'],
+  ['voxel body read unturned', '1 - 2 * c[4] - M], INV[c[1]]);', '1 - 2 * c[4] - M], c[1]);'],
+  ['voxel body y-major', 'bodyBit(S[c[0]], v[0] + M * (v[1] + M * v[2]))', 'bodyBit(S[c[0]], v[1] + M * (v[0] + M * v[2]))'],
+  ['cube shortcut on two axes', 'c[2] <= 0 && c[3] <= 0 && c[4] <= 0 &&', 'c[2] <= 0 && c[3] <= 0 &&'],
+  ['stops a level late', 'r.k + syms[r.sym].m), s.m + 1)', 'r.k + syms[r.sym].m + 1), s.m + 1)'],
+  ['expands a level late', 'c[5] > n - 1) big.push', 'c[5] > n) big.push'],
+  ['crosses a touching box', 'c[2] < x + side && c[2] + s > x', 'c[2] <= x + side && c[2] + s > x'],
+  ['memo blind to the level', "const key = n + '|' + copies.join(';');", "const key = copies.join(';');"],
+  ['grid step halved', 'out[a] = 2 * r.off[a] * u + s - 2 ** n;', 'out[a] = r.off[a] * u + s - 2 ** n;'],
+  ['containment off by one', 'if (v < 0 || v + span > 2 ** grid)', 'if (v < 0 || v + span > 2 ** grid + 1)'],
+  ['between voxels let through', 'if (shift < 0 && r.off.some(v => v % 2 ** -shift))', 'if (false)'],
+  ['octahedron a voxel fat', 'Math.abs(2 * z - 3) <= 4', 'Math.abs(2 * z - 3) <= 5'],
+  ['sponge keeps its core', '.filter(p => !p.every(v => v === 1 || v === 2))', '.filter(p => p)'],
+  ['twist turns y about x', 'PATH.push([[3, t, 0], RY])', 'PATH.push([[3, t, 0], RX])'],
+];
+test('every mutant of the grammar core is caught', async t => {
+  const src = readFileSync(new URL('../grammar-core.js', import.meta.url), 'utf8');
+  const file = k => fileURLToPath(new URL(`../mutant-grammar-${k}.js`, import.meta.url));
+  try {
+    for (const [k, [name, from, to]] of MUTANTS.entries()){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in grammar-core.js`);
+      writeFileSync(file(k), src.replace(from, to));
+      const M = await import(new URL(`../mutant-grammar-${k}.js`, import.meta.url).href);
+      let caught = null;
+      try {
+        suite(M, { quick: true });
+        // The validator's refusals, through the mutant.
+        assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 2, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [4, 0, 0], k: 2 }] } } }), /leaves its parent/);
+        assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 3, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [2, 0, 0], k: 1 }] } } }), /between voxels/);
+      } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
+    }
+  } finally {
+    for (let k = 0; k < MUTANTS.length; k++) rmSync(file(k), { force: true });
+  }
+});
