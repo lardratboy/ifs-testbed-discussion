@@ -58,8 +58,8 @@ test('fileSelftest: worlds survive the file byte for byte, and bad files don\'t 
   for (const w of r.worlds) t.diagnostic(JSON.stringify(w));
   assert.equal(r.shelfDirect.differ, 0, 'a world on the shelf drew another frame');
   assert.equal(r.allFile.shelfBefore, r.worlds.length);
-  // Ten worlds since the math world joined (docs/math-world.md); nine before.
-  assert.match(r.allFile.name, /^worlds-10\.vdag$/);
+  // Eleven since a grammar joined (docs/cyclicworld.md step 2); ten since the math world, nine before.
+  assert.match(r.allFile.name, /^worlds-11\.vdag$/);
   assert.equal(r.afterEmpty.select, r.afterEmpty.world, 'the dropdown lost the world after the shelf emptied');
   assert.ok(r.afterEmpty.removeDisabled && r.afterEmpty.exportDisabled, 'shelf buttons stayed on with an empty shelf');
   assert.equal(r.opened, r.worlds.length);

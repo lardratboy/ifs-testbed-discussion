@@ -76,3 +76,41 @@ That's too slow for the 2 million voxels of D = 7. It tried all 56 sponge rules 
 **Two tests failed for the right reasons.** The candidates' test first asked for 24 and 192 nodes at levels 6 and 7 of D = 14. Those are too near the top: a frame needs four grammar levels before a copy level holds all 24 turns, and level 7 of D = 14 has 160. At D = 16 the levels 2–7 seemed safe, but the pinwheel has 4 nodes at level 2, not 8. A copy 4 voxels across is only its cells, untwisted, so D3 keeps it whole, and the turned copies that break it down to C3 start at level 4. The test now checks levels 4–7 at D = 16, and says why.
 
 **The picture needed D = 4.** At D = 6 and 8 a twisted frame and its control look alike at 300 pixels, because a turn moves a notch two levels down. At D = 4 each strut is one copy of the frame at a voxel a strut, and the moved notches show plainly. The picture is now pairs of twisted and control, at D = 4 and 6.
+
+## 9. Step 2: the world in the stream viewer
+
+*2026-12-08, on `feature/grammar-world` (stacked on `feature/twist-sketch`, PR #181). Plan step 2 of [cyclicworld.md](cyclicworld.md), with your answers to findings Q1, Q3, Q4 and Q5.*
+
+**In short.** Five grammars are worlds now: `grammar:flake`, `grammar:frame` (the open ··EV frame, Q4), `grammar:frame10` (the twisting frame, Q5), `grammar:sponge56` and `grammar:twist` (the thread), in a "grammars" group of the world menu. Each is built on the page's thread by the memo, in a real store, so it takes worlds as a row does. Depths run 8 to 20: every D for the flake, even D for the quarter-size ones (Q1). The colour is a new kind, `grammar`, a descriptor `{ name, D, c }` that a file carries and the reader checks. The open frame is held to sol-v4's ··EV row id for id, as the sponge is to ·FEV, and the page's builds to Node's, voxel and node and situation.
+
+**Two decisions changed on the way, both about colour.** The plan said "colour by the copy that drew the voxel". In the flake, where copies overlap, that's the oracle's rule, and it cost 12 µs a solid voxel, so the field takes the first copy whose box holds the point instead, 0.5 µs. And a gamut at a fixed copy size of 64 voxels was a rainbow speckle from outside, so the gamut spans the root's 4³ cells (c = D − 2), where each strut of the twisting frame is one gradient, turned with it. That's relative to the root, so step 4's re-root will have to choose again (findings Q6).
+
+### 9.1 What was built
+
+- **grammar-core.js**: `frame` and `frame10` join the catalogue. The struts (`strutCells`, `FRAME`, `GYM`, `strutRules`) moved here from the sketch, which imports them now, so frame10 is one rule list (the test holds the catalogue's to the sketch's, by root id). `GRAMMAR_WORLDS` is the menu, in order, without `twist0`. `grammarDepths` is the depth rule: a multiple of the gcd of the grammar's sizes k. The colour: `grammarDesc` checks a descriptor (a catalogue name, an integer D, a colour level 0 to D), and `grammarColour` is the field. The oracle's centres and `inside` became `oracleParts`, which the field shares. The mutants' text didn't move.
+- **colours.js**: kind `grammar`, `grammarColour(desc, rgb8)`.
+- **stream-viewer.html**: `isGrammar` (a name in the menu, or the first shape, as any unknown world), the menu group, the depth menu, the build in `buildWorld`, a HUD line (situations, build ms), `__stream.world.grammar`, the link's line in the keys panel, and an opening view of its own (below).
+- **index.html**: a "grammars" link on the viewer's card, opening the twisting frame.
+- **test/browser/stream-shots.mjs**: six `grammar-*` shots.
+
+### 9.2 The colour was 4–9 µs a sample
+
+The first field allocated an array for every rule it tested: 4 µs a sample for frame10 and 9 for the sponge, on random points. With scalars it was 0.3 to 7 µs, the sponge still the slowest, because a point tested every one of its 56 boxes at every level. A rule's box is whole cells of its parent's 4³ grid, the same at every size, so a table per symbol of which rules cover each cell finds a point's copy in one lookup: 0.3–0.5 µs for every grammar. On solid voxels, which are what a job asks about: 0.45 µs for frame10, 0.50 for the sponge and the frame.
+
+Then the flake: 12.5 µs a solid voxel. Where its copies overlap, the field asked the oracle which one holds the voxel solid, and the oracle runs to the voxels. The plan's "the copy that drew the voxel" is that rule, but it isn't worth 25× in every job. The field takes the first box in rule order: 0.63 µs. Where two flake copies overlap, a voxel may take its neighbour's frame, a seam you can only find by looking for it, since the flake's copies aren't turned.
+
+### 9.3 The colour level, and the opening view
+
+At c = 6 (copies 64 voxels across, the kit's kind of scale) a D = 12 world from outside was a speckle of every colour: each copy's gradient is a few pixels. c = D − 4 was still busy. At c = D − 2 (the root's 4³ cells) the open frame is a frame of gradients, and in the twisting frame you can see each strut cell's gradient turned with it, which is the twist in colour. That's the default. Below the colour level, the field is position alone, so diving into a strut shows one gradient smoothed over its copies. It's relative to D, so a world one level deeper keeps its look from outside.
+
+The row's view (outside the low corner, close: a row fills the cube) showed one wall of copies. A grammar opens further out, at (−0.4, 1.3, −0.6) × side, looking at the centre, so the whole shape is on screen.
+
+### 9.4 The sealed sponge is the costly one
+
+From the opening view at D = 12, the sponge draws 9.9 million cubes (89 MB of chunks), against 0.66 million for the twisting frame and 0.97 million for the open frame. From the first, farther view it was 6.8 million at 30 fps on this GPU, where the frames held 60. From outside it's a box (findings §1), but its sealed cavities' walls are inside the chunks that draw the box's faces, so the raster draws them. Occlusion queries take it to 6.8 million (−31%) and the open frame by 7%. They skip whole chunks, and a cavity shares its chunk with the outer face. Queries stay off for grammars, as for rows. This is H7's porous worst case, and it's step 3's (lod) material, not a reason to change step 2. A reading, not a bench: one view, one run.
+
+### 9.5 Held by
+
+- `test/grammar-core.test.js` (Node): the open frame against the ··EV row at even D to 16; frame10 against the sketch's; pins and growth for both (frame +9, frame10 +216 per two levels); the menu's depths; the colour against a scan of the rules in order with a box test at every level, at voxel centres and coarse cells' centres, for the flake, frame10 at two colour levels, the thread and the sponge; refusals of a bad descriptor; a frame10 world through a `.vdag` with its colour 'same', and 'unknown' when the reader can't name it; the page's pins; three new mutants (20 in all).
+- `test/browser/stream.test.js`: `streamSelftest` opens the twisting frame at D = 12 and the flake at D = 13 from the menu: voxels, nodes and situations Node's, the depth menu's options, the link, the world tool (`scene`), the colour kind and colour words.
+- `test/browser/file.test.js`: `fileSelftest` keeps the twisting frame (D = 12) on the shelf with the other ten worlds, writes them to one file and reopens it: the same voxels and nodes as Node's, colour 'same', and the raster and ray frames byte for byte.

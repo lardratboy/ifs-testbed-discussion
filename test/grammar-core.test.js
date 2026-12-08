@@ -24,7 +24,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createStore, createClasses, applyG, MUL, INV, OH48, FIRST_NODE } from '../dag-core.js';
+import { createStore, createClasses, createCounts, applyG, MUL, INV, OH48, FIRST_NODE } from '../dag-core.js';
 import * as REAL from '../grammar-core.js';
 import { fractalByName } from '../experiments/fractal-shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
@@ -77,9 +77,26 @@ function octahedral(store, D){
 }
 const core = loadTestbed();
 const FEV = rowsOf(core).find(r => r.axis === 0 && r.label === '·FEV' && r.depth === 'uniform');
-function spongeRow(store, D){
-  const a = automatonOf(core, FEV.cfgFor(D / 2));
+const EV = rowsOf(core).find(r => r.axis === 0 && r.label === '··EV' && r.depth === 'uniform');
+function spongeRow(store, D, row = FEV){
+  const a = automatonOf(core, row.cfgFor(D / 2));
   return store.fromRadix4(D / 2, a.start, a.step, a.accept, a.keyOf).root;
+}
+/* The colour field's oracle (grammarColour, step 2): the copy of side 2^c
+   that holds the point, found by scanning the rules in order with a box
+   test at every level, as the first version did (the field looks it up in
+   a table of grid cells), and the gamut of the point's place in it. */
+function colourScan(M, name, D, c, x, y, z){
+  const V = M.validate(M.grammarByName(name));
+  let q = [2 * x - 2 ** D, 2 * y - 2 ** D, 2 * z - 2 ** D], si = V.axiom, n = D;
+  while (n > c && n >= V.E[si]){
+    const r = V.syms[si].rules.find(r => M.childCentre(V, r, n).every((cc, a) => Math.abs(q[a] - cc) < 2 ** (n - r.k)));
+    if (!r) break;
+    const cc = M.childCentre(V, r, n);
+    q = applyG(q.map((v, a) => v - cc[a]), INV[r.e]); si = r.sym; n -= r.k;
+  }
+  const g = a => Math.round(40 + 215 * (q[(a + si) % 3] + 2 ** n) / 2 ** (n + 1));
+  return [g(0), g(1), g(2)];
 }
 
 /* Measured with the sketch (docs/grammar-results.md), pinned so a change to
@@ -90,11 +107,13 @@ const PINS = {
   sponge56: [[12, 54, 54], [16, 72, 72]],
   twist: [[12, 223, 235], [16, 343, 355]],
   twist0: [[12, 30, 30], [16, 40, 40]],
+  frame: [[12, 54, 54], [16, 72, 72]],
+  frame10: [[12, 608, 756], [16, 1040, 1188]],
 };
 /* Growth: store size D → D + p is the same step for every D from 12 to 20,
    with p = 1 (the flake) or 2 (the quarter-size grammars, whose odd D end
    on 2³ cubes). */
-const STEP = { flake: [1, 28], sponge56: [2, 9], twist: [2, 60], twist0: [2, 5] };
+const STEP = { flake: [1, 28], sponge56: [2, 9], twist: [2, 60], twist0: [2, 5], frame: [2, 9], frame10: [2, 216] };
 
 /* The suite, on a module: everything quick enough for a mutant. */
 function suite(M, { quick = false } = {}){
@@ -121,6 +140,19 @@ function suite(M, { quick = false } = {}){
   for (let D = 2; D <= (quick ? 8 : 2 * core.MAXL); D += 2){
     const s = createStore();
     assert.equal(M.buildGrammar(s, V.sponge56, D).root, spongeRow(s, D), `sponge56 at D = ${D}: not the ·FEV row`);
+    // The open frame (findings Q4) is the ··EV row the same way.
+    assert.equal(M.buildGrammar(s, V.frame, D).root, spongeRow(s, D, EV), `frame at D = ${D}: not the ··EV row`);
+  }
+  // The colour (step 2): the field against the scan, at voxel centres and at a
+  // coarse cell's centre, for an overlapping grammar, a turned one and a plain one.
+  for (const [name, D, c] of [['flake', 9, 6], ['frame10', 10, 6], ['frame10', 8, 4], ['twist', 10, 4], ['sponge56', 8, 6]]){
+    const f = M.grammarColour({ name, D, c }, (r, g, b) => [Math.round(r), Math.round(g), Math.round(b)]), R = 2 ** D;
+    let h = 7;
+    for (let i = 0; i < (quick ? 300 : 2000); i++){
+      h = Math.imul(h ^ h >>> 13, 0x5bd1e995) + i | 0;
+      const p = [h & R - 1, h >>> 10 & R - 1, h >>> 20 & R - 1].map(v => i & 1 ? v + 0.5 : (v & ~1) + 1);
+      assert.deepEqual(f(...p), colourScan(M, name, D, c, ...p), `${name} at D = ${D}: the colour at ${p}`);
+    }
   }
   // The symmetry, and the pinned counts.
   for (const g of M.GRAMMARS) for (const D of quick ? [6] : [6, 7, 8, 9]){
@@ -237,6 +269,40 @@ test('the twist sketch\'s strut candidates: memo = oracle, stabilizers, turns an
   assert.deepEqual(lv16.gym10, lv16.frame10);
 });
 
+test('the world\'s pieces (step 2): frame10 is the sketch\'s, depths, and the colour\'s descriptor', async () => {
+  const sketch = TWISTS.candidateGrammars().find(g => g.name === 'frame10');
+  for (const D of [6, 10, 14]){
+    const s = createStore();
+    assert.equal(REAL.buildGrammar(s, REAL.grammarByName('frame10'), D).root, REAL.buildGrammar(s, sketch, D).root, `frame10 at D = ${D}: not the sketch's`);
+  }
+  // Every grammar in the menu is in the catalogue, and none is the control.
+  for (const w of REAL.GRAMMAR_WORLDS) assert.ok(!REAL.grammarByName(w.name).control, w.name);
+  assert.deepEqual(REAL.grammarDepths(REAL.grammarByName('flake')), [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+  for (const n of ['sponge56', 'frame', 'frame10', 'twist']) assert.deepEqual(REAL.grammarDepths(REAL.grammarByName(n)), [8, 10, 12, 14, 16, 18, 20], n);
+  // A file's descriptor is outside input: colourOf refuses what it can't make.
+  const { colourOf } = await import('../colours.js');
+  assert.equal(typeof colourOf({ kind: 'grammar', name: 'frame10', D: 12, c: 6 }), 'function');
+  for (const bad of [{ name: 'nope', D: 12 }, { name: 'frame10', D: 0 }, { name: 'frame10', D: 12.5 }, { name: 'frame10', D: 12, c: 13 }, { name: '__proto__', D: 12 }])
+    assert.throws(() => colourOf({ kind: 'grammar', ...bad }), undefined, JSON.stringify(bad));
+  assert.deepEqual(REAL.grammarDesc({ name: 'flake', D: 9 }), { kind: 'grammar', name: 'flake', D: 9, c: 7 });
+  // A grammar world through a world file keeps its colour: the reader's colourOf
+  // makes the same field from the descriptor alone. A name this code doesn't
+  // know reads as 'unknown' (no colour), not as an error.
+  const { writeVdag, readVdag } = await import('../vdag-core.js');
+  const s = createStore(), D = 10, root = REAL.buildGrammar(s, REAL.grammarByName('frame10'), D).root, colour = REAL.grammarDesc({ name: 'frame10', D });
+  const bytes = await writeVdag([{ keys: s.snapshot().keys, root, D, name: 'grammar', colour }], { colourOf });
+  const { worlds: [r] } = await readVdag(bytes, { colourOf });
+  assert.equal(r.colourStatus, 'same');
+  assert.deepEqual(r.colour, colour);
+  const renamed = await readVdag(bytes, { colourOf: d => colourOf({ ...d, name: 'unheard' }) });
+  assert.equal(renamed.worlds[0].colourStatus, 'unknown');
+  // The page's pins (test/browser/stream.test.js, file.test.js): [voxels, nodes, situations].
+  for (const [name, D, pin] of [['frame10', 12, [481890304, 608, 756]], ['flake', 13, [2902376448, 305, 529]]]){
+    const st = createStore(), b = REAL.buildGrammar(st, REAL.grammarByName(name), D);
+    assert.deepEqual([createCounts(st).of(b.root), st.size, b.situations], pin, `${name} at D = ${D}: the page's pin`);
+  }
+});
+
 test('a build can start from any situation', () => {
   const V = REAL.validate(REAL.grammarByName('twist'));
   const s = createStore();
@@ -298,6 +364,9 @@ const MUTANTS = [
   ['octahedron a voxel fat', 'Math.abs(2 * z - 3) <= 4', 'Math.abs(2 * z - 3) <= 5'],
   ['sponge keeps its core', '.filter(p => !p.every(v => v === 1 || v === 2))', '.filter(p => p)'],
   ['twist turns y about x', 'PATH.push([[3, t, 0], RY])', 'PATH.push([[3, t, 0], RX])'],
+  ['colour copy unturned', 'const w = applyG(u, INV[r.e]);', 'const w = applyG(u, 0);'],
+  ['colour table a cell short', 'for (let z = 0; z < span; z++)', 'for (let z = 0; z < span - 1 + (span === 1); z++)'],
+  ['frame joints turned', "e: turned && onFull.get(c.join()) === 1 ? AX[s[0]] : 0", "e: turned ? AX[s[0]] : 0"],
 ];
 test('every mutant of the grammar core is caught', async t => {
   const src = readFileSync(new URL('../grammar-core.js', import.meta.url), 'utf8');

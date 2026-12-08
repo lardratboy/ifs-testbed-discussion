@@ -124,6 +124,14 @@ export const SHOTS = {
   'city2-cathedral':   'world=city:1&depth=11&eye=1300,90,1180&yaw=-0.5&pitch=0.0&hud=0',
   'city2-nave':        'world=city:1&depth=11&eye=1152,14,1340&yaw=0&pitch=0.25&hud=0',
   'city2-ship':        'world=city:1&depth=11&eye=640,40,1960&yaw=0.9&pitch=-0.3&hud=0',
+  // Grammar worlds (docs/cyclicworld.md step 2, grammar-log §9), each from its
+  // default view at D = 12, then the twisting frame at D = 16.
+  'grammar-frame10':   'world=grammar:frame10&depth=12&hud=0',
+  'grammar-frame':     'world=grammar:frame&depth=12&hud=0',
+  'grammar-flake':     'world=grammar:flake&depth=12&hud=0',
+  'grammar-sponge56':  'world=grammar:sponge56&depth=12&hud=0',
+  'grammar-twist':     'world=grammar:twist&depth=12&hud=0',
+  'grammar-frame10-16':'world=grammar:frame10&depth=16&hud=0',
 };
 const out = process.argv[2] || join(REPO_ROOT, 'docs/images');
 const chrome = findChrome();

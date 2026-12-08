@@ -144,3 +144,15 @@ The choice is between how it looks and what it measures:
 *My recommendation: frame10 in the step 2 menu as the twisting lattice, and keep the thread in the catalogue as step 1's measured grammar, with its pins and its argument in the test. pinwheel9 and gym10 stay in the sketch, one line each if you want them in the menu later.*
 
 [BPT: let's go with your recommendation ]
+
+## 9. Step 2: the world, and two questions it raised
+
+*2026-12-08. What was built is [grammar-log.md](grammar-log.md) §9. Pictures: `node test/browser/stream-shots.mjs docs/images grammar`.*
+
+The five grammars open from the world menu (flake, open frame, twisting frame, sponge, thread), D = 8 to 20 with even D only for the quarter-size ones. Each is built on the page's thread in under 10 ms, and the page's builds are Node's. In the twisting frame the twist shows twice: in the voxels, and in each strut's colour gradient, which turns with its copy.
+
+![the twisting frame at D = 12, from its opening view](images/stream-grammar-frame10.png)
+
+6. **The colour level and the dive.** The gamut spans the root's 4³ cells (c = D − 2), because a fixed 64-voxel scale was a speckle from outside (log §9.3). In step 4 a re-root makes a new root, and a colour tied to the root would jump at every re-root. So step 4 needs colour keyed to something the re-root keeps: the absolute scale (a fixed c, the speckle), or the level relative to the eye's re-root count. *My recommendation: leave it as built until step 4, then measure both on the dive itself.*
+
+7. **The sealed sponge's cost.** From outside it's a box, but its cavity walls are drawn: 9.9 million cubes at the opening view at D = 12, 15× the twisting frame (log §9.4). Occlusion queries cut 31%, because they skip whole chunks and a cavity shares its chunk with the face. It's in the menu as the row cross-check you chose to keep (Q4). Keep it there, or move it behind the open frame as the first sponge someone meets? *My recommendation: keep it, last in the group as it is now, with its label saying it's sealed. It's the porous worst case step 3 should measure, and H7's first reading.*
