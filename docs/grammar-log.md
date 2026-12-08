@@ -114,3 +114,33 @@ From the opening view at D = 12, the sponge draws 9.9 million cubes (89 MB of ch
 - `test/grammar-core.test.js` (Node): the open frame against the ··EV row at even D to 16; frame10 against the sketch's; pins and growth for both (frame +9, frame10 +216 per two levels); the menu's depths; the colour against a scan of the rules in order with a box test at every level, at voxel centres and coarse cells' centres, for the flake, frame10 at two colour levels, the thread and the sponge; refusals of a bad descriptor; a frame10 world through a `.vdag` with its colour 'same', and 'unknown' when the reader can't name it; the page's pins; three new mutants (20 in all).
 - `test/browser/stream.test.js`: `streamSelftest` opens the twisting frame at D = 12 and the flake at D = 13 from the menu: voxels, nodes and situations Node's, the depth menu's options, the link, the world tool (`scene`), the colour kind and colour words.
 - `test/browser/file.test.js`: `fileSelftest` keeps the twisting frame (D = 12) on the shelf with the other ten worlds, writes them to one file and reopens it: the same voxels and nodes as Node's, colour 'same', and the raster and ray frames byte for byte.
+
+## 10. Step 3: porous worlds at lod
+
+*2026-12-08, on `feature/grammar-lod`, after your answers to findings Q6 (colour stays as built until step 4) and Q7 (the sealed sponge stays, last). Plan step 3 of [cyclicworld.md](cyclicworld.md). The readings are findings §10, the numbers [grammar-lod-results.md](grammar-lod-results.md) (generated).*
+
+**In short.** Two scripts, no change to the engine. `experiments/grammar-lod.mjs` measures every menu grammar at D = 10, lods 1–6, under every rule chunk-core has, exactly: the silhouette along each axis through the whole world (what a far orthographic view puts in a pixel), the slab coverage one brick deep, records and kept volume, and what a per-cell alpha would composite to. `experiments/grammar-lod-shots.mjs` draws the viewer's own frames, perspective, shading, fog and mixed lods, at three distances under *shadow*, *any* and *adaptive*, beside a lod-0 reference, and reads each frame's ink against it. `test/grammar-core.test.js` holds the claims the findings rest on.
+
+**What went wrong was the reference, twice.** My first reference for the pictures was the same view two lods finer at 4× the pixels. Its *any* and *adaptive* versions disagreed by 2× on the thread, which says it wasn't a reference at all. A rule's over-fill at a lod is 1/alpha of that lod, and that doesn't shrink with the pixels. Lod 0 has no rule, and a pixel centre samples it without bias, so the reference is lod 0, locked, which is why the pictures are at D = 10 (the flake's lod 0 at D = 12 would be 484M cubes). Then the far views' two references (1× and 2×) still disagreed, by up to 2.2×. The page's corner buttons and frame rate were in the capture, and at the far view the world's ink is small enough that the text's was a large part of it, at a different size in the 2× frame. The script now hides every overlay before it captures, and checks that the reference's cut is all lod 0 and not capped.
+
+### 10.1 The fine side without a dense grid
+
+lod-acne.mjs and coverage.mjs project a dense grid, which at D = 10 is 2^30 cells and at D = 12 is 2^36. A DAG node's projection along an axis depends on the node alone, so it's memoized per node and per axis: a level-k node's is its eight children's OR-ed into four quadrants. The root's is the world's silhouette. The slab coverage needs each brick-deep segment's fine projection, which is the projection of the level-(lod + 3) node there, so its fine count is a sum of popcounts, memoized per node too. The sponge's 5.5×10⁸ voxels at D = 10 cost its 45 nodes' projections.
+
+Three checks stop the run: *any* draws a coarse column exactly when some fine column under it hits, no rule draws an empty column, and at D ≤ 8 the projection is lod 0's cells projected, column for column and brick segment for brick segment (the second sum is the same arithmetic as the slab's).
+
+### 10.2 *shadow*'s silhouette is *any*'s
+
+The first D = 8 run had *shadow*'s fill equal to *any*'s to the last digit, on every grammar and lod. That isn't a coincidence: *shadow* keeps, in every brick, the best cell of every column along x, y and z (lodacne.md §9), so every coarse column that has a voxel anywhere along an axis has a kept cell. The whole world's silhouette along an axis is then *any*'s exactly, which is what *shadow* was built for (no see-through holes). It's also why it can't undo §5.4's fill-in. The test holds it, column for column, as fill.
+
+### 10.3 Coverage as alpha, measured before it was argued
+
+The binary floor (the best a binary choice per column can do) is 0.25 to 0.44 of a pixel for the frames, whatever rule draws them, because every touched column of the frame is 3/4 covered at lods 1–2 and 9/16 at lods 3–4. So the only way to be right is to carry the fraction. Before arguing for that in the findings, I measured the simplest form a raster could draw without sorting: each occupied cell carries its own node's projected coverage along each axis (a function of the node, so the lod-rule rule holds), and a column composites as the largest of its cells' (one screen-door pattern for every cell) or as 1 − Π(1 − a) (a pattern per cell). *max* is exactly f on the flake and both frames at every lod, error 0.000, and 90–94% of it on the thread. Stacked copies of a self-similar shape project onto one pattern, so a column's union is its largest member. The thread's copies are turned, and their projections differ. *Independent* over-covers as badly as *any*. The test holds *max* = f for the frame and the flake.
+
+### 10.4 The frames, and what holds them
+
+The views are the opening view (1.6 sides from the centre), halfway in, and twice as far out. At detail 4 the cut draws lods 0–2, 1–2 and 3 there at D = 10, recorded per shot from `__stream.cut`. In the viewer's frames the flake and both frames come within 5% of the lod-0 reference under *shadow* and *any*, and the thread is 1.4–2.25× too heavy (findings §10.3). A frame's ink is read in linear light, and the reference is box-filtered in it.
+
+- `test/grammar-core.test.js`, "porous lod (step 3)", imports `measure` at D = 8 (about 1 s): the frame's alpha (3/4)^⌈lod/2⌉, *any*'s fill = 1/alpha, *shadow*'s fill and holes = *any*'s, *adaptive* below *any* wherever alpha < 1, and the largest cell's alpha = f for the frame and the flake (between 0.9 and 1 for the thread). `measure` runs the script's own checks too (above).
+- Nothing in the engine changed, so no mutant is new. The pictures aren't a test: they read the page as it is, and a test of the same thing would be `facesSelftest`'s.
+

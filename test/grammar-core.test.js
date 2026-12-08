@@ -303,6 +303,41 @@ test('the world\'s pieces (step 2): frame10 is the sketch\'s, depths, and the co
   }
 });
 
+test('porous lod (step 3): the alphas, any\'s fill, and shadow\'s silhouette', async () => {
+  /* experiments/grammar-lod.mjs, read in grammar-findings §10. Its own
+     checks run inside measure() and throw: any draws a column exactly when
+     some fine column under it hits, no rule draws an empty column, and at
+     D ≤ 8 the memoized projection is lod 0's cells, column for column and
+     brick segment for brick segment. What the findings then claim:
+     - the frame's projection along an axis is the 4 × 4 ring, 12 of 16, at
+       every grammar level, so a touched column's mean alpha is exactly
+       (3/4)^⌈lod/2⌉ at even D;
+     - any's fill is 1/alpha, exactly, because it draws every touched
+       column: §5.4's "heavier" grows geometrically with lod;
+     - shadow's axis silhouette is any's, column for column, because it
+       keeps the best cell of every column of each brick along each axis.
+       So the viewer's rule has any's fill wherever you look along an axis;
+     - adaptive draws less than any wherever alpha is below 1;
+     - a column composited as the largest of its cells' own projected
+       coverages is exactly f for the frame and the flake (stacked copies
+       project onto one pattern), and a little short of it for the thread,
+       whose turned copies don't. */
+  const LOD = await import('../experiments/grammar-lod.mjs');
+  for (const name of ['frame', 'flake', 'twist']){
+    const r = LOD.measure(name, 8, { rules: ['any', 'shadow', 'adaptive'] });
+    for (const l of r.lods){
+      if (name === 'frame') assert.equal(l.alpha, 0.75 ** Math.ceil(l.lod / 2), `frame at lod ${l.lod}: alpha`);
+      assert.ok(Math.abs(l.rows.any.fill * l.alpha - 1) < 1e-12, `${name} at lod ${l.lod}: any's fill is 1/alpha`);
+      assert.equal(l.rows.shadow.fill, l.rows.any.fill, `${name} at lod ${l.lod}: shadow's silhouette is any's`);
+      assert.equal(l.rows.shadow.holes, 0, `${name} at lod ${l.lod}: shadow opens no hole`);
+      if (l.alpha < 1) assert.ok(l.rows.adaptive.fill < l.rows.any.fill, `${name} at lod ${l.lod}: adaptive draws less`);
+      // Coverage as alpha: max over a column's cells is exactly f where stacked copies project alike.
+      if (name !== 'twist') assert.equal(l.comp.errMax, 0, `${name} at lod ${l.lod}: max of the cells' alphas is f`);
+      else assert.ok(l.comp.max < 1 && l.comp.max > 0.9, `the thread at lod ${l.lod}: max falls a little short (${l.comp.max})`);
+    }
+  }
+});
+
 test('a build can start from any situation', () => {
   const V = REAL.validate(REAL.grammarByName('twist'));
   const s = createStore();
