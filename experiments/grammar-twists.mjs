@@ -37,18 +37,15 @@
    Build times are reported, so run it on an idle machine. */
 import { writeFileSync } from 'node:fs';
 import { createStore, createClasses, applyG, OH48, FIRST_NODE } from '../dag-core.js';
-import { validate, buildGrammar, oracleOf, grammarByName, RX, RY, RZ } from '../grammar-core.js';
+import { validate, buildGrammar, oracleOf, grammarByName, strutCells, strutRules, FRAME, GYM } from '../grammar-core.js';
 import { levels, render, timeBuild } from './grammar-sharing.mjs';
 
-const AX = [RX, RY, RZ];
 const key = c => c.join(',');
 
 /* ---- struts, cells and their symmetry ---------------------------------------
-   A strut [ax, a, b]: the four cells with coordinate ax = 0 … 3, coordinate
-   ax + 1 = a and ax + 2 = b (cyclically). */
-export const strutCells = ([ax, a, b]) => [0, 1, 2, 3].map(t => { const c = [0, 0, 0]; c[ax] = t; c[(ax + 1) % 3] = a; c[(ax + 2) % 3] = b; return c; });
-const twelve = ab => [0, 1, 2].flatMap(ax => ab.flatMap(a => ab.map(b => [ax, a, b])));
-export const FRAME = twelve([0, 3]), GYM = twelve([1, 2]);
+   A strut [ax, a, b] is four cells (grammar-core's strutCells); FRAME and GYM
+   are the two families of twelve, and strutRules the turns (both moved into
+   grammar-core.js when frame10 joined the catalogue, step 2). */
 const parse = s => s.split(' ').map(w => [...w].map(Number));
 
 // Oh acts on a cell about the grid's centre: doubled, the centre is (3, 3, 3).
@@ -72,19 +69,10 @@ function faceConnected(cells){
   return seen.size === cells.length;
 }
 
-/* A grammar from a subset of a family's struts. A cell on one strut of the
-   full family is turned a quarter about its axis (if `turned`); a cell
-   where the family's struts cross is a joint and keeps the parent's turn. */
-export function strutGrammar(name, family, struts, turned){
-  const onFull = new Map();
-  for (const s of family) for (const c of strutCells(s)) onFull.set(key(c), (onFull.get(key(c)) || 0) + 1);
-  const rules = new Map();
-  for (const s of struts) for (const c of strutCells(s)){
-    const joint = onFull.get(key(c)) > 1;
-    rules.set(key(c), { sym: 'A', e: turned && !joint ? AX[s[0]] : 0, off: c, k: 2 });
-  }
-  return { name, axiom: 'A', grid: 2, symbols: { A: { rules: [...rules.values()] } } };
-}
+/* A grammar from a subset of a family's struts, turned (each strut cell a
+   quarter about its axis, joints not) or not: its control. */
+export const strutGrammar = (name, family, struts, turned) =>
+  ({ name, axiom: 'A', grid: 2, symbols: { A: { rules: strutRules(family, struts, turned) } } });
 
 /* The candidates, from --search's census: the two ten-strut sets are the
    first it lists kept by a mirror alone (1 + 1); the pinwheel is one of

@@ -142,7 +142,7 @@ Each item is a prediction, and the step that tests it.
 
 ## 7. Questions for you
 
-**Answered 2026-12-08:** Q2 the flake, the 56/64 sponge and the twisting lattice first; Q3 the dive lives in the stream viewer; Q4 a grammar world saves as its baked DAG, so the file format doesn't change. Then, after the replies below: Q1 bodies are cubes by default, with a voxel pattern only where a cross-check needs one (the flake's octahedra); Q5 stochastic families are a later project. **Step 1 is built and measured: go** ([grammar-findings.md](grammar-findings.md), [grammar-log.md](grammar-log.md)).
+**Answered 2026-12-08:** Q2 the flake, the 56/64 sponge and the twisting lattice first; Q3 the dive lives in the stream viewer; Q4 a grammar world saves as its baked DAG, so the file format doesn't change. Then, after the replies below: Q1 bodies are cubes by default, with a voxel pattern only where a cross-check needs one (the flake's octahedra); Q5 stochastic families are a later project. **Step 1 is built and measured: go** ([grammar-findings.md](grammar-findings.md), [grammar-log.md](grammar-log.md)). **Step 2 is built** (2026-12-08): `grammar:<name>` in the stream viewer, five grammars, colour kind `grammar` (log §9, findings §9).
 
 1. **Bodies.** Should they be the cube (m = 0, simplest, equal to a row) or each symbol's own shape at 4³ (the flake's octahedron), with the fixed-point body added in step 4? I'd do both: the cube for the cross-check, and a shape for the look.
 

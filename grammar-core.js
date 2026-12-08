@@ -130,6 +130,13 @@ const bodyBit = (sym, i) => (i < 32 ? sym.bits[0] >>> i : sym.bits[1] >>> (i - 3
    asks it for every voxel of a 128³ world (6 µs a voxel without, for the
    sponge's 56 rules). */
 export function oracleOf(V, D){
+  const { inside, axiom } = oracleParts(V, D), R = 2 ** D;
+  return (x, y, z) => inside(axiom, D, [2 * x + 1 - R, 2 * y + 1 - R, 2 * z + 1 - R]) ? 1 : 0;
+}
+/* The oracle's pieces, shared with the colour field (grammarColour): each
+   rule's child centre at each size, and inside(symbol, n, q), whether the
+   doubled point q is solid in a copy of side 2^n, in that copy's frame. */
+export function oracleParts(V, D){
   if (!V.syms) V = validate(V);
   const centres = V.syms.map(s => s.rules.map(r => Array.from({ length: D + 1 }, (_, n) => n >= r.k ? childCentre(V, r, n) : null)));
   const inside = (si, n, q) => {
@@ -152,8 +159,7 @@ export function oracleOf(V, D){
     }
     return false;
   };
-  const R = 2 ** D;
-  return (x, y, z) => inside(V.axiom, D, [2 * x + 1 - R, 2 * y + 1 - R, 2 * z + 1 - R]) ? 1 : 0;
+  return { V, centres, inside, axiom: V.axiom };
 }
 export const voxelOf = (V, D, x, y, z) => oracleOf(V, D)(x, y, z);
 
@@ -274,6 +280,31 @@ for (let t = 0; t < 4; t++) PATH.push([[t, 0, 0], RX]);
 for (let t = 1; t < 4; t++) PATH.push([[3, t, 0], RY]);
 for (let t = 1; t < 4; t++) PATH.push([[3, 3, t], RZ]);
 
+/* Struts (the twist sketch, experiments/grammar-twists.mjs; findings §8). A
+   strut [ax, a, b] is four quarter cells of the 4³ grid: coordinate ax runs
+   0 … 3, coordinate ax + 1 is a and ax + 2 is b (cyclically). The cube
+   frame's twelve are its edges, (a, b) ∈ {0, 3}². strutRules(family,
+   struts, turned) gives a rule a cell: a cell on one strut of the whole
+   family is turned a quarter about that strut's axis (if `turned`), and a
+   joint, where the family's struts cross (the frame's corners), keeps its
+   parent's turn. So one level holds turned and unturned copies, both
+   parities, and reaches all 24 rotations (the thread, whose every copy is
+   turned, reaches 12 a level: findings §4). */
+export const strutCells = ([ax, a, b]) => [0, 1, 2, 3].map(t => { const c = [0, 0, 0]; c[ax] = t; c[(ax + 1) % 3] = a; c[(ax + 2) % 3] = b; return c; });
+const twelve = ab => [0, 1, 2].flatMap(ax => ab.flatMap(a => ab.map(b => [ax, a, b])));
+export const FRAME = twelve([0, 3]), GYM = twelve([1, 2]);
+export function strutRules(family, struts, turned){
+  const onFull = new Map(), AX = [RX, RY, RZ], rules = new Map();
+  for (const s of family) for (const c of strutCells(s)) onFull.set(c.join(), (onFull.get(c.join()) || 0) + 1);
+  for (const s of struts) for (const c of strutCells(s))
+    rules.set(c.join(), { sym: 'A', e: turned && onFull.get(c.join()) === 1 ? AX[s[0]] : 0, off: c, k: 2 });
+  return [...rules.values()];
+}
+/* frame10, the twisting frame (findings Q5): the frame less its y and z edges
+   at the corner (3, 3, 3), the fullest frame no rotation keeps. Its one
+   symmetry is the mirror swapping y and z, which no turn is. */
+const FRAME10 = FRAME.filter(([ax, a, b]) => !(ax > 0 && a === 3 && b === 3));
+
 export const GRAMMARS = [
   {
     name: 'flake', axiom: 'A', grid: 2, sym: 48,
@@ -287,6 +318,19 @@ export const GRAMMARS = [
     cross: "the shells row ·FEV (uniform) through fromRadix4 at L = D/2, same root id",
     symbols: { A: { rules: Array.from({ length: 64 }, (_, i) => [i & 3, i >> 2 & 3, i >> 4])
       .filter(p => !p.every(v => v === 1 || v === 2)).map(off => ({ sym: 'A', e: 0, off, k: 2 })) } },
+  },
+  {
+    name: 'frame', axiom: 'A', grid: 2, sym: 48,
+    note: 'the cube frame: the 32 edge and corner cells of the 4³ grid, quarter-size copies, cube body, open on every face',
+    cross: "the shells row ··EV (uniform) through fromRadix4 at L = D/2, same root id",
+    symbols: { A: { rules: FRAME.flatMap(strutCells).filter((c, i, all) => all.findIndex(d => d.join() === c.join()) === i)
+      .map(off => ({ sym: 'A', e: 0, off, k: 2 })) } },
+  },
+  {
+    name: 'frame10', axiom: 'A', grid: 2, sym: 1,
+    note: 'the twisting frame: the cube frame less two edges at one corner, each edge cell turned a quarter about its edge, the corners not',
+    cross: 'root stabilizer, and the sketch\'s candidate (experiments/grammar-twists.mjs)',
+    symbols: { A: { rules: strutRules(FRAME, FRAME10, true) } },
   },
   {
     name: 'twist', axiom: 'A', grid: 2, sym: 1,
@@ -306,3 +350,94 @@ export const grammarByName = name => {
   if (!g) throw new Error(`no grammar "${name}"`);
   return g;
 };
+
+/* ---- the world (cyclicworld.md step 2) ---------------------------------------
+   `grammar:<name>` in the stream viewer, built on its thread by buildGrammar
+   (milliseconds: 1,472 nodes for frame10 at D = 20, the most). The menu's
+   grammars, in order: the twist0 control stays step 1's measurement. */
+export const GRAMMAR_WORLDS = [
+  { name: 'flake', label: 'octahedron flake (six half-size copies, overlapping)' },
+  { name: 'frame', label: 'cube frame of cube frames' },
+  { name: 'frame10', label: 'twisting frame (less two edges, turned copies)' },
+  { name: 'sponge56', label: '56/64 sponge (sealed: a cube from outside)' },
+  { name: 'twist', label: 'twisting thread (ten turned copies on a path)' },
+];
+export const GRAMMAR_D = { min: 8, max: 20, open: 12 };
+/* The depths a grammar is offered at (your answer to findings Q1): only those
+   where every level is a whole level of the grammar, so a depth always means
+   one more. That's a multiple of the gcd of its sizes k: every D for the
+   flake (k = 1), even D for the quarter-size ones (k = 2), whose odd D would
+   end on 2³ cubes, the world at D − 1 with every voxel doubled. */
+export function grammarStep(g){
+  const V = g.syms ? g : validate(g), gcd = (a, b) => b ? gcd(b, a % b) : a;
+  return V.syms.reduce((a, s) => s.rules.reduce((b, r) => gcd(b, r.k), a), 0);
+}
+export const grammarDepths = g => {
+  const step = grammarStep(g), out = [];
+  for (let D = GRAMMAR_D.min; D <= GRAMMAR_D.max; D++) if (D % step === 0) out.push(D);
+  return out;
+};
+
+/* The colour (colours.js, kind 'grammar'): a descriptor { kind, name, D, c }
+   that a file carries, so it's outside input, checked here. The field is
+   the kit's gamut (kit-core, GAMUT_LIFT and GAMUT_SPAN) in the frame of the
+   copy of side 2^c that holds the point, turned with it: a turned copy shows
+   a turned gradient, so the twist reads in the colour as well as the voxels.
+   c = D − 2 by default, the root's 4³ cells (grammar-log §9: at c = 6, copies
+   64 voxels across, a D = 12 world from outside was a rainbow speckle, and
+   at D − 4 still busy; at D − 2 each strut of the twisting frame is one
+   gradient, turned). It's relative to the root, so step 4's re-root, which
+   changes the root, will have to choose again.
+
+   Which copy holds the point: the first whose box holds it, in rule order,
+   by the oracle's centres. Only the flake's boxes overlap, and there a
+   voxel one copy drew can take its neighbour's frame, a seam where they
+   overlap. The plan wanted "the copy that drew the voxel", the oracle's
+   own rule (the first copy that holds it solid), and it was 12 µs a solid
+   voxel of the flake: choosing among overlapping copies runs the oracle to
+   the voxels at every level. The first box is 0.3–0.5 µs for every
+   grammar. A point in a hole of its copy takes that copy's frame. It reads
+   position alone, not the sample's level: a coarse cell's mean is its
+   samples' (chunk-core's meanUnder), each placed by its own centre. */
+export const GRAMMAR_COLOUR_UP = 2;
+const GAMUT_LIFT = 40, GAMUT_SPAN = 215;
+export function grammarDesc({ name, D, c = Math.max(0, D - GRAMMAR_COLOUR_UP) } = {}){
+  grammarByName(name);
+  if (!isInt(D) || D < 1 || D > 30) throw new Error(`grammar colour: D ${D} isn't 1 to 30`);
+  if (!isInt(c) || c < 0 || c > D) throw new Error(`grammar colour: level ${c} isn't 0 to ${D}`);
+  return { kind: 'grammar', name, D, c };
+}
+export function grammarColour(desc, rgb8){
+  const d = grammarDesc(desc), D = d.D, C = d.c, R = 2 ** D;
+  const { V, centres, axiom } = oracleParts(grammarByName(d.name), D);
+  /* Which rules cover each cell of a parent's grid (2^grid a side): a rule's
+     box is whole grid cells, the same at every size, so a point finds its
+     candidates by its cell instead of testing every box (the sponge's 56
+     were 7 µs a sample, random points; one lookup is ~0.3). */
+  const G = 2 ** V.grid, table = V.syms.map(sy => {
+    const t = Array.from({ length: G ** 3 }, () => []);
+    sy.rules.forEach((r, i) => {
+      const span = 2 ** (V.grid - r.k);
+      for (let z = 0; z < span; z++) for (let y = 0; y < span; y++) for (let x = 0; x < span; x++)
+        t[r.off[0] + x + G * (r.off[1] + y + G * (r.off[2] + z))].push(i);
+    });
+    return t;
+  });
+  const q = [0, 0, 0], u = [0, 0, 0], cell = v => Math.min(G - 1, Math.max(0, Math.floor(v)));
+  return (x, y, z) => {
+    q[0] = 2 * x - R; q[1] = 2 * y - R; q[2] = 2 * z - R;
+    let si = axiom, n = D;
+    while (n > C && n >= V.E[si]){
+      // The point's grid cell in this copy: q is doubled, the copy's half side 2^n.
+      const k = G / 2 ** (n + 1), hits = table[si][cell((q[0] + 2 ** n) * k) + G * (cell((q[1] + 2 ** n) * k) + G * cell((q[2] + 2 ** n) * k))];
+      if (!hits.length) break;
+      const r = V.syms[si].rules[hits[0]], cc = centres[si][hits[0]][n];
+      u[0] = q[0] - cc[0]; u[1] = q[1] - cc[1]; u[2] = q[2] - cc[2];
+      const w = applyG(u, INV[r.e]);
+      si = r.sym; n -= r.k; q[0] = w[0]; q[1] = w[1]; q[2] = w[2];
+    }
+    // The point's place in its copy, 0 to 1 an axis; a symbol after the first turns the channels.
+    const h = 2 ** n, g = a => GAMUT_LIFT + GAMUT_SPAN * Math.min(1, Math.max(0, (q[(a + si) % 3] + h) / (2 * h)));
+    return rgb8(g(0), g(1), g(2));
+  };
+}

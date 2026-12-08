@@ -240,6 +240,22 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   // (clearance: the nearest voxel's distance from the eye, by the DAG)
   assert.ok(r.caves.clear >= 4 && r.caves.clear < 64, `the start view isn't inside a chamber (clearance ${r.caves.clear})`);
   assert.ok(r.caves.words > 0, 'the caves streamed without colour words');
+  // Grammars (docs/cyclicworld.md step 2): built here by the memo, held to Node's
+  // buildGrammar (voxels, the nodes the root reaches, the memo's situations); the
+  // depth menu even D for the quarter-size twisting frame and every D for the flake.
+  t.diagnostic(`grammar: ${JSON.stringify(r.grammar)}`);
+  const gf = r.grammar.frame10, gk = r.grammar.flake;
+  assert.deepEqual([gf.D, gf.voxels, gf.nodes, gf.situations], [12, 481890304, 608, 756], 'not the D = 12 twisting frame Node builds');
+  assert.deepEqual([gk.D, gk.voxels, gk.nodes, gk.situations], [13, 2902376448, 305, 529], 'not the D = 13 flake Node builds');
+  assert.deepEqual(gf.depths, [8, 10, 12, 14, 16, 18, 20], 'the twisting frame offers odd D');
+  assert.deepEqual(gk.depths, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], 'the flake\'s depths');
+  for (const g of [gf, gk]){
+    assert.equal(g.select, 'grammar:' + g.name, 'the world dropdown lost the grammar');
+    assert.deepEqual([g.world, g.depth], ['grammar:' + g.name, String(g.D)], 'the permalink lost the grammar');
+    assert.deepEqual(g.tools, ['scene'], 'a grammar should take worlds, as a row does');
+    assert.equal(g.colour, 'grammar');
+    assert.ok(g.words > 0, `${g.name} streamed without colour words`);
+  }
   assert.equal(r.mode, 'workers');
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);
