@@ -403,7 +403,7 @@ Each shape has `inside`, `de` or `box`, `sym` (its |G| in Oh, argued in its comm
 
 `fractal-sharing.mjs` builds each shape top down, `fromField`'s rule. The main thread classifies down to D − 4, worker threads build the jobs (bottom 2³ cells eight centres at a time), and the main thread interns their new keys through a map per worker. It counts per level and ray casts a picture through the DAG. `fractal-report.mjs` writes `docs/fractal-results.md`. Held by `test/fractal-shapes.test.js`.
 
-### grammar-core.js + experiments/grammar-sharing.mjs
+### grammar-core.js + experiments/grammar-sharing.mjs + experiments/grammar-twists.mjs
 
 The cyclic grammar world, step 1 (docs/cyclicworld.md, grammar-log.md, grammar-findings.md, 2026-12-08). No page yet.
 
@@ -417,7 +417,9 @@ The cyclic grammar world, step 1 (docs/cyclicworld.md, grammar-log.md, grammar-f
 
 Everything is integers: boxes are corners and power-of-two sides, centres are doubled.
 
-`experiments/grammar-sharing.mjs` builds each grammar at D = 6–20 and writes `docs/grammar-results.md`, `docs/data/grammar.json` and `docs/images/grammar-worlds.png`. Held by `test/grammar-core.test.js`.
+`experiments/grammar-sharing.mjs` builds each grammar at D = 6–20 and writes `docs/grammar-results.md`, `docs/data/grammar.json` and `docs/images/grammar-worlds.png`. It exports `levels`, `render`, `svdagBytes` and `timeBuild` for the sketch below. Held by `test/grammar-core.test.js`.
+
+`experiments/grammar-twists.mjs` is the sketch for findings §7 Q2 (§8): strut-like twisting lattices made from subsets of twelve struts on the 4³ grid, the frame's (`FRAME`, the cube's edges) or the jungle gym's (`GYM`, four rods per central bar), by `strutGrammar` (strut cells turned a quarter about their axis, joints not). `CANDIDATES` holds frame10, gym10 and pinwheel9, and `candidateGrammars()` gives each with its untwisted control. They aren't in `GRAMMARS`, so nothing step 1 pinned moves. It prints the tables and writes `docs/images/grammar-twists.png`. `--search` prints the census of subsets by stabilizer.
 
 ### .github/workflows/nightly.yml
 

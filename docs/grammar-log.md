@@ -52,7 +52,7 @@ That's too slow for the 2 million voxels of D = 7. It tried all 56 sponge rules 
 
 ## 7. Held by
 
-`test/grammar-core.test.js` (~22 s, in `npm test`):
+`test/grammar-core.test.js` (~25 s, in `npm test`):
 
 - the memo's build is the oracle's voxels (fromDense over `oracleOf`), same root id, at every D from the body's size to 7, for the four catalogue grammars and three fixtures (`chiral`, `pair`, `steps`);
 - the flake is `fractal-shapes.mjs`'s `octahedral(D − 2)`, built top down with its distance bound as the fractal study built it, at D = 2–9;
@@ -62,4 +62,17 @@ That's too slow for the 2 million voxels of D = 7. It tried all 56 sponge rules 
 - store size and situations pinned at D = 12 and 16, and growth by a constant step from D = 12 to 20 (28 a level for the flake; 9, 60 and 5 per two levels for the sponge, the twist and twist0);
 - a build from an explicit start equals the default, and a start turned by Rx equals `transform(root, Rx)`;
 - 16 refusals of the validator, and a pattern body that can't stop where it should (the flake at D = 1) throws in both the build and the oracle;
+- the twist sketch's six strut grammars (§8): memo = oracle, root stabilizers, 24 turns a level, nodes a level, and the frame and the jungle gym equal level for level;
 - **17 mutants** of `grammar-core.js`'s text, run as `mutant-grammar-<k>.js` (gitignored, removed after), each caught.
+
+## 8. The strut sketch (findings Q2)
+
+*2026-12-08, on `feature/twist-sketch`, after your answers to findings §7. `experiments/grammar-twists.mjs`; the readings are findings §8.*
+
+**What I tried first, and why it went.** The first round was hand-made: the cube frame less three edges I took for a pinwheel, three 1×1 rods off the centre, a pinwheel of rods on every face, and a braced frame (the frame plus a staircase diagonal on each face). Each one's turns were either on every cell of a strut, or progressive along it (R, R², …). Three things came out of it. The rods made a flat Sierpinski triangle, not struts. The face pinwheel and the braced frame made a solid-looking box: 36 and 44 of 64 cells is too many for struts to read. And my pinwheel was kept by six rotations of Oh (D3), not the three (C3) I'd argued. That last one is what sent me to a search instead of guessing: `cellStab` counts the elements that keep a cell set, split into rotations and the rest, and `--search` walks all 4,096 subsets of the twelve edges.
+
+**The search settled it.** Ten edges is the most you can keep with no rotation keeping the set: 24 subsets, each kept by one mirror. Eleven always keep a half turn. The three-fold pinwheel is one of eight nine-edge sets kept by D3, and the one I'd picked by hand was one of them. In the second round I copied a 2 + 0 set in its place by mistake, and the census showed it. The jungle gym's twelve rods give the same census, which made me look for why. The swap 0 ↔ 1, 2 ↔ 3 on each axis carries one family onto the other and commutes with Oh. That's also why frame10 and gym10 come out with identical counts.
+
+**Two tests failed for the right reasons.** The candidates' test first asked for 24 and 192 nodes at levels 6 and 7 of D = 14. Those are too near the top: a frame needs four grammar levels before a copy level holds all 24 turns, and level 7 of D = 14 has 160. At D = 16 the levels 2–7 seemed safe, but the pinwheel has 4 nodes at level 2, not 8. A copy 4 voxels across is only its cells, untwisted, so D3 keeps it whole, and the turned copies that break it down to C3 start at level 4. The test now checks levels 4–7 at D = 16, and says why.
+
+**The picture needed D = 4.** At D = 6 and 8 a twisted frame and its control look alike at 300 pixels, because a turn moves a notch two levels down. At D = 4 each strut is one copy of the frame at a voxel a strut, and the moved notches show plainly. The picture is now pairs of twisted and control, at D = 4 and 6.

@@ -66,7 +66,7 @@ export function spongeRowRoot(store, D){
    children-first): per level the tree's mixed nodes by path multiplicity, the
    DAG's mixed nodes and their non-empty children (the byte model's
    pointers); the voxels and the skin's voxels exactly, as BigInt. */
-function levels(store, root, D){
+export function levels(store, root, D){
   const solidAt = Array.from({ length: D + 1 }, (_, k) => k ? store.solid(k) : FULL);
   const tree = new Array(D + 1).fill(0n), dag = new Array(D + 1).fill(0), kids = new Array(D + 1).fill(0);
   const ids = [], seen = new Set([root]), stack = [root];
@@ -97,11 +97,11 @@ function levels(store, root, D){
 const sum = a => a.reduce((s, x) => s + x, 0);
 /* fractal-report.mjs's SVDAG model: 8-byte 4³ leaves, a 4-byte header and a
    4-byte pointer a non-empty child above. */
-const svdagBytes = r => 8 * (r.dag[2] || 0) + sum(r.dag.slice(3).map((n, i) => 4 * (n + r.kids[i + 3])));
+export const svdagBytes = r => 8 * (r.dag[2] || 0) + sum(r.dag.slice(3).map((n, i) => 4 * (n + r.kids[i + 3])));
 
 /* Build time: the median of five builds, each into a fresh store (the first
    pays the JIT, so it's dropped from the five). */
-function timeBuild(V, D){
+export function timeBuild(V, D){
   const t = [];
   for (let i = 0; i < 6; i++){ const s = createStore(), t0 = performance.now(); buildGrammar(s, V, D); t.push(performance.now() - t0); }
   return t.slice(1).sort((a, b) => a - b)[2];
@@ -112,7 +112,7 @@ function timeBuild(V, D){
    runs as a script when loaded): find the node holding the point, skip an
    empty one to its far side, stop at a solid one, shade by a normal from the
    neighbouring pixels' hits. z is up. */
-function render(store, root, D, W){
+export function render(store, root, D, W){
   const R = 2 ** D, img = new Uint8Array(3 * W * W).fill(24), hitT = new Float64Array(W * W).fill(Infinity);
   const az = 0.65, el = 0.42, f = [-Math.cos(el) * Math.sin(az), -Math.cos(el) * Math.cos(az), -Math.sin(el)];
   const rt = [Math.cos(az), -Math.sin(az), 0];
