@@ -173,6 +173,7 @@ Each has its answer. Should any of them come back, or close?
 - **The city**: **paused**, five second-round questions answered "I have what I need now". [city-log.md](city-log.md) §11.
 - **The testbed**: show the other 112 Td pairs (the Sierpinski tetrahedron as a row)? Backport the tracer fix to v3 (CLAUDE.md says v3 is frozen, so probably no)? [archive/follow-ups.md](archive/follow-ups.md) Q1–2.
 - **DataPrism views of `.vdag` files**: only if you're curious. [binaryoutput.md](binaryoutput.md) Q4.
+- **The cyclic grammar world** ([cyclicworld.md](cyclicworld.md) §7, 2026-12-08, a plan; Q2–4 answered the same day). **Unanswered:** Q1, bodies: the cube everywhere, with a voxel pattern only where the flake's cross-check or a seamless dive needs one? Q5, stochastic families: a later project, after step 2?
 
 ---
 
