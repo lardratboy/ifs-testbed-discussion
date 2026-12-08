@@ -1,0 +1,65 @@
+# The cyclic grammar world: log
+
+*Step 1 of [cyclicworld.md](cyclicworld.md), started 2026-12-08 on `feature/cyclic-world`. What was built, in what order, and what went wrong on the way. The readings against H1–H6 are in [grammar-findings.md](grammar-findings.md), the numbers in [grammar-results.md](grammar-results.md) (generated).*
+
+**In short.** `grammar-core.js` holds the format, the validator, `buildGrammar` with the situation memo, the oracle `voxelOf` and a catalogue of the three grammars you chose (the octahedron flake, the 56/64 sponge, the twisting lattice) plus the twist's untwisted control. The memo's build matched the oracle by root id the first time it ran, for all four, and every D up to 20 builds in 12 ms or less. The flake is the fractal study's octahedral IFS id for id (277 nodes at D = 12, the number the study published), and the sponge is sol-v4's ·FEV row id for id up to D = 16, where the testbed's rule stacks end. `test/grammar-core.test.js` (22 s) holds all of that, plus the stabilizers, the pinned counts and 17 mutants of the core's text. `experiments/grammar-sharing.mjs` writes the results doc in about 5 minutes, half of it the fractal study's D = 12 build, which is the cross-check.
+
+**What went wrong was all in the checking, not the build.** The sponge's cross-check failed at D = 18 and 20 because sol-v4 keeps eight radix-4 levels of rules (`MAXL = 8`), so its row is empty past D = 16. Three mutants survived the first runs, and each one showed a gap in the test's content rather than in the core. Two were equivalent on the catalogue as it stood: the cube shortcut is only asked about a box it half covers when a stopped cube sits off the grid on exactly one axis, which no catalogue grammar does. That needed a fixture. The third, the dedupe of repeated copies, was dead code, and it's gone (§6). The twisting lattice also had to be designed here, because a cube body can't show a turn (§3).
+
+## 1. The format, as built
+
+A grammar is `{ name, axiom, grid, symbols: { S: { body, rules } } }`. A rule is `{ sym, e, off, k }`: a copy of `sym` at 2^−k of its parent's side, turned by the Oh element `e` (dag-core's encoding), with its box's low corner at `off` in units of the parent's side ÷ 2^grid, in the parent's own frame. So the flake's six copies at ±½ are `off` = (2, 1, 1), (0, 1, 1), … with `k` = 1 on a grid of quarters, and the sponge's 56 are the cells of the 4³ grid with `k` = 2.
+
+- **Offsets are turned by the parent**, which is the trap `grammars.md` §1 found. The build composes a child's turn as `MUL[parent * 48 + rule]` (the rule's turn first) and turns the child's centre by the parent's turn alone. Two mutants (child first, offset turned with the child) are caught on the twist at D = 2–4.
+- **Integers only.** A copy is `[sym, turn, x, y, z, n]`: a box `[x, x + 2^n)` in voxels relative to the node it's listed under. A turn acts about the box's centre, which is a half voxel when the side is 1, so centres are doubled (`2x + 2^n`). Nothing in the build or the oracle is a float except `2 ** n` and the offsets times a power of two, which are exact.
+- **When a copy stops.** A copy of side 2^n expands while n ≥ E = max(m + 1, max over its rules of k + m_child): only while every child it would make is at least its own body's size. Below E it draws its body. A cube body fills its box at whatever size it stopped. A pattern body draws only at exactly 2^m, or the build throws. E is worked out once, in `validate()`, and the build and the oracle both read it, so a mutant of E passes the oracle check. The flake's pinned E and the sponge's row cross-check catch it.
+- **The validator** refuses: no symbols, an axiom that isn't one, a grid outside 1–8, a body of more than 4³ or with bits past its voxels, an empty body, a symbol with no rules, a rule naming no symbol, a turn outside 0–47, a size that isn't 2^−1 to 2^−grid, an offset that isn't three whole grid steps, a copy leaving its parent's box, and an offset that lands between voxels when the copy is at its body's size. The last is the plan's "every offset lands on a whole voxel": the smallest parent a rule fires in is 2^(k + m_child), so k + m_child ≥ grid, or the offset's low bits must be zero.
+
+## 2. Bodies (your answer to §7 Q1)
+
+Cubes by default. The one pattern body is the flake's, which its cross-check needs. **The octahedron sampled at 4³ is exactly the inner 2³.** A voxel's doubled centre has coordinates ±1 or ±3, so |x| + |y| + |z| ≤ 1 (≤ 4 doubled) holds for 1 + 1 + 1 = 3 and fails for 3 + 1 + 1 = 5. No centre lies on the face, so nothing depends on rounding. That's where the fractal study's octahedra end (`octahedral(D − 2)` stops at 4 voxels across), and why its D = 12 flake is "484M voxels" with voxels = skin: every voxel is one of a 2³ cluster.
+
+## 3. The twisting lattice had to be designed
+
+`grammars.md`'s twisting lattice is base 3 (six copies at 1/3) and shows its turns through the species it draws. Neither carries over: base 3 isn't dyadic, and with a cube body a turned copy is the same copy. **With cube bodies, a turn can only show if the rule set itself is asymmetric**, so I made one:
+
+- the cells of the 4³ grid on a chiral path of three cube edges, from corner (0, 0, 0) along x, then y, then z to (3, 3, 3): ten cells, quarter size;
+- each copy turned a quarter turn about its edge's axis (Rx = 10, Ry = 44, Rz = 17, the same codes as `grammars.md`);
+- `twist0`: the same ten cells without the turns, as the control H4 needs. It's in the catalogue, marked `control`.
+
+The path alone is kept by one half turn of Oh, the one that runs it backwards: (x, y, z) → (3 − z, 3 − y, 3 − x). That's twist0's stabilizer, 2. The turns break even that, so the twist's is 1. `test/grammar-core.test.js` works the argument with `MUL`: a symmetry of the world must keep the occupied cells (so it's 1 or the half turn h0), and h0 would have to carry each copy onto the copy at its image with the right turn. Since e_h0(p)⁻¹ ∘ h0 ∘ e_p falls outside {1, h0} for some cell, h0 isn't a symmetry. The classes find the same 1 and 2 at every D.
+
+**What it looks like is your call.** A path of ten quarter-size copies has similarity dimension log 10 ÷ log 4 = 1.66, less than a surface, so it's a tangled thread, not a lattice of struts. At every D its voxels equal its skin. The picture is in the results doc. If you meant something else by "twisting lattice", it's a rule list to change (findings Q2).
+
+## 4. The first build
+
+Written in one pass from `fromRadix4`'s shape (dag-core.js): memoize on `level | situation`, expand the copies bigger than a child, keep the ones that cross it, recurse per octant and intern. Two shortcuts, both exact: no copy is EMPTY, and a node inside a stopped cube is `solid(n)`. At D = 4–6 all four grammars matched `fromDense` over the oracle, same root id, on the first run, and the flake at D = 12 was 277 nodes in 11 ms. `fromField` took 17.4 s for the same 277 nodes, on eleven workers.
+
+**The oracle shares one function with the build: `childCentre`, the definition of `off`.** Everything else is separate. The build composes turns forward (`MUL`) and lists copies by box. The oracle maps the voxel's centre backward through each copy that holds it (`INV`), never forming a list. So a wrong composition order or a wrong inverse fails the check. A wrong `childCentre` passes it, and is caught by the cross-checks (mutant "grid step halved": the sponge at D = 2).
+
+## 5. The oracle was 7 µs a voxel
+
+That's too slow for the 2 million voxels of D = 7. It tried all 56 sponge rules at every level, recursing into each before testing its box. Testing the child's box first (a turn about the centre doesn't move the box) and working out every rule's centre once per (grammar, D) (`oracleOf`) brought the sponge to 2.7 µs and the rest to about 0.6 µs. D = 8, 16.8 million voxels, is a minute for the sponge, so the test stops at D = 7 and the sketch checks D = 6–8.
+
+## 6. What the checks found
+
+- **The sponge's row has eight levels.** sol-v4 sizes a rule stack for `MAXL = 8` radix-4 levels, so `rulesFor` drops the writes past L = 8 and the row at L = 9 or 10 is EMPTY. The cross-check runs to D = 16 and says why it stops. The sponge's counts at D = 18 and 20 rest on the oracle and on the constant growth, which the test holds to D = 20.
+- **The census changes the store.** The first results counted `store.size` after the census and the skin, both of which intern nodes (`store.solid(k)` and `surfaceOf`'s skin). The store is now read straight after the build.
+- **Mutant "cube shortcut on two axes" survived twice.** Dropping the z test from "this stopped cube covers the node" is only visible when a stopped cube covers a node on x and y but only half of it on z. The catalogue's cubes stop at 1 or 2 voxels on the grid of their size, so they never half-cover anything. I tried the flake's offsets with a cube body (the "cross of crosses" from plan §7's reply), but its copies are off the grid on two axes at once, never one. A fixture, `steps` (half-size copies a quarter step off on one axis, stopping at 2³), catches it at D = 2.
+- **Mutant "repeats kept" survived: the dedupe was dead.** Sorting a situation's list is what makes its key canonical. Dropping repeated copies changed no id and no count, because no grammar here makes the same copy twice. A repeat would cost a memo entry, never a voxel, so the dedupe is gone and the comment says why.
+- **Two validator probes threw for the wrong reason.** "Out past the high side" at [3, 0, 0] is also an odd offset at half size, so the mutated validator still refused it, as "between voxels". Each probe now matches its message, and the out-of-box probe is [4, 0, 0] at quarter size, which nothing else refuses.
+- **No 2³ body has a trivial stabilizer.** Every subset of a cube's eight corners keeps some symmetry of Oh (the least symmetric keep 2). So the fixture that tests a turned pattern body (`chiral`) uses a 4³ body, lo = 0x0061011f, which no element of Oh keeps. The second fixture (`pair`) has two symbols with bodies of different sizes. A 2³-bodied symbol can't make a 4³-bodied one at half size (the child would be below its body), so in `pair` A makes A and B, and B makes only B.
+
+## 7. Held by
+
+`test/grammar-core.test.js` (~22 s, in `npm test`):
+
+- the memo's build is the oracle's voxels (fromDense over `oracleOf`), same root id, at every D from the body's size to 7, for the four catalogue grammars and three fixtures (`chiral`, `pair`, `steps`);
+- the flake is `fractal-shapes.mjs`'s `octahedral(D − 2)`, built top down with its distance bound as the fractal study built it, at D = 2–9;
+- the sponge is the ·FEV row through `fromRadix4` at D = 2, 4, …, 16;
+- root stabilizers 48, 48, 1 and 2 at D = 6–9, and the twist's argument worked with `MUL`;
+- the twist's turns a level: 12 from the third level on, a group of 12 (T) on even levels and its coset on odd ones, all 24 rotations between them (findings §4);
+- store size and situations pinned at D = 12 and 16, and growth by a constant step from D = 12 to 20 (28 a level for the flake; 9, 60 and 5 per two levels for the sponge, the twist and twist0);
+- a build from an explicit start equals the default, and a start turned by Rx equals `transform(root, Rx)`;
+- 16 refusals of the validator, and a pattern body that can't stop where it should (the flake at D = 1) throws in both the build and the oracle;
+- **17 mutants** of `grammar-core.js`'s text, run as `mutant-grammar-<k>.js` (gitignored, removed after), each caught.

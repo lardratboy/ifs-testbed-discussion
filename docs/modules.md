@@ -403,6 +403,22 @@ Each shape has `inside`, `de` or `box`, `sym` (its |G| in Oh, argued in its comm
 
 `fractal-sharing.mjs` builds each shape top down, `fromField`'s rule. The main thread classifies down to D − 4, worker threads build the jobs (bottom 2³ cells eight centres at a time), and the main thread interns their new keys through a map per worker. It counts per level and ray casts a picture through the DAG. `fractal-report.mjs` writes `docs/fractal-results.md`. Held by `test/fractal-shapes.test.js`.
 
+### grammar-core.js + experiments/grammar-sharing.mjs
+
+The cyclic grammar world, step 1 (docs/cyclicworld.md, grammar-log.md, grammar-findings.md, 2026-12-08). No page yet.
+
+`grammar-core.js` is pure and imports only dag-core.js. It holds:
+
+- the format: symbols with a body (a cube by default, or a pattern of 2^m voxels a side, m ≤ 2) and rules `{ sym, e, off, k }`, a copy at 2^−k of its parent, turned by an Oh element, its corner at `off` grid steps in the parent's turned frame;
+- `validate(g)`, which numbers the symbols, works out E (the size each symbol expands from) and refuses anything a build could get wrong: a copy leaving its box, an offset between voxels at the body's size, a turn outside Oh;
+- `buildGrammar(store, g, D, start)`, `fromRadix4`'s shape with a situation (the sorted copies that cross a node's box) for the automaton state, memoized on level | situation; it returns the root, the memo's size and its count per level;
+- `oracleOf(V, D)` and `voxelOf`, which map a voxel's centre backward through the copies that hold it (by the inverse turns), sharing only `childCentre` with the build;
+- the catalogue `GRAMMARS`: the octahedron flake (pattern body, the inner 2³), the 56/64 sponge, the twisting lattice and its untwisted control `twist0`.
+
+Everything is integers: boxes are corners and power-of-two sides, centres are doubled.
+
+`experiments/grammar-sharing.mjs` builds each grammar at D = 6–20 and writes `docs/grammar-results.md`, `docs/data/grammar.json` and `docs/images/grammar-worlds.png`. Held by `test/grammar-core.test.js`.
+
 ### .github/workflows/nightly.yml
 
 The nightly CI (maintenance.md §6, 2026-11-27): `npm test` on GitHub's `ubuntu-latest`, Node 22, at 08:23 UTC, only when main has a commit in the last 26 hours (a skipped night is one billed minute); `workflow_dispatch` runs it at once. It prints a memory line a minute beside the suite, because a runner out of memory reports only "The operation was canceled". Its runs, timings and the memory story are in [testing.md](testing.md), "CI".

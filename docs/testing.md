@@ -134,6 +134,10 @@ These counts are pinned in the tests. A change to a world's layout, plan, recipe
 
 `npm test` also runs `test/fractal-shapes.test.js` (~66 s): the depth study's shapes (`experiments/fractal-shapes.mjs`, docs/fractal-findings.md §7). Every shape's voxels at D = 7 against an oracle of the test's own: the Mandelbulb in trig form; the octahedra as six copies tried recursively; the sponge's base-3 digits in integers; the Julia set by full quaternion products; the ball and the Mandelbox written plainly, with a slack of 2 voxels for hypot's rounding, none needed so far. The DAG built with each shape's shortcuts equals the brute-force one by root id. Each root's Oh stabilizer equals the |G| its comment works out. Eight pinned D = 9 "pole cells", which the radial-only Mandelbulb estimate called empty with voxels in them, stay open. Then **11 mutants** of the shapes' text, run as `experiments/mutant-fractal-<k>.js` (gitignored, removed after) at D = 6, the Mandelbox's voxels at D = 7 (at D = 6 it is one solid cube).
 
+### test/grammar-core.test.js
+
+`npm test` also runs `test/grammar-core.test.js` (~22 s): the grammar world's core (`grammar-core.js`, docs/grammar-log.md §7). The memo's build equals `fromDense` over the oracle (`oracleOf`), same root id, at every D from the body's size to 7, for the four catalogue grammars and three fixtures of the test's own (`chiral`, a 4³ body no Oh element keeps; `pair`, two symbols with bodies of two sizes; `steps`, stopped cubes a voxel off the grid on one axis, the only way the cube shortcut meets a box it half covers). The flake equals `fractal-shapes.mjs`'s `octahedral(D − 2)` built top down at D = 2–9, and the 56/64 sponge equals sol-v4's ·FEV row through `fromRadix4` at even D to 16 (the testbed's `MAXL` = 8 levels). Root stabilizers 48, 48, 1 and 2 at D = 6–9, with the twist's argued in `MUL`, and its 12 turns a level (T and its coset, alternating). Store size and situations pinned at D = 12 and 16, and constant growth to D = 20. A start spelled out or turned. 16 validator refusals. Then **17 mutants** of grammar-core.js's text, run as `mutant-grammar-<k>.js` beside it (gitignored, removed after) with the quick suite (D ≤ 5 against the oracle).
+
 ### test/lattice-core.test.js
 
 `npm test` also runs `test/lattice-core.test.js` (~3 s): the lattice against a dense stamp (R = 5, 7, 12, 33), uniqueness by classes, traits, the cap, the merge, the budget's promise.
@@ -360,6 +364,10 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 `node experiments/fractal-sharing.mjs --from=6 --check=10 --pic=10` (~60 min on 11 workers, peak ~3 GB) regenerates `docs/fractal-results.md`, `docs/data/fractal.json` and `docs/images/fractal-shapes.png`: the fractal depth study (docs/fractal-plan.md). Seven shapes from `experiments/fractal-shapes.mjs` are built top down at D = 6 to each one's `deep` (11–13), with per-level tree, DAG and Oh classes, the skin, an SVDAG byte model and the voxels asked. Each is checked at `--check` D against a brute-force build, same root id. `--D=` caps every shape's depth, `--only=` picks shapes, `--print` writes nothing, and `--report` remakes the results doc from the JSON without building. Its build times are reported, so **run it on an idle machine**. `experiments/fractal-report.mjs` writes the doc. Readings in `docs/fractal-findings.md`.
 
+#### node experiments/grammar-sharing.mjs
+
+`node experiments/grammar-sharing.mjs --from=6 --D=20 --check=8 --cross=12 --pic=8` (~5 min, one thread; half of it the flake's D = 12 fractal build) regenerates `docs/grammar-results.md`, `docs/data/grammar.json` and `docs/images/grammar-worlds.png`: the grammar world's step 1 (docs/cyclicworld.md). Each catalogue grammar is built with the situation memo at D = 6–20, with per-level DAG, situations, the most copies a situation lists and Oh classes; the root stabilizer; voxels and skin exactly (BigInt); the SVDAG byte model; and the build time (median of five). Checks: the memo against `fromDense` over the oracle at D = 6 to `--check`, the flake against the fractal study's octahedral build to `--cross`, and the sponge against the ·FEV row at even D to 16. `--only=` picks grammars, `--print` writes nothing, and `--report` remakes the doc from the JSON. Its build times are reported, so **run it on an idle machine**. Readings in `docs/grammar-findings.md`.
+
 #### npm run hashcons
 
 `npm run hashcons` (~2 min, ~1.1 GB) regenerates `docs/hashcons-results.md` and `docs/data/hashcons.json`; `node experiments/hashcons.mjs --quick` (~5 s) prints R ≤ 64 to the terminal and writes nothing.
@@ -502,4 +510,4 @@ Skips if Chrome isn't found (`TESTBED_CHROME=/path`, `=0` to skip).
 
 ## Generated results
 
-`docs/{hashcons,records,coverage,stream,ray,attrs,path-cost,labels,labels-kit,labels-mesh,lodacne,fractal}-results.md` are generated; the readings go in the matching `-findings.md` (`expand-findings.md` for records, `path-occupancy.md` for path-cost, `labels-log.md` for labels, `labels-kit-log.md` for labels-kit, `labels-mesh-log.md` for labels-mesh, `lodacne.md` for lodacne).
+`docs/{hashcons,records,coverage,stream,ray,attrs,path-cost,labels,labels-kit,labels-mesh,lodacne,fractal,grammar}-results.md` are generated; the readings go in the matching `-findings.md` (`expand-findings.md` for records, `path-occupancy.md` for path-cost, `labels-log.md` for labels, `labels-kit-log.md` for labels-kit, `labels-mesh-log.md` for labels-mesh, `lodacne.md` for lodacne).
