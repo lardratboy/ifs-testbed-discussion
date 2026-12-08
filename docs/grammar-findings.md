@@ -142,3 +142,5 @@ The choice is between how it looks and what it measures:
 - **pinwheel9** is the three-fold one, two-fifths the nodes, and the test case for "symmetry absorbs turns".
 
 *My recommendation: frame10 in the step 2 menu as the twisting lattice, and keep the thread in the catalogue as step 1's measured grammar, with its pins and its argument in the test. pinwheel9 and gym10 stay in the sketch, one line each if you want them in the menu later.*
+
+[BPT: let's go with your recommendation ]
