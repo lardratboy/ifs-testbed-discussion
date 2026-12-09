@@ -75,7 +75,7 @@ None of this has been run. Each row is a reading of the code and a prediction.
 | the ray path | the ray pass's float32 eye ([clay-log.md](clay-log.md) §3) | measured at D = 22–24 | off by default. It needs an eye-relative ray pass to be used deep |
 | the raster's precision | stream-viewer.html:5530–5534 (`placeChunk`: corner − eye in float64) | not predicted to break | already eye-relative: a chunk's corner less the eye goes to the GPU, so near chunks are exact, and a far chunk's float32 error is smaller than its cells |
 | the eye itself | `cam.eye`, float64 | past D ≈ 45 | a float64 at 2^32 still resolves 2^−20 of a voxel |
-| the depth buffer | stream-viewer.html:5559–5563 (near 0.05–64, far = 4 × side + the eye's distance) | not predicted | perspective depth precision is set by the near plane, which already follows the clearance |
+| the depth buffer | stream-viewer.html:5559–5563 (near 0.05–64, far = 4 × side + the eye's distance) | not predicted (**wrong**, 2026-12-09: z-fighting from D ≈ 24, [depth-precision.md](depth-precision.md)) | perspective depth precision is set by the near plane, which already follows the clearance. But the near plane is capped at 64, and the error at z grows as z², so from outside a deep world the far faces win the depth test |
 | a world file | [fileformat.md](fileformat.md) (`u8 D` per root) | not predicted below 255 | a byte |
 
 So the prediction is: **D = 24 to 32 flies, with the fog and the colour wrong and the cut somewhat bigger, and the first hard break is at D = 38.** The measurement is to find where that's wrong.

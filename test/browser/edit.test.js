@@ -344,7 +344,8 @@ const BLOCK_MUTANTS = [
   ['Z picks a drop up in the block tool', "if (op.kind === 'drop'){ setTool('scene'); openBox(op, { picked: true }); }", "if (op.kind === 'drop'){ openBox(op, { picked: true }); }"],
   // (The dungeon shares clay's line since it came, 2026-11-14; this mutant's text went stale then.)
   // (And the city since 2026-11-17.)
-  ['clay takes blocks alone', "edit: clay || dungeon || city ? newEdit(store, root, counts, classes, snap.keys, ['blocks', 'scene'])", "edit: clay || dungeon || city ? newEdit(store, root, counts, classes, snap.keys, ['blocks'])"],
+  // (And the line became a ternary's second arm with the grammar worlds, 3eb31cb, 2026-12-08.)
+  ['clay takes blocks alone', ": clay || dungeon || city ? newEdit(store, root, counts, classes, snap.keys, ['blocks', 'scene'])", ": clay || dungeon || city ? newEdit(store, root, counts, classes, snap.keys, ['blocks'])"],
 ];
 test('the input test catches every mutant of the block tool\'s wiring', { skip, timeout: 900000 }, async t => {
   const s = browser.session, src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');

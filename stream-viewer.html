@@ -5305,8 +5305,28 @@ function drawActors(M, planes, T, w, h, colorMode){
 
 /* ---- the frame ------------------------------------------------------------- */
 let dirty = true, lastEye = [NaN, NaN, NaN], lastT = performance.now(), frameMs = 16, auto = true;
-const view = { culled: 0, instances: 0, triangles: 0, rayTriangle: false, marked: 0, drawn: 0, near: 1, clear: 0, depth: 0, voxels: 0, actors: 0,
+const view = { culled: 0, instances: 0, triangles: 0, rayTriangle: false, marked: 0, drawn: 0, near: 1, depth: 0, voxels: 0, actors: 0,
                occluded: 0, occludedCubes: 0, queried: 0, nearEye: 0, occlPollMs: 0, occlRunMs: 0 };
+/* view.clear, the distance from the eye to the nearest voxel, remembers the eye it
+   was measured from (clearEye), whoever sets it: move() at the top of a frame, before
+   the eye moves, and the selftests after they move it. The near plane takes off how
+   far the eye has gone since, which keeps it a lower bound (the triangle inequality).
+   Without the cap of 64 (docs/depth-precision.md) a push-through or a jump would
+   otherwise draw one frame with the near plane at half a clearance from far away.
+   It remembers the world too (clearWorld): the inequality says nothing about another
+   world, and raySelftest, which loads its cases one after another without moving,
+   drew the second with the first's clearance, the near plane 1,400 voxels out and a
+   surface 317 away cut. Under another world nearOf measures (another universe too:
+   the endless lattice swaps its universe under one W).
+   So assigning it stamps the eye and the world it's assigned under: assign only what
+   was measured there. A selftest that puts the eye back measures again (clearance())
+   rather than restoring the number it saved, which was measured somewhere else:
+   raySelftest's restore did, and stamped the boot view's 2,381 voxels on an eye 66
+   from the row, the near plane 1,178 out (ray.test.js caught it). */
+{ let clear = 0;
+  Object.defineProperty(view, 'clear', { enumerable: true, get: () => clear,
+    set: v => { clear = v; view.clearEye = cam.eye.slice(); view.clearWorld = W ? [W, streamer.S.world, W.universe] : null; } }); }
+view.clearEye = [0, 0, 0]; view.clearWorld = null;
 // The lod colour mode's palette. Past lod 23 the raster takes the last colour, as the
 // ray pass's clamp(rayHitLod, 0, 23) does: a grammar past D = 29 has lods above it
 // (docs/dive-alternatives.md, the deep-D measurement), and indexing past the end threw.
@@ -5469,6 +5489,47 @@ function placeChunk(d, places){
   return { rel: [b.lo[0] - eye[0], b.lo[1] - eye[1], b.lo[2] - eye[2]], size: d.size * P.f.k,
            origin: [d.lo[0] - P.le[0], d.lo[1] - P.le[1], d.lo[2] - P.le[2]], P, okey: d.tree + '|' + d.key };
 }
+/* The near plane: half the distance to the nearest thing this frame can draw
+   (docs/depth-precision.md). The depth buffer is 24 bits, so at distance z it
+   steps by about z² / (near · 2^24) voxels, and a cell there is z / 256 to
+   z / 512 across: the near plane is the only thing that keeps far faces
+   behind near ones. It was half the clearance capped at 64, which held to about
+   2.7 million voxels from the eye. From D = 26's opening view (136 million out)
+   21% of the pixels were the wrong face, 60% at D = 38's. So no cap, and the
+   bound has to be a true one, for every cube drawn:
+
+     - a voxel is at least the clearance away, less how far the eye has moved
+       since it was measured (view.clearEye);
+     - a cube at lod l is a cell holding at least one voxel (every lod rule
+       keeps only occupied cells, shadow's columns included), so its nearest
+       point is at least clear − √3 · (cell − voxel), and at least its chunk's
+       box distance. At lod 0 that's the clearance itself. Elsewhere the cut
+       keeps the box distance hundreds of cells, so this bites only under the
+       locked lod, whose cells near the eye can be larger than the clearance;
+     - an actor's box (actorClearance), when there are any.
+
+   Traced pages are in the list too (they keep gpu buffers for the marking pass), so
+   the ray pass, which starts at the near plane, gets the same bound.
+
+   In an empty world it's 64, as before. `nearOverride` is depthSelftest's. */
+let nearOverride = null;
+function nearOf(list, actorClear){
+  if (nearOverride !== null) return nearOverride;
+  const e = cam.eye, cw = view.clearWorld, c0 = cw && cw[0] === W && cw[1] === streamer.S.world && cw[2] === W.universe ? view.clear : 0;
+  const clear = c0 ? c0 - Math.hypot(e[0] - view.clearEye[0], e[1] - view.clearEye[1], e[2] - view.clearEye[2]) : clearance();
+  let best = clear;
+  for (const { d, rel, size } of list){
+    if (d.lod === 0) continue;
+    let d2 = 0;
+    for (let a = 0; a < 3; a++){ const g = rel[a] > 0 ? rel[a] : rel[a] + size < 0 ? -(rel[a] + size) : 0; d2 += g * g; }
+    const box = Math.sqrt(d2);
+    if (box >= best) continue;
+    const voxel = size / d.size, cell = 2 ** d.lod * voxel;
+    best = Math.min(best, Math.max(box, clear - Math.sqrt(3) * (cell - voxel)));
+  }
+  const near = 0.5 * Math.min(best, actorClear);
+  return Number.isFinite(near) ? Math.max(0.05, near) : 64;
+}
 function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.039, 1], passes = 'both', out = null, occ = null){
   const doRaster = passes === 'both' || passes === 'raster' || passes === 'mask', doRay = passes === 'both' || passes === 'ray' || passes === 'mask';
   const T = rasterTarget(w, h);
@@ -5484,26 +5545,9 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
   if (!W){ blit(); return; }
   syncCoverTree();
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
-  // Half the clearance, and with actors half the way to the nearest of them
-  // too: the first fliers came out notched, cut by a near plane set for the
-  // rock 60 voxels off while they flew 20 from the eye. Without actors this
-  // is the line it always was.
-  view.near = Math.max(0.05, Math.min(64, 0.5 * Math.min(view.clear || clearance(), actors.A && actors.n ? actorClearance() : Infinity)));
-  // The endless lattice's eye is always inside its window, whose coordinates roll with
-  // it: no eye term, so a frame doesn't change when the origin does (step 5).
-  const far = view.far = W.endless ? 4 * W.side : 4 * W.side + Math.hypot(...cam.eye);
-  const M = viewProj(w / h, view.near, far), planes = frustumPlanes(M);
-  const run = timeIt ? timed : (_, fn) => fn();
   // A universe draws turned (rasterVS's `turned`), its gamut a world's own, set per
   // instance below; the fog and the depth scale are the universe's, one for the view.
   const places = W.universe ? instancePlaces() : null, RD = places ? rasterDrawU : rasterDraw, { U } = RD;
-  gl.useProgram(RD.prog);
-  gl.uniformMatrix4fv(U.uViewProj, false, M);
-  gl.uniform3f(U.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
-  gl.uniform1f(U.uInvSide, 1 / W.side);
-  gl.uniform1i(U.uColorMode, colorMode);
-  gl.uniform1f(U.uFog, 1 / fogDist());
-  gl.uniform1f(U.uDepthScale, 1 / (8 * W.side));
   const list = [];
   for (const d of streamer.frame.draw){
     const e = streamer.entry(d.key);
@@ -5512,6 +5556,22 @@ function renderView(w, h, colorMode, timeIt = false, clear = [0.027, 0.027, 0.03
     list.push({ d, e, ...q, dist: Math.hypot(rel[0] + size / 2, rel[1] + size / 2, rel[2] + size / 2) });
   }
   list.sort((a, b) => a.dist - b.dist);
+  // With actors, half the way to the nearest of them too: the first fliers came out
+  // notched, cut by a near plane set for the rock 60 voxels off while they flew 20
+  // from the eye. Without actors that term is Infinity.
+  view.near = nearOf(list, actors.A && actors.n ? actorClearance() : Infinity);
+  // The endless lattice's eye is always inside its window, whose coordinates roll with
+  // it: no eye term, so a frame doesn't change when the origin does (step 5).
+  const far = view.far = W.endless ? 4 * W.side : 4 * W.side + Math.hypot(...cam.eye);
+  const M = viewProj(w / h, view.near, far), planes = frustumPlanes(M);
+  const run = timeIt ? timed : (_, fn) => fn();
+  gl.useProgram(RD.prog);
+  gl.uniformMatrix4fv(U.uViewProj, false, M);
+  gl.uniform3f(U.uEyeN, cam.eye[0] / W.side, cam.eye[1] / W.side, cam.eye[2] / W.side);
+  gl.uniform1f(U.uInvSide, 1 / W.side);
+  gl.uniform1i(U.uColorMode, colorMode);
+  gl.uniform1f(U.uFog, 1 / fogDist());
+  gl.uniform1f(U.uDepthScale, 1 / (8 * W.side));
   // The voxels the view stands for: the world's occupied voxels, at full
   // resolution whatever lod draws them, under every chunk of the cover the
   // frustum keeps, raster or traced. A chunk counts whole and occlusion is
@@ -7446,10 +7506,10 @@ window.raySelftest = async function raySelftest(opts = {}){
     // centre for one probe, with a near plane well inside the box.
     const inner = streamer.frame.draw.filter(d => streamer.entry(d.key)?.kind === 'page').sort((a, b) => a.size - b.size)[0];
     if (inner){
-      const savedEye = cam.eye.slice(), savedClear = view.clear;
+      const savedEye = cam.eye.slice();
       cam.eye = inner.lo.map(v => v + inner.size / 2 + 0.25); view.clear = 1;
       r.maskInside = { ...maskProbe(160, 120), chunk: inner.key };
-      cam.eye = savedEye; view.clear = savedClear;
+      cam.eye = savedEye; view.clear = clearance();
     }
     const rays = renderDistances(160, 120);
     r.rasterVsRay = gradeRasterVsRay(raster, rays, who, 160, 120);
@@ -7580,7 +7640,7 @@ async function occlusionProbe(w, h, method, revisit, { frames = 10, reveal = fal
       // Through the wall: the raster's distance at the centre, and a few
       // cells on, into the rock.
       const dist = renderDistances(w, h)[(h >> 1) * w + (w >> 1)];
-      const hidden = new Set(hiddenKeys()), savedEye = cam.eye.slice(), savedClear = view.clear, savedFreeze = state.freeze;
+      const hidden = new Set(hiddenKeys()), savedEye = cam.eye.slice(), savedFreeze = state.freeze;
       state.freeze = true;
       const f = fwd(), step = (dist > 0 ? dist : 0) + 8;
       cam.eye = cam.eye.map((v, a) => v + f[a] * step);
@@ -7589,7 +7649,7 @@ async function occlusionProbe(w, h, method, revisit, { frames = 10, reveal = fal
       const shown = streamer.frame.draw.filter(d => hidden.has(d.key) && runner.occ.state(d.key)?.result === true).length;
       rep.reveal = { step, hiddenBefore: hidden.size, revealed: shown, lit: lit(plainB), frames: after.map(x => x.differ),
                      settled: after.slice(-3).every(x => x.differ === 0), last: after[after.length - 1] };
-      cam.eye = savedEye; view.clear = savedClear; state.freeze = savedFreeze;
+      cam.eye = savedEye; view.clear = clearance(); state.freeze = savedFreeze;
     }
     return rep;
   } finally { runner.dispose(); }
@@ -8917,6 +8977,97 @@ window.facesSelftest = async function facesSelftest({ size = [320, 200] } = {}){
   report.diff = report.views.reduce((a, v) => a + v.diff, 0);
   report.drawn = report.views.filter(v => v.lit > 0).length;
   window.__facesSelftest = report;
+  return report;
+};
+/* depthSelftest(): the near plane (nearOf) against a reference depth
+   (docs/depth-precision.md). The reference is the raster's own program with
+   gl_FragDepth = log2(1 + distance) / 64: 24 bits over 64 octaves resolve
+   about 3 × 10⁻⁶ of the distance at any distance, hundreds of times finer
+   than a cell, so where the page's frame and the reference's differ, the
+   page's depth picked the wrong face. It costs 20–30% of the raster pass,
+   which is why the page doesn't draw with it. Three frames of the converged
+   view, raster only, in the page's colours:
+
+     a  the page's frame;
+     b  the reference, with the page's near plane;
+     c  the reference, with the near plane at 0.05.
+
+   `precision` is the pixels where a differs from b (wrong faces, z-fighting),
+   `clipped` where b differs from c (the near plane cut something drawn).
+   With `jump`, the eye is also walked to a few voxels off what it looks at,
+   and drawn there with view.clear left as it was at the first eye: the near
+   plane must take off how far the eye moved. With `swap` ({ world, depth }),
+   the clearance is measured at the same eye in that world, and this world is
+   loaded back and drawn with it, no move() between: the inequality says
+   nothing across worlds, so the near plane must measure again. */
+let logDepth = null;
+window.depthSelftest = async function depthSelftest({ size = [401, 273], jump = false, swap = null } = {}){
+  logDepth ??= (() => {
+    const fs = FS.replace(/\}\s*$/, '  gl_FragDepth = log2(1.0 + length(vRel)) / 64.0;\n}');
+    const p = link(VS, fs); return { prog: p, U: uniformsOf(p, RASTER_UNIFORMS), tris: 18 };
+  })();
+  const saved = { eye: cam.eye.slice(), path: state.path };
+  const [w, h] = size, report = { world: W.id, D: W.D, converged: true };
+  const settle = async () => {
+    const end = performance.now() + 120000;
+    for (let f = 0; performance.now() < end; f++){ if (f > 2 && isConverged()) return true; await sleep(16); }
+    return false;
+  };
+  const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++; return n; };
+  const three = () => {
+    rasterDraw = RASTER_DRAW; const a = renderPixels(w, h, state.color, 'raster'), near = view.near;
+    rasterDraw = logDepth; const b = renderPixels(w, h, state.color, 'raster');
+    nearOverride = 0.05; const c = renderPixels(w, h, state.color, 'raster');
+    nearOverride = null; rasterDraw = RASTER_DRAW;
+    let covered = 0;
+    for (let i = 3; i < c.length; i += 4) if (c[i]) covered++;
+    return { near, clear: view.clear, covered, precision: differ(a, b), clipped: differ(b, c), cubes: view.instances };
+  };
+  try {
+    setPath('off');
+    if (!await settle()) report.converged = false;
+    view.clear = clearance();
+    Object.assign(report, three());
+    if (jump){
+      const far = cam.eye.slice(), f = fwd(), e = far.slice();
+      for (let i = 0; i < 400; i++){
+        cam.eye = e; const d = clearance();
+        if (d < 8) break;
+        for (let a = 0; a < 3; a++) e[a] += f[a] * Math.max(1, d - 6);
+      }
+      cam.eye = e.slice(); dirty = true;
+      if (!await settle()) report.converged = false;
+      // The clearance as it was at the first eye, then the eye where it is now, with
+      // no move() between: a jump, as a push-through or camTo makes one.
+      const here = cam.eye.slice();
+      cam.eye = far; view.clear = clearance(); cam.eye = here;
+      report.jump = { moved: Math.hypot(...here.map((v, a) => v - far[a])), ...three() };
+    }
+    if (swap){
+      const back = { world: state.world, depth: state.depth, eye: saved.eye.slice(), yaw: cam.yaw, pitch: cam.pitch }, savedAuto = auto;
+      const load = async (world, depth) => {
+        state.world = world; state.depth = depth; fillWorlds(); fillDepth(); await loadWorld(true);
+        cam.eye = back.eye.slice(); cam.yaw = back.yaw; cam.pitch = back.pitch; dirty = true;
+      };
+      auto = false;
+      try {
+        await load(swap.world, swap.depth);
+        view.clear = clearance();
+        const other = view.clear;
+        await load(back.world, back.depth);
+        const end = performance.now() + 120000;
+        let ok = false;
+        for (let f = 0; performance.now() < end; f++){ frame({ draw: false }); if (f > 2 && isConverged()){ ok = true; break; } await sleep(8); }
+        if (!ok) report.converged = false;
+        report.swap = { world: swap.world, depth: swap.depth, other, here: clearance(), ...three() };
+      } finally { auto = savedAuto; }
+    }
+  } finally {
+    nearOverride = null; rasterDraw = RASTER_DRAW;
+    cam.eye = saved.eye; view.clear = clearance(); dirty = true;
+    setPath(saved.path);
+  }
+  window.__depthSelftest = report;
   return report;
 };
 /* The selftests' twin (editSelftest, sceneSelftest): the world's live ops, blocks and

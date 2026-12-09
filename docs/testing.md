@@ -202,7 +202,7 @@ These counts are pinned in the tests. A change to a world's layout, plan, recipe
 
 ## The browser suite: `npm run test:browser`
 
-`npm run test:browser`: headless Chrome **on the machine's GPU** since 2026-11-10 (`--enable-gpu --headless=new`, the harness's default; `TESTBED_GL=software` for SwiftShader, as before), no dependencies (`test/browser/harness.js`, borrowed from ../block-showroom). All 90 tests pass on the Apple GPU (ANGLE's Metal renderer) in 44 min (2026-11-27), the exact-match probes included; **the times given per file below are SwiftShader's**, several times longer (scene.test.js 11 min → 4.5, ray.test.js 6 min → under 1). The files:
+`npm run test:browser`: headless Chrome **on the machine's GPU** since 2026-11-10 (`--enable-gpu --headless=new`, the harness's default; `TESTBED_GL=software` for SwiftShader, as before), no dependencies (`test/browser/harness.js`, borrowed from ../block-showroom). All 96 tests pass on the Apple GPU (ANGLE's Metal renderer) in 63 min (2026-12-09; 90 in 44 min on 2026-11-27), the exact-match probes included; **the times given per file below are SwiftShader's**, several times longer (scene.test.js 11 min → 4.5, ray.test.js 6 min → under 1). The files:
 
 ### lockstep.test.js
 
@@ -255,6 +255,10 @@ These counts are pinned in the tests. A change to a world's layout, plan, recipe
 ### walk.test.js
 
 `walk.test.js` (~9 s, plus 14 mutants ~95 s, 2026-12-05): walking on the D = 9 dungeon by real keys, mouse and wheel (docs/dungeon-log.md §11): C walks and the link says so, the fall lands flush with the eye the walker's, a left and a right drag look by `lookBy` written out in the test file, the wheel doesn't dolly (nor once you fly again), a click asks for the pointer's lock (a stand-in counts the asks), W walks the way the eye faces, space jumps and lands, shift and W (a run) climb the first wall met and shift let go comes down, an eye moved from outside takes the walker, the secret doors are holes, C flies again and W then moves along the view, and the kit opened from the menu while walking lands the walker at once, level, exactly where Node lands it on the same kit (`landWalker`, docs/dungeon-log.md §11.5). Then **14 mutants of the page's wiring** (`WALK_MUTANTS`, `mutant-walk-<k>.html`). `streamSelftest`'s dungeon step walks too (through `move()`, never inside, every frame).
+
+### depth.test.js
+
+`depth.test.js` (~25 s, plus 4 mutants ~30 s, 2026-12-09; docs/depth-precision.md): `depthSelftest()` on three views. frame10 at D = 26 from its opening view, then the eye jumped deep inside with `view.clear` left from the opening; frame10 at D = 38 from its opening view; the sphere at D = 12 under the locked lod 6, 38 voxels off its surface, then with the clearance measured at the same eye in the sphere at D = 13 (1,767) and this world loaded back under it, no `move()` between (the swap). Each view is drawn raster only three ways: the page's frame, a log-depth reference (`gl_FragDepth = log2(1 + distance) / 64`, which resolves ~3 × 10⁻⁶ of the distance) with the page's near plane, and the reference with the near plane at 0.05. The page's frame must equal the reference's (no wrong faces) and the two references each other (nothing cut by the near plane), except after the jump, where only the cut is held: from inside, far walls seen through holes still fight (§2 of the doc, step 2). After the swap only the cut is held too. Then **4 mutants** (`DEPTH_MUTANTS`, `mutant-depth-<k>.html`): the cap of 64 back (18,533 of 48,530 pixels the wrong face at D = 26), the locked cell not taken off (the sphere cut whole), the eye's move not taken off (the jump cut whole), another world's clearance carried (the swap cut whole, near 829). raySelftest holds the other half: its restores must measure again, or the stale clearance starts the ray pass past the surface (ray.test.js failed that way). `STREAM_PAGE` picks the page.
 
 ### occlusion.test.js
 
