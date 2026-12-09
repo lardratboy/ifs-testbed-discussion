@@ -433,14 +433,22 @@ const GAMUT_LIFT = 40, GAMUT_SPAN = 215;
    carries them, so they're checked like the rest: whole numbers, a symbol
    and a turn that exist, a box that crosses the root, at most DIVE_FRAMES. */
 export const DIVE_FRAMES = 4096, DIVE_LEVELS = 1000;
-export function grammarDesc({ name, D, c = Math.max(0, D - GRAMMAR_COLOUR_UP), frames } = {}){
+/* `look` (findings Q18 (b), 2026-12-08): 'fixed', the default, is the
+   gradient above; 'levels' is the colour at every level (LEVELS, below).
+   The default is left out of the descriptor, so a world in today's colour
+   writes the bytes it always did. A dived world's frames take the default
+   only: the two were never measured together. */
+export const GRAMMAR_LOOKS = ['fixed', 'levels'];
+export function grammarDesc({ name, D, c = Math.max(0, D - GRAMMAR_COLOUR_UP), frames, look = 'fixed' } = {}){
   const g = grammarByName(name);
   // 30 until the deep-D measurement (docs/dive-alternatives.md): the field does no
   // 32-bit arithmetic, so the bound is GRAMMAR_D.deep's, with room.
   if (!isInt(D) || D < 1 || D > 40) throw new Error(`grammar colour: D ${D} isn't 1 to 40`);
+  if (!GRAMMAR_LOOKS.includes(look)) throw new Error(`grammar colour: look ${typeof look === 'string' ? look.slice(0, 40) : typeof look} isn't one of ${GRAMMAR_LOOKS.join(', ')}`);
+  if (look !== 'fixed' && frames !== undefined) throw new Error(`grammar colour: the ${look} look takes no frames`);
   if (frames === undefined){
     if (!isInt(c) || c < 0 || c > D) throw new Error(`grammar colour: level ${c} isn't 0 to ${D}`);
-    return { kind: 'grammar', name, D, c };
+    return look === 'fixed' ? { kind: 'grammar', name, D, c } : { kind: 'grammar', name, D, c, look };
   }
   const V = validate(g), R = 2 ** D;
   if (!Array.isArray(frames) || !frames.length || frames.length > DIVE_FRAMES) throw new Error(`grammar colour: frames aren't a list of 1 to ${DIVE_FRAMES}`);
@@ -476,6 +484,7 @@ export function grammarColour(desc, rgb8){
     });
     return t;
   });
+  if (d.look === 'levels') return levelsField(V, centres, axiom, D, table, rgb8);
   const q = [0, 0, 0], u = [0, 0, 0], cell = v => Math.min(G - 1, Math.max(0, Math.floor(v)));
   return (x, y, z) => {
     /* The first frame whose box holds the point. A point in none of them (empty
@@ -506,6 +515,89 @@ export function grammarColour(desc, rgb8){
   };
 }
 
+
+/* ---- the colour at every level (look 'levels'; findings §13, Q18 (b)) --------
+   Each copy the point is in, from the root down, adds a term: the point's
+   place in that copy on each axis, −½ to ½, turned with the copy (and the
+   channels turned by the symbol, as above). Each channel is the kit's gamut
+   of its sum through a triangle wave, so it wraps without a jump and never
+   sticks at an end. Every level has the same amplitude A, so whatever scale
+   you look at, the copies at that scale make A's worth of colour: the
+   gradient above is flat from 16 levels in (findings §12), this isn't.
+
+   It reads the sample's level (the fourth argument every field gets). A
+   copy's term fades in as it grows: nothing at 2^FROM cells of the sample's
+   level across, all of it at 2^FULL. Without the fade a copy just resolved
+   brought its whole term at once, and coarse cells were a rainbow speckle
+   (the sketch's first try, as grammar-log §9's c = 6). With it, a lod change
+   still moves a cell's colour by about a third of the colour in view (the
+   pop, findings §13.1): the price, judged by flying it.
+
+   Which copies: the first chain in rule order whose boxes all hold the
+   point, depth first. Where boxes don't overlap that's the first box at
+   each level, as the gradient takes. Where they do (the flakes), the first
+   box is often a copy the point isn't in, and a descent by first boxes died
+   a few levels on: flakecube at D = 38 was one colour inside the flake. A
+   point no chain reaches (a node straddling a copy's edge) takes the first
+   boxes as far as they go. Measured in the sketch, 3 µs a sample on frame10
+   and 10.6 on flakecube at D = 38, against 0.3 and 0.5 for the gradient: a
+   world drawn in this look makes its colour words 6 to 25× slower. A world in
+   the default never runs this. */
+export const LEVELS = { A: 0.5, FROM: 2, FULL: 10, LIFT: 40, SPAN: 215, PHASE: [0.25, 0.38, 0.51] };
+// Each Oh element as where it takes each axis and its sign: applyG without the array.
+const AXIS = Array.from({ length: 48 }, (_, e) => applyG([1, 2, 3], e));
+function levelsField(V, centres, axiom, D, table, rgb8){
+  const GR = 2 ** V.grid, { A, FROM, FULL, LIFT, SPAN, PHASE } = LEVELS;
+  const Q = new Float64Array(3 * (D + 1)), PATH_S = new Int32Array(D + 2), PATH_N = new Int32Array(D + 2);
+  const cell = v => Math.min(GR - 1, Math.max(0, Math.floor(v)));
+  let stop = 0, top = 0;
+  const hitsAt = (si, n) => {
+    const o = 3 * n, h = 2 ** n, k = GR / 2 ** (n + 1);
+    return table[si][cell((Q[o] + h) * k) + GR * (cell((Q[o + 1] + h) * k) + GR * cell((Q[o + 2] + h) * k))];
+  };
+  // Into rule i's copy: its q at slot n − k, from slot n.
+  const into = (si, i, n) => {
+    const r = V.syms[si].rules[i], cc = centres[si][i][n], m = n - r.k, g = AXIS[INV[r.e]], o = 3 * n, p = 3 * m;
+    const u0 = Q[o] - cc[0], u1 = Q[o + 1] - cc[1], u2 = Q[o + 2] - cc[2];
+    for (let a = 0; a < 3; a++){ const w = g[a], j = (w < 0 ? -w : w) - 1, v = j === 0 ? u0 : j === 1 ? u1 : u2; Q[p + a] = w < 0 ? -v : v; }
+    return m;
+  };
+  const chain = (si, n) => {
+    PATH_S[top] = si; PATH_N[top] = n; top++;
+    if (n < V.E[si] || n - 1 < stop) return true;
+    for (const i of hitsAt(si, n)){
+      const r = V.syms[si].rules[i], m = into(si, i, n);
+      if (m < stop || chain(r.sym, m)) return true;
+    }
+    top--;
+    return false;
+  };
+  const greedy = (si, n) => {
+    top = 0;
+    while (n >= stop){
+      PATH_S[top] = si; PATH_N[top] = n; top++;
+      if (n < V.E[si]) return;
+      const hits = hitsAt(si, n);
+      if (!hits.length) return;
+      const r = V.syms[si].rules[hits[0]];
+      n = into(si, hits[0], n); si = r.sym;
+    }
+  };
+  const tri = x => { const f = x - Math.floor(x); return 1 - Math.abs(2 * f - 1); };
+  return (x, y, z, level = 0) => {
+    const H = 2 ** D;
+    Q[3 * D] = 2 * x - H; Q[3 * D + 1] = 2 * y - H; Q[3 * D + 2] = 2 * z - H;
+    stop = level + FROM; top = 0;
+    if (D >= stop && !chain(axiom, D)) greedy(axiom, D);
+    let a0 = 0, a1 = 0, a2 = 0;
+    // Root down, so the sum is the same whichever way the chain was found.
+    for (let t = 0; t < top; t++){
+      const si = PATH_S[t], n = PATH_N[t], o = 3 * n, h = 2 ** n, f = Math.min(1, (n - stop) / (FULL - FROM));
+      a0 += f * Q[o + si % 3] / (2 * h); a1 += f * Q[o + (1 + si) % 3] / (2 * h); a2 += f * Q[o + (2 + si) % 3] / (2 * h);
+    }
+    return rgb8(LIFT + SPAN * tri(PHASE[0] + A * a0), LIFT + SPAN * tri(PHASE[1] + A * a1), LIFT + SPAN * tri(PHASE[2] + A * a2));
+  };
+}
 
 /* ---- the dive (cyclicworld.md step 4) ----------------------------------------
    A re-root. The eye has come close enough that the world's voxels are the

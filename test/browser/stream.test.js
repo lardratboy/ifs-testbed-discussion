@@ -262,6 +262,16 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   assert.deepEqual({ tools: gd.tools, edit: gd.edit, walk: gd.walk }, { tools: null, edit: false, walk: false }, `D = 38 should be for flying only: ${JSON.stringify(gd)}`);
   assert.match(gd.why ?? '', /no editing past D = 30/);
   assert.match(gd.walkNote ?? '', /no walking past D = 22/);
+  // The colour at every level (findings Q18 (b)), from the grammar's panel: the same
+  // world with the eye kept, the look in the descriptor and the link, colour words,
+  // and back to the gradient with no look in either.
+  const lv = r.grammar.levels;
+  t.diagnostic(`D = 38 to rest: the gradient ${gd.ms} ms, the levels colour ${lv.ms} ms`);
+  assert.deepEqual({ look: lv.look, link: lv.link, panel: lv.panel, sameRoot: lv.sameRoot, eyeKept: lv.eyeKept, D: lv.D, nodes: lv.nodes },
+                   { look: 'levels', link: 'levels', panel: true, sameRoot: true, eyeKept: true, D: 38, nodes: 3416 }, `the levels colour: ${JSON.stringify(lv)}`);
+  assert.match(lv.info, /every scale/);
+  assert.ok(lv.words > 0, 'the levels colour streamed without colour words');
+  assert.deepEqual(lv.back, { colour: { kind: 'grammar', name: 'frame10', D: 38, c: 36 }, link: null }, 'back to the gradient');
   for (const g of [gf, gk]){
     assert.equal(g.select, 'grammar:' + g.name, 'the world dropdown lost the grammar');
     assert.deepEqual([g.world, g.depth], ['grammar:' + g.name, String(g.D)], 'the permalink lost the grammar');

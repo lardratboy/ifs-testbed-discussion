@@ -3,6 +3,7 @@
 
      node experiments/grammar-deep.mjs                     # ~20 min on the GPU
      node experiments/grammar-deep.mjs --only=frame10 --D=20,32
+     node experiments/grammar-deep.mjs --D=38 --colour=levels   # findings §13.3
 
    The dive re-rooted a D = 12 world as the eye came close, and you found the
    swap worse than no dive. The other way to more detail is a deeper world: a
@@ -43,6 +44,11 @@ import { pick } from '../edit-core.js';
 const args = process.argv.slice(2), arg = k => { const a = args.find(s => s.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : null; };
 const ONLY = arg('only') ? arg('only').split(',') : ['frame10', 'flakecube'];
 const DS = arg('D') ? arg('D').split(',').map(Number) : [20, 24, 28, 32, 36, 38];
+/* --colour=levels: the colour at every level (findings Q18 (b)), ?grammarcolour=levels.
+   The pictures are then grammar-deep-<world>-d<D>-levels.png, and every run prints
+   how long the opening view and each stop took to fill: that's where the colour's
+   cost a sample shows. */
+const LOOK = arg('colour') === 'levels' ? 'levels' : 'fixed';
 const W = 1000, H = 680, STOPS = D => [2 ** (D - 3), 2 ** 16, 2 ** 8, 2 ** 4].filter((d, i, a) => i === 0 || d < a[0]);
 const FLIGHT_MS = 240000;
 
@@ -110,12 +116,15 @@ for (const world of ONLY) for (const D of DS){
   if (D % G.grammarStep(G.grammarByName(world))) continue;
   const side = 2 ** D, eye = [-0.4, 1.3, -0.6].map(v => v * side), aim = solidAt(world, D), v = aim.map((t, a) => t - eye[a]);
   const yaw = Math.atan2(v[0], v[2]), pitch = Math.atan2(v[1], Math.hypot(v[0], v[2]));
-  const url = `world=grammar:${world}&depth=${D}&eye=${eye.join(',')}&yaw=${yaw}&pitch=${pitch}&hud=0&quiet`;
+  const url = `world=grammar:${world}&depth=${D}&eye=${eye.join(',')}&yaw=${yaw}&pitch=${pitch}&hud=0&quiet${LOOK === 'levels' ? '&grammarcolour=levels' : ''}`;
   await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${url}` });
   await s.waitFor('window.__stream && window.__stream.cut && window.__camera', { timeout: 120000, label: url });
   const opened = JSON.parse(await s.evaluate('JSON.stringify({ D: __stream.world.D, nodes: __stream.world.nodes })'));
   if (opened.D !== D) throw new Error(`${world}: asked for D = ${D}, the page opened ${opened.D}`);
+  const tOpen = Date.now();
   if (!await s.evaluate(resident(), { awaitPromise: true })) throw new Error(`${world} D ${D}: the opening view never resident`);
+  // Less the half second resident() waits once it is.
+  const openMs = Date.now() - tOpen - 500;
   await s.evaluate(hide);
   await s.evaluate(recorder);
 
@@ -131,10 +140,10 @@ for (const world of ONLY) for (const D of DS){
     x.d = await s.evaluate('__deepZoom.r'); samples.push(x);
     if (stopAt.length && x.d <= stopAt[0]){
       await s.evaluate('__deepZoom.on = false; __deepRec.on = false'); flyMs += Date.now() - tFly;
-      const ok = await s.evaluate(resident(), { awaitPromise: true });
+      const tFill = Date.now(), ok = await s.evaluate(resident(), { awaitPromise: true }), fillMs = Date.now() - tFill - 500;
       const y = JSON.parse(await s.evaluate(sample));
       pics.push(await capture());
-      stops.push({ at: stopAt[0], d: x.d, cubes: y.cubes, lods: y.lods, leaves: y.leaves, resident: ok, clear: y.cam.clear });
+      stops.push({ at: stopAt[0], d: x.d, cubes: y.cubes, lods: y.lods, leaves: y.leaves, resident: ok, clear: y.cam.clear, fillMs });
       stopAt = stopAt.slice(1);
       await s.evaluate('__deepRec.t.push(-1); __deepRec.on = true'); tFly = Date.now();
       if (!await zoomTo()) throw new Error(`${world} D ${D}: nothing under the middle of the view at a stop`);
@@ -152,19 +161,22 @@ for (const world of ONLY) for (const D of DS){
     if (j < samples.length && j > i) level.push(samples[j].t - samples[i].t);
   }
   const end = samples[samples.length - 1];
-  const row = { world, D, nodes: opened.nodes, ended, flyS: flyMs / 1000, endD: end.d, endClear: end.cam.clear,
+  const row = { world, D, look: LOOK, openMs, nodes: opened.nodes, ended, flyS: flyMs / 1000, endD: end.d, endClear: end.cam.clear,
                 levelMs: q(level, 0.5), frameMs: [q(frames, 0.5), q(frames, 0.95), Math.max(...frames)],
                 cubesMax: Math.max(...samples.map(x => x.cubes)), lodsMax: Math.max(...samples.map(x => x.lods.length)), leavesMax: Math.max(...samples.map(x => x.leaves)),
                 missingShare: samples.filter(x => x.missing > 0).length / samples.length, stops };
   rows.push(row);
   console.log(JSON.stringify(row));
-  if (pics.length) writeFileSync(join(REPO_ROOT, 'docs/images', `grammar-deep-${world}-d${D}.png`), strip(pics));
+  if (pics.length) writeFileSync(join(REPO_ROOT, 'docs/images', `grammar-deep-${world}-d${D}${LOOK === 'levels' ? '-levels' : ''}.png`), strip(pics));
 }
 await browser.close(); await server.close();
 
 console.log('\n| world | D | nodes | flight | a level, median | frame ms: median, 95%, worst | cubes, most | lods in the cut, most | chunks, most | samples not resident | end: radius, clearance |');
 console.log('|---|---:|---:|---|---:|---|---:|---:|---:|---:|---|');
 for (const r of rows) console.log(`| ${r.world} | ${r.D} | ${r.nodes.toLocaleString()} | ${r.flyS.toFixed(0)} s, ${r.ended} | ${(r.levelMs / 1000).toFixed(2)} s | ${r.frameMs.map(x => x.toFixed(1)).join(', ')} | ${(r.cubesMax / 1e6).toFixed(2)}M | ${r.lodsMax} | ${r.leavesMax.toLocaleString()} | ${(100 * r.missingShare).toFixed(0)}% | ${r.endD.toFixed(1)}, ${r.endClear.toFixed(1)} |`);
-console.log('\n| world | D | stop (voxels to the point) | cubes | lods | chunks | resident |');
-console.log('|---|---:|---:|---:|---|---:|---|');
-for (const r of rows) for (const t of r.stops) console.log(`| ${r.world} | ${r.D} | 2^${Math.log2(t.at)} | ${(t.cubes / 1e6).toFixed(2)}M | ${t.lods[0]}–${t.lods[t.lods.length - 1]} | ${t.leaves.toLocaleString()} | ${t.resident ? 'yes' : 'no'} |`);
+console.log(`\n| world | D | stop (voxels to the point) | cubes | lods | chunks | resident | fill ms (${LOOK}) |`);
+console.log('|---|---:|---:|---:|---|---:|---|---:|');
+for (const r of rows){
+  console.log(`| ${r.world} | ${r.D} | the opening view | | | | yes | ${r.openMs.toLocaleString()} |`);
+  for (const t of r.stops) console.log(`| ${r.world} | ${r.D} | 2^${Math.log2(t.at)} | ${(t.cubes / 1e6).toFixed(2)}M | ${t.lods[0]}–${t.lods[t.lods.length - 1]} | ${t.leaves.toLocaleString()} | ${t.resident ? 'yes' : 'no'} | ${t.fillMs.toLocaleString()} |`);
+}

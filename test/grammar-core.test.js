@@ -102,6 +102,75 @@ function colourScan(M, name, D, c, x, y, z){
   return [g(0), g(1), g(2)];
 }
 
+/* The colour at every level's oracle (look 'levels', findings §13 and Q18 (b)):
+   its own constants, the copies found by a recursive scan of the rules in order
+   with a box test at every level (no table, no shared slots): the first chain
+   whose boxes all hold the point down to the stop (the sample's level + 2), else
+   the first boxes as far as they go; then each copy's term, faded in from 2^2
+   cells of the sample's level to 2^10, summed root down, and each channel the
+   gamut of its sum through a triangle wave. */
+const LEVELS = { A: 0.5, FROM: 2, FULL: 10, LIFT: 40, SPAN: 215, PHASE: [0.25, 0.38, 0.51] };
+function levelsScan(M, name, D, level, x, y, z){
+  const V = M.validate(M.grammarByName(name)), stop = level + LEVELS.FROM;
+  const box = (q, n, r) => M.childCentre(V, r, n).every((cc, a) => Math.abs(q[a] - cc) < 2 ** (n - r.k));
+  const down = (q, n, r) => { const cc = M.childCentre(V, r, n); return applyG(q.map((v, a) => v - cc[a]), INV[r.e]); };
+  const find = (si, n, q) => {
+    const here = [[si, n, q]];
+    if (n < V.E[si] || n - 1 < stop) return here;
+    for (const r of V.syms[si].rules){
+      if (!box(q, n, r)) continue;
+      const t = down(q, n, r);
+      if (n - r.k < stop) return here;
+      const rest = find(r.sym, n - r.k, t);
+      if (rest) return here.concat(rest);
+    }
+    return null;
+  };
+  const root = [2 * x - 2 ** D, 2 * y - 2 ** D, 2 * z - 2 ** D];
+  let path = D >= stop ? find(V.axiom, D, root) : [];
+  if (path === null){
+    path = [];
+    let si = V.axiom, n = D, q = root;
+    while (n >= stop){
+      path.push([si, n, q]);
+      if (n < V.E[si]) break;
+      const r = V.syms[si].rules.find(r => box(q, n, r));
+      if (!r) break;
+      q = down(q, n, r); si = r.sym; n -= r.k;
+    }
+  }
+  const acc = [0, 0, 0];
+  for (const [si, n, q] of path){
+    const f = Math.min(1, (n - stop) / (LEVELS.FULL - LEVELS.FROM));
+    for (let c = 0; c < 3; c++) acc[c] += f * q[(c + si) % 3] / (2 * 2 ** n);
+  }
+  const tri = v => { const f = v - Math.floor(v); return 1 - Math.abs(2 * f - 1); };
+  return acc.map((a, c) => Math.round(LEVELS.LIFT + LEVELS.SPAN * tri(LEVELS.PHASE[c] + LEVELS.A * a)));
+}
+function levelsSuite(M, { quick = false } = {}){
+  const rgb = (r, g, b) => [Math.round(r), Math.round(g), Math.round(b)];
+  assert.deepEqual(M.LEVELS, LEVELS, 'the colour at every level\'s constants');
+  // The descriptor: the default look is left out (a world in it writes the bytes it
+  // always did), 'levels' is kept, and anything else is refused.
+  assert.deepEqual(M.grammarDesc({ name: 'flake', D: 9 }), { kind: 'grammar', name: 'flake', D: 9, c: 7 });
+  assert.deepEqual(M.grammarDesc({ name: 'flake', D: 9, look: 'fixed' }), { kind: 'grammar', name: 'flake', D: 9, c: 7 });
+  assert.deepEqual(M.grammarDesc({ name: 'flake', D: 9, look: 'levels' }), { kind: 'grammar', name: 'flake', D: 9, c: 7, look: 'levels' });
+  for (const bad of [{ look: 'nope' }, { look: 5 }, { look: null }, { look: 'levels', frames: [[0, 0, 0, 0, 0, 9]] }])
+    assert.throws(() => M.grammarDesc({ name: 'flake', D: 9, ...bad }), /look/, JSON.stringify(bad));
+  // The field against the scan: overlapping boxes (both flakes), turned copies,
+  // a plain grammar and the sealed sponge, at cell centres of levels 0 to 4, with
+  // the fade's whole ramp inside the world (frame10 at D = 16).
+  for (const [name, D] of [['flake', 9], ['flakecube', 10], ['frame10', 10], ['frame10', 16], ['twist', 10], ['sponge56', 8]]){
+    const f = M.grammarColour(M.grammarDesc({ name, D, look: 'levels' }), rgb), R = 2 ** D;
+    let h = 11;
+    for (let i = 0; i < (quick ? 200 : 1500); i++){
+      h = Math.imul(h ^ h >>> 13, 0x5bd1e995) + i | 0;
+      const l = (h >>> 27) % 5, p = [h & R - 1, (h >>> 7 ^ h >>> 19) & R - 1, (h >>> 3 ^ h >>> 23) & R - 1].map(v => l ? (v >> l << l) + 2 ** (l - 1) : v + 0.5);
+      assert.deepEqual(f(...p, l), levelsScan(M, name, D, l, ...p), `${name} at D = ${D}: the colour at ${p}, level ${l}`);
+    }
+  }
+}
+
 /* Measured with the sketch (docs/grammar-results.md), pinned so a change to
    the memo's keys or the catalogue shows: [D, store size after the build,
    situations]. The store holds no census or skin nodes here. */
@@ -177,6 +246,7 @@ function suite(M, { quick = false } = {}){
 }
 
 test('grammars: memo = oracle, the two cross-checks, stabilizers and counts', () => suite(REAL));
+test('the colour at every level (look \'levels\', findings Q18 (b)): the scan, the descriptor', () => levelsSuite(REAL));
 
 test('the twist breaks the path\'s half turn, and the control keeps it', () => {
   /* The argument, worked with MUL rather than read off the classes. The
@@ -303,6 +373,14 @@ test('the world\'s pieces (step 2): frame10 is the sketch\'s, depths, and the co
   assert.deepEqual(r.colour, colour);
   const renamed = await readVdag(bytes, { colourOf: d => colourOf({ ...d, name: 'unheard' }) });
   assert.equal(renamed.worlds[0].colourStatus, 'unknown');
+  // The colour at every level through a file: the look travels in the descriptor.
+  { const levels = REAL.grammarDesc({ name: 'frame10', D, look: 'levels' });
+    const b2 = await writeVdag([{ keys: s.snapshot().keys, root, D, name: 'grammar', colour: levels }], { colourOf });
+    const { worlds: [r2] } = await readVdag(b2, { colourOf });
+    assert.deepEqual([r2.colourStatus, r2.colour], ['same', levels]);
+    // Read by a page that makes the gradient whatever the look says, the colour has changed.
+    const old = await readVdag(b2, { colourOf: d => colourOf({ kind: d.kind, name: d.name, D: d.D, c: d.c }) });
+    assert.equal(old.worlds[0].colourStatus, 'changed'); }
   // The page's pins (test/browser/stream.test.js, file.test.js): [voxels, nodes, situations].
   for (const [name, D, pin] of [['frame10', 12, [481890304, 608, 756]], ['flake', 13, [2902376448, 305, 529]]]){
     const st = createStore(), b = REAL.buildGrammar(st, REAL.grammarByName(name), D);
@@ -546,6 +624,13 @@ const MUTANTS = [
   ['box not centred', 'Math.round((v - h) / h) * h', 'Math.floor(v / h) * h'],
   ['out as soon as in', 'clear > DIVE_IN * 2 ** (p + 1)', 'clear > DIVE_IN * 2 ** p'],
   ['flakecube on the core', "body: { m: 1, bits: [255, 0] }, rules: OCT6", "body: { m: 1, bits: [129, 0] }, rules: OCT6"],
+  // The colour at every level (findings Q18 (b)).
+  ['levels by first boxes', 'if (D >= stop && !chain(axiom, D)) greedy(axiom, D);', 'if (D >= stop) greedy(axiom, D);'],
+  ['levels without the fade', 'f = Math.min(1, (n - stop) / (FULL - FROM));', 'f = 1;'],
+  ['levels blind to the level', 'stop = level + FROM; top = 0;', 'stop = FROM; top = 0;'],
+  ['levels with copies unturned', 'g = AXIS[INV[r.e]]', 'g = AXIS[0]'],
+  ['the default look written down', "return look === 'fixed' ? { kind: 'grammar', name, D, c } :", "return look === 'fixed' ? { kind: 'grammar', name, D, c, look } :"],
+  ['a stray look taken', 'if (!GRAMMAR_LOOKS.includes(look)) throw', 'if (false) throw'],
 ];
 /* Alternative 1 of docs/dive-alternatives.md: a deep D instead of a re-root
    (findings §12). The viewer flew frame10 and flakecube to D = 38
@@ -617,6 +702,7 @@ test('every mutant of the grammar core is caught', async t => {
         suite(M, { quick: true });
         diveSuite(M, { quick: true });
         deepSuite(M, { quick: true });
+        levelsSuite(M, { quick: true });
         // The validator's refusals, through the mutant.
         assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 2, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [4, 0, 0], k: 2 }] } } }), /leaves its parent/);
         assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 3, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [2, 0, 0], k: 1 }] } } }), /between voxels/);

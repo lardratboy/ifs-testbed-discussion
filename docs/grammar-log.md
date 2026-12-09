@@ -246,3 +246,24 @@ After a re-root, with the eye's new detail floored away (no lod below p), the fr
 - `test/browser/scene.test.js` (toolSelftest): frame10 at D = 30 takes a drop that flips and undoes; at D = 32 it has no tools, B says "no editing past D = 30", and the button stays. A mutant (`tooDeep = false`) is caught.
 - `test/browser/stream.test.js` (streamSelftest §12): frame10 at D = 38 from the menu is Node's world (voxels, nodes, situations), streams to rest under the frame invariants with colour words, its menu entry says "flying only", and it refuses edit and walk, each with its reason.
 - The sketch holds nothing. It's a measurement, and nothing in the page uses it.
+
+## 14. The colour at every level, opt-in (Q18 (b))
+
+*2026-12-08, the same branch. You picked the sketch's `gamut` row ("the false continuous colouring looks and sounds good as an option"). First you asked whether worlds that don't use it would pay its cost. They don't: a world's descriptor picks one field when it opens. Readings in findings §13.3.*
+
+**In short.** It's built and opt-in. A grammar world has a colour panel, and the link carries the choice (`?grammarcolour=levels`). The descriptor holds `look: 'levels'`, and the default is left out, so today's worlds and files don't change by a byte. The new field is the sketch's `gamut`, with the depth-first search, written without allocations in grammar-core (`levelsField`, `LEVELS`). Node holds it to an oracle of its own on six worlds, with six mutants, and the browser test switches the D = 38 frame to it and back with the eye kept.
+
+**What changes a decision: flakecube takes a minute a stop in it, and the far view speckles.** In the page at D = 38, frame10's stops fill in 1.6–4.9 s against 0.05–0.7 s in the gradient. flakecube's take 47–62 s against 0.1–5.5 s, because the search among the flake's overlapping boxes backtracks a long way. Frame times don't change. From far off, cells are smaller than a pixel and the colour changes from cell to cell, so the opening view is a speckle. Q20 (prune the flake's search by its octahedra) and Q21 (start the fade at 2^4 cells) are open.
+
+### 14.1 What was built
+
+- **grammar-core.js**: `GRAMMAR_LOOKS`. `grammarDesc` takes `look`: 'fixed' (the default, left out of the descriptor) or 'levels'. It refuses anything else, and refuses 'levels' with a dived world's frames. `grammarColour` hands 'levels' to `levelsField`: the copies' q in one Float64Array slot a level (`Q`), the chain in `PATH_S`/`PATH_N`, an Oh element as where it takes each axis (`AXIS`, applyG without the array), the depth-first `chain`, the first-box `greedy` fallback, and the terms summed root down after the search, so a backtrack can't leave rounding behind.
+- **colours.js**: the descriptor's note.
+- **stream-viewer.html**: `#grammarCtl` (colour: the gradient or the gamut at every level, and a line on what it costs), `state.grammarLook` from `?grammarcolour=levels`, carried in `sourceOf` and `saveView`, and restored by `goToSource`. `fillGrammar` and `bindGrammar`: a change rebuilds with the eye kept. In streamSelftest §12 the D = 38 frame is timed to rest, then §13 switches it to the levels colour and back.
+- **experiments/grammar-deep.mjs**: `--colour=levels`, and every run prints the opening view's and each stop's fill time.
+
+### 14.2 Held by
+
+- `test/grammar-core.test.js`, `levelsSuite`: `LEVELS`, the descriptor and its refusals, and the field against `levelsScan` (rules in order with a box test, the first chain depth first, the terms and the gamut written out again) at cell centres of levels 0–4 on flake (D = 9), flakecube (10), frame10 (10 and 16), the thread and the sponge. A frame10 file in it reads back 'same', and 'changed' to a reader that makes the gradient. Six mutants: by first boxes, without the fade, blind to the level, with copies unturned, the default look written down, a stray look taken.
+- `test/browser/stream.test.js`: the panel's switch keeps the root and the eye, the descriptor and the link say 'levels', there are colour words, and back to the gradient neither says anything. Times to rest at the opening view, on that run: 367 ms for the gradient, 716 ms for the levels colour.
+- Nothing pins the levels colour's words in the page. Node's oracle is what holds them.

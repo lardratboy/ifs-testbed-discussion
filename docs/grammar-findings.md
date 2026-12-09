@@ -482,3 +482,41 @@ A copy's term fades in as it grows. It counts for nothing at 2^2 cells of the sa
 18. **Build it?** Options: (a) `gamut` as the grammar colour's default; (b) `gamut` as a second grammar colour, chosen in the colour menu or the link, with `fixed` still the default; (c) a choice per world, `hue` for the turned worlds (frame10, the frame, the thread) and `gamut` for the flakes; (d) keep the current colour, which is fine to D ≈ 24 and flat past it. Building any of (a)–(c) means a descriptor field that files carry (so `grammarDesc` checks it), the search in grammar-core with its own oracle in the test, and measuring a deep world's refill in the page, where the colour costs 6–25× what it does now. *My recommendation: (b). The pop is the unknown, it's only seen by flying, and as an option it costs nothing for anyone who doesn't pick it.*
 
 19. **The flakes' current colour.** The current colour's first-box choice gives a flake voxel the frame of a copy it isn't in (the seam in grammar-log §9). The search fixes that, at 10× the cost a sample, for the two flakes only. Options: (a) leave it, since it only shows as that seam; (b) put the search in `grammarColour` too. That changes the flakes' colour words, so the test's oracle for `grammarColour` (a scan of the rules in order) changes with it, and a saved flake reopens in different colours. *My recommendation: (a), unless (18) builds the search anyway. Then (b) costs one line.*
+
+*Answered in the conversation, 2026-12-08: Q18 (b), build `gamut` as an opt-in colour; Q19 (a) with it, the flakes' current colour stays as it is.*
+
+## 13.3 Q18 (b), built: the colour at every level, opt-in
+
+*2026-12-08. You chose (b) after asking whether the cost would reach worlds that don't use it. It doesn't: the descriptor picks one field when a world opens, and the chunk workers only ever run that one. The build is in grammar-log §14.*
+
+- **Choosing it.** A grammar world has a panel in the viewer, "colour: one gradient over the root's 4³ cells", or "a gamut at every level". The link carries it as `?grammarcolour=levels`. Switching rebuilds the world in milliseconds and keeps the eye. Every chunk is coloured again, so the cost shows straight away.
+- **In a file.** The descriptor carries `look: 'levels'`. The default look is left out, so a world in today's colour writes exactly the bytes it did before. A page from before this change reads a `levels` file as "colour changed" and draws the gradient.
+- **The colour** is the sketch's `gamut` (A = 0.5, fading in from 2^2 to 2^10 cells), with the depth-first search for the copies. In grammar-core it runs without allocating per sample.
+- **Tested.** Node holds the field to an oracle of its own on six worlds, with six mutants. The browser switches the D = 38 frame through the panel and back.
+
+**What changes a decision: on flakecube it's a minute a stop.** `node experiments/grammar-deep.mjs --D=38` and again with `--colour=levels`: the same dive and the same four stops, headless Chrome on the M2 Max's GPU, four chunk workers. "Fill" is the time from the stop until the cut is resident:
+
+| world (D = 38) | | fill: opening view | 2^35 | 2^16 | 2^8 | 2^4 | samples not resident while flying |
+|---|---|---:|---:|---:|---:|---:|---:|
+| frame10 | gradient | 0.2 s | 0.7 s | 0.05 s | 0 | 0 | 43% |
+| frame10 | levels | 0.5 s | 4.9 s | 1.7 s | 1.6 s | 0 | 88% |
+| flakecube | gradient | 0.2 s | 5.5 s | 0.16 s | 0.1 s | 0 | 76% |
+| flakecube | levels | 0.8 s | 47 s | 62 s | 51 s | 12 s | 98% |
+
+Frame times while flying didn't change: drawing doesn't depend on the colour, because the colour is made with the chunk. What changed is how long chunks take to arrive. On frame10 that's a few seconds a stop, which is fine for an option. On flakecube it's most of a minute, because the search for the right copy among overlapping boxes backtracks a long way: a point is often in a copy's box but outside its octahedron, and that only shows many levels down.
+
+![frame10 at D = 38 in the colour at every level](images/grammar-deep-frame10-d38-levels.png)
+
+*frame10 at D = 38 in the colour at every level, the same four stops as §12.1: from 2^35 voxels, 2^16, 2^8, 2^4. Compare `grammar-deep-frame10-d38.png`, which is one green from the second stop on.*
+
+![flakecube at D = 38 in the colour at every level](images/grammar-deep-flakecube-d38-levels.png)
+
+*flakecube the same way.*
+
+**The far view speckles.** At the opening view (the first picture of each), cells far off are smaller than a pixel, and the colour now changes from cell to cell, so the screen samples a speckle. The gradient changes too slowly to show this. Close up and in the middle distance it reads as the sketch did. At the voxels (the last picture) it calms down again, because there are no copies smaller than the voxels to add colour.
+
+## 13.4 Questions
+
+20. **flakecube's minute.** Options: (a) accept it, since it's opt-in; (b) prune the search by the copy's real outline: a flake copy's voxels lie inside its octahedron, so a point outside it can be skipped at once rather than many levels down. That changes which copy colours a point (the copy that holds it, not the first chain of boxes), so the flakes' colour changes a little, and the oracle with it. The catalogue would declare each flake's outline, and a test would check every voxel lies inside it. (c) leave the flakes out of this colour. *My recommendation: (b). It's the copy that actually drew the voxel, which the plan wanted in the first place, and it should bring flakecube near frame10's few seconds. Measured first.*
+
+21. **The far speckle.** Options: (a) leave it; (b) start the fade later, at copies 2^4 cells across instead of 2^2, so the finest colour is 4× coarser than now (less speckle, slightly less variation up close); (c) fade by distance on screen as well as by level. That needs the page, not the field, and every chunk would have to know how far away it's drawn, so it breaks "a chunk's bytes are a function of its node and lod". *My recommendation: try (b) in the sketch's pictures and in flight, and keep whichever you like. It's one constant.*

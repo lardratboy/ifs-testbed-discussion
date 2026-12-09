@@ -55,6 +55,7 @@
   #kitInfo{ color:#4e4e5e; white-space:pre-wrap; }
   #kitInfo .warn{ color:#d08a5a; }
   #mathCtl{ border-left:2px solid rgba(255,255,255,.08); padding-left:8px; margin:4px 0; }
+  #grammarCtl{ border-left:2px solid rgba(255,255,255,.08); padding-left:8px; margin:4px 0; }
   #mathInfo{ color:#4e4e5e; white-space:pre-wrap; max-width:320px; }
   /* The build toast (docs/lattice3d-plan.md): what is being built, and how
      far along, while the old world keeps drawing. */
@@ -188,6 +189,10 @@
     <label>sizes <select id="mathSizes"><option value="32,128">32 to 128</option><option value="32,64">32 to 64</option><option value="64,128">64 to 128</option><option value="128,128">all 128</option></select></label>
     <div id="mathInfo"></div>
   </div>
+  <div id="grammarCtl" hidden>
+    <label>colour <select id="grammarLook"><option value="fixed">one gradient over the root's 4³ cells</option><option value="levels">a gamut at every level</option></select></label>
+    <div id="grammarInfo"></div>
+  </div>
   <div id="clayCtl" hidden>
     <label>lump <select id="clayLump"></select></label>
     <label>shape <select id="clayShape"><option value="ball">a ball</option><option value="block">a block</option></select></label>
@@ -266,6 +271,7 @@ drop .vdag files anywhere to open them</pre></section>
 ?world=city:&lt;seed&gt;&amp;depth=9..13
 ?world=math:&lt;seed&gt;&amp;depth=9..12&amp;math=repeat,rMin,rMax   (repeat 1, 2 or 4)
 ?world=grammar:flake|flakecube|frame|frame10|sponge56|twist&amp;depth=8..38   (even D but the flake's to 20; flying only past 30)
+?grammarcolour=levels   a grammar's colour at every level (the gamut, varied however deep)
 ?world=universe:&lt;seed&gt;   kits, cities and the scatter on one plane   ?tint=0 no tint far off
 ?hud=1 opens with the panels   ?wire=1 with the wireframe   ?walk=1 walking
 ?quiet draws once converged   ?selftest runs streamSelftest()
@@ -1576,6 +1582,10 @@ state.dungeon = (() => {
   try { return params.has('dungeon') ? dungeonFromParam(params.get('dungeon'), seed) : dungeonDesc({ seed }); }
   catch (e){ console.warn('?dungeon refused:', e.message); return dungeonDesc({ seed }); }
 })();
+/* A grammar's colour (findings Q18 (b), 2026-12-08): the gradient by default, or
+   ?grammarcolour=levels, the gamut at every level, which stays varied however deep
+   you go and costs 6 to 25× more a colour sample (grammar-core's LEVELS). */
+state.grammarLook = params.get('grammarcolour') === 'levels' ? 'levels' : 'fixed';
 /* The math world (docs/math-world.md): the seed is the world id's and the depth the
    depth menu's, as the scatter's; ?math=repeat,rMin,rMax holds the rest. */
 state.math = (() => {
@@ -1861,6 +1871,8 @@ function fillDepth(){
   $('dungeonCtl').hidden = !isDungeon(state.world);
   $('cityCtl').hidden = !isCity(state.world);
   $('mathCtl').hidden = !isMath(state.world);
+  $('grammarCtl').hidden = !isGrammar(state.world);
+  if (isGrammar(state.world)) fillGrammar();
   // The world tool is every named world's with a real store (takesWorlds), and clay's,
   // which has blocks too (onelog-plan Q1).
   $('editL').hidden = !isClay(state.world) && !takesWorlds(state.world);
@@ -1910,6 +1922,22 @@ function showMath(){
   $('mathInfo').textContent = i ? `${i.objects.toLocaleString()} objects of ${i.shapes} shapes (of ${MATH_SHAPES.length}), R ${i.rLo} to ${i.rHi}: ` +
     MATH_FAMILIES.map((f, k) => i.byFamily[k] ? `${i.byFamily[k]} ${f}` : null).filter(Boolean).join(', ') +
     `\n${b.blocks.toLocaleString()} blocks, ${W.nodes.toLocaleString()} nodes, ${b.threads ? `${b.threads} threads` : 'main thread'}${b.reused ? ', the last build recoloured' : ''}` : '';
+}
+/* ---- a grammar's panel: its colour (findings Q18 (b)) ---------------------------
+   A new look rebuilds the world (milliseconds) and keeps the eye. Every chunk is
+   coloured again, so the levels look shows its cost at once. */
+function fillGrammar(){
+  $('grammarLook').value = state.grammarLook;
+  $('grammarInfo').textContent = state.grammarLook === 'levels'
+    ? 'varied at every scale; it changes with the lod, and costs 6 to 25× more to colour a chunk'
+    : 'one gradient: from about 16 levels in, all one colour';
+}
+function bindGrammar(){
+  $('grammarLook').addEventListener('change', () => {
+    state.grammarLook = $('grammarLook').value === 'levels' ? 'levels' : 'fixed';
+    fillGrammar();
+    loadWorld('keep').catch(e => console.error('grammar build failed', e));
+  });
 }
 function bindMath(){
   const go = over => { state.math = mathDesc({ ...state.math, ...over }); fillMath(); loadWorld('keep').catch(e => console.error('math build failed', e)); };
@@ -2157,7 +2185,8 @@ function sourceOf(){
   return { world: state.world, depth: isLattice(state.world) || isKit(state.world) || isClay(state.world) || isDungeon(state.world) || isUniverse(state.world) || isEndless(state.world) ? null : state.depth,
            lattice: isLattice(state.world) ? latticeParam(state.lattice) : null, kit: isKit(state.world) ? kitParam(state.kit) : null,
            clay: isClay(state.world) ? clayParam(state.clay) : null, dungeon: isDungeon(state.world) ? dungeonParam(state.dungeon) : null,
-           math: isMath(state.world) ? mathParam(state.math) : null };
+           math: isMath(state.world) ? mathParam(state.math) : null,
+           grammarcolour: isGrammar(state.world) && state.grammarLook !== 'fixed' ? state.grammarLook : null };
 }
 const colourNote = status => ({
   same: 'colour as written',
@@ -2380,6 +2409,7 @@ function goToSource(src){
     if (src.kit) state.kit = kitFromParam(src.kit, seedOf(id));
     if (src.clay) state.clay = clayFromParam(src.clay);
     if (src.dungeon) state.dungeon = dungeonFromParam(src.dungeon, seedOf(id));
+    if (isGrammar(id)) state.grammarLook = src.grammarcolour === 'levels' ? 'levels' : 'fixed';
   } catch { /* a link that no longer parses: the current controls stand */ }
 }
 function removeFromShelf(){
@@ -2818,7 +2848,7 @@ async function buildWorld(signal, gen){
     root = b.root; D = state.depth;
     grammar = { name: g.name, situations: b.situations, ms: performance.now() - t0 };
     label = `grammar: ${GRAMMAR_WORLDS.find(w => w.name === g.name).label}`;
-    colour = grammarDesc({ name: g.name, D });
+    colour = grammarDesc({ name: g.name, D, look: state.grammarLook });
     shaped = true;
   } else if (isRow(state.world)){
     const row = ROWS[+state.world.slice(4)], a = automatonOf(CORE, row.cfgFor(state.depth));
@@ -4689,7 +4719,7 @@ function saveView(){
   const q = new URLSearchParams(location.search);
   // A shelf world's link is what it was built from: a link can't hold the file.
   const src = sourceOf();
-  for (const [k, v] of [['world', src?.world], ['depth', src?.depth], ['lattice', src?.lattice], ['kit', src?.kit], ['clay', src?.clay], ['dungeon', src?.dungeon], ['math', src?.math]])
+  for (const [k, v] of [['world', src?.world], ['depth', src?.depth], ['lattice', src?.lattice], ['kit', src?.kit], ['clay', src?.clay], ['dungeon', src?.dungeon], ['math', src?.math], ['grammarcolour', src?.grammarcolour]])
     if (v == null) q.delete(k); else q.set(k, v);
   // The endless lattice's eye is in its window's coordinates: a link holds it absolute (step 5).
   q.set('eye', absoluteEye().map(v => Math.round(v)).join(','));
@@ -4737,7 +4767,7 @@ function bindControls(){
     pickWorld(id);
   });
   bindRowPicker();
-  bindLattice(); bindKit(); bindClay(); bindDungeon(); bindMath(); bindSeed(); bindFiles();
+  bindLattice(); bindKit(); bindClay(); bindDungeon(); bindMath(); bindGrammar(); bindSeed(); bindFiles();
   $('editToggle').addEventListener('click', e => { e.currentTarget.blur(); setEditMode(!edit.on); });
   $('placeWorld').addEventListener('change', e => { setEntry(e.currentTarget.value); e.currentTarget.blur(); });
   $('depth').addEventListener('change', () => {
@@ -6069,14 +6099,33 @@ window.streamSelftest = async function streamSelftest(opts = {}){
     // 12. Deep (findings Q16 (b), 2026-12-08): the twisting frame at D = 38 from the
     // menu, the deepest it offers, drawn to rest from its opening view with every
     // frame held to the invariants; B and C refused, each saying why.
+    const savedLook = state.grammarLook;
+    state.grammarLook = 'fixed';
     state.world = 'grammar:frame10'; state.depth = 38; fillWorlds(); fillDepth();
+    let t1 = performance.now();
     await loadWorld(true);
     await run('switch to grammar:frame10 at D = 38', { until: isConverged });
     const deep = report.grammar.deep = look();
+    deep.ms = Math.round(performance.now() - t1);
     deep.label = $('depth').selectedOptions[0]?.textContent ?? null;
     deep.edit = setEditMode(true) === true; deep.why = W.noEdit;
     setWalk(true); deep.walk = walk.on; deep.walkNote = walk.note; setWalk(false);
-    deep.top = W.top; }
+    deep.top = W.top;
+    // 13. The colour at every level (findings Q18 (b)): picked in the grammar's panel,
+    // the same world rebuilt with the eye kept, the look in the descriptor and the
+    // link, and the time to rest beside the gradient's (each colour word costs more).
+    const eye = cam.eye.slice(), root = W.root, built = W;
+    $('grammarLook').value = 'levels'; $('grammarLook').dispatchEvent(new Event('change'));
+    t1 = performance.now();
+    await run('the twisting frame at D = 38 in the levels colour', { until: () => W !== built && W.colour?.look === 'levels' && isConverged(), max: 6000 });
+    const lv = report.grammar.levels = { ...look(), ms: Math.round(performance.now() - t1), look: W.colour?.look ?? null, link: new URLSearchParams(location.search).get('grammarcolour'),
+                                         panel: !$('grammarCtl').hidden, info: $('grammarInfo').textContent, sameRoot: W.root === root, eyeKept: eye.every((v, a) => v === cam.eye[a]) };
+    // And back: the gradient's descriptor has no look, and the link loses it.
+    $('grammarLook').value = 'fixed'; $('grammarLook').dispatchEvent(new Event('change'));
+    const levelsW = W;
+    await run('the twisting frame back to the gradient', { until: () => W !== levelsW && isConverged(), max: 6000 });
+    lv.back = { colour: W.colour, link: new URLSearchParams(location.search).get('grammarcolour') };
+    state.grammarLook = savedLook; }
   report.glError = gl.getError();
   report.mode = pool.mode; report.completed = pool.completed; report.discarded = streamer.S.stats.discarded;
   report.gpu = { ...gpu };
