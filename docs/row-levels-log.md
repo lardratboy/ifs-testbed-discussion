@@ -4,7 +4,7 @@
 
 **What changed a decision: the rows needed a different term from the grammar's, and the first build cost too much.** The grammar's levels colour gives each axis its own channel, R from the point's place along x, G along y and B along z. A dense row's flat faces showed that as a plaid of stripes, because every term depended on one coordinate (row 100, 80% full, §2). On the grammar it never shows, because its worlds are porous and its copies turn. So each channel now takes the point's place along a diagonal, (5, 3, 2) as the old gradient runs, and the diagonal turns at every radix-4 level. Each copy then reads as a tile with its own sloped ramp. The first build also made chunk jobs on a row about 2.5× as long as the gradient did (§3). With a multiply in place of a divide, and each level's weights in a table made once a field, the arithmetic and the colours are the same, at 0.16–0.17 µs a sample against the gradient's 0.14. A row's chunk jobs now take 5–14% longer than in the gradient.
 
-**What's built.** `colours.js` has `rowLevels(D)`, chosen by `{ kind: 'row', D, look: 'levels' }`. The default look leaves `look` out, so a gradient row's descriptor, words and file print are what they were, and three samples are pinned to main's values. A row is a radix-4 automaton with no turns, so its copies at level k are the aligned 4^k blocks. The point's own digits name them, and there is no search; the grammar's takes 3–10 µs a sample. The fade and the gamut are the grammar's, from the same `LEVELS`: from 2^4 to 2^12 cells of the sample's level, amplitude 0.5. The stream viewer has a row panel, `#rowCtl`, with the gradient or the levels look. It's `?rowcolour=levels` in a link, kept from row to row, and a change rebuilds the world with the eye kept. Zoomed in to a box of side 2^10, the gradient's spread of colour is 8–15, almost one hue. The levels look's is 40–107 at every zoom. The pop when a cell changes lod has a mean of 21–47, about the grammar's 30–36. Three questions for you are in §5.
+**What's built.** `colours.js` has `rowLevels(D)`, chosen by `{ kind: 'row', D, look: 'levels' }`. The default look leaves `look` out, so a gradient row's descriptor, words and file print are what they were, and three samples are pinned to main's values. A row is a radix-4 automaton with no turns, so its copies at level k are the aligned 4^k blocks. The point's own digits name them, and there is no search; the grammar's takes 3–10 µs a sample. The fade and the gamut are the grammar's, from the same `LEVELS`: from 2^4 to 2^12 cells of the sample's level, amplitude 0.5. The stream viewer has a row panel, `#rowCtl`, with the gradient or the levels look. It's `?rowcolour=levels` in a link, kept from row to row, and a change rebuilds the world with the eye kept. Zoomed in to a box of side 2^10, the gradient's spread of colour is 8–15, almost one hue. The levels look's is 40–107 at every zoom. The pop when a cell changes lod has a mean of 21–47, about the grammar's 30–36. Your answers to the three questions in §5 (2026-12-08): keep it opt-in, no sol-v4 shader yet, accept the pop. Nothing more is built.
 
 ## 1. What a row's copies are
 
@@ -68,21 +68,29 @@ A row's job is mostly colour either way: `cellAttr`'s walk, not the field, is mo
 
 ## 5. Questions
 
+**Answered 2026-12-08** ("go with your recommendations on R1, R2 and R3"): R1 (a), the rows open in the gradient and levels stays opt-in; R2 (b), sol-v4's shader not yet; R3 (a), the pop is accepted. Nothing to build.
+
 - **R1. Which look do the rows open in?**
   - (a) The gradient, with levels opt-in, as built and as the grammar does.
   - (b) Levels by default.
-
   I recommend (a) until you've flown it. If you like it, (b) is the page's default and the selftest's expectations, a small change.
+
+[BPT: (a) keep it opt-in for now ]
+
 - **R2. sol-v4 (step 2)?** There the colour is a fragment shader, `colorize(W)`. The same sum over L levels fits in GLSL, with the fade taken from the pixel's footprint since sol-v4 has no lods. Nothing in it has a CPU twin.
   - (a) Build it, opt-in (a key, as the testbed's other modes are).
   - (b) Not yet.
-
   I recommend (b) until R1 is answered: if the look doesn't earn the default in the viewer, it won't in the testbed either.
+
+[BPT: (b) not yet ]
+
 - **R3. The pop on dense rows.** It's the grammar's size, but a dense row's flat face shows it over a large area.
   - (a) Accept it.
   - (b) Lengthen the ramp for rows, 2^4 to 2^14, so each copy arrives over ten levels instead of eight and the pop falls (measured first).
 
   I recommend (a), judged in flight.
+
+[BPT: (a) yup, accept it ]
 
 ## 6. Tests
 
