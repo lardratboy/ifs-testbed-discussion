@@ -593,4 +593,10 @@ So in the page the fade takes about 40% off and the outline about 12% more. Why 
 
 22. **flakecube's half minute.** Options: (a) accept it, since it's opt-in and frame10's stops are now under a second past the first; (b) share the work across a chunk's samples. A chunk's samples all lie in one box, and at a deep stop most of a sample's 33 copies are bigger than the chunk. If the copies tried before the chosen one can't hold any point of the box, and the chosen one holds all of it, every sample in the chunk takes the same copy there, and the search can start below it. If a sample's search fails from there, it starts again from the root, so the colour doesn't change by a bit and the oracle stays as it is. I'd expect several times faster at the near stops and less from far off. It's a design of its own: sketch it in Node first, against the oracle. (c) change what the flakes' colour means to something cheaper, such as no backtracking (the first copy whose outline could hold the cell), which changes the colour and the oracle again. *My recommendation: (a) for now. (b) if you want flakecube in this colour often, since it keeps the colour as it is.*
 
+[BPT: agreed (a) for now ]
+
 23. **The fade.** Built as 2^4 to 2^12, the same colour 4× coarser. The far view still speckles, in larger grains. Options: (a) keep it; (b) 2^4 to 2^10 as Q21 was written (more pop, a little more grain); (c) coarser again, 2^6 to 2^14 (calmer far off, less colour up close). *My recommendation: (a), but it's for flying, not tables: `?world=grammar:frame10&depth=38&grammarcolour=levels`.*
+
+[BPT: agree (a) ]
+
+*Answered 2026-12-08: Q22 (a), flakecube's half minute is accepted, since the colour is opt-in; nothing shares a chunk's copies. Q23 (a), the fade stays 2^4 to 2^12. Nothing changed in the code.*
