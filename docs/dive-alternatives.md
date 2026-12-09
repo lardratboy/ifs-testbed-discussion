@@ -100,5 +100,13 @@ What could go: the page's dive (the re-root, the hold, `?dive=`, the fog scaling
 ## 5. Questions
 
 1. **Which alternative?** *My recommendation: 1, measured first, as you lean; 2 only if a deep D can't go deep enough; 3 is a new engine; 4 gives up the point.*
+
+[BPT: my thoughts are that we try 1 if it has any problems we just cut our losses and keep to our D=20 limits which I am more than happy with ]
+
 2. **Step 4's page code.** (a) Remove the dive from the page, keeping the Node findings, `flakecube`, the experiments and the docs; (b) keep it off by default behind `?dive=on`; (c) keep it as it is. *My recommendation: (a) once alternative 1's measurement is in. Until then (b), since a comparison costs nothing.*
+
+[BPT: (a) seems the safest to prevent breaking unrelated things ]
+
 3. **Step 4's branch.** Merge it as the record of the experiment (findings and log), with the page's dive off by default; or hold it until the deep-D measurement and merge both together. *My recommendation: hold it, and merge once with whatever the measurement decides, so main never carries a dive you found worse than none.*
+
+[BPT: let's go with your recommendation ]
