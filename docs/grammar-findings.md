@@ -422,4 +422,8 @@ The prediction in dive-alternatives.md §3 was "the first hard break at D = 38".
 
 16. **What to do with the deep D.** It works to D = 38 by link. Options: (a) put it in the menu to D = 30, where editing and walking still work (`query` holds to 31), with D = 38 by link; (b) to 38 in the menu, with editing and walking refused past 31 (a `W.noEdit` reason, its case in `toolSelftest`); (c) fix `query`'s shifts (it's dag-core's oracle query, read by the walker and the tools) and offer 38 for everything; (d) keep the menu at 20 and the deep D a link for experiments, as now. *My recommendation: (b). It's the experience you were after (the dive, without a swap) at the cost of one refusal, and (c) can follow if you want to build or walk that deep. Any of (a)–(c) needs a browser test opening a deep world (streamSelftest), which isn't written yet.*
 
+[BPT: (b) there is no reason on these to walk or edit, they are exteme examples ]
+
 17. **The colour at depth.** 16 levels in, the world is one gradient whatever D is. Deep worlds make that the common case. Findings Q13 (c), a colour that varies at every level, is the candidate. *My recommendation: a Node sketch of it next, if (16) keeps the deep D.*
+
+[BPT: let's go with your recommendation ]
