@@ -44,7 +44,20 @@
      - µs a sample: the field alone, at the deepest zoom's sample points
        (level 0, the longest descent).
    The pictures are docs/images/grammar-colour-<world>-d<D>.png: a row a
-   field (fixed, hue, gamut), the six zooms left to right. */
+   field (fixed, hue, gamut), the six zooms left to right.
+
+   --page (findings Q20 (b) and Q21 (b), §13.5): the rows are instead the
+   fixed colour, this sketch's `gamut` (the box-only search, faded from 2^2:
+   what the page built for Q18), and grammar-core's own 'levels' field (the
+   octahedral outline) with its fade from 2^2 to 2^10, from 2^4 to 2^10 and
+   from 2^4 to 2^12, the page's since Q21 (LEVELS set before the field is
+   made, which reads it once). The pictures are then grammar-colour-<world>-d<D>-page.png. Two
+   more tables: the grain, each drawn cell against its drawn neighbour to the
+   right (RGB distance, mean): the speckle Q21 is about, which spread can't
+   tell from a broad gradient; and the field's time a sample over every
+   sample the six pictures took (cellAttr's, so coarse cells' children too,
+   whose centres can be in air), mean and worst. The µs column above times
+   solid voxels only, where a chain always exists. */
 import { writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,7 +72,7 @@ const args = process.argv.slice(2), arg = k => { const a = args.find(s => s.star
 const ONLY = arg('only') ? arg('only').split(',') : ['frame10', 'flakecube'];
 const DS = arg('D') ? arg('D').split(',').map(Number) : [38];
 const A = arg('A') ? +arg('A') : 0.5, W0 = arg('W0') ? +arg('W0') : 2, W1 = arg('W1') ? +arg('W1') : 10;
-const N = 256, LOG_N = 8, PICS = !args.includes('--nopng');
+const N = 256, LOG_N = 8, PICS = !args.includes('--nopng'), PAGE = args.includes('--page');
 
 /* ---- the candidate field ------------------------------------------------------
    grammarColour's descent (the first copy whose box holds the point, by the
@@ -151,7 +164,7 @@ function solidAt(st, root, D, seed = 7){
 function panel(world, field, P, s){
   const { store, root, D, counts } = world, k = s - LOG_N, cs = 2 ** k, B = 2 ** s;
   const corner = P.map(p => Math.min(2 ** D - B, Math.max(0, Math.floor((p - B / 2) / cs) * cs)));
-  const [bx, by, bz] = corner, rgb = new Uint8Array(N * N * 3), drawn = new Uint8Array(N * N), cells = [];
+  const [bx, by, bz] = corner, rgb = new Uint8Array(N * N * 3), drawn = new Uint8Array(N * N), cells = [], plain = new Array(N * N).fill(null);
   const colourOf = (id, l, x, y, z) => attrRGB(cellAttr(store, counts, field, id, l, 1, x, y, z)).map(c => c * 255 / 63);
   const visit = (id, l, x, y, z) => {
     if (id === EMPTY) return;
@@ -162,6 +175,7 @@ function panel(world, field, P, s){
       if (drawn[i]) return;
       drawn[i] = 1;
       const c = colourOf(id, l, x, y, z), shade = 1 - 0.55 * (by + B - (y + cs)) / B;
+      plain[i] = c;
       for (let a = 0; a < 3; a++) rgb[3 * i + a] = Math.round(c[a] * shade);
       cells.push({ id, x, y, z, c });
       return;
@@ -196,7 +210,13 @@ function panel(world, field, P, s){
     pops.push(Math.hypot(e.c[0] - mean[0] / n, e.c[1] - mean[1] / n, e.c[2] - mean[2] / n));
   }
   pops.sort((a, b) => a - b);
-  return { rgb, cells, spread, popMean: pops.length ? pops.reduce((a, b) => a + b, 0) / pops.length : null, pop99: pops.length ? pops[Math.floor(0.99 * (pops.length - 1))] : null, corner };
+  // Grain: a drawn cell against its drawn neighbour to the right, unshaded.
+  let grain = 0, pairs = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x + 1 < N; x++){
+    const a = plain[y * N + x], b = plain[y * N + x + 1];
+    if (a && b){ grain += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); pairs++; }
+  }
+  return { rgb, cells, spread, grain: pairs ? grain / pairs : null, popMean: pops.length ? pops.reduce((a, b) => a + b, 0) / pops.length : null, pop99: pops.length ? pops[Math.floor(0.99 * (pops.length - 1))] : null, corner };
 }
 
 const fmt = v => v === null ? '–' : v.toFixed(1);
@@ -204,7 +224,20 @@ console.log(`A = ${A} (each level's amplitude), faded in from copies 2^${W0} cel
 for (const name of ONLY) for (const D of DS){
   const store = createStore(), b = G.buildGrammar(store, G.grammarByName(name), D), counts = createCounts(store);
   const world = { store, root: b.root, D, counts }, P = solidAt(store, b.root, D);
-  const fields = {
+  const levels = (from, full) => {
+    const was = [G.LEVELS.FROM, G.LEVELS.FULL];
+    G.LEVELS.FROM = from; G.LEVELS.FULL = full;
+    const f = G.grammarColour(G.grammarDesc({ name, D, look: 'levels' }), rgb8);
+    [G.LEVELS.FROM, G.LEVELS.FULL] = was;
+    return f;
+  };
+  const fields = PAGE ? {
+    fixed: G.grammarColour({ name, D }, rgb8),
+    'gamut (boxes, from 2^2)': levelColour(name, D, 'gamut', { w0: 2 }),
+    'levels (outline, 2^2 to 2^10)': levels(2, 10),
+    'levels (outline, 2^4 to 2^10)': levels(4, 10),
+    'levels (outline, 2^4 to 2^12)': levels(4, 12),
+  } : {
     fixed: G.grammarColour({ name, D }, rgb8),
     hue: levelColour(name, D, 'hue'),
     gamut: levelColour(name, D, 'gamut'),
@@ -217,12 +250,17 @@ for (const name of ONLY) for (const D of DS){
   console.log(`| field | ${zooms.map(s => `2^${s}`).join(' | ')} | µs a sample |`);
   console.log(`|---|${zooms.map(() => '---:').join('|')}|---:|`);
   let row = 0;
-  for (const [fname, field] of Object.entries(fields)){
-    const out = [];
+  const grains = [], times = [];
+  for (const [fname, raw] of Object.entries(fields)){
+    // Every sample timed, for the mean and the worst (performance.now adds ~0.05 µs).
+    let spent = 0, calls = 0, worst = 0;
+    const field = PAGE ? (x, y, z, l) => { const t = performance.now(), r = raw(x, y, z, l), dt = performance.now() - t; spent += dt; calls++; if (dt > worst) worst = dt; return r; } : raw;
+    const out = [], gr = [];
     let last = null;
     for (const [zi, s] of zooms.entries()){
       const p = panel(world, field, P, s);
       out.push(`${fmt(p.spread)} / ${fmt(p.popMean)}, ${fmt(p.pop99)}`);
+      gr.push(fmt(p.grain));
       for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) for (let a = 0; a < 3; a++)
         strip[3 * ((row * N + y) * stripW + zi * N + x) + a] = p.rgb[3 * (y * N + x) + a];
       last = p;
@@ -231,12 +269,17 @@ for (const name of ONLY) for (const D of DS){
     const pts = last.cells.map(e => [e.x + 0.5, e.y + 0.5, e.z + 0.5]);
     let sink = 0;
     const t0 = performance.now();
-    for (let r = 0; r < 5; r++) for (const [x, y, z] of pts) sink ^= field(x, y, z, 0);
+    if (PAGE){ grains.push(`| ${fname} | ${gr.join(' | ')} |`); times.push(`| ${fname} | ${calls.toLocaleString()} | ${(1000 * spent / calls).toFixed(2)} | ${(1000 * worst).toFixed(0)} |`); }
+    for (let r = 0; r < 5; r++) for (const [x, y, z] of pts) sink ^= raw(x, y, z, 0);
     const us = 1000 * (performance.now() - t0) / (5 * pts.length);
     console.log(`| ${fname} | ${out.join(' | ')} | ${us.toFixed(2)}${sink === 0.5 ? '' : ''} |`);
     row++;
   }
   console.log('\n(each zoom: spread / pop mean, pop 99th percentile; RGB distance, 0–255 an axis)\n');
-  const file = join(ROOT, 'docs', 'images', `grammar-colour-${name}-d${D}.png`);
+  if (PAGE){
+    console.log(`| grain | ${zooms.map(s => `2^${s}`).join(' | ')} |\n|---|${zooms.map(() => '---:').join('|')}|\n${grains.join('\n')}\n`);
+    console.log(`| every sample the pictures took | samples | µs, mean | µs, worst |\n|---|---:|---:|---:|\n${times.join('\n')}\n`);
+  }
+  const file = join(ROOT, 'docs', 'images', `grammar-colour-${name}-d${D}${PAGE ? '-page' : ''}.png`);
   if (PICS){ writeFileSync(file, encodePng(stripW, N * row, strip)); console.log(`wrote ${file}\n`); }
 }

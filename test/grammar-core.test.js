@@ -105,16 +105,28 @@ function colourScan(M, name, D, c, x, y, z){
 /* The colour at every level's oracle (look 'levels', findings §13 and Q18 (b)):
    its own constants, the copies found by a recursive scan of the rules in order
    with a box test at every level (no table, no shared slots): the first chain
-   whose boxes all hold the point down to the stop (the sample's level + 2), else
-   the first boxes as far as they go; then each copy's term, faded in from 2^2
-   cells of the sample's level to 2^10, summed root down, and each channel the
-   gamut of its sum through a triangle wave. */
-const LEVELS = { A: 0.5, FROM: 2, FULL: 10, LIFT: 40, SPAN: 215, PHASE: [0.25, 0.38, 0.51] };
+   whose copies could all hold the point down to the stop (the sample's level + 4,
+   findings Q21 (b)), else the first boxes as far as they go; then each copy's
+   term, faded in from 2^4 cells of the sample's level to 2^12, summed root down,
+   and each channel the gamut of its sum through a triangle wave. "Could hold":
+   in the box, and for the flakes (findings Q20 (b)) some voxel of the sample's
+   cell within the copy's octahedron, by OUTLINE below (its own numbers, which
+   the containment test holds the catalogue's to), every voxel centre tried. */
+const LEVELS = { A: 0.5, FROM: 4, FULL: 12, LIFT: 40, SPAN: 215, PHASE: [0.25, 0.38, 0.51] };
+const OUTLINE = { flake: -1, flakecube: 1 };
 function levelsScan(M, name, D, level, x, y, z){
   const V = M.validate(M.grammarByName(name)), stop = level + LEVELS.FROM;
   const box = (q, n, r) => M.childCentre(V, r, n).every((cc, a) => Math.abs(q[a] - cc) < 2 ** (n - r.k));
   const down = (q, n, r) => { const cc = M.childCentre(V, r, n); return applyG(q.map((v, a) => v - cc[a]), INV[r.e]); };
+  // Some voxel centre of the level-`level` cell centred on q lies in the octahedron:
+  // the nearest one to it, axis by axis, tried by brute force over the cell's 2^level.
+  const could = (n, q) => {
+    if (!(name in OUTLINE)) return true;
+    const S = 2 ** level, ok = [0, 1, 2].map(a => { let best = Infinity; for (let i = 0; i < S; i++) best = Math.min(best, Math.abs(q[a] - (S - 1) + 2 * i)); return best; });
+    return ok[0] + ok[1] + ok[2] <= 2 ** n + OUTLINE[name];
+  };
   const find = (si, n, q) => {
+    if (!could(n, q)) return null;
     const here = [[si, n, q]];
     if (n < V.E[si] || n - 1 < stop) return here;
     for (const r of V.syms[si].rules){
@@ -157,16 +169,55 @@ function levelsSuite(M, { quick = false } = {}){
   assert.deepEqual(M.grammarDesc({ name: 'flake', D: 9, look: 'levels' }), { kind: 'grammar', name: 'flake', D: 9, c: 7, look: 'levels' });
   for (const bad of [{ look: 'nope' }, { look: 5 }, { look: null }, { look: 'levels', frames: [[0, 0, 0, 0, 0, 9]] }])
     assert.throws(() => M.grammarDesc({ name: 'flake', D: 9, ...bad }), /look/, JSON.stringify(bad));
+  // The outline (findings Q20 (b)) is a claim about the voxels: every solid voxel
+  // of a world of side 2^D is within |q|₁ ≤ 2^D + b of its centre (doubled), and
+  // some voxel is at exactly that, so b is the least that holds. A copy of side 2^n
+  // is the world at D = n, so this holds each copy to its own. The rest declare none.
+  for (const g of M.GRAMMARS){
+    const V = M.validate(g);
+    assert.equal(V.syms[0].outline, OUTLINE[g.name] ?? null, `${g.name}'s outline`);
+    if (!(g.name in OUTLINE)) continue;
+    for (let D = 2; D <= (quick ? 4 : 6); D++){
+      const f = M.oracleOf(V, D), R = 2 ** D;
+      let most = -Infinity;
+      for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++)
+        if (f(x, y, z)) most = Math.max(most, Math.abs(2 * x + 1 - R) + Math.abs(2 * y + 1 - R) + Math.abs(2 * z + 1 - R));
+      assert.equal(most - R, OUTLINE[g.name], `${g.name} at D = ${D}: the voxels' reach past the octahedron`);
+    }
+  }
   // The field against the scan: overlapping boxes (both flakes), turned copies,
   // a plain grammar and the sealed sponge, at cell centres of levels 0 to 4, with
-  // the fade's whole ramp inside the world (frame10 at D = 16).
-  for (const [name, D] of [['flake', 9], ['flakecube', 10], ['frame10', 10], ['frame10', 16], ['twist', 10], ['sponge56', 8]]){
+  // the fade's whole ramp inside the world (frame10 at D = 16, level 4 + 12), and the flakes
+  // deep enough that the outline cuts chains the boxes alone would follow.
+  for (const [name, D] of [['flake', 9], ['flake', 13], ['flakecube', 10], ['flakecube', 16], ['frame10', 10], ['frame10', 16], ['twist', 10], ['sponge56', 8]]){
     const f = M.grammarColour(M.grammarDesc({ name, D, look: 'levels' }), rgb), R = 2 ** D;
     let h = 11;
     for (let i = 0; i < (quick ? 200 : 1500); i++){
       h = Math.imul(h ^ h >>> 13, 0x5bd1e995) + i | 0;
       const l = (h >>> 27) % 5, p = [h & R - 1, (h >>> 7 ^ h >>> 19) & R - 1, (h >>> 3 ^ h >>> 23) & R - 1].map(v => l ? (v >> l << l) + 2 ** (l - 1) : v + 0.5);
       assert.deepEqual(f(...p, l), levelsScan(M, name, D, l, ...p), `${name} at D = ${D}: the colour at ${p}, level ${l}`);
+    }
+  }
+  // And at solid cells, what the page asks for: a random point is mostly air, where
+  // every chain fails and the first boxes answer. A walk down non-empty children.
+  for (const [name, D] of [['flake', 13], ['flakecube', 16]]){
+    const st = createStore(), b = M.buildGrammar(st, M.validate(M.grammarByName(name)), D);
+    const f = M.grammarColour(M.grammarDesc({ name, D, look: 'levels' }), rgb);
+    let h = 5;
+    for (let i = 0; i < (quick ? 60 : 400); i++){
+      h = Math.imul(h ^ h >>> 13, 0x5bd1e995) + i | 0;
+      const l = (h >>> 27) % 5, v = [0, 0, 0];
+      let id = b.root;
+      for (let k = D - 1; k >= l; k--){
+        const opts = [];
+        for (let o = 0; o < 8; o++) if (id === FULL || st.child(id, o) !== EMPTY) opts.push(o);
+        h = Math.imul(h ^ h >>> 15, 0x2c1b3c6d) + 0x297a2d39 | 0;
+        const o = opts[(h >>> 0) % opts.length];
+        v[0] += (o & 1) * 2 ** k; v[1] += (o >> 1 & 1) * 2 ** k; v[2] += (o >> 2) * 2 ** k;
+        if (id !== FULL) id = st.child(id, o);
+      }
+      const p = v.map(c => c + 2 ** l / 2);
+      assert.deepEqual(f(...p, l), levelsScan(M, name, D, l, ...p), `${name} at D = ${D}: the colour at solid cell ${p}, level ${l}`);
     }
   }
 }
@@ -623,11 +674,20 @@ const MUTANTS = [
   ['colour frame unturned', 'if (f[1]){ const w', 'if (false){ const w'],
   ['box not centred', 'Math.round((v - h) / h) * h', 'Math.floor(v / h) * h'],
   ['out as soon as in', 'clear > DIVE_IN * 2 ** (p + 1)', 'clear > DIVE_IN * 2 ** p'],
-  ['flakecube on the core', "body: { m: 1, bits: [255, 0] }, rules: OCT6", "body: { m: 1, bits: [129, 0] }, rules: OCT6"],
+  ['flakecube on the core', "body: { m: 1, bits: [255, 0] }, outline: 1, rules: OCT6", "body: { m: 1, bits: [129, 0] }, outline: 1, rules: OCT6"],
   // The colour at every level (findings Q18 (b)).
   ['levels by first boxes', 'if (D >= stop && !chain(axiom, D)) greedy(axiom, D);', 'if (D >= stop) greedy(axiom, D);'],
   ['levels without the fade', 'f = Math.min(1, (n - stop) / (FULL - FROM));', 'f = 1;'],
   ['levels blind to the level', 'stop = level + FROM; top = 0;', 'stop = FROM; top = 0;'],
+  ['levels without the outline', 'if (OUT[si] !== null){', 'if (false){'],
+  ['the outline blind to the cell', 'reach = 2 ** level - 1;', 'reach = 0;'],
+  ['the outline a voxel loose', '> 2 ** n + OUT[si]) return false;', '> 2 ** n + OUT[si] + 2) return false;'],
+  // Not a mutant: max(0, …) for max(1, …) where a cell straddles a copy's mid-plane.
+  // A cell's centre is even and its voxels' odd, so the sum it changes is off by one
+  // from a parity the outline's odd bound never sits between: equivalent (8,000
+  // solid cells of both flakes, none changed).
+  ['flakecube\'s outline short', "outline: 1, rules: OCT6", "outline: -1, rules: OCT6"],
+  ['the flake\'s outline loose', "outline: -1, rules: OCT6", "outline: 1, rules: OCT6"],
   ['levels with copies unturned', 'g = AXIS[INV[r.e]]', 'g = AXIS[0]'],
   ['the default look written down', "return look === 'fixed' ? { kind: 'grammar', name, D, c } :", "return look === 'fixed' ? { kind: 'grammar', name, D, c, look } :"],
   ['a stray look taken', 'if (!GRAMMAR_LOOKS.includes(look)) throw', 'if (false) throw'],
@@ -652,7 +712,11 @@ function deepSuite(M, { quick = false } = {}){
   for (const name of ['frame10', 'flakecube']){
     const A = mk(name, 20), B = mk(name, 38), s = 18;
     let compared = 0;
-    for (const lod of quick ? [2] : [1, 2, 4, 8]) for (let i = 0; i < (quick ? 2 : 6); i++){
+    // Quick takes lods 1 and 8, where these six chunks hold something on both worlds
+    // (frame10's second at lod 1, flakecube's fifth at lod 8): until 2026-12-08 it took
+    // two chunks at lod 2, both empty, so the count below failed for every mutant and
+    // the mutant test caught them all whatever they did.
+    for (const lod of quick ? [1, 8] : [1, 2, 4, 8]) for (let i = 0; i < 6; i++){
       const side = 2 ** (20 - 6 - lod), c = [(i * 7 + 1) % side, (i * 5 + 2) % side, (i * 3 + 3) % side];
       const a = expandChunk(A.st, A.root, 20, { lod, cx: c[0], cy: c[1], cz: c[2] }, { lodRule: 'any', counts: A.counts, colour: A.colour, seams: true });
       const b = expandChunk(B.st, B.root, 38, { lod: lod + s, cx: c[0], cy: c[1], cz: c[2] }, { lodRule: 'any', counts: B.counts, colour: B.colour, seams: true });

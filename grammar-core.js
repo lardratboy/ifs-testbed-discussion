@@ -65,7 +65,16 @@ export const RX = 10, RY = 44, RZ = 17;
    size, a child box that leaves its parent's box, a turn outside Oh, a
    body bit outside 2^m. So everything a grammar makes stays inside the
    root, and every voxel is whole. Body bits are a dense index, x + S·y +
-   S²·z with S = 2^m (block-showroom's `occ` layout), not a radix-4 digit. */
+   S²·z with S = 2^m (block-showroom's `occ` layout), not a radix-4 digit.
+
+   A symbol may declare its `outline` (findings Q20 (b)): a whole number b
+   such that every voxel a copy of side 2^n draws has its doubled centre q
+   (relative to the copy's centre, as the oracle keeps it) within
+   |q_x| + |q_y| + |q_z| ≤ 2^n + b, the copy's octahedron. Only the colour
+   at every level reads it, to skip a copy that can't hold the point. It's a
+   claim about the voxels, so the test holds it to the oracle's, and to be
+   the least b that holds (the flake's is −1: three odd numbers never sum to
+   the even 2^n; flakecube's is +1, the 2³ cube's corners). */
 const isInt = v => Number.isInteger(v);
 export function validate(g){
   if (!g || typeof g !== 'object') throw new Error('grammar: not an object');
@@ -83,7 +92,8 @@ export function validate(g){
     if (!lo && !hi) throw new Error(`grammar ${g.name}: ${name}'s body is empty`);
     const cube = n === 64 ? lo === 0xffffffff && hi === 0xffffffff : n === 32 ? lo === 0xffffffff : lo === (2 ** n - 1);
     if (!Array.isArray(s.rules) || !s.rules.length) throw new Error(`grammar ${g.name}: ${name} has no rules`);
-    return { name, m: b.m, bits: [lo, hi], cube, rules: s.rules };
+    if (s.outline !== undefined && !isInt(s.outline)) throw new Error(`grammar ${g.name}: ${name}'s outline isn't a whole number`);
+    return { name, m: b.m, bits: [lo, hi], cube, rules: s.rules, outline: s.outline ?? null };
   });
   for (const s of syms){
     s.rules = s.rules.map((r, i) => {
@@ -314,7 +324,7 @@ export const GRAMMARS = [
     name: 'flake', axiom: 'A', grid: 2, sym: 48,
     note: 'the octahedron flake: six half-size copies at ±½ on each axis, overlapping, ending on the octahedron at 4³',
     cross: "fractal-shapes.mjs's octahedral(D − 2), same root id",
-    symbols: { A: { body: { m: 2, bits: octaBody() }, rules: OCT6.map(off => ({ sym: 'A', e: 0, off, k: 1 })) } },
+    symbols: { A: { body: { m: 2, bits: octaBody() }, outline: -1, rules: OCT6.map(off => ({ sym: 'A', e: 0, off, k: 1 })) } },
   },
   {
     /* The flake's dive body (findings Q3): the same six copies, stopping on
@@ -327,7 +337,7 @@ export const GRAMMARS = [
     name: 'flakecube', axiom: 'A', grid: 2, sym: 48, dive: true,
     note: 'the octahedron flake with cube bodies of 2³: its own coarse image under any, so it dives',
     cross: 'the any-fixed-point check, and the dive against the oracle',
-    symbols: { A: { body: { m: 1, bits: [255, 0] }, rules: OCT6.map(off => ({ sym: 'A', e: 0, off, k: 1 })) } },
+    symbols: { A: { body: { m: 1, bits: [255, 0] }, outline: 1, rules: OCT6.map(off => ({ sym: 'A', e: 0, off, k: 1 })) } },
   },
   {
     name: 'sponge56', axiom: 'A', grid: 2, sym: 48, dive: true,
@@ -531,26 +541,43 @@ export function grammarColour(desc, rgb8){
    brought its whole term at once, and coarse cells were a rainbow speckle
    (the sketch's first try, as grammar-log §9's c = 6). With it, a lod change
    still moves a cell's colour by about a third of the colour in view (the
-   pop, findings §13.1): the price, judged by flying it.
+   pop, findings §13.1): the price, judged by flying it. The ramp was 2^2 to
+   2^10 when it was built, and the far view speckled, cells smaller than a
+   pixel each a different colour (findings §13.3). Since Q21 (b) it's 2^4 to
+   2^12, the same colour 4× coarser: the finest copies that colour a cell
+   are 16 of its cells across, not 4, and the grain between neighbouring
+   cells is about 40% of what it was. Moving only FROM shortened the ramp,
+   so each level arrived faster, and the pop rose by a quarter (§13.5).
 
-   Which copies: the first chain in rule order whose boxes all hold the
-   point, depth first. Where boxes don't overlap that's the first box at
+   Which copies: the first chain in rule order whose copies could all hold
+   the point, depth first. Where boxes don't overlap that's the first box at
    each level, as the gradient takes. Where they do (the flakes), the first
    box is often a copy the point isn't in, and a descent by first boxes died
    a few levels on: flakecube at D = 38 was one colour inside the flake. A
-   point no chain reaches (a node straddling a copy's edge) takes the first
-   boxes as far as they go. Measured in the sketch, 3 µs a sample on frame10
-   and 10.6 on flakecube at D = 38, against 0.3 and 0.5 for the gradient: a
-   world drawn in this look makes its colour words 6 to 25× slower. A world in
-   the default never runs this. */
-export const LEVELS = { A: 0.5, FROM: 2, FULL: 10, LIFT: 40, SPAN: 215, PHASE: [0.25, 0.38, 0.51] };
+   box alone was the first build's test, and it cost flakecube most of a
+   minute a stop in the page (findings §13.3): a point in a copy's box but
+   outside its octahedron only showed as a dead end many levels down. So a
+   symbol with an `outline` (validate(), the flakes) is also skipped when no
+   voxel of the sample's cell lies within it, 2^n + b. Doubled, the cell's
+   voxel centres are odd and within 2^level − 1 of its centre on each axis,
+   so the nearest to the copy's centre is max(1, |q| − (2^level − 1)) an
+   axis: 1 where the cell straddles the copy's mid-plane. Then the copy the
+   chain picks could have drawn the cell. A point no chain reaches (a node straddling a
+   copy's edge) takes the first boxes as far as they go. Measured in the
+   sketch, 3 µs a sample on frame10 and 10.6 on flakecube at D = 38,
+   against 0.3 and 0.5 for the gradient. The outline didn't make it faster
+   (findings §13.5): it trims a tenth of flakecube's wrong turns, but each
+   copy tried costs more, and most of the time is depth, 33 copies a sample
+   against frame10's 17. A world in the default look never runs this. */
+export const LEVELS = { A: 0.5, FROM: 4, FULL: 12, LIFT: 40, SPAN: 215, PHASE: [0.25, 0.38, 0.51] };
 // Each Oh element as where it takes each axis and its sign: applyG without the array.
 const AXIS = Array.from({ length: 48 }, (_, e) => applyG([1, 2, 3], e));
 function levelsField(V, centres, axiom, D, table, rgb8){
   const GR = 2 ** V.grid, { A, FROM, FULL, LIFT, SPAN, PHASE } = LEVELS;
   const Q = new Float64Array(3 * (D + 1)), PATH_S = new Int32Array(D + 2), PATH_N = new Int32Array(D + 2);
   const cell = v => Math.min(GR - 1, Math.max(0, Math.floor(v)));
-  let stop = 0, top = 0;
+  const OUT = V.syms.map(s => s.outline);
+  let stop = 0, top = 0, reach = 0;
   const hitsAt = (si, n) => {
     const o = 3 * n, h = 2 ** n, k = GR / 2 ** (n + 1);
     return table[si][cell((Q[o] + h) * k) + GR * (cell((Q[o + 1] + h) * k) + GR * cell((Q[o + 2] + h) * k))];
@@ -563,6 +590,10 @@ function levelsField(V, centres, axiom, D, table, rgb8){
     return m;
   };
   const chain = (si, n) => {
+    if (OUT[si] !== null){
+      const o = 3 * n;
+      if (Math.max(1, Math.abs(Q[o]) - reach) + Math.max(1, Math.abs(Q[o + 1]) - reach) + Math.max(1, Math.abs(Q[o + 2]) - reach) > 2 ** n + OUT[si]) return false;
+    }
     PATH_S[top] = si; PATH_N[top] = n; top++;
     if (n < V.E[si] || n - 1 < stop) return true;
     for (const i of hitsAt(si, n)){
@@ -587,7 +618,7 @@ function levelsField(V, centres, axiom, D, table, rgb8){
   return (x, y, z, level = 0) => {
     const H = 2 ** D;
     Q[3 * D] = 2 * x - H; Q[3 * D + 1] = 2 * y - H; Q[3 * D + 2] = 2 * z - H;
-    stop = level + FROM; top = 0;
+    stop = level + FROM; top = 0; reach = 2 ** level - 1;
     if (D >= stop && !chain(axiom, D)) greedy(axiom, D);
     let a0 = 0, a1 = 0, a2 = 0;
     // Root down, so the sum is the same whichever way the chain was found.

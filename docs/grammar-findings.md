@@ -505,11 +505,11 @@ A copy's term fades in as it grows. It counts for nothing at 2^2 cells of the sa
 
 Frame times while flying didn't change: drawing doesn't depend on the colour, because the colour is made with the chunk. What changed is how long chunks take to arrive. On frame10 that's a few seconds a stop, which is fine for an option. On flakecube it's most of a minute, because the search for the right copy among overlapping boxes backtracks a long way: a point is often in a copy's box but outside its octahedron, and that only shows many levels down.
 
-![frame10 at D = 38 in the colour at every level](images/grammar-deep-frame10-d38-levels.png)
+![frame10 at D = 38 in the colour at every level](images/grammar-deep-frame10-d38-levels-q18.png)
 
 *frame10 at D = 38 in the colour at every level, the same four stops as §12.1: from 2^35 voxels, 2^16, 2^8, 2^4. Compare `grammar-deep-frame10-d38.png`, which is one green from the second stop on.*
 
-![flakecube at D = 38 in the colour at every level](images/grammar-deep-flakecube-d38-levels.png)
+![flakecube at D = 38 in the colour at every level](images/grammar-deep-flakecube-d38-levels-q18.png)
 
 *flakecube the same way.*
 
@@ -524,3 +524,73 @@ Frame times while flying didn't change: drawing doesn't depend on the colour, be
 21. **The far speckle.** Options: (a) leave it; (b) start the fade later, at copies 2^4 cells across instead of 2^2, so the finest colour is 4× coarser than now (less speckle, slightly less variation up close); (c) fade by distance on screen as well as by level. That needs the page, not the field, and every chunk would have to know how far away it's drawn, so it breaks "a chunk's bytes are a function of its node and lod". *My recommendation: try (b) in the sketch's pictures and in flight, and keep whichever you like. It's one constant.*
 
 [BPT: let's try (b) ]
+
+*Answered 2026-12-08: Q20 (b), Q21 (b). Built and measured in §13.5.*
+
+## 13.5 Q20 (b) and Q21 (b), built
+
+*2026-12-08, the same branch. `node experiments/grammar-colour.mjs --page` (~4 min, one thread) for the Node tables and pictures; `node experiments/grammar-deep.mjs --D=38 --colour=levels` (headless Chrome on the M2 Max's GPU, four chunk workers) for the page, and once more for flakecube with its outline taken out, as a control. The build is in grammar-log §15.*
+
+**What changes a decision: the fade did most of the speed-up, and the outline only a little.** I recommended the outline to bring flakecube near frame10's few seconds a stop. It doesn't: flakecube still takes 25–35 s a stop, about half of before, and most of that half came from starting the fade at 2^4, which stops the search two levels sooner. The outline took 11–14% more off in the page, though in Node, over the sketch's samples, it was 13% slower. Where the time goes is depth, not wrong turns. A flakecube sample walks 33.5 copies (frame10: 16.8), because its copies halve each level where frame10's quarter. The outline trims the wrong turns from 49 copies visited to 44, and no sample was without a chain. Q21's fade halves the grain in every view and keeps the pop where it was, provided the whole ramp moves: moving only its start made the pop worse (below). Q22 asks what to do about the remaining half minute.
+
+### The fade (Q21)
+
+Moving only `FROM` to 4, as Q21 was written, shortens the ramp from eight levels to six, so each copy arrives faster and the pop rises by about a quarter (frame10's mean 30–33 → 35–41). Moving both ends, 2^4 to 2^12, is the same colour 4× coarser: the pop stays at 30–36 and the grain falls further. That's what's built (`LEVELS`, FROM 4, FULL 12). **Grain** is new here: each drawn cell against its drawn neighbour to the right (RGB distance, mean), the speckle itself, which spread can't tell from a broad gradient.
+
+| world | field | grain at 2^38, 2^32, 2^26, 2^20, 2^14, 2^8 | spread, same zooms | pop, mean |
+|---|---|---|---|---|
+| frame10 | levels, 2^2 to 2^10 (Q18's) | 26, 29, 25, 26, 27, 20 | 97, 102, 89, 104, 104, 87 | 30–34 |
+| frame10 | levels, 2^4 to 2^10 | 12, 15, 12, 14, 14, 9 | 88, 93, 82, 96, 94, 70 | 35–41 |
+| frame10 | **levels, 2^4 to 2^12 (built)** | 9, 12, 10, 11, 11, 7 | 73, 82, 72, 93, 78, 53 | 30–36 |
+| flakecube | levels, 2^2 to 2^10 (Q18's, with the outline) | 36, 37, 37, 32, 35, 26 | 99, 105, 98, 94, 98, 94 | 35–46 |
+| flakecube | levels, 2^4 to 2^10 | 17, 19, 20, 16, 17, 11 | 87, 105, 93, 94, 94, 84 | 40–51 |
+| flakecube | **levels, 2^4 to 2^12 (built)** | 13, 15, 15, 13, 13, 9 | 73, 94, 88, 81, 83, 73 | 32–46 |
+
+![frame10 at D = 38: the page's levels colour at three fades](images/grammar-colour-frame10-d38-page.png)
+
+*frame10 at D = 38, the six zooms of §13.1. Rows: the gradient; the sketch's `gamut` (boxes, 2^2 to 2^10); grammar-core's levels field at 2^2 to 2^10, 2^4 to 2^10 and 2^4 to 2^12 (built). frame10 has no outline, so rows 2 and 3 differ only in which code made them, and they agree.*
+
+![flakecube at D = 38: the page's levels colour at three fades](images/grammar-colour-flakecube-d38-page.png)
+
+*flakecube the same way. Rows 2 and 3 are boxes against the outline: almost the same picture. The last two rows come in broader patches.*
+
+### The outline (Q20)
+
+Each flake declares its outline in the catalogue: every voxel of a copy of side 2^n lies within |q|₁ ≤ 2^n + b of its centre (doubled), b = −1 for the flake (three odd numbers never sum to the even 2^n) and +1 for flakecube (the corners of its 2³ cubes). The test holds b to the oracle's voxels, as the least that holds, at D = 2–6. The search skips a copy when no voxel of the sample's cell can be inside its octahedron. The colour changes a little: in the pictures rows 2 and 3 are hard to tell apart, and the 99th-percentile pop falls from 70–77 to 67–69.
+
+What a sample costs, over a few hundred thousand samples of the page's kind (solid cells at levels 1–8 and their non-empty children's centres, which is what `cellAttr` asks for), at D = 38:
+
+| | copies visited | the chain's length | µs a sample |
+|---|---:|---:|---:|
+| frame10 | 16.8 | 16.8 | 3.3 |
+| flakecube, boxes | 49.4 | 33.5 | 8.4 |
+| flakecube, outline | 44.4 | 33.5 | 9.4 |
+| flakecube, outline, fade from 2^4 | 41.8 | 31.5 | 8.9 |
+
+(The first three rows with the fade from 2^2, as Q18 built it. Scratch scripts, not kept: grammar-core's field with the flake's outline deleted from the catalogue is the "boxes" row.)
+
+In the page it goes the other way. The fill times, seconds from the stop until the cut is resident:
+
+| world (D = 38), levels colour | opening view | 2^35 | 2^16 | 2^8 | 2^4 | not resident while flying |
+|---|---:|---:|---:|---:|---:|---:|
+| frame10, as built for Q18 (§13.3) | 0.5 | 4.9 | 1.7 | 1.6 | 0 | 88% |
+| frame10, fade from 2^4 | 0.4 | 3.2 | 0.6 | 0.5 | 0 | 87% |
+| flakecube, as built for Q18 | 0.8 | 47 | 62 | 51 | 12 | 98% |
+| flakecube, fade from 2^4, no outline (the control) | 0.5 | 29 | 39 | 35 | 8.0 | 97% |
+| flakecube, fade from 2^4, outline (built) | 0.5 | 25 | 35 | 31 | 6.9 | 98% |
+
+So in the page the fade takes about 40% off and the outline about 12% more. Why the outline helps in the page and not in Node I haven't pinned down. The page's samples are the cells of 1,024 chunks at up to 32 lods, far more of them coarse than the sketch's, and a coarse cell's centre is more often in air, where the outline cuts a dead branch at once. One flight each, so read the 12% as "a little", not as a measurement to the percent.
+
+![frame10 at D = 38 in the colour at every level, fade from 2^4](images/grammar-deep-frame10-d38-levels.png)
+
+*frame10, the four stops of §12.1, fade from 2^4 to 2^12. Compare §13.3's picture: the far view still speckles, but in larger grains, and the stops between come in broad patches.*
+
+![flakecube at D = 38 in the colour at every level, fade from 2^4](images/grammar-deep-flakecube-d38-levels.png)
+
+*flakecube the same way.*
+
+### 13.6 Questions
+
+22. **flakecube's half minute.** Options: (a) accept it, since it's opt-in and frame10's stops are now under a second past the first; (b) share the work across a chunk's samples. A chunk's samples all lie in one box, and at a deep stop most of a sample's 33 copies are bigger than the chunk. If the copies tried before the chosen one can't hold any point of the box, and the chosen one holds all of it, every sample in the chunk takes the same copy there, and the search can start below it. If a sample's search fails from there, it starts again from the root, so the colour doesn't change by a bit and the oracle stays as it is. I'd expect several times faster at the near stops and less from far off. It's a design of its own: sketch it in Node first, against the oracle. (c) change what the flakes' colour means to something cheaper, such as no backtracking (the first copy whose outline could hold the cell), which changes the colour and the oracle again. *My recommendation: (a) for now. (b) if you want flakecube in this colour often, since it keeps the colour as it is.*
+
+23. **The fade.** Built as 2^4 to 2^12, the same colour 4× coarser. The far view still speckles, in larger grains. Options: (a) keep it; (b) 2^4 to 2^10 as Q21 was written (more pop, a little more grain); (c) coarser again, 2^6 to 2^14 (calmer far off, less colour up close). *My recommendation: (a), but it's for flying, not tables: `?world=grammar:frame10&depth=38&grammarcolour=levels`.*
