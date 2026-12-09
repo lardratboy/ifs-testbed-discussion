@@ -519,4 +519,8 @@ Frame times while flying didn't change: drawing doesn't depend on the colour, be
 
 20. **flakecube's minute.** Options: (a) accept it, since it's opt-in; (b) prune the search by the copy's real outline: a flake copy's voxels lie inside its octahedron, so a point outside it can be skipped at once rather than many levels down. That changes which copy colours a point (the copy that holds it, not the first chain of boxes), so the flakes' colour changes a little, and the oracle with it. The catalogue would declare each flake's outline, and a test would check every voxel lies inside it. (c) leave the flakes out of this colour. *My recommendation: (b). It's the copy that actually drew the voxel, which the plan wanted in the first place, and it should bring flakecube near frame10's few seconds. Measured first.*
 
+[BPT: (b) sounds good to me ]
+
 21. **The far speckle.** Options: (a) leave it; (b) start the fade later, at copies 2^4 cells across instead of 2^2, so the finest colour is 4× coarser than now (less speckle, slightly less variation up close); (c) fade by distance on screen as well as by level. That needs the page, not the field, and every chunk would have to know how far away it's drawn, so it breaks "a chunk's bytes are a function of its node and lod". *My recommendation: try (b) in the sketch's pictures and in flight, and keep whichever you like. It's one constant.*
+
+[BPT: let's try (b) ]
