@@ -144,3 +144,146 @@ The views are the opening view (1.6 sides from the centre), halfway in, and twic
 - `test/grammar-core.test.js`, "porous lod (step 3)", imports `measure` at D = 8 (about 1 s): the frame's alpha (3/4)^⌈lod/2⌉, *any*'s fill = 1/alpha, *shadow*'s fill and holes = *any*'s, *adaptive* below *any* wherever alpha < 1, and the largest cell's alpha = f for the frame and the flake (between 0.9 and 1 for the thread). `measure` runs the script's own checks too (above).
 - Nothing in the engine changed, so no mutant is new. The pictures aren't a test: they read the page as it is, and a test of the same thing would be `facesSelftest`'s.
 
+
+## 11. Step 4: the dive
+
+*2026-12-08, on `feature/grammar-dive`, after your answers to findings Q8–Q10 (coverage as alpha parked until the dive, the thread and the sponge under the viewer's rule). Plan step 4 of [cyclicworld.md](cyclicworld.md). The readings against H9–H11 are findings §11, the numbers [grammar-dive-results.md](grammar-dive-results.md) (generated) and the shots' table there.*
+
+**In short.** The grammars that are their own coarse image now dive. When the eye comes within 16 voxels of the world, the stream viewer swaps the world for the box of side 2^(D−p) round the eye, p levels deeper (one for the flake, two for the rest), and scales the eye about the box's corner by 2^p. The move is exact both ways, and flying back out returns to the world you came from. In Node, H9 holds under *any*: the new world's lod l + p is the old world's lod l, cell for cell and mask for mask, except on the box's own faces and in the seam tails where the chunk grid moves. It fails under the per-brick rules, *shadow* (the viewer's) and *adaptive*, because the densities they compare change with a re-root. The octahedron flake can't dive at all (its body isn't its own coarse image), so `flakecube`, the same flake on cube bodies, joins the menu as the flake that does (findings Q3). The link carries the dive (`?dive=x.y.z,…`). An edited grammar doesn't dive, with its case in `toolSelftest`.
+
+**What changes a decision is the hitch.** A re-root is a `setWorld`, which flushes the cache, and the new world's cut takes seconds to be resident, not frames (findings §11). The page holds the last frame for at most 400 ms, which covers only the start. Hiding it is engine work: carry the cache across the re-root, or build the next world early and swap. That's findings Q11, before anything else. The colour (Q6, "measure both on the dive itself") has no free answer either. A colour fixed in the grammar is exact across a re-root but fades to one gradient as you go deeper, and a colour relative to each new root pops at every re-root (Q13). On the way, three of my diagnoses were wrong, and each is below: a cascade of re-roots I blamed on the clearance search (§11.4), a pop I blamed on the lod rule that was the fog (§11.5), and a colour that was right after one re-root and wrong after two (§11.3).
+
+### 11.1 What was built
+
+- **grammar-core.js**: `flakecube` (§11.2) and a `dive` flag in the catalogue for the grammars that are their own image under *any*: flakecube, the sponge, the frame, frame10 and the thread. The build's step down a copy became `expandCopy`, shared with the cut, so the two can't expand a copy differently. `cutCopies` expands a list of copies to a level inside a box, in rule order. `diveCorner` picks the box: side 2^(D−p) on a grid of half its side, the one most nearly centred on the eye, so the eye is at least a quarter of the box from its edge. `reroot` cuts the start and the colour's frames into the box and scales them by 2^p. `diveDecision` says in or out. The colour descriptor takes `frames`, checked like the rest of a file.
+- **stream-viewer.html**: the dive block before `buildWorld` (`newDive`, `diveWhyNot`, `diveMove`, `diveInstall`, `diveTick`, `diveHeld`, the replay and the HUD line), `frame()` asking `diveTick` and holding the frame, `saveView` writing the corners, the fog scaled with the dive (§11.5), and `window.__dive` for the tests and the shots.
+- **experiments/grammar-dive.mjs** (H9 in Node, the colour, long dives) and **grammar-dive-shots.mjs** (the viewer's frames and the hitch). grammar-lod-shots.mjs's links say `dive=off`, so its near views stay put.
+
+Nothing in stream-core changed. A re-root is a world switch, which the streamer has always had, so there's no new streamer decision and no new frame invariant. `frameChecker`'s `oneRoot` holds through it as through any `setWorld`.
+
+### 11.2 The fixed point, and the flake that dives
+
+H9 rests on each body being the lod rule's fixed point: the coarse image of its own expansion. Under *any* a cube one voxel across is always its own image, since a coarse cell is kept if any voxel under it is. That covers the sponge, both frames and the thread. The octahedron flake's body is the inner 2³ of a 4³ pattern, and one level more puts six such cores where it was. Under *any* they fill the 4³ cross (32 cells), not the 2³ (8), so the flake at lod l + 1 is fatter than the flake at lod l, and every re-root would pop. The test checks each grammar's flag against that property directly (`anyImage`), so a grammar can't claim to dive without it.
+
+The plan's answer was to iterate from the full cube to the fixed point. For the flake that fixed point is the cross, and the world it makes is the flake on cube bodies: six half-size copies of a 2³ cube at half-cell offsets, which touch all eight octants of the 4³. That's `flakecube`, as findings Q3 asked for a second grammar rather than a changed flake. It has 277 nodes at D = 12, as the flake has.
+
+### 11.3 The colour, and a descent that was greedy
+
+The step 2 colour is relative to the root: the gamut spans the root's 4³ cells (c = D − 2). After a re-root, which root? Two rules, both measured as findings Q6 asked:
+
+- **`fixed`**: the colour copy stays the same size in the grammar. The re-root carries the copies the colour descends from (`frames`), cut at the colour level and scaled with the world, and c grows by p. That's the same field, sampled in the new voxels, so it's exact across a re-root at every lod but the finest (a voxel's centre moves within its old cell). But the colour copy is fixed, so after a few re-roots the eye is inside one copy's gradient, and the world goes to one smooth colour.
+- **`root`**: the new world's colour is c = D − 2 of the new root, as if it had been opened at the top. Every re-root changes every colour on screen.
+
+`fixed` matched the deeper world after one re-root and not after two, on flakecube only. The colour's descent is greedy: at each level it takes the first copy whose box holds the point and goes into it. The cut had replaced each expanded copy by its children, so a point in a flake copy but in none of its children (a gap between the six) fell through to the next frame, a copy it was never in. The cut now keeps each expanded copy after its children (`keep`), so the descent finds the same copy the deeper world's does. The test samples at solid voxels, since a point in the air has no colour worth holding, and the first version of the test failed at random points in empty space for that reason.
+
+### 11.4 Three re-roots in a row, and the clearance I first blamed
+
+The first time the page dived by itself, it re-rooted three times in three frames. stream-core's `clearance` returns a lower bound when its search budget runs out, and I took the cascade for a bound that was too low. The fix I wrote asks again with a budget of 2^18 and dives only on an exact answer. Then a replay in Node showed the cascade was correct: the eye was half a voxel from solid, and each re-root multiplies the true clearance by four (0.5, 2.2, 8.9, 35.8), so the eye was still under 16 voxels after the first two. Three re-roots is what the rule says for an eye that close. The exact re-ask stays as a guard, with a comment saying so, because a bound is sound for out and not for in. Its mutant survived, since no view has been found where it matters, so it was removed rather than kept as a pass that proves nothing. `dive.test.js` chooses an eye with an exact clearance of 8 to 16, so it sees exactly one re-root.
+
+### 11.5 The fog
+
+After a re-root, with the eye's new detail floored away (no lod below p), the frame should be the old one if H9 holds. Under *any* on frame10 it changed in a third of its pixels. That was the fog, not the lod rule: the fog is 1.5 world sides, and after a re-root the side is the box's, so everything was 4× foggier. The fog now scales with the dive, 2^(p·depth), which keeps it the top world's in the top world's units. The floored frame then changes in 5% of pixels, and §11.6 says where those are.
+
+### 11.6 The hitch and the edge, in the viewer
+
+`grammar-dive-shots.mjs` draws each world that dives at D = 12, before a re-root, after it, and floored, and then looks for coverage as alpha's fill-in at D = 10 against a lod-0 reference (findings §11.4: nothing within reach of a reference). The numbers are findings §11, and what they show is in short:
+
+- **The hitch (H10) is the flush, and it's seconds.** The re-root itself (the cut and the build) is a few milliseconds. The cut takes seconds to be resident, because every chunk is made again, and the sealed sponge is the slowest. The page's 400 ms hold keeps the last frame while the first chunks arrive, which hides the swap and not the refill.
+- **The edge (H11) shows through the holes.** The old world outside the box is gone. The sealed sponge and the thread lose nothing: you can't see out of the one, and the other's box is mostly air. In the porous ones you can see out through the holes, and that's where content goes missing: the edge is in the view, not in the fog.
+- **The lod rule.** Floored, *any* leaves only the edge and the colour's finest step. *shadow* leaves a pop of up to 27% of the pixels, all over the frame, which is H9's per-brick failure on screen.
+
+### 11.7 Held by
+
+- `test/grammar-core.test.js` (Node, now ~80 s): each `dive` flag against the any-image property; one and two re-roots against the oracle's deeper world by root id; the `fixed` colour bit-equal at solid voxels, the `root` colour not; `diveCorner` and `diveDecision`; `measure` at D = 8 on frame10 and flakecube (*any* exact off the box's faces, *shadow* not); the long dive's bounds; the refusals of `reroot` and of a colour descriptor's frames; a dived world through a `.vdag`. Eight new mutants (28 in all), each caught by the quick dive suite.
+- `test/browser/dive.test.js` (new, ~2.4 min): the page against Node, with the page's own frame loop driving it: one re-root by itself, Node's world, the eye exact, the fog, the colour's frames, the link and its replay, out back to the starting eye and the top world, the flake's reason. Six mutants of the page's wiring, all caught.
+- `test/browser/scene.test.js`: `toolSelftest` opens frame10, which dives, stops diving after a drop and dives again after its undo. A new mutant (an edited grammar that dives) is caught, 17 in all.
+
+
+## 12. After the dive: a deep D instead
+
+*2026-12-08, the same branch. You flew the dive and found it worse than none: the hitch reads as the world being lost. [dive-alternatives.md](dive-alternatives.md) set out four other answers, and you chose to try a deep D, keeping to D ≤ 20 if it had problems. The readings are findings §12.*
+
+**In short.** It works: frame10 and flakecube dive from the opening view to the voxels at D = 20 to 38 at the same frame times, cubes and chunk count, and in Node the D = 38 world is the D = 20 world 18 lods coarser, byte for byte. So the page's dive went (your Q2 (a)): `git checkout main` of stream-viewer.html, scene.test.js and grammar-lod-shots.mjs, and `dive.test.js` and `grammar-dive-shots.mjs` removed. grammar-core's re-root, `flakecube` and the Node findings stay. Two caps were in the way and are lifted (the colour descriptor's D ≤ 30, the 24-colour lod palette the frame indexed past its end), and the first real limit is D = 39, where `nodeAt`'s shift counts pass 31. The page takes `?depth=` past the menu's 20 for a grammar, to `GRAMMAR_DEEP` = 38.
+
+**What went wrong was the measuring, three times.** Holding W toward a deep point at the page's fly speed stalled 100,000 voxels short, where the line grazed a strut and the clearance (the speed) fell to 2 voxels a second. The wheel's dolly pushed through the world instead of closing in, because its push-through threshold is fixed when a dolly begins (side/6 from the opening view). And the zoom that worked at D = 20 went nowhere past D = 28, because it read its target's distance from the page's raster depth, which resolves 2^(D − 21) voxels. The pictures caught that one: D = 32's last two stops were the same picture, and D = 36's eye stopped 4,790 voxels from any surface with the cut at lod 5. The zoom now picks its target in Node, exactly.
+
+### 12.1 What was built
+
+- **stream-viewer.html**: `fillDepth` takes a grammar's `?depth=` from the link up to `GRAMMAR_DEEP` (a whole level of the grammar), as an option "from the link"; the menu still stops at 20. `LOD_COLORS[Math.min(d.lod, 23)]` in both raster loops. `__camera.to(eye)` for scripts.
+- **grammar-core.js**: `grammarDesc`'s bound 40. flakecube's label no longer says it dives.
+- **experiments/grammar-deep.mjs**: the measurement (log above, findings §12).
+- **test/grammar-core.test.js**: `deepSuite` (below), and a mutant of the colour's bound (29 in all).
+
+### 12.2 Held by
+
+- `test/grammar-core.test.js`, "a deep D": frame10's and flakecube's chunks at D = 38, lod l + 18, equal D = 20's at lod l, records and (frame10) colour words, 24 chunks each; the node counts at 38 (constant growth carried on); `nodeAt` at D = 38, level 6, against a descent in float arithmetic at 500 chunks with content (at D = 39 the same check finds 382 wrong, by hand); the colour's bound. The quick form runs against every mutant.
+- Not yet: a browser test that opens a deep world. It waits on findings Q16, which decides what the page offers.
+
+## 13. Q16 built, Q17 sketched
+
+*2026-12-08, the same branch. Your answers: Q16 (b), "there is no reason on these to walk or edit, they are extreme examples"; Q17, the Node sketch of a colour at every level. Readings in findings §12.4 and §13.*
+
+**In short.** The menu now goes to D = 38 for every grammar, and a world past D = 30 has no tools. The limits are the cores' own and lower than the 31 I'd written into (b): edit-core's `place` stops at 30, and walking already stopped at 22 for every world (actor-core's fixed point, which the walker shares). The menu names them: "no walking" past 22, "flying only" past 30. A drop at D = 30 works (toolSelftest). D = 38 from the menu streams to rest with colour and refuses B and C (streamSelftest §12). That was the browser test §12.2 said was missing.
+
+**The colour sketch works, with a cost.** A term from every copy the point is in, faded in as the copy grows, gives the same colour variation at every zoom from 2^38 to 2^8. The current colour has none from 2^26 in. But each lod change shifts a cell's colour by about a third of that variation, and spread and pop trade at a fixed rate whatever the fade or amplitude. The sample costs 3 µs on frame10 and 10.6 on flakecube, against 0.3–0.5 now. On the way the sketch found that the flakes' colour descent takes the wrong copy where boxes overlap. A depth-first search for the first chain of boxes that all hold the point fixes it. Q18 (build it, as an option) and Q19 (fix the flakes' current colour) are open.
+
+### 13.1 What was built
+
+- **grammar-core.js**: `GRAMMAR_D.deep` = 38. `grammarDepths` goes on past `max` in even D to `deep`.
+- **stream-viewer.html**: the grammar depth menu from `grammarDepths`, each deep entry naming what it can't do. The link-only branch in `fillDepth` now only takes the flake's odd D past 20. `GRAMMAR_DEEP` is gone. loadWorld's `tooDeep` (`D > EDIT_MAX_D`, edit-core's `MAX_D`): no `newEdit`, and a `noEdit` reason. toolSelftest: `dropDown(r, near)`, which starts the eye 64 voxels over the first surface straight down (a D = 30 world's top is far past the aim's reach), and the two grammar cases. streamSelftest §12.
+- **experiments/grammar-colour.mjs**: the sketch (`levelColour`, the depth-first `chain`, the panels drawn from above, spread, pop, µs). It writes `docs/images/grammar-colour-<world>-d<D>.png`, or nothing with `--nopng`.
+
+### 13.2 How the sketch got there
+
+1. **Every level at full strength** (each copy 2^2 cells across or bigger counts fully) gave spread 105–125 at every zoom, but pop 65–77, the same size as the spread. The picture was a rainbow speckle on the smallest copies, as grammar-log §9's c = 6 was. A copy that's just come in contributes its whole term, and its term at a cell is anywhere in −A/2 to A/2.
+2. **A fade**: a copy's term weighted 0 at 2^2 cells and 1 at 2^10. Pop halved (30–45) and the picture organised into struts at the scale in view. frame10 looked right, but flakecube was flat inside the flake.
+3. **flakecube's flat colour** was the descent dying. At the root, the point was in the boxes of rules 1, 3 and 4. The first, rule 1, holds the point's box but not its octahedron, and a level down no box held it. A one-level lookahead didn't help: it died at level 33 instead of 37. **A depth-first search** for the first chain whose boxes all hold the point reached the stop everywhere. frame10's numbers didn't move, because its boxes don't overlap. flakecube went from 0 spread to ~120, at 10.6 µs a sample.
+4. A longer fade (2^20) and a smaller amplitude (0.25) each roughly halve both spread and pop (findings §13.1). There's no setting with spread and no pop.
+
+### 13.3 Held by
+
+- `test/grammar-core.test.js`: the menu's depths, every D to 20 for the two flakes and even D for the rest, then even D to 38 for all.
+- `test/browser/scene.test.js` (toolSelftest): frame10 at D = 30 takes a drop that flips and undoes; at D = 32 it has no tools, B says "no editing past D = 30", and the button stays. A mutant (`tooDeep = false`) is caught.
+- `test/browser/stream.test.js` (streamSelftest §12): frame10 at D = 38 from the menu is Node's world (voxels, nodes, situations), streams to rest under the frame invariants with colour words, its menu entry says "flying only", and it refuses edit and walk, each with its reason.
+- The sketch holds nothing. It's a measurement, and nothing in the page uses it.
+
+## 14. The colour at every level, opt-in (Q18 (b))
+
+*2026-12-08, the same branch. You picked the sketch's `gamut` row ("the false continuous colouring looks and sounds good as an option"). First you asked whether worlds that don't use it would pay its cost. They don't: a world's descriptor picks one field when it opens. Readings in findings §13.3.*
+
+**In short.** It's built and opt-in. A grammar world has a colour panel, and the link carries the choice (`?grammarcolour=levels`). The descriptor holds `look: 'levels'`, and the default is left out, so today's worlds and files don't change by a byte. The new field is the sketch's `gamut`, with the depth-first search, written without allocations in grammar-core (`levelsField`, `LEVELS`). Node holds it to an oracle of its own on six worlds, with six mutants, and the browser test switches the D = 38 frame to it and back with the eye kept.
+
+**What changes a decision: flakecube takes a minute a stop in it, and the far view speckles.** In the page at D = 38, frame10's stops fill in 1.6–4.9 s against 0.05–0.7 s in the gradient. flakecube's take 47–62 s against 0.1–5.5 s, because the search among the flake's overlapping boxes backtracks a long way. Frame times don't change. From far off, cells are smaller than a pixel and the colour changes from cell to cell, so the opening view is a speckle. Q20 (prune the flake's search by its octahedra) and Q21 (start the fade at 2^4 cells) are open.
+
+### 14.1 What was built
+
+- **grammar-core.js**: `GRAMMAR_LOOKS`. `grammarDesc` takes `look`: 'fixed' (the default, left out of the descriptor) or 'levels'. It refuses anything else, and refuses 'levels' with a dived world's frames. `grammarColour` hands 'levels' to `levelsField`: the copies' q in one Float64Array slot a level (`Q`), the chain in `PATH_S`/`PATH_N`, an Oh element as where it takes each axis (`AXIS`, applyG without the array), the depth-first `chain`, the first-box `greedy` fallback, and the terms summed root down after the search, so a backtrack can't leave rounding behind.
+- **colours.js**: the descriptor's note.
+- **stream-viewer.html**: `#grammarCtl` (colour: the gradient or the gamut at every level, and a line on what it costs), `state.grammarLook` from `?grammarcolour=levels`, carried in `sourceOf` and `saveView`, and restored by `goToSource`. `fillGrammar` and `bindGrammar`: a change rebuilds with the eye kept. In streamSelftest §12 the D = 38 frame is timed to rest, then §13 switches it to the levels colour and back.
+- **experiments/grammar-deep.mjs**: `--colour=levels`, and every run prints the opening view's and each stop's fill time.
+
+### 14.2 Held by
+
+- `test/grammar-core.test.js`, `levelsSuite`: `LEVELS`, the descriptor and its refusals, and the field against `levelsScan` (rules in order with a box test, the first chain depth first, the terms and the gamut written out again) at cell centres of levels 0–4 on flake (D = 9), flakecube (10), frame10 (10 and 16), the thread and the sponge. A frame10 file in it reads back 'same', and 'changed' to a reader that makes the gradient. Six mutants: by first boxes, without the fade, blind to the level, with copies unturned, the default look written down, a stray look taken.
+- `test/browser/stream.test.js`: the panel's switch keeps the root and the eye, the descriptor and the link say 'levels', there are colour words, and back to the gradient neither says anything. Times to rest at the opening view, on that run: 367 ms for the gradient, 716 ms for the levels colour.
+- Nothing pins the levels colour's words in the page. Node's oracle is what holds them.
+
+## 15. Q20 (b) and Q21 (b): the flakes' outline, the fade from 2^4
+
+*2026-12-08, the same branch. You took my recommendations: (b) for both. Readings in findings §13.5.*
+
+**What changes a decision: the outline isn't the speed fix I said it would be.** flakecube's stops at D = 38 fill in 25–35 s, about half of Q18's 47–62. Most of that half is the fade. Starting it at 2^4 cells stops the search two levels sooner, and a control flight without the outline gives 29–39 s. The outline takes another 11–14% off in the page, and in Node, over the sketch's samples, it was 13% slower. The cost is depth: a flakecube sample walks 33.5 copies (frame10's 16.8), and the outline only trims the wrong turns (49 copies visited down to 44). Findings Q22 asks whether to accept the half minute or share a chunk's upper copies among its samples, which would keep the colour bit for bit.
+
+**In short.** Both are built. The flakes declare their octahedron (`outline`: −1 for the flake, +1 for flakecube), and the test holds each to the oracle's voxels as the least bound that holds. The levels colour's search skips a copy no voxel of the sample's cell can be in. The fade is 2^4 to 2^12, the same colour 4× coarser: the grain between neighbouring cells is about 40% of what it was, and the pop is unchanged. Moving only its start to 2^4, as Q21 was worded, raised the pop by a quarter, so I moved both ends (findings Q23 lets you pick). And a test bug from the deep-D commit: the mutant test's quick deep suite compared two empty chunks, so it failed for every mutant, and every mutant was reported caught whatever it did. That's fixed, and all 40 are caught by what each one breaks.
+
+### 15.1 What was built
+
+- **grammar-core.js**: `validate` takes a symbol's `outline` (a whole number, or none) and passes it on. The catalogue gives the flake −1 and flakecube +1. In `levelsField`, `chain` returns false at once for a symbol with an outline when Σ max(1, |q_a| − (2^level − 1)) > 2^n + b. That sum is the doubled distance from the copy's centre to the nearest voxel centre of the sample's cell: odd centres, within 2^level − 1 of the cell's on each axis, and 1 where the cell straddles a mid-plane. `LEVELS.FROM` 2 → 4, `FULL` 10 → 12. The comments say what each costs.
+- **experiments/grammar-colour.mjs**: `--page`. The rows are the gradient, the sketch's `gamut`, and grammar-core's own field at three fades (`LEVELS` set before the field is made). Two more tables: the grain, and the field's time over every sample the pictures took, mean and worst (the existing µs column times solid voxels only). Writes `grammar-colour-<world>-d<D>-page.png`.
+- **docs/images**: Q18's flight pictures kept as `grammar-deep-<world>-d38-levels-q18.png` (§13.3 points at them), and the new flights under the old names.
+
+### 15.2 Held by
+
+- `test/grammar-core.test.js`, `levelsSuite`: the catalogue's outline equals the test's own (`OUTLINE`) and, at D = 2–6, the oracle's voxels' reach past the octahedron exactly. `levelsScan` checks the outline by brute force over the cell's voxel centres, not by the core's formula. The field is compared with the scan at random points as before, now also on flake at D = 13 and flakecube at D = 16, and at solid cells of those two: a random point is mostly air, where every chain fails and the outline can't show. Five new mutants: levels without the outline, the outline blind to the cell, the outline a voxel loose, flakecube's outline short, the flake's outline loose.
+- One mutant I tried and dropped: `max(0, …)` for `max(1, …)`. A cell's centre is even and its voxels' odd, so the one it changes never crosses the bound's parity. None of 8,000 solid cells of either flake changed.
+- **The quick deep suite** (`deepSuite`, quick) took two chunks at lod 2, empty on both worlds, so `compared > 100` failed for any core, and every mutant was "caught" by it since the deep-D commit (20019e0). It takes six chunks at lods 1 and 8 now (22,990 and 31,174 records), and the levels suite runs with the mutants too. Every one of the 40 is now caught by its own failure (the test's diagnostics list them).
