@@ -28,7 +28,8 @@
        and lods. docs/images/grammar-deep-<world>-d<D>.png is the four, left
        to right.
 
-   `?depth=` past 20 is the page's link-only deep depth (GRAMMAR_DEEP). Times
+   `?depth=` past 20 was the page's link-only deep depth then (GRAMMAR_DEEP; the
+   menu has offered even D to 38 since findings Q16 (b), GRAMMAR_D.deep). Times
    are read, so it runs on an idle machine. Frame intervals are the page's own
    (requestAnimationFrame), headless Chrome on the machine's GPU. */
 import { writeFileSync } from 'node:fs';

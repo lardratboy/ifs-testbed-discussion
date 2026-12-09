@@ -380,7 +380,12 @@ export const GRAMMAR_WORLDS = [
   { name: 'sponge56', label: '56/64 sponge (sealed: a cube from outside)' },
   { name: 'twist', label: 'twisting thread (ten turned copies on a path)' },
 ];
-export const GRAMMAR_D = { min: 8, max: 20, open: 12 };
+/* `deep` (your answer to findings Q16 (b), 2026-12-08): past `max` the menu goes
+   on in even steps to 38, where the deep-D measurement flew frame10 and flakecube
+   at D = 20's frame times (findings §12). 39 is where chunk-core's nodeAt breaks
+   (a shift count past 31). Past 20 the even D only, the flake's too: they're for
+   flying through, and a link still opens the flake at an odd one. */
+export const GRAMMAR_D = { min: 8, max: 20, open: 12, deep: 38 };
 /* The depths a grammar is offered at (your answer to findings Q1): only those
    where every level is a whole level of the grammar, so a depth always means
    one more. That's a multiple of the gcd of its sizes k: every D for the
@@ -393,6 +398,7 @@ export function grammarStep(g){
 export const grammarDepths = g => {
   const step = grammarStep(g), out = [];
   for (let D = GRAMMAR_D.min; D <= GRAMMAR_D.max; D++) if (D % step === 0) out.push(D);
+  for (let D = GRAMMAR_D.max + 2; D <= GRAMMAR_D.deep; D += 2) if (D % step === 0) out.push(D);
   return out;
 };
 
@@ -430,7 +436,7 @@ export const DIVE_FRAMES = 4096, DIVE_LEVELS = 1000;
 export function grammarDesc({ name, D, c = Math.max(0, D - GRAMMAR_COLOUR_UP), frames } = {}){
   const g = grammarByName(name);
   // 30 until the deep-D measurement (docs/dive-alternatives.md): the field does no
-  // 32-bit arithmetic, so the bound is the page's GRAMMAR_DEEP's, with room.
+  // 32-bit arithmetic, so the bound is GRAMMAR_D.deep's, with room.
   if (!isInt(D) || D < 1 || D > 40) throw new Error(`grammar colour: D ${D} isn't 1 to 40`);
   if (frames === undefined){
     if (!isInt(c) || c < 0 || c > D) throw new Error(`grammar colour: level ${c} isn't 0 to ${D}`);

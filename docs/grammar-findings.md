@@ -427,3 +427,58 @@ The prediction in dive-alternatives.md §3 was "the first hard break at D = 38".
 17. **The colour at depth.** 16 levels in, the world is one gradient whatever D is. Deep worlds make that the common case. Findings Q13 (c), a colour that varies at every level, is the candidate. *My recommendation: a Node sketch of it next, if (16) keeps the deep D.*
 
 [BPT: let's go with your recommendation ]
+
+## 12.4 Q16 (b), built
+
+*2026-12-08, your answer: "(b) there is no reason on these to walk or edit, they are extreme examples".*
+
+**One thing differs from what (b) said: the limits are 30 for editing and 22 for walking, not 31.** I wrote "editing and walking refused past 31" from dag-core's `query`. But the cores already had their own, lower limits. edit-core's `place` refuses D > 30 (`MAX_D`: a coordinate and the log's words are int32). And walking was already refused past D = 22 for every world, because the walker shares actor-core's fixed point (`MAX_D` = 22, 1/256 of a voxel in an int32). So the menu says what each depth can do, and the page refuses with the cores' own numbers:
+
+- **The menu** goes on past 20 in even D to 38, for every grammar (`GRAMMAR_D.deep`, `grammarDepths`). The flake's odd D past 20 come from the link only. Past 22 an entry says "no walking", past 30 "flying only".
+- **Past D = 30 a world has no tools.** `W.noEdit` says "no editing past D = 30: a world this deep is for flying through", and B says the same. It's checked against edit-core's `MAX_D`, so it holds for any world, but only a grammar goes that deep.
+- **At D = 30 editing works.** toolSelftest drops a sphere into frame10 at D = 30 from 64 voxels above its surface. The drop reaches the frame with no job failed, and undo returns to the same root.
+- **The browser test that was missing** (streamSelftest §12): frame10 at D = 38, picked from the menu, streams to rest from its opening view, and every frame is held to the invariants. It is Node's world (3,416 nodes, 3.13×10²⁷ voxels, 3,564 situations), and it has colour words. It has no tools, and B and C each refuse and say why. A mutant that lets a world past D = 30 keep its tools is caught.
+
+## 13. A colour at every level (Q17), sketched
+
+*2026-12-08, your answer to Q17: a Node sketch. `node experiments/grammar-colour.mjs` (~25 s, one thread) prints the tables and writes `docs/images/grammar-colour-<world>-d38.png`. Nothing in the page changed.*
+
+**What changes a decision: a colour that varies at every level works, but it has a cost the current colour doesn't have.** Each copy the point is in adds a term, from the root down. The term is the point's place in that copy, turned with the copy. Then the view has the same amount of colour variation at every zoom, from the whole world (2^38) to 256 voxels (2^8). The current colour has none at all from 2^26 in. The cost is that colour depends on the lod. A copy only counts once it's a few cells across, or the coarse cells become the rainbow speckle that grammar-log §9 found. So when a chunk is replaced by its finer children, each cell's colour moves by about a third of the variation in view. The current colour moves by 0–2.5 (§13.1). The colour also costs more to compute: 3 µs a sample on frame10, against 0.3 µs now. On flakecube it costs 10.6 µs, against 0.5 µs. That is the price of finding which overlapping copy a point is really in. Whether the change between lods reads as detail coming in or as a shimmer can only be judged by flying it (Q18).
+
+**The flakes' colour has picked the wrong copy all along.** Where boxes overlap, the current colour takes the first box in rule order. In the flakes, that's often a copy the point isn't in. The current colour stops 2 levels down (c = D − 2), so this only showed as the seam grammar-log §9 described. A descent through every level fails a few levels down, and the first try was one colour at every zoom inside flakecube. A depth-first search fixes it: the first chain of copies, in rule order, whose boxes all hold the point. Where boxes don't overlap (frame10, the frame, the thread, the sponge), the search takes the same path as the first box.
+
+### 13.1 The candidates and the numbers
+
+Both candidates add up A × the point's place in each copy (−½ to ½ an axis, turned with the copy), from the root down. They differ in how the sum becomes a colour:
+
+- **`hue`**: one axis's sum turns the hue (saturation 0.7, value 0.9);
+- **`gamut`**: each axis's sum drives one channel through a triangle wave, between the kit's 40 and 255. That's the current gamut, wrapped so it never sticks at an end.
+
+A copy's term fades in as it grows. It counts for nothing at 2^2 cells of the sample's level across and in full at 2^10 (A = 0.5). The field reads the sample's level, the fourth argument every field gets. The views are boxes of side 2^s round a fixed solid voxel at D = 38 (grammar-deep.mjs's walk), drawn from above at 256 pixels, by chunk-core's own `cellAttr` (meanDepth 1, six-bit words). **Spread** is the drawn cells' RMS distance from their mean colour (RGB, 0–255 an axis): the variation in the picture. **Pop** is a cell's colour against the count-weighted mean of its children's one lod finer: what a chunk shows when it's replaced. Mean and 99th percentile.
+
+| world | field | spread at 2^38, 2^32, 2^26, 2^20, 2^14, 2^8 | pop, mean (99%) | µs a sample |
+|---|---|---|---|---:|
+| frame10 | fixed (now) | 130, 5.1, 0, 0, 0, 0 | 0–2.5 (≤ 3.7) | 0.31 |
+| frame10 | hue | 115, 122, 112, 116, 115, 98 | 32–45 (85–106) | 2.8 |
+| frame10 | gamut | 97, 102, 89, 104, 104, 87 | 30–34 (57–65) | 3.0 |
+| flakecube | fixed (now) | 81, 3.2, 0, 0, 0, 0 | 0–1.7 (≤ 4.8) | 0.46 |
+| flakecube | hue | 121, 121, 121, 122, 122, 117 | 43–49 (115–120) | 10.6 |
+| flakecube | gamut | 100, 106, 98, 96, 100, 94 | 36–46 (70–77) | 10.6 |
+
+(The last zoom draws lod 0, which has no finer lod to pop to.)
+
+**Spread and pop trade at a fixed rate.** A longer fade (full at 2^20 cells, `--W1=20`) or a smaller amplitude (`--A=0.25`) roughly halves both: frame10's gamut then has spread 48–77 and pop 15–20, and flakecube's 59–82 and 19–31. Across every setting tried, spread is about 3–4× pop. The reason is that a cell's colour has to change when a lod change resolves a new level. The colour at a lod is a mean of the colours below it, and with hue or a wrapped channel the mean of varied colours is greyer than any of them. That difference is the pop.
+
+![frame10 at D = 38: fixed, hue, gamut](images/grammar-colour-frame10-d38.png)
+
+*frame10 at D = 38. Rows: the current colour, `hue`, `gamut`. Columns: boxes of 2^38, 2^32, 2^26, 2^20, 2^14 and 2^8 voxels round the same deep voxel, drawn from above and shaded by depth. The current colour is one flat green from the second column on. The candidates colour each strut by its place at the scale in view, and the twist shows as turned gradients.*
+
+![flakecube at D = 38: fixed, hue, gamut](images/grammar-colour-flakecube-d38.png)
+
+*flakecube at D = 38, the same six zooms. Its copies aren't turned, so `hue`, which reads one axis, becomes vertical stripes. `gamut` reads all three axes and gives a plaid of nested diamonds at every zoom.*
+
+### 13.2 Questions
+
+18. **Build it?** Options: (a) `gamut` as the grammar colour's default; (b) `gamut` as a second grammar colour, chosen in the colour menu or the link, with `fixed` still the default; (c) a choice per world, `hue` for the turned worlds (frame10, the frame, the thread) and `gamut` for the flakes; (d) keep the current colour, which is fine to D ≈ 24 and flat past it. Building any of (a)–(c) means a descriptor field that files carry (so `grammarDesc` checks it), the search in grammar-core with its own oracle in the test, and measuring a deep world's refill in the page, where the colour costs 6–25× what it does now. *My recommendation: (b). The pop is the unknown, it's only seen by flying, and as an option it costs nothing for anyone who doesn't pick it.*
+
+19. **The flakes' current colour.** The current colour's first-box choice gives a flake voxel the frame of a copy it isn't in (the seam in grammar-log §9). The search fixes that, at 10× the cost a sample, for the two flakes only. Options: (a) leave it, since it only shows as that seam; (b) put the search in `grammarColour` too. That changes the flakes' colour words, so the test's oracle for `grammarColour` (a scan of the rules in order) changes with it, and a saved flake reopens in different colours. *My recommendation: (a), unless (18) builds the search anyway. Then (b) costs one line.*

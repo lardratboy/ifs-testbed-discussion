@@ -178,7 +178,7 @@ function holdTool(r){
   const b = r.baked;
   assert.ok(b.real && b.sameRoot && b.toScene && Array.isArray(b.aim) && b.dropped && b.flipped && b.grew && b.failed === 0 && b.undone, `a drop into the baked file: ${JSON.stringify(b)}`);
   assert.ok(b.toBlocks && b.placed && b.placeFlipped && b.placeGrew && b.placeFailed === 0 && b.placeUndone, `a block on the baked file: ${JSON.stringify(b)}`);
-  const no = { bare: /no colour/, twice: /holds a node twice/, bigTwice: /holds a node twice/ };
+  const no = { bare: /no colour/, twice: /holds a node twice/, bigTwice: /holds a node twice/, grammar32: /no editing past D = 30/ };
   for (const [k, why] of Object.entries(no)){
     assert.deepEqual({ kind: r[k].kind, entered: r[k].entered }, { kind: null, entered: false }, `${k} should take no worlds: ${JSON.stringify(r[k])}`);
     assert.match(r[k].why ?? '', why, `${k}: the page should know why it takes none`);
@@ -186,7 +186,11 @@ function holdTool(r){
     assert.ok(r[k].voxels > 0, `${k} should still be shown`);
   }
   // The ones a look at the shelf entry can tell have no button; the ones only the import can tell have it, and B says why.
-  assert.deepEqual([r.bare.button, r.twice.button, r.bigTwice.button], [false, true, true]);
+  assert.deepEqual([r.bare.button, r.twice.button, r.bigTwice.button, r.grammar32.button], [false, true, true, true]);
+  // A grammar at D = 30, the deepest an edit goes (edit-core's MAX_D; findings Q16 (b)), takes a drop.
+  const g30 = r.grammar30;
+  assert.deepEqual({ kind: g30.kind, tools: g30.tools, why: g30.why, entered: g30.entered }, { kind: 'scene', tools: ['scene'], why: null, entered: true }, `the D = 30 grammar: ${JSON.stringify(g30)}`);
+  assert.ok(Array.isArray(g30.aim) && g30.dropped && g30.flipped && g30.changed && g30.failed === 0 && g30.undone, `a drop into the D = 30 grammar: ${JSON.stringify(g30)}`);
   assert.ok(r.twice.sameVoxels && r.bigTwice.sameVoxels, 'the file that holds a node twice should be the sphere it was');
   // Over the limit, the import waits for B (step 5): the first file's twice-held node is found then.
   assert.deepEqual({ lazy: r.twice.lazy, bigLazy: r.bigTwice.lazy, lazyAfter: r.bigTwice.lazyAfter }, { lazy: false, bigLazy: true, lazyAfter: false }, `a node twice: ${JSON.stringify(r.bigTwice)}`);
@@ -242,6 +246,8 @@ const TOOL_MUTANTS = [
   ['a renumbering import made real', 'if (importSame(real, keys, from, Math.min(n, from + tool.slice)) >= 0){', 'if (importSame(real, keys, from, Math.min(n, from + tool.slice)) >= Infinity){'],
   ['B waits on the import and never opens', "makeReal().then(made => { if (made && W.edit) setEditMode(true); })", "makeReal()"],
   ['rows take nothing', 'fromRadix4 built it here, in a real store.\n    shaped = true;', 'fromRadix4 built it here, in a real store.\n'],
+  // Past edit-core's MAX_D a world is for flying (findings Q16 (b)).
+  ['a world past D = 30 edits', 'const tooDeep = D > EDIT_MAX_D;', 'const tooDeep = false;'],
   ['B doesn\'t say why', "esc(W?.noEdit ?? 'edit mode works on", "esc(null ?? 'edit mode works on"],
   // The drop in steps (2026-11-24).
   ['a large drop in one go', 'if (drop && drop.world.store.size > tool.bakeAsync) return bakeInSteps(drop, t0);', ''],

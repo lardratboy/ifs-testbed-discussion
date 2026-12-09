@@ -218,3 +218,31 @@ After a re-root, with the eye's new detail floored away (no lod below p), the fr
 
 - `test/grammar-core.test.js`, "a deep D": frame10's and flakecube's chunks at D = 38, lod l + 18, equal D = 20's at lod l, records and (frame10) colour words, 24 chunks each; the node counts at 38 (constant growth carried on); `nodeAt` at D = 38, level 6, against a descent in float arithmetic at 500 chunks with content (at D = 39 the same check finds 382 wrong, by hand); the colour's bound. The quick form runs against every mutant.
 - Not yet: a browser test that opens a deep world. It waits on findings Q16, which decides what the page offers.
+
+## 13. Q16 built, Q17 sketched
+
+*2026-12-08, the same branch. Your answers: Q16 (b), "there is no reason on these to walk or edit, they are extreme examples"; Q17, the Node sketch of a colour at every level. Readings in findings §12.4 and §13.*
+
+**In short.** The menu now goes to D = 38 for every grammar, and a world past D = 30 has no tools. The limits are the cores' own and lower than the 31 I'd written into (b): edit-core's `place` stops at 30, and walking already stopped at 22 for every world (actor-core's fixed point, which the walker shares). The menu names them: "no walking" past 22, "flying only" past 30. A drop at D = 30 works (toolSelftest). D = 38 from the menu streams to rest with colour and refuses B and C (streamSelftest §12). That was the browser test §12.2 said was missing.
+
+**The colour sketch works, with a cost.** A term from every copy the point is in, faded in as the copy grows, gives the same colour variation at every zoom from 2^38 to 2^8. The current colour has none from 2^26 in. But each lod change shifts a cell's colour by about a third of that variation, and spread and pop trade at a fixed rate whatever the fade or amplitude. The sample costs 3 µs on frame10 and 10.6 on flakecube, against 0.3–0.5 now. On the way the sketch found that the flakes' colour descent takes the wrong copy where boxes overlap. A depth-first search for the first chain of boxes that all hold the point fixes it. Q18 (build it, as an option) and Q19 (fix the flakes' current colour) are open.
+
+### 13.1 What was built
+
+- **grammar-core.js**: `GRAMMAR_D.deep` = 38. `grammarDepths` goes on past `max` in even D to `deep`.
+- **stream-viewer.html**: the grammar depth menu from `grammarDepths`, each deep entry naming what it can't do. The link-only branch in `fillDepth` now only takes the flake's odd D past 20. `GRAMMAR_DEEP` is gone. loadWorld's `tooDeep` (`D > EDIT_MAX_D`, edit-core's `MAX_D`): no `newEdit`, and a `noEdit` reason. toolSelftest: `dropDown(r, near)`, which starts the eye 64 voxels over the first surface straight down (a D = 30 world's top is far past the aim's reach), and the two grammar cases. streamSelftest §12.
+- **experiments/grammar-colour.mjs**: the sketch (`levelColour`, the depth-first `chain`, the panels drawn from above, spread, pop, µs). It writes `docs/images/grammar-colour-<world>-d<D>.png`, or nothing with `--nopng`.
+
+### 13.2 How the sketch got there
+
+1. **Every level at full strength** (each copy 2^2 cells across or bigger counts fully) gave spread 105–125 at every zoom, but pop 65–77, the same size as the spread. The picture was a rainbow speckle on the smallest copies, as grammar-log §9's c = 6 was. A copy that's just come in contributes its whole term, and its term at a cell is anywhere in −A/2 to A/2.
+2. **A fade**: a copy's term weighted 0 at 2^2 cells and 1 at 2^10. Pop halved (30–45) and the picture organised into struts at the scale in view. frame10 looked right, but flakecube was flat inside the flake.
+3. **flakecube's flat colour** was the descent dying. At the root, the point was in the boxes of rules 1, 3 and 4. The first, rule 1, holds the point's box but not its octahedron, and a level down no box held it. A one-level lookahead didn't help: it died at level 33 instead of 37. **A depth-first search** for the first chain whose boxes all hold the point reached the stop everywhere. frame10's numbers didn't move, because its boxes don't overlap. flakecube went from 0 spread to ~120, at 10.6 µs a sample.
+4. A longer fade (2^20) and a smaller amplitude (0.25) each roughly halve both spread and pop (findings §13.1). There's no setting with spread and no pop.
+
+### 13.3 Held by
+
+- `test/grammar-core.test.js`: the menu's depths, every D to 20 for the two flakes and even D for the rest, then even D to 38 for all.
+- `test/browser/scene.test.js` (toolSelftest): frame10 at D = 30 takes a drop that flips and undoes; at D = 32 it has no tools, B says "no editing past D = 30", and the button stays. A mutant (`tooDeep = false`) is caught.
+- `test/browser/stream.test.js` (streamSelftest §12): frame10 at D = 38 from the menu is Node's world (voxels, nodes, situations), streams to rest under the frame invariants with colour words, its menu entry says "flying only", and it refuses edit and walk, each with its reason.
+- The sketch holds nothing. It's a measurement, and nothing in the page uses it.

@@ -282,8 +282,10 @@ test('the world\'s pieces (step 2): frame10 is the sketch\'s, depths, and the co
   }
   // Every grammar in the menu is in the catalogue, and none is the control.
   for (const w of REAL.GRAMMAR_WORLDS) assert.ok(!REAL.grammarByName(w.name).control, w.name);
-  assert.deepEqual(REAL.grammarDepths(REAL.grammarByName('flake')), [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
-  for (const n of ['sponge56', 'frame', 'frame10', 'twist']) assert.deepEqual(REAL.grammarDepths(REAL.grammarByName(n)), [8, 10, 12, 14, 16, 18, 20], n);
+  // Every D to 20 for the flake, even D for the rest; past 20 (Q16 (b)) even D to 38 for all.
+  const DEEP = [22, 24, 26, 28, 30, 32, 34, 36, 38];
+  for (const n of ['flake', 'flakecube']) assert.deepEqual(REAL.grammarDepths(REAL.grammarByName(n)), [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, ...DEEP], n);
+  for (const n of ['sponge56', 'frame', 'frame10', 'twist']) assert.deepEqual(REAL.grammarDepths(REAL.grammarByName(n)), [8, 10, 12, 14, 16, 18, 20, ...DEEP], n);
   // A file's descriptor is outside input: colourOf refuses what it can't make.
   const { colourOf } = await import('../colours.js');
   assert.equal(typeof colourOf({ kind: 'grammar', name: 'frame10', D: 12, c: 6 }), 'function');
@@ -556,7 +558,7 @@ const MUTANTS = [
    (CLAUDE.md, "Coarse counts are float64"). And chunk-core's nodeAt is right
    at D = 38, where a chunk's coordinate passes 2^31: `X >> b & 1` keeps the
    low 32 bits, so it holds while the shift count stays under 32, which is
-   D ≤ 38 at level 6 (the page's GRAMMAR_DEEP). At D = 39 it reads bit b mod 32. */
+   D ≤ 38 at level 6 (GRAMMAR_D.deep). At D = 39 it reads bit b mod 32. */
 function deepSuite(M, { quick = false } = {}){
   const mk = (name, D) => {
     const st = createStore(), b = M.buildGrammar(st, M.validate(M.grammarByName(name)), D), counts = createCounts(st);

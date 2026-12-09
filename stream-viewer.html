@@ -265,7 +265,7 @@ drop .vdag files anywhere to open them</pre></section>
 ?world=dungeon:&lt;seed&gt;&amp;dungeon=D,floors
 ?world=city:&lt;seed&gt;&amp;depth=9..13
 ?world=math:&lt;seed&gt;&amp;depth=9..12&amp;math=repeat,rMin,rMax   (repeat 1, 2 or 4)
-?world=grammar:flake|frame|frame10|sponge56|twist&amp;depth=8..20   (even D but the flake's)
+?world=grammar:flake|flakecube|frame|frame10|sponge56|twist&amp;depth=8..38   (even D but the flake's to 20; flying only past 30)
 ?world=universe:&lt;seed&gt;   kits, cities and the scatter on one plane   ?tint=0 no tint far off
 ?hud=1 opens with the panels   ?wire=1 with the wireframe   ?walk=1 walking
 ?quiet draws once converged   ?selftest runs streamSelftest()
@@ -345,7 +345,7 @@ import * as gizmo from './gizmo-core.js';
 import * as camera from './camera-core.js';
 import { GLSL_DECODE, GLSL_ATTR } from './chunk-glsl.js';
 import { createWorld, createStreamer, worldSnapshot, createTailer, createJobRunner, keyOf, forestKey, DEFAULTS, clearance as clearanceOf, solidDepth } from './stream-core.js';
-import { aimAt, aimInAir, pick, leaveSolid, boxOf, boxEdges, reachOf, createRepeat, PALETTE, MAX_BLOCK_LEVEL, AIR_PER_SIDE, BREAK } from './edit-core.js';
+import { aimAt, aimInAir, pick, leaveSolid, boxOf, boxEdges, reachOf, createRepeat, PALETTE, MAX_BLOCK_LEVEL, AIR_PER_SIDE, BREAK, MAX_D as EDIT_MAX_D } from './edit-core.js';
 import { colourOf } from './colours.js';
 import { StreamPool } from './stream-pool.js';
 import { GLSL_RAY, GLSL_RAY_ATTR, TREE_TEXELS, TREE_W, BRICK_ROW } from './ray-glsl.js';
@@ -1846,10 +1846,11 @@ const depthChoices = id => isRow(id) ? [4, 5, 6, 7, 8].map(L => ({ v: L, label: 
   : isScatter(id) ? [9, 10, 11, 12].map(D => ({ v: D, label: `D=${D} (${((2 ** D / 128) ** 2).toLocaleString()} specimens)` }))
   // The math world: cells of 192, so D = 12 holds 441 objects (~30 s of work, a few s over the workers).
   : isMath(id) ? [9, 10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(Math.floor(2 ** D / MATH_DEFAULTS.pitch) ** 2).toLocaleString()} objects)` }))
-  // A grammar: 8 to 20, every D for the flake, even D for the quarter-size ones (grammar-findings Q1).
-  : isGrammar(id) ? grammarDepths(grammarByName(id.slice(8))).map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }))
+  // A grammar: 8 to 20, every D for the flake, even D for the quarter-size ones (grammar-findings Q1),
+  // then even D to 38 (Q16 (b)), named for what they don't do: walking stops at the actors'
+  // D = 22 (setWalk) and editing at edit-core's 30 (loadWorld's noEdit).
+  : isGrammar(id) ? grammarDepths(grammarByName(id.slice(8))).map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³${D > EDIT_MAX_D ? ', flying only' : D > ACTOR_MAX_D ? ', no walking' : ''})` }))
   : [8, 9, 10, 11, 12].map(D => ({ v: D, label: `D=${D} (${(2 ** D).toLocaleString()}³)` }));
-const GRAMMAR_DEEP = 38;
 function fillDepth(){
   fillSeed();
   // The lattice has no depth to pick: its controls show instead.
@@ -1879,11 +1880,11 @@ function fillDepth(){
     if (!depthChoices(state.world).some(c => c.v === state.depth)) sel.add(new Option(`D=${state.depth} (from the link)`, state.depth));
     sel.value = String(state.depth); fillClay(); return;
   }
-  /* A grammar past the menu's 20, from the link alone (docs/dive-alternatives.md,
-     the deep-D measurement): to GRAMMAR_DEEP, a whole level of the grammar. The
-     first thing that breaks is chunk-core's nodeAt at D = 39, whose shift counts pass
-     31 (JavaScript shifts by the count mod 32). */
-  if (isGrammar(state.world) && state.depth > GRAMMAR_D.max && state.depth <= GRAMMAR_DEEP && state.depth % grammarStep(grammarByName(state.world.slice(8))) === 0){
+  /* The menu goes past 20 in even D (findings Q16 (b)); the flake's odd D past 20
+     come from the link alone, to GRAMMAR_D.deep. The first thing that breaks is
+     chunk-core's nodeAt at D = 39, whose shift counts pass 31 (JavaScript shifts
+     by the count mod 32). */
+  if (isGrammar(state.world) && !depthChoices(state.world).some(c => c.v === state.depth) && state.depth > GRAMMAR_D.max && state.depth <= GRAMMAR_D.deep && state.depth % grammarStep(grammarByName(state.world.slice(8))) === 0){
     sel.add(new Option(`D=${state.depth} (from the link)`, state.depth));
     sel.value = String(state.depth); return;
   }
@@ -2838,6 +2839,11 @@ async function buildWorld(signal, gen){
     shaped = true;
   }
   if (gen !== buildGen) return false;
+  /* Past edit-core's MAX_D (30) a world is for flying (findings Q16 (b), 2026-12-08:
+     only a grammar goes there, D to 38). place refuses it, and a coordinate past
+     2^31 leaves the int32 that `>>` and the log's words hold. */
+  const tooDeep = D > EDIT_MAX_D;
+  if (tooDeep && !noEdit) noEdit = `no editing past D = ${EDIT_MAX_D}: a world this deep is for flying through (edit-core holds a voxel's coordinates in an int32)`;
   // The counts and the snapshot hold the main thread (the build's last
   // phase text would sit there meanwhile): say so, and let it paint.
   // (buildMs stops before that frame's wait.)
@@ -2874,7 +2880,8 @@ async function buildWorld(signal, gen){
         // The scatter, the lattice, the caves and a large file wait for B (`lazy`,
         // step 5): their keys and poses are kept for `makeReal`.
         // The dungeon has both tools too (docs/dungeon-log.md): blocks to break its walls. So has the city.
-        edit: clay || dungeon || city ? newEdit(store, root, counts, classes, snap.keys, ['blocks', 'scene'])
+        edit: tooDeep ? null
+            : clay || dungeon || city ? newEdit(store, root, counts, classes, snap.keys, ['blocks', 'scene'])
             : kit ? newEdit(store, root, counts, classes, kit.baseKeys, ['scene'])
             : shaped ? newEdit(store, root, counts, classes, snap.keys, ['scene'])
             : sceneKeys ? newEdit(store, root, counts, classes, sceneKeys, ['blocks', 'scene']) : null,
@@ -6058,7 +6065,18 @@ window.streamSelftest = async function streamSelftest(opts = {}){
       await loadWorld(true);
       await run(`switch to grammar:${name}`, { until: isConverged });
       report.grammar[name] = look();
-    } }
+    }
+    // 12. Deep (findings Q16 (b), 2026-12-08): the twisting frame at D = 38 from the
+    // menu, the deepest it offers, drawn to rest from its opening view with every
+    // frame held to the invariants; B and C refused, each saying why.
+    state.world = 'grammar:frame10'; state.depth = 38; fillWorlds(); fillDepth();
+    await loadWorld(true);
+    await run('switch to grammar:frame10 at D = 38', { until: isConverged });
+    const deep = report.grammar.deep = look();
+    deep.label = $('depth').selectedOptions[0]?.textContent ?? null;
+    deep.edit = setEditMode(true) === true; deep.why = W.noEdit;
+    setWalk(true); deep.walk = walk.on; deep.walkNote = walk.note; setWalk(false);
+    deep.top = W.top; }
   report.glError = gl.getError();
   report.mode = pool.mode; report.completed = pool.completed; report.discarded = streamer.S.stats.discarded;
   report.gpu = { ...gpu };
@@ -9505,7 +9523,10 @@ window.mixedSelftest = async function mixedSelftest(opts = {}){
        of the three it is; and each still draws its voxels;
      - flat ground at D = 20 has both tools, and added to the shelf and opened
        from there it has both again, as every file does, and takes a sphere with
-       the world tool: the deepest parent there is;
+       the world tool;
+     - the twisting frame at D = 30, edit-core's MAX_D and the deepest parent there
+       is, takes a drop that reaches the frame and undoes; at D = 32 (findings Q16
+       (b)) it has no tool, and B says why;
      - the scatter (D = 9), the lattice stream.test.js pins and the D = 10 caves are
        views until B (step 5): then they're made real, id for id, with no chunk
        flushed, and the scatter and the caves take a drop that reaches the frame and
@@ -9547,13 +9568,17 @@ window.toolSelftest = async function toolSelftest(){
   // A sphere at ½ dropped where a ray straight down from above the middle lands (or a
   // third of the way out, for a torus), its flip, and undone back to the root it
   // started from.
-  const dropDown = async r => {
+  // `near`: a deep world's top is past the aim's reach, so the eye starts 64 voxels
+  // over the first surface straight down instead.
+  const dropDown = async (r, near = false) => {
     const root = W.root, c = W.side / 2;
     r.toScene = setTool('scene');           // a file opens in blocks (both tools); the rest have worlds alone
     setEntry(ids[0]); setTurn(0); setScale(-1); setGrid(1); setUnder(false);
     let a = null;
     for (const [dx, dz] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]){
       cam.eye = [c + dx * W.side / 3 + 0.5, W.side - 0.5, c + dz * W.side / 3 + 0.5]; cam.yaw = 0; cam.pitch = -1.5; dirty = true; edit.pointer = null;
+      const below = near ? pick(W.store, root, W.D, cam.eye, [0, -1, 0]) : null;
+      if (below && below.t > 64) cam.eye[1] -= Math.floor(below.t) - 64;
       if ((a = updateAim())?.drop) break;
     }
     r.aim = a?.drop ? a.drop.at : a?.why ?? null;
@@ -9645,6 +9670,13 @@ window.toolSelftest = async function toolSelftest(){
       state.math = mathDesc({ D: 9 });
       const m = report.math = await open('math:1', 9);
       await dropDown(m);
+      setEditMode(false);
+      // A grammar past the menu's old 20 (findings Q16 (b), 2026-12-08): at D = 30,
+      // edit-core's MAX_D and the deepest parent there is, the twisting frame takes a
+      // drop as at 12; at 32 it's for flying, and B says so.
+      await dropDown(report.grammar30 = await open('grammar:frame10', 30), true);
+      setEditMode(false);
+      report.grammar32 = await open('grammar:frame10', 32);
       setEditMode(false);
       await open('scatter:1', 9);
       setEditMode(false);

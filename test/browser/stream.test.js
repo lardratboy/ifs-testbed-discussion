@@ -247,8 +247,21 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
   const gf = r.grammar.frame10, gk = r.grammar.flake;
   assert.deepEqual([gf.D, gf.voxels, gf.nodes, gf.situations], [12, 481890304, 608, 756], 'not the D = 12 twisting frame Node builds');
   assert.deepEqual([gk.D, gk.voxels, gk.nodes, gk.situations], [13, 2902376448, 305, 529], 'not the D = 13 flake Node builds');
-  assert.deepEqual(gf.depths, [8, 10, 12, 14, 16, 18, 20], 'the twisting frame offers odd D');
-  assert.deepEqual(gk.depths, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], 'the flake\'s depths');
+  // Past 20, even D to 38 for every grammar (findings Q16 (b)).
+  const DEEP = [22, 24, 26, 28, 30, 32, 34, 36, 38];
+  assert.deepEqual(gf.depths, [8, 10, 12, 14, 16, 18, 20, ...DEEP], 'the twisting frame offers odd D');
+  assert.deepEqual(gk.depths, [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, ...DEEP], 'the flake\'s depths');
+  // D = 38 from the menu (Q16 (b)): Node's world (buildGrammar: the voxels a float64
+  // count, the nodes the root reaches, the memo's situations), streamed to rest with
+  // colour, and for flying only: no edit past edit-core's 30, no walking past the actors' 22.
+  const gd = r.grammar.deep;
+  assert.deepEqual([gd.name, gd.D, gd.voxels, gd.nodes, gd.situations], ['frame10', 38, 3.1333044500294087e+27, 3416, 3564], 'not the D = 38 twisting frame Node builds');
+  assert.deepEqual([gd.select, gd.world, gd.depth], ['grammar:frame10', 'grammar:frame10', '38'], 'the link lost the deep grammar');
+  assert.match(gd.label ?? '', /^D=38 .*flying only/, 'the menu should offer D = 38 and say it\'s for flying');
+  assert.ok(gd.words > 0, 'the deep grammar streamed without colour words');
+  assert.deepEqual({ tools: gd.tools, edit: gd.edit, walk: gd.walk }, { tools: null, edit: false, walk: false }, `D = 38 should be for flying only: ${JSON.stringify(gd)}`);
+  assert.match(gd.why ?? '', /no editing past D = 30/);
+  assert.match(gd.walkNote ?? '', /no walking past D = 22/);
   for (const g of [gf, gk]){
     assert.equal(g.select, 'grammar:' + g.name, 'the world dropdown lost the grammar');
     assert.deepEqual([g.world, g.depth], ['grammar:' + g.name, String(g.D)], 'the permalink lost the grammar');
