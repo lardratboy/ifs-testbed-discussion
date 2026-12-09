@@ -279,6 +279,20 @@ test('streamSelftest: flights, the tiny cache and a world switch keep every inva
     assert.equal(g.colour, 'grammar');
     assert.ok(g.words > 0, `${g.name} streamed without colour words`);
   }
+  // A testbed row's colour at every level (docs/row-levels-log.md), from the row's
+  // panel: the descriptor carries the look only when it's levels (so the gradient's
+  // files and prints are what they were), the link the same; the world rebuilt with
+  // the eye kept; another row keeps the look; and back.
+  const rl = r.rowLevels;
+  t.diagnostic(`row levels: ${JSON.stringify(rl)}`);
+  assert.deepEqual({ colour: rl.fixed.colour, link: rl.fixed.link, panel: rl.fixed.panel }, { colour: { kind: 'row', D: 14 }, link: null, panel: true }, 'row 146 in the gradient');
+  assert.match(rl.fixed.info, /one hue/);
+  assert.deepEqual({ colour: rl.levels.colour, link: rl.levels.link, sameRoot: rl.levels.sameRoot, eyeKept: rl.levels.eyeKept },
+                   { colour: { kind: 'row', D: 14, look: 'levels' }, link: 'levels', sameRoot: true, eyeKept: true }, 'row 146 in the levels colour');
+  assert.match(rl.levels.info, /every scale/);
+  assert.ok(rl.levels.words > 0, 'the levels colour streamed without colour words');
+  assert.deepEqual({ world: rl.other.world, colour: rl.other.colour, link: rl.other.link }, { world: 'row:142', colour: { kind: 'row', D: 14, look: 'levels' }, link: 'levels' }, 'another row lost the look');
+  assert.deepEqual({ colour: rl.back.colour, link: rl.back.link }, { colour: { kind: 'row', D: 14 }, link: null }, 'back to the gradient');
   assert.equal(r.mode, 'workers');
   assert.equal(r.glError, 0);
   assert.deepEqual(consoleErrors, []);
