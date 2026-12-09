@@ -1,6 +1,6 @@
 # Depth precision in deep worlds (the z-fighting past D ≈ 24)
 
-*2026-12-09. You saw what looked like z-fighting in the grammar worlds at D ≥ 26, the same in Chrome, Firefox and Safari. This is the debugging: the cause, the measurement and the fixes on the table. Nothing in the page has changed yet.*
+*2026-12-09. You saw what looked like z-fighting in the grammar worlds at D ≥ 26, the same in Chrome, Firefox and Safari. This is the debugging: the cause, the measurement and the fixes on the table. Step 1, the near plane uncapped, was built the same day (§6).*
 
 **What changes a decision: dive-alternatives.md §3 predicted the raster's depth buffer would not break with depth ("perspective depth precision is set by the near plane, which already follows the clearance"). It does break.** The near plane is half the clearance but capped at 64 voxels, and the depth buffer is 24-bit with the usual perspective mapping. So the depth step at distance z is about z² / (near · 2^24) voxels, while a cell at distance z is z / 256 to z / 512 voxels across (a chunk splits under detail × its side, and the viewer's detail is 4). The step reaches a whole cell at about near · 2^24 / 400 voxels from the eye: 2.7 million with the cap of 64. D = 20 opens 2.1 million voxels out, so it's just inside. D = 26 opens 136 million out, 50 times past it. The faces behind a front face then win the depth test on scattered pixels, which is the speckle you saw. 21% of the covered pixels at D = 26's opening view are wrong, and 60% at D = 38's. It's in every browser because it's arithmetic, not a driver.
 
@@ -84,3 +84,37 @@ The rule a change like this would add: **the depth mapping is decided in one pla
 3. **Can you check `EXT_clip_control` on your machines?** In each browser's console: `document.createElement('canvas').getContext('webgl2').getExtension('EXT_clip_control')`. An object means yes, null means no. Firefox's version matters most.
 
 Sources for §3's support: [the Khronos spec](https://registry.khronos.org/webgl/extensions/EXT_clip_control), [WebKit moving it out of draft, Nov 2023](https://lists.webkit.org/pipermail/webkit-changes/2023-November/293264.html), [caniuse, `clipControlEXT`](https://caniuse.com/mdn-api_ext_clip_control_clipcontrolext), [Mozilla bug 1908745](https://bugzilla.mozilla.org/show_bug.cgi?id=1908745), [web3dsurvey](https://web3dsurvey.com/webgl/extensions/EXT_clip_control).
+
+## 6. Step 1, built
+
+*2026-12-09, your answer to Q1: "yes, push it and build step 1".*
+
+**One thing differs from what §3 said, and it's a bug the cap already had.** §3 said the cap hid the locked lod's problem for clearances over 128. It didn't hide it below that. On the sphere at D = 12 under lock 6, with the eye 38 voxels off the surface, the old near plane was 19 (half the clearance, under the cap), and the 64-voxel cell holding the nearest voxel stands 26 voxels proud of it, so its face was 12 voxels off the eye: the page cut the whole frame away. The new bound draws it.
+
+**The near plane** is `nearOf` in stream-viewer.html: half the nearest distance anything drawn can have, with no cap. It's the smallest of three bounds:
+
+- **The clearance, less how far the eye has moved since it was measured.** `view.clear` is read at the top of `move()`, before the eye moves, and a push-through or `camTo` can move the eye a long way in one frame. With the cap that cost at most 64; without it, one frame could have the near plane at half a clearance measured from far away. So `view.clear` is now an accessor that records the eye (`view.clearEye`) whoever sets it, `move()` and the twenty-odd selftest lines alike. By the triangle inequality, clear − |eye − clearEye| is still a lower bound.
+- **Each drawn chunk coarser than lod 0: the larger of its box distance and clear − √3 · (cell − voxel).** Every lod rule keeps only occupied cells (shadow's columns pick the best *occupied* cell), so a drawn cube holds a voxel at least `clear` off, and none of its points is farther than √3 · (cell − voxel) from that voxel. At lod 0 a cube is a voxel. Under the viewer's rule the box distance is hundreds of cells, so this term only bites under the locked lod.
+- **The nearest actor**, as before.
+
+An empty world keeps 64. Nothing else changed: the far plane, the projection and the 24-bit target are as they were, so every reader of the depth (§4) sees the same mapping with a different near plane, which each already took as a uniform.
+
+**The check is permanent** (`test/browser/depth.test.js`, testing.md): `depthSelftest()` draws each view as the page does, with a log-depth reference, and with the reference and the near plane at 0.05. It covers frame10 at D = 26 (with a jump inside), frame10 at D = 38, and the locked sphere. The result:
+
+| view | near | wrong faces | cut |
+|---|---:|---:|---:|
+| frame10 D = 26, opening | 2.6 × 10⁷ | 0 | 0 |
+| after the jump inside (7.1 × 10⁷ voxels) | 0.05 | 179 (step 2's) | 0 |
+| frame10 D = 38, opening | 1.1 × 10¹¹ | 0 | 0 |
+| the sphere, lock 6, 38 off | 0.05 | 0 | 0 |
+
+Four page mutants each fail: the cap back (18,533 of 48,530 pixels the wrong face), the cell not taken off (the sphere cut whole), the eye's move not taken off (the jump cut whole), and another world's clearance carried (below).
+
+**What the full browser suite found** (96 tests, 63 min). Two failures, one ours:
+
+- **ray.test.js, from this change.** raySelftest's inner probe saved `view.clear`, moved the eye into a traced chunk, then put the eye back and assigned the saved number. The accessor stamped it with the eye it was assigned under, but it had been measured at the boot view, 2,300 voxels away: 2,381 voxels of clearance on an eye 66 from the row, the near plane at 1,178, and the ray pass started past 71% of the surface. With the cap, the same mistake cost at most 64. So **assigning `view.clear` says "measured here"**, and a selftest that puts the eye back measures again (`clearance()`). Two sites did the restore (raySelftest and occlusionSelftest), both fixed. The clearance also records its world now (`view.clearWorld`: W, the streamer's world, the universe), and `nearOf` measures again under any other: the inequality says nothing across worlds, and raySelftest loads its cases one after another without a `move()`. The locked view gets a swap for it: the clearance measured at the same eye in the sphere at D = 13 (1,767 voxels), that world loaded back, and nothing may be cut (the mutant cuts the whole frame, near 829).
+- **edit.test.js, older than this branch.** The mutant "clay takes blocks alone" named a line that became a ternary's second arm when the grammar worlds joined it (3eb31cb, 2026-12-08), so its text was no longer found. The text is updated; the mutant is caught again.
+
+I also checked whether traced pages need their own term (the ray pass starts at the near plane). They don't: a page entry keeps `gpu` buffers for the marking pass, so it is in the list `nearOf` reads already. With the eye inside a lod-6 page (`?ray=0` on the locked view) the near plane is 0.05 either way.
+
+Q2 (reversed Z, for the sparkle left from inside) and Q3 (whether your browsers have `EXT_clip_control`) are still open.
