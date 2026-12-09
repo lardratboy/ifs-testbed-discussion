@@ -87,7 +87,7 @@ if (!chrome){ console.error('no Chrome found'); process.exit(1); }
 const server = await serveStatic(), browser = await launchChrome(chrome), s = browser.session;
 async function shot(q, scale){
   await s.send('Emulation.setDeviceMetricsOverride', { width: W * scale, height: H * scale, deviceScaleFactor: 1, mobile: false });
-  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${q}&hud=0&quiet&dive=off` });
+  await s.send('Page.navigate', { url: `${server.origin}/stream-viewer.html?${q}&hud=0&quiet` });
   await s.waitFor('window.__stream && window.__stream.cut && window.__stream.missing === 0 && window.__stream.pending === 0 && window.__stream.holes === 0',
                   { timeout: 900000, label: q });
   // The corner's buttons and the frame rate would count as ink (and at half

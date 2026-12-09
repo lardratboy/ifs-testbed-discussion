@@ -197,3 +197,24 @@ After a re-root, with the eye's new detail floored away (no lod below p), the fr
 - `test/grammar-core.test.js` (Node, now ~80 s): each `dive` flag against the any-image property; one and two re-roots against the oracle's deeper world by root id; the `fixed` colour bit-equal at solid voxels, the `root` colour not; `diveCorner` and `diveDecision`; `measure` at D = 8 on frame10 and flakecube (*any* exact off the box's faces, *shadow* not); the long dive's bounds; the refusals of `reroot` and of a colour descriptor's frames; a dived world through a `.vdag`. Eight new mutants (28 in all), each caught by the quick dive suite.
 - `test/browser/dive.test.js` (new, ~2.4 min): the page against Node, with the page's own frame loop driving it: one re-root by itself, Node's world, the eye exact, the fog, the colour's frames, the link and its replay, out back to the starting eye and the top world, the flake's reason. Six mutants of the page's wiring, all caught.
 - `test/browser/scene.test.js`: `toolSelftest` opens frame10, which dives, stops diving after a drop and dives again after its undo. A new mutant (an edited grammar that dives) is caught, 17 in all.
+
+
+## 12. After the dive: a deep D instead
+
+*2026-12-08, the same branch. You flew the dive and found it worse than none: the hitch reads as the world being lost. [dive-alternatives.md](dive-alternatives.md) set out four other answers, and you chose to try a deep D, keeping to D ≤ 20 if it had problems. The readings are findings §12.*
+
+**In short.** It works: frame10 and flakecube dive from the opening view to the voxels at D = 20 to 38 at the same frame times, cubes and chunk count, and in Node the D = 38 world is the D = 20 world 18 lods coarser, byte for byte. So the page's dive went (your Q2 (a)): `git checkout main` of stream-viewer.html, scene.test.js and grammar-lod-shots.mjs, and `dive.test.js` and `grammar-dive-shots.mjs` removed. grammar-core's re-root, `flakecube` and the Node findings stay. Two caps were in the way and are lifted (the colour descriptor's D ≤ 30, the 24-colour lod palette the frame indexed past its end), and the first real limit is D = 39, where `nodeAt`'s shift counts pass 31. The page takes `?depth=` past the menu's 20 for a grammar, to `GRAMMAR_DEEP` = 38.
+
+**What went wrong was the measuring, three times.** Holding W toward a deep point at the page's fly speed stalled 100,000 voxels short, where the line grazed a strut and the clearance (the speed) fell to 2 voxels a second. The wheel's dolly pushed through the world instead of closing in, because its push-through threshold is fixed when a dolly begins (side/6 from the opening view). And the zoom that worked at D = 20 went nowhere past D = 28, because it read its target's distance from the page's raster depth, which resolves 2^(D − 21) voxels. The pictures caught that one: D = 32's last two stops were the same picture, and D = 36's eye stopped 4,790 voxels from any surface with the cut at lod 5. The zoom now picks its target in Node, exactly.
+
+### 12.1 What was built
+
+- **stream-viewer.html**: `fillDepth` takes a grammar's `?depth=` from the link up to `GRAMMAR_DEEP` (a whole level of the grammar), as an option "from the link"; the menu still stops at 20. `LOD_COLORS[Math.min(d.lod, 23)]` in both raster loops. `__camera.to(eye)` for scripts.
+- **grammar-core.js**: `grammarDesc`'s bound 40. flakecube's label no longer says it dives.
+- **experiments/grammar-deep.mjs**: the measurement (log above, findings §12).
+- **test/grammar-core.test.js**: `deepSuite` (below), and a mutant of the colour's bound (29 in all).
+
+### 12.2 Held by
+
+- `test/grammar-core.test.js`, "a deep D": frame10's and flakecube's chunks at D = 38, lod l + 18, equal D = 20's at lod l, records and (frame10) colour words, 24 chunks each; the node counts at 38 (constant growth carried on); `nodeAt` at D = 38, level 6, against a descent in float arithmetic at 500 chunks with content (at D = 39 the same check finds 382 wrong, by hand); the colour's bound. The quick form runs against every mutant.
+- Not yet: a browser test that opens a deep world. It waits on findings Q16, which decides what the page offers.

@@ -1,5 +1,7 @@
 # Alternatives to the dive
 
+**Measured the same day: alternative 1 works.** frame10 and flakecube dive to the voxels at D = 20 to 38 with the same frame times, cubes and chunks, and the D = 38 world is the D = 20 world 18 lods coarser, byte for byte. Two caps were in the way (fixed); the first real limit is D = 39. The page's dive is removed, as you chose. [grammar-findings.md](grammar-findings.md) §12, with Q16 (what the page offers) and Q17 (the colour at depth).
+
 *2026-12-08, after step 4 of [cyclicworld.md](cyclicworld.md) was built and measured ([grammar-findings.md](grammar-findings.md) §11, [grammar-log.md](grammar-log.md) §11) and you flew it. Nothing here is built. The engine facts are from reading the code, cited by line; what a deep world actually does is unmeasured, and each prediction says so.*
 
 **What changed a decision: you found the dive worse than no dive.** In your words, the hitch "just looks like it is losing context/geometry": the frame holds still for a moment, then the world changes all at once, and nothing tells you why. That's what findings §11 measured (2.4–21 s to a resident cut behind a 400 ms hold, up to 27% of the frame popping under *shadow*, the edge showing through holes), but measured, it read as three engine questions (Q11–Q14). Flown, it's one verdict: a re-root can't be shown until all three are fixed, and fixing them is most of an engine project. So this doc steps back to the question the dive answered (how does a fixed-D world get endless detail?) and lists the other answers. Questions Q11–Q15 wait on this one.

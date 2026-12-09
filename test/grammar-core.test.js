@@ -24,7 +24,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createStore, createClasses, createCounts, applyG, MUL, INV, OH48, FIRST_NODE } from '../dag-core.js';
+import { createStore, createClasses, createCounts, applyG, MUL, INV, OH48, FIRST_NODE, EMPTY, FULL } from '../dag-core.js';
+import { expandChunk, nodeAt } from '../chunk-core.js';
+import { colourOf } from '../colours.js';
 import * as REAL from '../grammar-core.js';
 import { fractalByName } from '../experiments/fractal-shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
@@ -512,6 +514,7 @@ test('the dive (step 4): H9 in the chunks, a long dive, refusals and a dived fil
 
 /* Each mutant: [name, the text, what replaces it]. */
 const MUTANTS = [
+  ['colour capped at 30 again', 'D < 1 || D > 40)', 'D < 1 || D > 30)'],
   ['children turned child first', 'MUL[t * 48 + r.e]', 'MUL[r.e * 48 + t]'],
   ['offset turned by the child', 'w = applyG(lc, t)', 'w = applyG(lc, MUL[t * 48 + r.e])'],
   ['corner from the wrong side', 'cx + (H + w[0] - s) / 2', 'cx + (H - w[0] - s) / 2'],
@@ -542,6 +545,63 @@ const MUTANTS = [
   ['out as soon as in', 'clear > DIVE_IN * 2 ** (p + 1)', 'clear > DIVE_IN * 2 ** p'],
   ['flakecube on the core', "body: { m: 1, bits: [255, 0] }, rules: OCT6", "body: { m: 1, bits: [129, 0] }, rules: OCT6"],
 ];
+/* Alternative 1 of docs/dive-alternatives.md: a deep D instead of a re-root
+   (findings §12). The viewer flew frame10 and flakecube to D = 38
+   (experiments/grammar-deep.mjs); this holds what that rests on. A world 18
+   levels deeper is the same world seen 18 lods coarser: its chunk at lod
+   l + 18 is the D = 20 world's at lod l, record for record, and with the
+   colour relative to the root (c = D − 2), word for word. flakecube's words
+   are left out: one in ~700K came out a six-bit step apart at D = 36, a
+   count-weighted mean whose float64 counts round differently past level 17
+   (CLAUDE.md, "Coarse counts are float64"). And chunk-core's nodeAt is right
+   at D = 38, where a chunk's coordinate passes 2^31: `X >> b & 1` keeps the
+   low 32 bits, so it holds while the shift count stays under 32, which is
+   D ≤ 38 at level 6 (the page's GRAMMAR_DEEP). At D = 39 it reads bit b mod 32. */
+function deepSuite(M, { quick = false } = {}){
+  const mk = (name, D) => {
+    const st = createStore(), b = M.buildGrammar(st, M.validate(M.grammarByName(name)), D), counts = createCounts(st);
+    return { st, root: b.root, D, counts, nodes: st.size, colour: colourOf(M.grammarDesc({ name, D }), { store: st, root: b.root, D, counts }) };
+  };
+  for (const name of ['frame10', 'flakecube']){
+    const A = mk(name, 20), B = mk(name, 38), s = 18;
+    let compared = 0;
+    for (const lod of quick ? [2] : [1, 2, 4, 8]) for (let i = 0; i < (quick ? 2 : 6); i++){
+      const side = 2 ** (20 - 6 - lod), c = [(i * 7 + 1) % side, (i * 5 + 2) % side, (i * 3 + 3) % side];
+      const a = expandChunk(A.st, A.root, 20, { lod, cx: c[0], cy: c[1], cz: c[2] }, { lodRule: 'any', counts: A.counts, colour: A.colour, seams: true });
+      const b = expandChunk(B.st, B.root, 38, { lod: lod + s, cx: c[0], cy: c[1], cz: c[2] }, { lodRule: 'any', counts: B.counts, colour: B.colour, seams: true });
+      assert.equal(b.records.length, a.records.length, `${name}: chunk ${c} at lod ${lod} against ${lod + s}, records`);
+      for (let k = 0; k < a.records.length; k++) if (a.records[k] !== b.records[k]) assert.fail(`${name}: chunk ${c} at lod ${lod}, record ${k} differs at D = 38`);
+      if (name === 'frame10') for (let k = 0; k < a.attrs.length; k++) if (a.attrs[k] !== b.attrs[k]) assert.fail(`${name}: chunk ${c} at lod ${lod}, colour word ${k} differs at D = 38`);
+      compared += a.records.length;
+    }
+    assert.ok(compared > (quick ? 100 : 10000), `${name}: compared ${compared} records`);
+    // Constant growth carries on to D = 38: frame10 +216 every two levels from its 1,472 at 20, flakecube +28 a level from 501.
+    assert.equal(B.nodes, name === 'frame10' ? 1472 + 9 * 216 : 501 + 18 * 28, `${name}: nodes at D = 38`);
+    if (quick) continue;
+    // nodeAt at level 6 against a descent in float arithmetic, at chunks that hold something.
+    const bit = (v, k) => Math.floor(v / 2 ** k) % 2;
+    let h = 99, bad = 0;
+    for (let i = 0; i < 500; i++){
+      let id = B.root;
+      const X = [0, 0, 0];
+      for (let k = 38 - 1; k >= 6 && id >= FIRST_NODE; k--){
+        const opts = [];
+        for (let o = 0; o < 8; o++) if (id === FULL || B.st.child(id, o) !== EMPTY) opts.push(o);
+        h = Math.imul(h ^ h >>> 15, 0x2c1b3c6d) + 0x297a2d39 | 0;
+        const o = opts[(h >>> 0) % opts.length];
+        for (let a = 0; a < 3; a++) X[a] += bit(o, a) * 2 ** (k - 6);
+        if (id !== FULL) id = B.st.child(id, o);
+      }
+      if (nodeAt(B.st, B.root, 38, 6, X[0], X[1], X[2]) !== id) bad++;
+    }
+    assert.equal(bad, 0, `${name}: nodeAt at D = 38, level 6`);
+  }
+  // The colour's descriptor takes the deep depths (30 until the measurement) and stops past 40.
+  assert.equal(M.grammarDesc({ name: 'frame10', D: 38 }).D, 38);
+  assert.throws(() => M.grammarDesc({ name: 'frame10', D: 41 }), /isn't 1 to 40/);
+}
+test('a deep D (dive-alternatives, alternative 1): D = 38 is D = 20 eighteen lods coarser, and nodeAt holds there', () => deepSuite(REAL));
+
 test('every mutant of the grammar core is caught', async t => {
   const src = readFileSync(new URL('../grammar-core.js', import.meta.url), 'utf8');
   const file = k => fileURLToPath(new URL(`../mutant-grammar-${k}.js`, import.meta.url));
@@ -554,6 +614,7 @@ test('every mutant of the grammar core is caught', async t => {
       try {
         suite(M, { quick: true });
         diveSuite(M, { quick: true });
+        deepSuite(M, { quick: true });
         // The validator's refusals, through the mutant.
         assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 2, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [4, 0, 0], k: 2 }] } } }), /leaves its parent/);
         assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 3, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [2, 0, 0], k: 1 }] } } }), /between voxels/);

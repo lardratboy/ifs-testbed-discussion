@@ -374,7 +374,7 @@ export const grammarByName = name => {
    grammars, in order: the twist0 control stays step 1's measurement. */
 export const GRAMMAR_WORLDS = [
   { name: 'flake', label: 'octahedron flake (six half-size copies, overlapping)' },
-  { name: 'flakecube', label: 'octahedron flake on cubes (the flake that dives)' },
+  { name: 'flakecube', label: 'octahedron flake on cubes (its own coarse image under any)' },
   { name: 'frame', label: 'cube frame of cube frames' },
   { name: 'frame10', label: 'twisting frame (less two edges, turned copies)' },
   { name: 'sponge56', label: '56/64 sponge (sealed: a cube from outside)' },
@@ -429,7 +429,9 @@ const GAMUT_LIFT = 40, GAMUT_SPAN = 215;
 export const DIVE_FRAMES = 4096, DIVE_LEVELS = 1000;
 export function grammarDesc({ name, D, c = Math.max(0, D - GRAMMAR_COLOUR_UP), frames } = {}){
   const g = grammarByName(name);
-  if (!isInt(D) || D < 1 || D > 30) throw new Error(`grammar colour: D ${D} isn't 1 to 30`);
+  // 30 until the deep-D measurement (docs/dive-alternatives.md): the field does no
+  // 32-bit arithmetic, so the bound is the page's GRAMMAR_DEEP's, with room.
+  if (!isInt(D) || D < 1 || D > 40) throw new Error(`grammar colour: D ${D} isn't 1 to 40`);
   if (frames === undefined){
     if (!isInt(c) || c < 0 || c > D) throw new Error(`grammar colour: level ${c} isn't 0 to ${D}`);
     return { kind: 'grammar', name, D, c };
