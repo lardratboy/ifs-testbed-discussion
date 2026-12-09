@@ -29,6 +29,7 @@ import * as REAL from '../grammar-core.js';
 import { fractalByName } from '../experiments/fractal-shapes.mjs';
 import { loadTestbed, rowsOf, automatonOf } from '../experiments/testbed-corpus.mjs';
 import * as TWISTS from '../experiments/grammar-twists.mjs';
+import { solidVoxel } from '../experiments/grammar-dive.mjs';
 
 const SQRT3 = Math.sqrt(3);
 const { RX, RY, RZ } = REAL;
@@ -109,11 +110,13 @@ const PINS = {
   twist0: [[12, 30, 30], [16, 40, 40]],
   frame: [[12, 54, 54], [16, 72, 72]],
   frame10: [[12, 608, 756], [16, 1040, 1188]],
+  // The flake on cubes (step 4): the octahedra's nodes, without the 224 voxel-level situations.
+  flakecube: [[12, 277, 277], [16, 389, 389]],
 };
 /* Growth: store size D → D + p is the same step for every D from 12 to 20,
    with p = 1 (the flake) or 2 (the quarter-size grammars, whose odd D end
    on 2³ cubes). */
-const STEP = { flake: [1, 28], sponge56: [2, 9], twist: [2, 60], twist0: [2, 5], frame: [2, 9], frame10: [2, 216] };
+const STEP = { flake: [1, 28], sponge56: [2, 9], twist: [2, 60], twist0: [2, 5], frame: [2, 9], frame10: [2, 216], flakecube: [1, 28] };
 
 /* The suite, on a module: everything quick enough for a mutant. */
 function suite(M, { quick = false } = {}){
@@ -380,6 +383,133 @@ test('the validator refuses what a build could get wrong', () => {
   assert.throws(() => REAL.voxelOf(flake, 1, 0, 0, 0), /stops at 2\^1, its body is 2\^2/);
 });
 
+/* ---- the dive (step 4) ---------------------------------------------------------
+   What findings §11 rests on, each against something the dive's code doesn't share:
+   - a re-rooted world, after one re-root or two, is the oracle's world p (or 2p)
+     levels deeper, read from the box's corner: fromDense over oracleOf, by root id,
+     at every box the half-box grid allows (the oracle knows nothing of cuts);
+   - `dive: true` in the catalogue is exactly "the world at D is the any image of
+     the world at D + p", worked from the oracle's voxels: the cube-bodied grammars
+     and flakecube are, the octahedron flake isn't;
+   - the 'fixed' colour is one field over the grammar: a dived world's colour at a
+     point is the top world's at the same point, to the bit, after one re-root or
+     two, the flake on cubes included (its copies overlap, so the frames' order
+     matters); 'root' isn't;
+   - H9 under any: grammar-dive.mjs's comparison, kept cells and masks equal, the
+     colour exact above lod 0 and within a six-bit step at it; under shadow it
+     isn't (the measured failure, held so a change that fixed it would show);
+   - the decisions (diveCorner, diveDecision) and the refusals, and a long dive
+     whose state stays a few copies. */
+const anyImage = (M, V, D, p) => {
+  const lo = M.oracleOf(V, D), hi = M.oracleOf(V, D + p), R = 2 ** D, k = 2 ** p;
+  for (let z = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++){
+    let any = 0;
+    for (let c = 0; c < k ** 3 && !any; c++) any = hi(x * k + c % k, y * k + (c / k | 0) % k, z * k + (c / k / k | 0));
+    if (any !== lo(x, y, z)) return false;
+  }
+  return true;
+};
+function diveSuite(M, { quick = false } = {}){
+  const rgb = (r, g, b) => [Math.round(r), Math.round(g), Math.round(b)];
+  for (const g of M.GRAMMARS.filter(g => !g.control)){
+    const V = M.validate(g), p = M.grammarStep(V);
+    assert.equal(!!g.dive, anyImage(M, V, p === 1 ? 4 : 4, p) && anyImage(M, V, p === 1 ? 3 : 2, p), `${g.name}: dive: ${!!g.dive}, but the any image says otherwise`);
+  }
+  for (const name of quick ? ['frame10', 'flakecube'] : ['frame10', 'flakecube', 'sponge56', 'twist', 'frame', 'flake']){
+    const V = M.validate(M.grammarByName(name)), p = M.grammarStep(V), D = p === 1 ? 5 : 4, side = 2 ** (D - p), h = side / 2, n = (2 ** D - side) / h;
+    let worlds = 0;
+    for (let a = 0; a <= n; a++) for (let b = 0; b <= n; b += quick ? n : 1) for (let e = 0; e <= n; e += n){
+      const c1 = [a * h, b * h, e * h];
+      let d1;
+      try { d1 = M.reroot(V, M.diveTop(V, D), D, c1, p); } catch (err){ assert.match(err.message, /holds nothing/); continue; }
+      const c2 = [h, 0, h];
+      let d2 = null;
+      try { d2 = M.reroot(V, d1, D, c2, p); } catch (err){ assert.match(err.message, /holds nothing/); }
+      for (const [d, k, off] of [[d1, 1, c1.map(v => v * 2 ** p)], ...(d2 ? [[d2, 2, c1.map((v, i) => v * 2 ** (2 * p) + c2[i] * 2 ** p)]] : [])]){
+        const st = createStore(), R = 2 ** D, O = M.oracleOf(V, D + k * p), occ = new Uint8Array(R ** 3);
+        for (let z = 0, i = 0; z < R; z++) for (let y = 0; y < R; y++) for (let x = 0; x < R; x++, i++) occ[i] = O(off[0] + x, off[1] + y, off[2] + z);
+        assert.equal(M.buildGrammar(st, V, D, d.start).root, st.fromDense(occ, R).root, `${name}: ${k} re-root${k > 1 ? 's' : ''} at ${c1}: not the oracle's world ${k * p} deeper`);
+        worlds++;
+      }
+      // The colour, 'fixed': the top's field at the same grammar point, to the bit. 'root': not.
+      if (d2){
+        const D2 = 8, top = M.grammarColour(M.grammarDesc({ name, D: D2 }), rgb), q = [c1, c2].map(c => c.map(v => v * 2 ** (D2 - D)));
+        let one = M.reroot(V, M.diveTop(V, D2), D2, q[0], p), two = M.reroot(V, one, D2, q[1], p);
+        const f1 = M.grammarColour(M.grammarDesc({ name, D: D2, c: one.c, frames: one.frames }), rgb), f2 = M.grammarColour(M.grammarDesc({ name, D: D2, c: two.c, frames: two.frames }), rgb);
+        const r1 = M.reroot(V, M.diveTop(V, D2), D2, q[0], p, 'root'), fr = M.grammarColour(M.grammarDesc({ name, D: D2, c: r1.c, frames: r1.frames }), rgb);
+        // At solid voxels of each dived world, where a job asks (a point between frames takes the first's).
+        const s1 = createStore(), w1 = M.buildGrammar(s1, V, D2, one.start).root, s2 = createStore(), w2 = M.buildGrammar(s2, V, D2, two.start).root, k1 = 2 ** p;
+        let differs = 0;
+        for (let i = 1; i <= (quick ? 60 : 300); i++){
+          const x = solidVoxel(s1, w1, D2, i), y = solidVoxel(s2, w2, D2, i);
+          const at1 = x.map((v, a) => q[0][a] + v / k1), at2 = y.map((v, a) => q[0][a] + (q[1][a] + v / k1) / k1);
+          assert.deepEqual(f1(...x), top(...at1), `${name}: the fixed colour after a re-root at ${x}`);
+          assert.deepEqual(f2(...y), top(...at2), `${name}: the fixed colour after two re-roots at ${y}`);
+          if (fr(...x).join() !== top(...at1).join()) differs++;
+        }
+        assert.ok(differs > 0, `${name}: the root colour should change with a re-root`);
+      }
+    }
+    assert.ok(worlds >= (quick ? 4 : 8), `${name}: only ${worlds} re-rooted worlds`);
+  }
+  // The box for an eye: on the half-box grid, centred within a quarter side, kept inside.
+  assert.deepEqual(M.diveCorner(10, 2, [300, 40, 1000]), [128, 0, 768]);
+  for (const v of [130, 300, 511.5, 700]){ const c = M.diveCorner(10, 2, [v, v, v])[0]; assert.ok(Math.abs(v - (c + 128)) <= 64, `the box centred on ${v}`); }
+  // When: in close, inside; out far, or outside, once dived; not both at once.
+  const dd = o => M.diveDecision({ D: 10, p: 2, depth: 0, clear: 50, eye: [500, 500, 500], ...o });
+  assert.equal(dd({ clear: M.DIVE_IN - 1 }), 'in');
+  assert.equal(dd({ clear: M.DIVE_IN - 1, eye: [-3, 500, 500] }), null, 'not from outside the root');
+  assert.equal(dd({ clear: 4 * (M.DIVE_IN - 1) + 7, depth: 1 }), null, 'a re-root in leaves the eye inside the band');
+  assert.equal(dd({ clear: M.DIVE_IN * 8 + 1, depth: 1 }), 'out');
+  assert.equal(dd({ clear: M.DIVE_IN * 8 + 1, depth: 0 }), null, 'nothing to unwind at the top');
+  assert.equal(dd({ eye: [500, 1024, 500], depth: 1 }), 'out', 'left the root');
+  // H9 in the chunks, under any; and shadow's measured failure.
+  return true;
+}
+
+test('the dive (step 4): re-roots are the oracle, dive flags, the fixed colour, decisions', () => diveSuite(REAL));
+
+test('the dive (step 4): H9 in the chunks, a long dive, refusals and a dived file', async () => {
+  const DIVE = await import('../experiments/grammar-dive.mjs');
+  for (const name of ['frame10', 'flakecube']){
+    const r = DIVE.measure(name, 8, { boxes: 1, rules: ['any', 'shadow'] });
+    const any = r.rows.filter(x => x.rule === 'any'), shadow = r.rows.filter(x => x.rule === 'shadow');
+    for (const x of any){
+      assert.equal(x.keptDiff, 0, `${name} lod ${x.lod}: any keeps the same cells`);
+      assert.equal(x.mask, 0, `${name} lod ${x.lod}: no face differs but on the box's own`);
+      if (x.lod > 0 && name === 'frame10') assert.equal(x.colour, 0, `${name} lod ${x.lod}: the colour is exact above lod 0`);
+      assert.ok(x.colourMax <= 1, `${name} lod ${x.lod}: within a six-bit step`);
+      assert.ok(x.rootColour > 0, `${name} lod ${x.lod}: the root colour changes`);
+    }
+    assert.ok(shadow.some(x => x.keptDiff > 0), `${name}: shadow kept the same cells (findings §11 says it can't)`);
+  }
+  // A long dive stays a few copies, and quick.
+  const L = DIVE.longDive('frame10', 12, 25);
+  assert.ok(L.startMax <= 6 && L.framesMax <= 4, `a long dive's state grew: ${L.startMax} copies, ${L.framesMax} frames`);
+  // The refusals: off the half-box grid, p out of range, a box of nothing, a colour rule unknown.
+  const V = REAL.validate(REAL.grammarByName('frame10')), top = REAL.diveTop(V, 10);
+  assert.throws(() => REAL.reroot(V, top, 10, [100, 0, 0], 2), /half boxes/);
+  assert.throws(() => REAL.reroot(V, top, 10, [0, 0, 1024], 2), /half boxes/);
+  assert.throws(() => REAL.reroot(V, top, 10, [0, 0, 0], 0), /isn't 1 to D/);
+  assert.throws(() => REAL.reroot(V, top, 10, [0, 0, 0], 2, 'speckle'), /no colour rule/);
+  const empty = REAL.diveTop(V, 10);
+  assert.throws(() => REAL.reroot(V, { ...empty, start: [[0, 0, 0, 0, 0, 4]] }, 10, [512, 512, 512], 2), /holds nothing/);
+  // A dived world's colour is outside input in a file: what the reader checks.
+  const { colourOf } = await import('../colours.js');
+  const dived = REAL.reroot(V, top, 10, [128, 128, 128], 2);
+  for (const [why, frames, c] of [['not a list', 'x', 10], ['empty', [], 10], ['five numbers', [[0, 0, 0, 0, 0]], 10], ['a fraction', [[0, 0, 0.5, 0, 0, 10]], 10],
+                                  ['no symbol 3', [[3, 0, 0, 0, 0, 10]], 10], ['turn 48', [[0, 48, 0, 0, 0, 10]], 10], ['outside the root', [[0, 0, 1024, 0, 0, 4]], 10],
+                                  ['a level above the frames', dived.frames, 99], ['too many', Array.from({ length: REAL.DIVE_FRAMES + 1 }, () => [0, 0, 0, 0, 0, 10]), 10]])
+    assert.throws(() => colourOf({ kind: 'grammar', name: 'frame10', D: 10, c, frames }), undefined, why);
+  // Through a file: the dived world and its frames come back the same.
+  const { writeVdag, readVdag } = await import('../vdag-core.js');
+  const st = createStore(), root = REAL.buildGrammar(st, V, 10, dived.start).root, colour = REAL.grammarDesc({ name: 'frame10', D: 10, c: dived.c, frames: dived.frames });
+  const bytes = await writeVdag([{ keys: st.snapshot().keys, root, D: 10, name: 'dived', colour }], { colourOf });
+  const { worlds: [w] } = await readVdag(bytes, { colourOf });
+  assert.equal(w.colourStatus, 'same');
+  assert.deepEqual(w.colour, colour);
+});
+
 /* Each mutant: [name, the text, what replaces it]. */
 const MUTANTS = [
   ['children turned child first', 'MUL[t * 48 + r.e]', 'MUL[r.e * 48 + t]'],
@@ -402,6 +532,15 @@ const MUTANTS = [
   ['colour copy unturned', 'const w = applyG(u, INV[r.e]);', 'const w = applyG(u, 0);'],
   ['colour table a cell short', 'for (let z = 0; z < span; z++)', 'for (let z = 0; z < span - 1 + (span === 1); z++)'],
   ['frame joints turned', "e: turned && onFull.get(c.join()) === 1 ? AX[s[0]] : 0", "e: turned ? AX[s[0]] : 0"],
+  // The dive (step 4).
+  ['cut a level late', 'if (c[5] > level && c[5] >= V.E[c[0]]){ for', 'if (c[5] > level + 1 && c[5] >= V.E[c[0]]){ for'],
+  ['cut out of order', 'for (const d of expandCopy(V, c)) visit(d)', 'for (const d of expandCopy(V, c).reverse()) visit(d)'],
+  ['re-root scaled short', 'const k = 2 ** p, scale', 'const k = 2 ** (p - 1), scale'],
+  ['colour level left behind', 'c = dive.c + p;', 'c = dive.c;'],
+  ['colour frame unturned', 'if (f[1]){ const w', 'if (false){ const w'],
+  ['box not centred', 'Math.round((v - h) / h) * h', 'Math.floor(v / h) * h'],
+  ['out as soon as in', 'clear > DIVE_IN * 2 ** (p + 1)', 'clear > DIVE_IN * 2 ** p'],
+  ['flakecube on the core', "body: { m: 1, bits: [255, 0] }, rules: OCT6", "body: { m: 1, bits: [129, 0] }, rules: OCT6"],
 ];
 test('every mutant of the grammar core is caught', async t => {
   const src = readFileSync(new URL('../grammar-core.js', import.meta.url), 'utf8');
@@ -414,6 +553,7 @@ test('every mutant of the grammar core is caught', async t => {
       let caught = null;
       try {
         suite(M, { quick: true });
+        diveSuite(M, { quick: true });
         // The validator's refusals, through the mutant.
         assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 2, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [4, 0, 0], k: 2 }] } } }), /leaves its parent/);
         assert.throws(() => M.validate({ name: 't', axiom: 'A', grid: 3, symbols: { A: { rules: [{ sym: 'A', e: 0, off: [2, 0, 0], k: 1 }] } } }), /between voxels/);

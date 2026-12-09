@@ -144,3 +144,56 @@ The views are the opening view (1.6 sides from the centre), halfway in, and twic
 - `test/grammar-core.test.js`, "porous lod (step 3)", imports `measure` at D = 8 (about 1 s): the frame's alpha (3/4)^⌈lod/2⌉, *any*'s fill = 1/alpha, *shadow*'s fill and holes = *any*'s, *adaptive* below *any* wherever alpha < 1, and the largest cell's alpha = f for the frame and the flake (between 0.9 and 1 for the thread). `measure` runs the script's own checks too (above).
 - Nothing in the engine changed, so no mutant is new. The pictures aren't a test: they read the page as it is, and a test of the same thing would be `facesSelftest`'s.
 
+
+## 11. Step 4: the dive
+
+*2026-12-08, on `feature/grammar-dive`, after your answers to findings Q8–Q10 (coverage as alpha parked until the dive, the thread and the sponge under the viewer's rule). Plan step 4 of [cyclicworld.md](cyclicworld.md). The readings against H9–H11 are findings §11, the numbers [grammar-dive-results.md](grammar-dive-results.md) (generated) and the shots' table there.*
+
+**In short.** The grammars that are their own coarse image now dive. When the eye comes within 16 voxels of the world, the stream viewer swaps the world for the box of side 2^(D−p) round the eye, p levels deeper (one for the flake, two for the rest), and scales the eye about the box's corner by 2^p. The move is exact both ways, and flying back out returns to the world you came from. In Node, H9 holds under *any*: the new world's lod l + p is the old world's lod l, cell for cell and mask for mask, except on the box's own faces and in the seam tails where the chunk grid moves. It fails under the per-brick rules, *shadow* (the viewer's) and *adaptive*, because the densities they compare change with a re-root. The octahedron flake can't dive at all (its body isn't its own coarse image), so `flakecube`, the same flake on cube bodies, joins the menu as the flake that does (findings Q3). The link carries the dive (`?dive=x.y.z,…`). An edited grammar doesn't dive, with its case in `toolSelftest`.
+
+**What changes a decision is the hitch.** A re-root is a `setWorld`, which flushes the cache, and the new world's cut takes seconds to be resident, not frames (findings §11). The page holds the last frame for at most 400 ms, which covers only the start. Hiding it is engine work: carry the cache across the re-root, or build the next world early and swap. That's findings Q11, before anything else. The colour (Q6, "measure both on the dive itself") has no free answer either. A colour fixed in the grammar is exact across a re-root but fades to one gradient as you go deeper, and a colour relative to each new root pops at every re-root (Q13). On the way, three of my diagnoses were wrong, and each is below: a cascade of re-roots I blamed on the clearance search (§11.4), a pop I blamed on the lod rule that was the fog (§11.5), and a colour that was right after one re-root and wrong after two (§11.3).
+
+### 11.1 What was built
+
+- **grammar-core.js**: `flakecube` (§11.2) and a `dive` flag in the catalogue for the grammars that are their own image under *any*: flakecube, the sponge, the frame, frame10 and the thread. The build's step down a copy became `expandCopy`, shared with the cut, so the two can't expand a copy differently. `cutCopies` expands a list of copies to a level inside a box, in rule order. `diveCorner` picks the box: side 2^(D−p) on a grid of half its side, the one most nearly centred on the eye, so the eye is at least a quarter of the box from its edge. `reroot` cuts the start and the colour's frames into the box and scales them by 2^p. `diveDecision` says in or out. The colour descriptor takes `frames`, checked like the rest of a file.
+- **stream-viewer.html**: the dive block before `buildWorld` (`newDive`, `diveWhyNot`, `diveMove`, `diveInstall`, `diveTick`, `diveHeld`, the replay and the HUD line), `frame()` asking `diveTick` and holding the frame, `saveView` writing the corners, the fog scaled with the dive (§11.5), and `window.__dive` for the tests and the shots.
+- **experiments/grammar-dive.mjs** (H9 in Node, the colour, long dives) and **grammar-dive-shots.mjs** (the viewer's frames and the hitch). grammar-lod-shots.mjs's links say `dive=off`, so its near views stay put.
+
+Nothing in stream-core changed. A re-root is a world switch, which the streamer has always had, so there's no new streamer decision and no new frame invariant. `frameChecker`'s `oneRoot` holds through it as through any `setWorld`.
+
+### 11.2 The fixed point, and the flake that dives
+
+H9 rests on each body being the lod rule's fixed point: the coarse image of its own expansion. Under *any* a cube one voxel across is always its own image, since a coarse cell is kept if any voxel under it is. That covers the sponge, both frames and the thread. The octahedron flake's body is the inner 2³ of a 4³ pattern, and one level more puts six such cores where it was. Under *any* they fill the 4³ cross (32 cells), not the 2³ (8), so the flake at lod l + 1 is fatter than the flake at lod l, and every re-root would pop. The test checks each grammar's flag against that property directly (`anyImage`), so a grammar can't claim to dive without it.
+
+The plan's answer was to iterate from the full cube to the fixed point. For the flake that fixed point is the cross, and the world it makes is the flake on cube bodies: six half-size copies of a 2³ cube at half-cell offsets, which touch all eight octants of the 4³. That's `flakecube`, as findings Q3 asked for a second grammar rather than a changed flake. It has 277 nodes at D = 12, as the flake has.
+
+### 11.3 The colour, and a descent that was greedy
+
+The step 2 colour is relative to the root: the gamut spans the root's 4³ cells (c = D − 2). After a re-root, which root? Two rules, both measured as findings Q6 asked:
+
+- **`fixed`**: the colour copy stays the same size in the grammar. The re-root carries the copies the colour descends from (`frames`), cut at the colour level and scaled with the world, and c grows by p. That's the same field, sampled in the new voxels, so it's exact across a re-root at every lod but the finest (a voxel's centre moves within its old cell). But the colour copy is fixed, so after a few re-roots the eye is inside one copy's gradient, and the world goes to one smooth colour.
+- **`root`**: the new world's colour is c = D − 2 of the new root, as if it had been opened at the top. Every re-root changes every colour on screen.
+
+`fixed` matched the deeper world after one re-root and not after two, on flakecube only. The colour's descent is greedy: at each level it takes the first copy whose box holds the point and goes into it. The cut had replaced each expanded copy by its children, so a point in a flake copy but in none of its children (a gap between the six) fell through to the next frame, a copy it was never in. The cut now keeps each expanded copy after its children (`keep`), so the descent finds the same copy the deeper world's does. The test samples at solid voxels, since a point in the air has no colour worth holding, and the first version of the test failed at random points in empty space for that reason.
+
+### 11.4 Three re-roots in a row, and the clearance I first blamed
+
+The first time the page dived by itself, it re-rooted three times in three frames. stream-core's `clearance` returns a lower bound when its search budget runs out, and I took the cascade for a bound that was too low. The fix I wrote asks again with a budget of 2^18 and dives only on an exact answer. Then a replay in Node showed the cascade was correct: the eye was half a voxel from solid, and each re-root multiplies the true clearance by four (0.5, 2.2, 8.9, 35.8), so the eye was still under 16 voxels after the first two. Three re-roots is what the rule says for an eye that close. The exact re-ask stays as a guard, with a comment saying so, because a bound is sound for out and not for in. Its mutant survived, since no view has been found where it matters, so it was removed rather than kept as a pass that proves nothing. `dive.test.js` chooses an eye with an exact clearance of 8 to 16, so it sees exactly one re-root.
+
+### 11.5 The fog
+
+After a re-root, with the eye's new detail floored away (no lod below p), the frame should be the old one if H9 holds. Under *any* on frame10 it changed in a third of its pixels. That was the fog, not the lod rule: the fog is 1.5 world sides, and after a re-root the side is the box's, so everything was 4× foggier. The fog now scales with the dive, 2^(p·depth), which keeps it the top world's in the top world's units. The floored frame then changes in 5% of pixels, and §11.6 says where those are.
+
+### 11.6 The hitch and the edge, in the viewer
+
+`grammar-dive-shots.mjs` draws each world that dives at D = 12, before a re-root, after it, and floored, and then looks for coverage as alpha's fill-in at D = 10 against a lod-0 reference (findings §11.4: nothing within reach of a reference). The numbers are findings §11, and what they show is in short:
+
+- **The hitch (H10) is the flush, and it's seconds.** The re-root itself (the cut and the build) is a few milliseconds. The cut takes seconds to be resident, because every chunk is made again, and the sealed sponge is the slowest. The page's 400 ms hold keeps the last frame while the first chunks arrive, which hides the swap and not the refill.
+- **The edge (H11) shows through the holes.** The old world outside the box is gone. The sealed sponge and the thread lose nothing: you can't see out of the one, and the other's box is mostly air. In the porous ones you can see out through the holes, and that's where content goes missing: the edge is in the view, not in the fog.
+- **The lod rule.** Floored, *any* leaves only the edge and the colour's finest step. *shadow* leaves a pop of up to 27% of the pixels, all over the frame, which is H9's per-brick failure on screen.
+
+### 11.7 Held by
+
+- `test/grammar-core.test.js` (Node, now ~80 s): each `dive` flag against the any-image property; one and two re-roots against the oracle's deeper world by root id; the `fixed` colour bit-equal at solid voxels, the `root` colour not; `diveCorner` and `diveDecision`; `measure` at D = 8 on frame10 and flakecube (*any* exact off the box's faces, *shadow* not); the long dive's bounds; the refusals of `reroot` and of a colour descriptor's frames; a dived world through a `.vdag`. Eight new mutants (28 in all), each caught by the quick dive suite.
+- `test/browser/dive.test.js` (new, ~2.4 min): the page against Node, with the page's own frame loop driving it: one re-root by itself, Node's world, the eye exact, the fog, the colour's frames, the link and its replay, out back to the starting eye and the top world, the flake's reason. Six mutants of the page's wiring, all caught.
+- `test/browser/scene.test.js`: `toolSelftest` opens frame10, which dives, stops diving after a drop and dives again after its undo. A new mutant (an edited grammar that dives) is caught, 17 in all.

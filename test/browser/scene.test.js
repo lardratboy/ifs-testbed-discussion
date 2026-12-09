@@ -165,6 +165,12 @@ test('sceneSelftest in a file: the kit off the shelf takes worlds as the kit doe
 /* Who takes worlds, and who is told why not. */
 function holdTool(r){
   assert.equal(r.glError, 0);
+  // A grammar dives until an edit (docs/cyclicworld.md step 4): the drop stops it and says why.
+  { const g = r.grammar;
+    assert.equal(g.whyBefore, null, `a grammar should dive before it's edited: ${JSON.stringify(g)}`);
+    assert.ok(g.dropped && g.flipped, `no drop into the grammar: ${JSON.stringify(g)}`);
+    assert.match(g.whyEdited ?? '', /edit breaks/, `an edited grammar should say why it doesn't dive: ${JSON.stringify(g)}`);
+    if (!g.edits) assert.equal(g.whyUndone, null, `undone, the grammar should dive again: ${JSON.stringify(g)}`); }
   // A row has worlds alone; a file both tools, opening in blocks (docs/edit-saved-plan.md Q1 (a)).
   const both = ['blocks', 'scene'];
   for (const [k, kind, tools] of [['row', 'scene', ['scene']], ['file', 'blocks', both], ['baked', 'blocks', both]])
@@ -229,6 +235,7 @@ test('toolSelftest: rows and named files take worlds, and the scatter, lattice, 
   assert.deepEqual(consoleErrors, []);
 });
 const TOOL_MUTANTS = [
+  ['an edited grammar dives', "if (hasEdits()) return 'an edit breaks", "if (false) return 'an edit breaks"],
   ['a file\'s tool over its view', 'if (same){ store = real; sceneKeys = file.keys;', 'if (same){ sceneKeys = file.keys;'],
   ['a renumbered store given the tool', 'if (same){ store = real; sceneKeys = file.keys;', 'if (true){ store = real; sceneKeys = file.keys;'],
   // Saved worlds and imported assets take edits (docs/edit-saved-plan.md, 2026-11-27).

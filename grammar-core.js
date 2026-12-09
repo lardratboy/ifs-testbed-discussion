@@ -163,6 +163,19 @@ export function oracleParts(V, D){
 }
 export const voxelOf = (V, D, x, y, z) => oracleOf(V, D)(x, y, z);
 
+/* The children of copy c (not stopped), in the same relative frame as c, in
+   rule order. Shared by the build and the dive's cut (cutCopies), so the two
+   can't expand a copy differently. */
+export function expandCopy(V, c, made = d => d){
+  const [si, t, cx, cy, cz, n] = c, out = [];
+  for (const r of V.syms[si].rules){
+    const lc = childCentre(V, r, n), w = applyG(lc, t), s = 2 ** (n - r.k), H = 2 ** n;
+    // World corner = parent corner + (H + w − s)/2: the doubled centre back to a corner.
+    out.push(made([r.sym, MUL[t * 48 + r.e], cx + (H + w[0] - s) / 2, cy + (H + w[1] - s) / 2, cz + (H + w[2] - s) / 2, n - r.k]));
+  }
+  return out;
+}
+
 /* ---- the build ---------------------------------------------------------------
    A copy is [sym, turn, cx, cy, cz, n]: its box is [c, c + 2^n) on each axis,
    relative to the node it's listed under. buildGrammar(store, g, D, start)
@@ -189,16 +202,7 @@ export function buildGrammar(store, g, D, start){
     if (stopped(c) && !s.cube && c[5] !== s.m) throw new Error(`grammar ${V.name}: a copy of ${s.name} stops at 2^${c[5]}, its body is 2^${s.m}`);
     return c;
   };
-  // The children of copy c (not stopped), in the same relative frame as c.
-  const expand = c => {
-    const [si, t, cx, cy, cz, n] = c, out = [];
-    for (const r of V.syms[si].rules){
-      const lc = childCentre(V, r, n), w = applyG(lc, t), s = 2 ** (n - r.k), H = 2 ** n;
-      // World corner = parent corner + (H + w − s)/2: the doubled centre back to a corner.
-      out.push(made([r.sym, MUL[t * 48 + r.e], cx + (H + w[0] - s) / 2, cy + (H + w[1] - s) / 2, cz + (H + w[2] - s) / 2, n - r.k]));
-    }
-    return out;
-  };
+  const expand = c => expandCopy(V, c, made);
   const crosses = (c, x, y, z, side) => {
     const s = 2 ** c[5];
     return c[2] < x + side && c[2] + s > x && c[3] < y + side && c[3] + s > y && c[4] < z + side && c[4] + s > z;
@@ -313,27 +317,40 @@ export const GRAMMARS = [
     symbols: { A: { body: { m: 2, bits: octaBody() }, rules: OCT6.map(off => ({ sym: 'A', e: 0, off, k: 1 })) } },
   },
   {
-    name: 'sponge56', axiom: 'A', grid: 2, sym: 48,
+    /* The flake's dive body (findings Q3): the same six copies, stopping on
+       2³ cubes. The octahedron's 2³ core isn't its own coarse image (one
+       level more puts six cores where it was, and under *any* they fill the
+       4³ cross, 32 cells), so a re-root would pop. The cube of 2³ is: its
+       expansion's six 2³ cubes at half-cell offsets touch all eight octants
+       of the 4³. The fixed point found by iterating from the full 4³ is that
+       same cross, and the world it makes is this one (test/grammar-core.test.js). */
+    name: 'flakecube', axiom: 'A', grid: 2, sym: 48, dive: true,
+    note: 'the octahedron flake with cube bodies of 2³: its own coarse image under any, so it dives',
+    cross: 'the any-fixed-point check, and the dive against the oracle',
+    symbols: { A: { body: { m: 1, bits: [255, 0] }, rules: OCT6.map(off => ({ sym: 'A', e: 0, off, k: 1 })) } },
+  },
+  {
+    name: 'sponge56', axiom: 'A', grid: 2, sym: 48, dive: true,
     note: 'the 56/64 sponge: the 4³ grid less its inner 2³, quarter-size copies, cube body',
     cross: "the shells row ·FEV (uniform) through fromRadix4 at L = D/2, same root id",
     symbols: { A: { rules: Array.from({ length: 64 }, (_, i) => [i & 3, i >> 2 & 3, i >> 4])
       .filter(p => !p.every(v => v === 1 || v === 2)).map(off => ({ sym: 'A', e: 0, off, k: 2 })) } },
   },
   {
-    name: 'frame', axiom: 'A', grid: 2, sym: 48,
+    name: 'frame', axiom: 'A', grid: 2, sym: 48, dive: true,
     note: 'the cube frame: the 32 edge and corner cells of the 4³ grid, quarter-size copies, cube body, open on every face',
     cross: "the shells row ··EV (uniform) through fromRadix4 at L = D/2, same root id",
     symbols: { A: { rules: FRAME.flatMap(strutCells).filter((c, i, all) => all.findIndex(d => d.join() === c.join()) === i)
       .map(off => ({ sym: 'A', e: 0, off, k: 2 })) } },
   },
   {
-    name: 'frame10', axiom: 'A', grid: 2, sym: 1,
+    name: 'frame10', axiom: 'A', grid: 2, sym: 1, dive: true,
     note: 'the twisting frame: the cube frame less two edges at one corner, each edge cell turned a quarter about its edge, the corners not',
     cross: 'root stabilizer, and the sketch\'s candidate (experiments/grammar-twists.mjs)',
     symbols: { A: { rules: strutRules(FRAME, FRAME10, true) } },
   },
   {
-    name: 'twist', axiom: 'A', grid: 2, sym: 1,
+    name: 'twist', axiom: 'A', grid: 2, sym: 1, dive: true,
     note: 'the twisting lattice: ten quarter-size copies on a chiral path of three edges, each turned a quarter about its edge, cube body',
     cross: 'root stabilizer, and DAG ÷ Oh classes against twist0',
     symbols: { A: { rules: PATH.map(([off, e]) => ({ sym: 'A', e, off, k: 2 })) } },
@@ -357,6 +374,7 @@ export const grammarByName = name => {
    grammars, in order: the twist0 control stays step 1's measurement. */
 export const GRAMMAR_WORLDS = [
   { name: 'flake', label: 'octahedron flake (six half-size copies, overlapping)' },
+  { name: 'flakecube', label: 'octahedron flake on cubes (the flake that dives)' },
   { name: 'frame', label: 'cube frame of cube frames' },
   { name: 'frame10', label: 'twisting frame (less two edges, turned copies)' },
   { name: 'sponge56', label: '56/64 sponge (sealed: a cube from outside)' },
@@ -401,15 +419,42 @@ export const grammarDepths = g => {
    samples' (chunk-core's meanUnder), each placed by its own centre. */
 export const GRAMMAR_COLOUR_UP = 2;
 const GAMUT_LIFT = 40, GAMUT_SPAN = 215;
-export function grammarDesc({ name, D, c = Math.max(0, D - GRAMMAR_COLOUR_UP) } = {}){
-  grammarByName(name);
+/* A dived world's colour (step 4) also carries `frames`: the copies its
+   colour starts from, in the order the colour picks among them, each
+   [sym, turn, x, y, z, n] relative to the root, as reroot leaves them. The
+   default is the axiom filling the root, which is the step 2 field. With
+   frames, c may be above D: the colour copy is bigger than the root. A file
+   carries them, so they're checked like the rest: whole numbers, a symbol
+   and a turn that exist, a box that crosses the root, at most DIVE_FRAMES. */
+export const DIVE_FRAMES = 4096, DIVE_LEVELS = 1000;
+export function grammarDesc({ name, D, c = Math.max(0, D - GRAMMAR_COLOUR_UP), frames } = {}){
+  const g = grammarByName(name);
   if (!isInt(D) || D < 1 || D > 30) throw new Error(`grammar colour: D ${D} isn't 1 to 30`);
-  if (!isInt(c) || c < 0 || c > D) throw new Error(`grammar colour: level ${c} isn't 0 to ${D}`);
-  return { kind: 'grammar', name, D, c };
+  if (frames === undefined){
+    if (!isInt(c) || c < 0 || c > D) throw new Error(`grammar colour: level ${c} isn't 0 to ${D}`);
+    return { kind: 'grammar', name, D, c };
+  }
+  const V = validate(g), R = 2 ** D;
+  if (!Array.isArray(frames) || !frames.length || frames.length > DIVE_FRAMES) throw new Error(`grammar colour: frames aren't a list of 1 to ${DIVE_FRAMES}`);
+  let top = D;
+  const out = frames.map((f, i) => {
+    if (!Array.isArray(f) || f.length !== 6 || !f.every(isInt)) throw new Error(`grammar colour: frame ${i} isn't six whole numbers`);
+    const [si, t, x, y, z, n] = f;
+    if (si < 0 || si >= V.syms.length) throw new Error(`grammar colour: frame ${i} names no symbol`);
+    if (t < 0 || t > 47) throw new Error(`grammar colour: frame ${i}'s turn isn't an Oh element`);
+    if (n < 0 || n > DIVE_LEVELS) throw new Error(`grammar colour: frame ${i}'s size 2^${n} isn't 2^0 to 2^${DIVE_LEVELS}`);
+    const s = 2 ** n;
+    if (!(x < R && x + s > 0 && y < R && y + s > 0 && z < R && z + s > 0)) throw new Error(`grammar colour: frame ${i} doesn't cross the root`);
+    top = Math.max(top, n);
+    return f.slice();
+  });
+  if (!isInt(c) || c < 0 || c > top) throw new Error(`grammar colour: level ${c} isn't 0 to ${top}`);
+  return { kind: 'grammar', name, D, c, frames: out };
 }
 export function grammarColour(desc, rgb8){
-  const d = grammarDesc(desc), D = d.D, C = d.c, R = 2 ** D;
+  const d = grammarDesc(desc), D = d.D, C = d.c;
   const { V, centres, axiom } = oracleParts(grammarByName(d.name), D);
+  const frames = d.frames || [[axiom, 0, 0, 0, 0, D]];
   /* Which rules cover each cell of a parent's grid (2^grid a side): a rule's
      box is whole grid cells, the same at every size, so a point finds its
      candidates by its cell instead of testing every box (the sponge's 56
@@ -425,8 +470,19 @@ export function grammarColour(desc, rgb8){
   });
   const q = [0, 0, 0], u = [0, 0, 0], cell = v => Math.min(G - 1, Math.max(0, Math.floor(v)));
   return (x, y, z) => {
-    q[0] = 2 * x - R; q[1] = 2 * y - R; q[2] = 2 * z - R;
-    let si = axiom, n = D;
+    /* The first frame whose box holds the point. A point in none of them (empty
+       space between frames: a sample is a solid node's centre, and every solid
+       voxel is in a frame, so only a node straddling a frame's edge can land
+       here) takes the first frame's. */
+    let f = frames[0];
+    for (const fr of frames){
+      const s = 2 ** fr[5];
+      if (x >= fr[2] && x < fr[2] + s && y >= fr[3] && y < fr[3] + s && z >= fr[4] && z < fr[4] + s){ f = fr; break; }
+    }
+    let si = f[0], n = f[5];
+    const H = 2 ** n;
+    q[0] = 2 * (x - f[2]) - H; q[1] = 2 * (y - f[3]) - H; q[2] = 2 * (z - f[4]) - H;
+    if (f[1]){ const w = applyG(q, INV[f[1]]); q[0] = w[0]; q[1] = w[1]; q[2] = w[2]; }
     while (n > C && n >= V.E[si]){
       // The point's grid cell in this copy: q is doubled, the copy's half side 2^n.
       const k = G / 2 ** (n + 1), hits = table[si][cell((q[0] + 2 ** n) * k) + G * (cell((q[1] + 2 ** n) * k) + G * cell((q[2] + 2 ** n) * k))];
@@ -440,4 +496,121 @@ export function grammarColour(desc, rgb8){
     const h = 2 ** n, g = a => GAMUT_LIFT + GAMUT_SPAN * Math.min(1, Math.max(0, (q[(a + si) % 3] + h) / (2 * h)));
     return rgb8(g(0), g(1), g(2));
   };
+}
+
+
+/* ---- the dive (cyclicworld.md step 4) ----------------------------------------
+   A re-root. The eye has come close enough that the world's voxels are the
+   limit of what it can see. Take a box of side 2^(D − p) around the eye,
+   list the copies that cross it (its situation), and build a new world from
+   that list at the same D: p more levels of the grammar inside the box, and
+   the eye scaled about the box's corner by 2^p. Corners are whole voxels and
+   the scale a power of two, so the move is exact, and the world after any
+   number of re-roots is still a list of a few copies with integer corners:
+   the dive never reaches the D ≈ 22 point where a float eye shows.
+
+   p is the grammar's step (grammarStep: 1 for the flake, 2 for the
+   quarter-size ones), so each re-root adds whole levels of the grammar. A
+   re-root by 1 on a quarter-size grammar would end on 2³ cubes, the odd-D
+   world, and show nothing new.
+
+   Why it can be invisible (H9): under *any* a coarse cell is drawn when its
+   node holds a voxel, so the world at D is the *any* image of the world at
+   D + p exactly when every body is the coarse image of its own expansion.
+   For a cube body one voxel across that's true of every grammar (an
+   expansion is never empty); for the flake's octahedra it isn't, so the
+   flake doesn't dive, and flakecube does (`dive: true` in the catalogue,
+   checked by the test from the voxels). Then the new world's chunk at lod
+   l + p is the old world's at lod l, over the same space, and only the lods
+   below p are new.
+
+   The box is aligned to half its side, so the eye can always be within a
+   quarter side of its centre, and so every chunk and every 8³ brick at the
+   lods compared sits on the same grid in both worlds (a per-brick rule
+   decides per brick, and a brick that straddled two would decide
+   differently). */
+
+/* The copies of `list` that cross the box [lo, lo + side)³, expanding any
+   copy bigger than 2^level (and not stopped) until none is, in order: a
+   copy's children replace it in rule order.
+
+   `keep`, for the colour's frames: an expanded copy stays too, after its
+   children. The colour descends greedily: at each level it takes the first
+   copy whose box holds the point, and stops in it if none of that copy's
+   children holds the point. Where copies overlap (the flake), a later
+   sibling's child can hold a point its first copy's children don't, and
+   without the copy kept the point would land there (the test found it, two
+   re-roots into flakecube). Kept after its children, the copy catches just
+   those points. A copy already in the list (a re-cut expands a kept copy
+   again) isn't listed twice, so the first place it was put is its place. */
+export function cutCopies(V, list, level, lo, side, keep = false){
+  const out = [], seen = keep ? new Set() : null;
+  const put = c => { if (keep){ const k = c.join(); if (seen.has(k)) return; seen.add(k); } out.push(c); };
+  const visit = c => {
+    const s = 2 ** c[5];
+    if (!(c[2] < lo[0] + side && c[2] + s > lo[0] && c[3] < lo[1] + side && c[3] + s > lo[1] && c[4] < lo[2] + side && c[4] + s > lo[2])) return;
+    if (c[5] > level && c[5] >= V.E[c[0]]){ for (const d of expandCopy(V, c)) visit(d); if (keep) put(c); return; }
+    put(c);
+  };
+  for (const c of list) visit(c);
+  return out;
+}
+
+/* A dive's state: the world's start (the build's situation for the root),
+   the colour's frames and level, and how many re-roots made it. At the top
+   it's the axiom, and the step 2 colour. */
+export function diveTop(g, D){
+  const V = g.syms ? g : validate(g), a = [V.axiom, 0, 0, 0, 0, D];
+  return { start: [a], frames: [a.slice()], c: Math.max(0, D - GRAMMAR_COLOUR_UP), depth: 0 };
+}
+
+/* The box for an eye: corners on a grid of half the box's side, the one
+   whose centre is nearest the eye on each axis, kept inside the root.
+   Integer arithmetic on the grid index. */
+export function diveCorner(D, p, eye){
+  const side = 2 ** (D - p), h = side / 2, top = 2 ** D - side;
+  return eye.map(v => Math.min(top, Math.max(0, Math.round((v - h) / h) * h)));
+}
+
+/* One re-root: the state of the world inside the box at `corner`, with p more
+   levels. `colour` is how the colour follows (findings Q6, measured both
+   ways in findings §11):
+     'fixed'  the colour copy stays the same size in the grammar, so it grows
+              by 2^p in the new world's voxels: frames cut at the colour
+              level (or the box's, if that's bigger), c + p. Exact, so a
+              re-root changes no colour, and the dive fades to one gradient:
+              after a re-root or two the colour copy is bigger than the root.
+     'root'   the colour level stays D − 2 of each new root, as step 2's
+              world does. The colour copies are 2^p smaller in the grammar
+              after every re-root, so every re-root changes the colours. */
+export function reroot(g, dive, D, corner, p, colour = 'fixed'){
+  const V = g.syms ? g : validate(g), side = 2 ** (D - p);
+  if (!isInt(p) || p < 1 || p > D - 1) throw new Error(`reroot: p = ${p} isn't 1 to D − 1`);
+  if (!Array.isArray(corner) || corner.length !== 3 || !corner.every(v => isInt(v) && v >= 0 && v <= 2 ** D - side && v % (side / 2) === 0))
+    throw new Error(`reroot: the corner ${corner} isn't on the grid of half boxes inside the root`);
+  const k = 2 ** p, scale = c => [c[0], c[1], (c[2] - corner[0]) * k, (c[3] - corner[1]) * k, (c[4] - corner[2]) * k, c[5] + p];
+  const start = cutCopies(V, dive.start, D - p, corner, side).map(scale);
+  if (!start.length) throw new Error('reroot: the box holds nothing');
+  let frames, c;
+  if (colour === 'fixed'){
+    frames = cutCopies(V, dive.frames, Math.max(dive.c, D - p), corner, side, true).map(scale);
+    c = dive.c + p;
+  } else if (colour === 'root'){
+    frames = cutCopies(V, dive.frames, D - p, corner, side, true).map(scale);
+    c = Math.max(0, D - GRAMMAR_COLOUR_UP);
+  } else throw new Error(`reroot: no colour rule "${colour}"`);
+  return { start, frames, c, depth: dive.depth + 1 };
+}
+
+/* When to re-root (the page hands it the eye and its clearance, in voxels).
+   In: the eye is inside the root and closer than DIVE_IN to a solid voxel,
+   so the voxels near it are big. Out, while there's a dive to unwind: the
+   eye has left the root, or the clearance is past DIVE_IN · 2^(p+1), twice
+   what a re-root in leaves it, so in and out don't chase each other. */
+export const DIVE_IN = 16;
+export function diveDecision({ D, p, depth, clear, eye }){
+  const R = 2 ** D, inside = eye.every(v => v >= 0 && v < R);
+  if (depth > 0 && (!inside || clear > DIVE_IN * 2 ** (p + 1))) return 'out';
+  if (inside && clear >= 0 && clear < DIVE_IN) return 'in';
+  return null;
 }

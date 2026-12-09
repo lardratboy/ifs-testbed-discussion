@@ -366,7 +366,8 @@ import { caveDesc } from './cave-core.js';
 import { clayDesc, clayFromParam, clayParam, buildClay, clayPlace, CLAY_LIMITS, CLAY_DEFAULTS, GROUND_DEPTH } from './clay-core.js';
 import { mathDesc, mathFromParam, mathParam, mathInfo, MATH_FAMILIES, MATH_SHAPES, MATH_DEFAULTS, TABLE_WORDS as TABLE_WORDS_MATH } from './math-core.js';
 import { dungeonDesc, dungeonFromParam, dungeonParam, dungeonPlan, buildDungeon, dungeonGround, planFromTable, secretDoors, DUNGEON_LIMITS, CELL as DUNGEON_CELL } from './dungeon-core.js';
-import { GRAMMAR_WORLDS, GRAMMAR_D, grammarByName, grammarDepths, grammarDesc, buildGrammar } from './grammar-core.js';
+import { GRAMMAR_WORLDS, GRAMMAR_D, grammarByName, grammarDepths, grammarDesc, buildGrammar, validate as validateGrammar, grammarStep,
+         diveTop, diveCorner, reroot, diveDecision, DIVE_IN } from './grammar-core.js';
 import { buildCity, cityPlan, cityDesc, cityGround, TYPE_NAMES as CITY_TYPES, TOWER_NAMES as CITY_TOWERS, DISTRICT_NAMES as CITY_DISTRICTS } from './city-core.js';
 import { createUniverse, planeOf, flatGround, flatKey, flatDesc, toLocal, dirToLocal, boxToUniverse, turnMatrix, instanceAt, demoUniverse, tintOf, tintAt, universeWorld, universeHoles,
          endlessOf, endlessWindow, recentre, cellAt, cellOf, districtOf, worldsToDrop, ENDLESS, ENDLESS_KINDS } from './universe-core.js';
@@ -2541,7 +2542,10 @@ const ENDLESS_BUDGET = 96 * 1048576, NODE_BYTES = 48;
 let tileBuilder = null;
 const absoluteEye = () => W?.endless ? cam.eye.map((v, a) => v + W.endless.win.offset[a]) : cam.eye.slice();
 // The fog: a universe's side, or in the endless lattice its horizon's (step 5), so the window's edge fades out.
-const fogDist = () => W?.endless ? W.endless.fog : 1.5 * W.side;
+/* A dive's fog is the top world's, in the grammar: 1.5 of its sides, so 2^p further in
+   each dived world's voxels. With the fog at 1.5 of each new root, a re-root drew
+   everything four times foggier (grammar-findings §11), the largest change on screen. */
+const fogDist = () => W?.endless ? W.endless.fog : 1.5 * W.side * (W?.grammar?.dive ? 2 ** (W.grammar.dive.p * W.grammar.dive.stack.length) : 1);
 function holdWorld(E, key, w){
   const counts = w.counts ?? createCounts(w.store), nodes = w.store.size;
   const world = { ...w, key, counts, side: 2 ** w.D, nodes };
@@ -2656,6 +2660,146 @@ function endlessLine(){
     `worlds held ${E.held.size} (${mbOf(bytes)}), building ${tileBuilder.busy}, queued ${tileBuilder.queue.length}${E.failed.size ? `, <span class="warn">${E.failed.size} failed</span>` : ''}  ` +
     `origin rolled ${E.recentres}×, at ${E.win.offset[0]}, ${E.win.offset[2]}`;
 }
+/* ---- the dive (docs/cyclicworld.md step 4; grammar-log §11) ---------------------
+   A grammar world re-roots as the eye comes close: grammar-core's diveDecision says
+   when, from the eye and its clearance, reroot makes the world inside a box around
+   the eye p levels deeper, and the eye is scaled about the box's corner by 2^p. The
+   move is exact: the box's corner is whole voxels, the scale a power of two. Out is
+   the same move undone, from a stack of the worlds dived through, so flying back out
+   returns to the world you came from (the eye loses the bits below that world's
+   voxels, ~10⁻¹³ of one, on the way).
+
+   The re-root is a world switch: a store of its own, setWorld (which flushes the
+   cache) and a new snapshot. Until the new world's cut is resident the page keeps
+   the last frame on screen instead of drawing a half-filled one (`hold`, at most
+   DIVE_HOLD_MS): that is H10's hitch, measured in `last`. Nothing about the streamer
+   changed, so no new frame invariant.
+
+   What stops it (`why`): an edit (an edited grammar isn't self-similar: undo to dive
+   again), edit mode, walking and actors (their positions and sizes are in voxels, and
+   a re-root changes what a voxel is), a frozen cut, `?dive=off`, and a grammar whose
+   bodies aren't their own coarse image (the octahedron flake: flakecube dives). */
+const DIVE_HOLD_MS = 400, DIVE_CLEAR_BUDGET = 1 << 18;
+let diveLinkDone = false;
+function newDive(g, D){
+  const V = validateGrammar(g);
+  return { V, p: grammarStep(V), state: diveTop(V, D), stack: [], colour: params.get('divecolour') === 'root' ? 'root' : 'fixed',
+           fixed: !!g.dive, off: params.get('dive') === 'off', hold: null, last: null, moves: 0, why: null };
+}
+function diveWhyNot(Dv){
+  if (!Dv.fixed) return 'the octahedra aren\'t their own coarse image, so a re-root would pop: the flake on cubes dives';
+  if (Dv.off) return 'off (?dive=off)';
+  if (hasEdits()) return 'an edit breaks the self-similarity a re-root rests on: undo it to dive again';
+  if (edit.on) return 'edit mode is on';
+  if (walk.on) return 'walking (a walker\'s size is in voxels)';
+  if (actors.A && actors.n) return 'actors (their sizes are in voxels)';
+  if (state.freeze) return 'the cut is frozen';
+  return null;
+}
+// One re-root, in or out. `eyeMap`: null when replaying a link (the eye is already the dived world's).
+function diveMove(dir, eyeMap = true){
+  const Dv = W?.grammar?.dive;
+  if (!Dv) return 'not a grammar world';
+  const k = 2 ** Dv.p;
+  if (dir === 'in'){
+    const corner = diveCorner(W.D, Dv.p, cam.eye);
+    let next;
+    try { next = reroot(Dv.V, Dv.state, W.D, corner, Dv.p, Dv.colour); } catch (e){ return e.message; }
+    Dv.stack.push({ state: Dv.state, corner });
+    diveInstall(Dv, next, eyeMap && (e => e.map((v, a) => (v - corner[a]) * k)), k, 'in');
+  } else {
+    const top = Dv.stack.pop();
+    if (!top) return 'at the top';
+    diveInstall(Dv, top.state, eyeMap && (e => e.map((v, a) => v / k + top.corner[a])), 1 / k, 'out');
+  }
+  return null;
+}
+function diveInstall(Dv, next, eyeMap, k, dir){
+  const t0 = performance.now(), D = W.D, store = createStore(), b = buildGrammar(store, Dv.V, D, next.start), t1 = performance.now();
+  const counts = createCounts(store), classes = store.size <= CLASSES_MAX ? createClasses(store, OH48) : null;
+  // The top is the step 2 world's own descriptor; a dived world's carries its frames.
+  const colour = next.depth ? grammarDesc({ name: W.grammar.name, D, c: next.c, frames: next.frames }) : grammarDesc({ name: W.grammar.name, D });
+  const snap = worldSnapshot(store, b.root, D, { counts, classes, colour });
+  Object.assign(W, { store, root: b.root, counts, nodes: store.size, voxels: counts.of(b.root), colour, classes: classes ? classes.size : null,
+                     edit: newEdit(store, b.root, counts, classes, snap.keys, ['scene']) });
+  W.grammar.situations = b.situations; W.grammar.ms = t1 - t0;
+  Dv.state = next; Dv.moves++;
+  ray.frame = null;
+  streamer.setWorld(createWorld(store, b.root, D));
+  pool.setWorld(snap, ++worldEpoch);
+  if (eyeMap){
+    const ours = orbitCam.seen === camKey();
+    cam.eye = eyeMap(cam.eye); lastEye = [NaN, NaN, NaN];
+    if (orbitCam.radius != null) orbitCam.radius *= k;
+    if (ours) orbitCam.seen = camKey();
+    Dv.hold = { t: performance.now(), frames: 0, dir, buildMs: t1 - t0, installMs: performance.now() - t0 };
+  }
+  edit.box = null; edit.press = null; edit.hot = null;
+  view.clear = clearance(); dirty = true;
+  fillShelf();
+}
+function diveTick(){
+  const Dv = W.grammar.dive;
+  Dv.why = diveWhyNot(Dv);
+  if (Dv.why || Dv.hold || !auto) return;
+  /* view.clear is a lower bound once the search's budget runs out (stream-core's
+     clearance). That's sound for out (past the bound is past the truth), not for in,
+     so in asks again with a budget to finish, and dives only on an exact answer. No
+     view has been found where it matters (grammar-log §11.4: the three re-roots in a
+     row I first blamed on it were an eye half a voxel from solid, each re-root
+     multiplying a true clearance of 0.5 by four), so it is a guard, not a fix. */
+  let clear = view.clear;
+  if (clear < DIVE_IN){ const c = clearanceOf(streamer.S.world, cam.eye, DIVE_CLEAR_BUDGET); clear = c.exact ? c.d : DIVE_IN; }
+  const d = diveDecision({ D: W.D, p: Dv.p, depth: Dv.stack.length, clear, eye: cam.eye });
+  if (d){ const err = diveMove(d); if (err) Dv.why = err; }
+}
+// While a re-root's cut fills, the last frame stays on screen (H10's hitch: how long, in `last`).
+function diveHeld(){
+  const Dv = W?.grammar?.dive, h = Dv?.hold;
+  if (!h) return false;
+  const ms = performance.now() - h.t, done = isConverged();
+  if (!done && ms < DIVE_HOLD_MS){ h.frames++; return true; }
+  Dv.last = { dir: h.dir, buildMs: h.buildMs, installMs: h.installMs, heldMs: ms, frames: h.frames, converged: done };
+  Dv.hold = null;
+  saveView();
+  return false;
+}
+const diveCorners = Dv => Dv.stack.map(s => s.corner.join('.')).join(',');
+/* A link's dive (?dive=x.y.z,…): its re-roots replayed from the top, once, at the first
+   build. The corners are outside input: reroot refuses one off its grid, and the
+   replay stops there. */
+function diveReplay(){
+  if (diveLinkDone) return;
+  diveLinkDone = true;
+  const q = params.get('dive');
+  if (!q || q === 'off') return;
+  for (const c of q.split(',')){
+    const Dv = W.grammar.dive, corner = c.split('.').map(Number);
+    let next;
+    try { next = reroot(Dv.V, Dv.state, W.D, corner, Dv.p, Dv.colour); } catch (e){ console.warn('dive link:', e.message); break; }
+    Dv.stack.push({ state: Dv.state, corner });
+    diveInstall(Dv, next, null, 1, 'in');
+  }
+}
+function diveLine(Dv){
+  const n = Dv.stack.length, L = Dv.last;
+  return `<span class="sec">dive</span> ${n ? `${n} re-root${n > 1 ? 's' : ''} in (×2^${n * Dv.p}), ` : 'at the top, '}` +
+    `in under ${DIVE_IN} voxels clear, out past ${DIVE_IN * 2 ** (Dv.p + 1)}, colour ${Dv.colour}` +
+    (L ? `  last: ${L.dir}, built ${L.buildMs.toFixed(1)} ms, held ${L.heldMs.toFixed(0)} ms (${L.frames} frames)${L.converged ? '' : ' <span class="warn">not resident</span>'}` : '') +
+    (Dv.why ? `  <span class="warn">${esc(Dv.why)}</span>` : '');
+}
+const diveReport = Dv => ({ depth: Dv.stack.length, p: Dv.p, colour: Dv.colour, why: Dv.why, moves: Dv.moves, last: Dv.last, holding: !!Dv.hold,
+                            corners: Dv.stack.map(s => s.corner.slice()), c: Dv.state.c, start: Dv.state.start.length, frames: Dv.state.frames.length });
+/* For scripts (experiments/grammar-dive-shots.mjs): a re-root now, whatever the eye's
+   clearance; whether the cut is resident; and a lod floor (the streamer's minLod), so a
+   dived world can be drawn without the lods below p that a re-root adds. */
+window.__dive = { move: dir => diveMove(dir), held: () => !!W?.grammar?.dive?.hold, converged: () => isConverged(),
+                  floor: n => { streamer.setOptions({ minLod: n }); dirty = true; },
+                  // test/browser/dive.test.js: hold the dive still (as ?dive=off does), and what it reads.
+                  pause: on => { if (W?.grammar?.dive) W.grammar.dive.off = on; },
+                  state: () => W?.grammar?.dive ? { ...diveReport(W.grammar.dive), eye: cam.eye.slice(), nodes: W.nodes, voxels: W.voxels, fog: fogDist(),
+                                                    url: location.search, colour: W.colour, streamRoot: streamer.S.world.root === W.root } : null };
+
 async function buildWorld(signal, gen){
   if (isUniverse(state.world)) return buildUniverse(signal, gen);
   if (isEndless(state.world)) return buildEndless();
@@ -2806,7 +2950,7 @@ async function buildWorld(signal, gen){
        worlds as a row does. The colour is the descriptor alone. */
     const g = grammarByName(state.world.slice(8)), b = buildGrammar(store, g, state.depth);
     root = b.root; D = state.depth;
-    grammar = { name: g.name, situations: b.situations, ms: performance.now() - t0 };
+    grammar = { name: g.name, situations: b.situations, ms: performance.now() - t0, dive: newDive(g, D) };
     label = `grammar: ${GRAMMAR_WORLDS.find(w => w.name === g.name).label}`;
     colour = grammarDesc({ name: g.name, D });
     shaped = true;
@@ -2887,6 +3031,7 @@ async function buildWorld(signal, gen){
   edit.box = null; edit.press = null; edit.hot = null; edit.repeat.clear();
   if (edit.on && W.edit?.kind !== toolWas) setEditMode(false);
   showEdit();
+  if (W.grammar?.dive) diveReplay();
   return true;
 }
 function colourForWorld(){
@@ -4679,6 +4824,9 @@ function saveView(){
   // The lod rule when it isn't the default, and the lock when locked.
   if (state.rule === 'shadow') q.delete('rule'); else q.set('rule', state.rule);
   if (state.rule === 'locked') q.set('lock', String(state.lock)); else q.delete('lock');
+  // A dive: its re-roots' corners from the top, so the link opens where it was (the eye is the dived world's).
+  const dv = W?.grammar?.dive;
+  if (dv?.stack.length) q.set('dive', diveCorners(dv)); else if (q.get('dive') !== 'off') q.delete('dive');
   history.replaceState(null, '', '?' + q);
 }
 /* The lock's slider: shown with `locked`, its top the world's top lod (each
@@ -5279,6 +5427,7 @@ function frame({ draw: doDraw = true } = {}){
   frameTick++;
   // The endless lattice: re-centre the window, take the worlds that landed (step 5).
   if (W.endless) endlessTick();
+  if (W.grammar?.dive) diveTick();
   const e = cam.eye;
   if (!state.freeze && (dirty || Math.abs(e[0] - lastEye[0]) + Math.abs(e[1] - lastEye[1]) + Math.abs(e[2] - lastEye[2]) > 0.25)){
     streamer.update(e); lastEye = e.slice(); dirty = false;
@@ -5286,7 +5435,7 @@ function frame({ draw: doDraw = true } = {}){
   pool.dispatch();
   streamer.service();
   editFlipped();
-  if (doDraw) draw();
+  if (doDraw && !diveHeld()) draw();
   editDrawn();
 }
 function draw(){
@@ -5594,7 +5743,8 @@ function hud(){
     `<b>${esc(W.label)}</b>${isSeeded(W.id) ? `  seed ${seedOf(W.id)}` : ''}  D=${W.D} (${W.side.toLocaleString()}³)  ${k(W.nodes)} nodes, built ${W.buildMs.toFixed(0)} + ${W.prepMs.toFixed(0)} ms\n` +
     (W.scatter ? `<span class="sec">scatter</span> ${W.scatter.layout.cells.length.toLocaleString()} unique specimens (${W.scatter.skipped} recipes skipped as repeats), ` +
       `${W.scatter.blocks.toLocaleString()} blocks, ${k(W.scatter.dropped || 0)} nodes pruned, ${W.scatter.threads ? `${W.scatter.threads} threads` : '<span class="warn">main thread</span>'}\n` : '') +
-    (W.grammar ? `<span class="sec">grammar</span> ${W.grammar.name}, ${W.grammar.situations.toLocaleString()} situations in the memo, ${W.grammar.ms.toFixed(1)} ms on this thread\n` : '') +
+    (W.grammar ? `<span class="sec">grammar</span> ${W.grammar.name}, ${W.grammar.situations.toLocaleString()} situations in the memo, ${W.grammar.ms.toFixed(1)} ms on this thread\n` +
+      (W.grammar.dive ? diveLine(W.grammar.dive) + '\n' : '') : '') +
     (W.math ? `<span class="sec">math</span> ${W.math.layout.cells.length.toLocaleString()} objects, R ${W.math.desc.rMin}–${W.math.desc.rMax}, colour ${W.math.desc.repeat === 1 ? 'one gamut an object' : `cyclic ×${W.math.desc.repeat}`}, ` +
       `${W.math.blocks.toLocaleString()} blocks, ${k(W.math.dropped || 0)} nodes pruned, ${W.math.threads ? `${W.math.threads} threads` : '<span class="warn">main thread</span>'}\n` : '') +
     (W.lattice ? `<span class="sec">lattice</span> R=${W.lattice.desc.R} (${stackOf(W.lattice.desc.R).map(l => l.radix).join('·')}), ${W.lattice.desc.n.join('×')}, gap ${W.lattice.desc.gap}${W.lattice.desc.align ? ' (pitch aligned)' : ''}, ` +
@@ -5637,7 +5787,7 @@ function hud(){
       `median of ${W.edit.samples.length}: ${medianOf(W.edit.samples.map(x => x.ms)).toFixed(0)} ms` : '') +
     (benchHud.status || benchHud.text ? `\n<span class="bench">${benchHud.status || benchHud.text}</span>` : '');
   window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes, buildMs: W.buildMs,
-      grammar: W.grammar ? { name: W.grammar.name, situations: W.grammar.situations } : null,
+      grammar: W.grammar ? { name: W.grammar.name, situations: W.grammar.situations, dive: W.grammar.dive ? diveReport(W.grammar.dive) : null } : null,
       math: W.math ? { objects: W.math.layout.cells.length, blocks: W.math.blocks, threads: W.math.threads, fellBack: W.math.fellBack || null,
                        reused: !!W.math.reused, repeat: W.math.desc.repeat, ms: W.math.ms } : null,
       scatter: W.scatter ? { specimens: W.scatter.layout.cells.length, skipped: W.scatter.skipped, blocks: W.scatter.blocks,
@@ -9598,6 +9748,29 @@ window.toolSelftest = async function toolSelftest(){
       report.bigTwice = await open(twice.id);
       report.bigTwice.sameVoxels = W.voxels === e.voxels;
       tool.importMax = saved.importMax; }
+    /* A grammar dives until it's edited (docs/cyclicworld.md step 4): an edit breaks the
+       self-similarity a re-root rests on, so a drop stops the dive and says why, and
+       the undo that leaves no edit lets it dive again. */
+    { const r = report.grammar = await open('grammar:frame10', 10);
+      setEditMode(false);
+      r.whyBefore = (diveTick(), W.grammar.dive.why);
+      setEditMode(true);
+      r.toScene = setTool('scene');
+      setEntry(ids[0]); setTurn(0); setScale(-1); setGrid(1); setUnder(false);
+      let a = null;
+      for (const [dx, dz] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]){
+        cam.eye = [W.side / 2 + dx * W.side / 3 + 0.5, W.side - 0.5, W.side / 2 + dz * W.side / 3 + 0.5]; cam.yaw = 0; cam.pitch = -1.5; dirty = true; edit.pointer = null;
+        if ((a = updateAim())?.drop) break;
+      }
+      r.aim = a?.drop ? a.drop.at : a?.why ?? null;
+      r.dropped = editStep('drop'); r.flipped = r.dropped && await flip(60000);
+      setEditMode(false);
+      r.whyEdited = (diveTick(), W.grammar.dive.why);
+      setEditMode(true);
+      r.undone = editStep('undo') && await flip(60000);
+      setEditMode(false);
+      r.whyUndone = (diveTick(), W.grammar.dive.why);
+      r.edits = hasEdits(); }
     // Flat ground at D = 20, off the shelf.
     { state.world = 'clay'; state.clay = clayDesc({ lump: 0, ground: true }); fillWorlds(); fillDepth();
       await loadWorld(true);
