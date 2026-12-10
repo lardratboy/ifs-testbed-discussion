@@ -2,6 +2,10 @@
 // a fake GPU (results land 1–3 frames late, in the order they were asked).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import { createOcclusion, nearEye, nearRadius, hiddenByTiles, DEPTH_MAX, OCCLUSION } from '../occlusion-core.js';
 
 // One frame of the page's loop: results first, then every candidate.
@@ -249,4 +253,104 @@ test('hiddenByTiles never hides a point that would show', () => {
     }
   }
   assert.ok(hidden > 500 && shown > 500, `hidden ${hidden}, shown ${shown}`);
+});
+
+/* The same two under reversed Z (docs/depth-precision.md §7): viewProj's
+   reversed z row, depth 1 at the near plane and 0 at the far one, no
+   remapping, the tiles the least depth of their pixels as float32 (the
+   depth target's own values), a cleared pixel 0. The page's copy of the
+   matrix is the same arithmetic as camera()'s, with the z row swapped. */
+function cameraReversed(w, h, near, far){
+  const M = camera(w, h, near, far), f = 1 / Math.tan(0.45), a = w / h;
+  const P = [f / a, 0, 0, 0, 0, f, 0, 0, 0, 0, near / (far - near), -1, 0, 0, far * near / (far - near), 0];
+  const V = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1];
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++){ let s = 0; for (let k = 0; k < 4; k++) s += P[k * 4 + r] * V[c * 4 + k]; M[c * 4 + r] = s; }
+  return M;
+}
+const depthReversed = (M, p) => {
+  const cw = M[3] * p[0] + M[7] * p[1] + M[11] * p[2] + M[15];
+  return [(M[2] * p[0] + M[6] * p[1] + M[10] * p[2] + M[14]) / cw, cw];
+};
+function wallImageReversed(M, w, h, d, hole){
+  const z = Math.fround(depthReversed(M, [0, 0, d])[0]), px = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++)
+    px[y * w + x] = hole && x >= hole[0] && x < hole[1] && y >= hole[2] && y < hole[3] ? 0 : z;
+  return px;
+}
+function tilesOfReversed(px, w, h, tile){
+  const tw = Math.ceil(w / tile), th = Math.ceil(h / tile), out = new Float32Array(tw * th).fill(1);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++){ const i = ((y / tile) | 0) * tw + ((x / tile) | 0); out[i] = Math.min(out[i], px[y * w + x]); }
+  return out;
+}
+
+function reversedCases(hiddenByTiles){
+  const w = 160, h = 120, near = 1, M = cameraReversed(w, h, near, 4000), opt = { w, h, tile: 16, near, reversed: true };
+  const tiles = tilesOfReversed(wallImageReversed(M, w, h, 100), w, h, 16);
+  assert.ok(hiddenByTiles(M, [-10, -10, 200, 20], tiles, opt), 'behind the wall');
+  assert.ok(!hiddenByTiles(M, [-10, -10, 50, 20], tiles, opt), 'in front of it');
+  assert.ok(!hiddenByTiles(M, [-10, -10, 95, 20], tiles, opt), 'through it');
+  assert.ok(!hiddenByTiles(M, [-10, -10, 0.5, 20], tiles, opt), 'a corner nearer than the near plane');
+  assert.ok(!hiddenByTiles(M, [-10, -10, -30, 20], tiles, opt), 'behind the eye');
+  assert.ok(hiddenByTiles(M, [-10, -10, 100.5, 20], tiles, opt), 'just behind the wall');
+  assert.ok(!hiddenByTiles(M, [-10, -10, 100.0001, 20], tiles, opt), 'within the margin');
+  const holed = tilesOfReversed(wallImageReversed(M, w, h, 100, [80, 81, 60, 61]), w, h, 16);
+  assert.ok(!hiddenByTiles(M, [-10, -10, 200, 20], holed, opt), 'the hole');
+  assert.ok(hiddenByTiles(M, [-60, -40, 200, 20], holed, opt), 'away from the hole');
+  // What the floats are for: a deep world's wall 10^8 off with the near plane at 0.05,
+  // where 24 integer bits of today's mapping would put wall and box in one unit.
+  const Mf = cameraReversed(w, h, 0.05, 4e9), far = tilesOfReversed(wallImageReversed(Mf, w, h, 1e8), w, h, 16), o = { ...opt, near: 0.05 };
+  assert.ok(hiddenByTiles(Mf, [-1e6, -1e6, 1.01e8, 2e6], far, o), 'a box 1% behind a far wall');
+  assert.ok(!hiddenByTiles(Mf, [-1e6, -1e6, 0.97e8, 2e6], far, o), 'a box just in front of it');
+}
+test('hiddenByTiles, reversed Z: behind a wall, in front of it, through a hole, across the near plane, and far out', () => reversedCases(hiddenByTiles));
+
+function reversedProperty(hiddenByTiles){
+  const w = 96, h = 72, near = 0.5, M = cameraReversed(w, h, near, 2000);
+  let seed = 7;
+  const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 2 ** 32; };
+  let hidden = 0, shown = 0;
+  for (let trial = 0; trial < 300; trial++){
+    const d = 20 + rnd() * 200, x0 = (rnd() * w) | 0, y0 = (rnd() * h) | 0;
+    const px = wallImageReversed(M, w, h, d, rnd() < 0.7 ? [x0, x0 + 1 + ((rnd() * 20) | 0), y0, y0 + 1 + ((rnd() * 20) | 0)] : null);
+    for (const tile of [8, 16]){
+      const tiles = tilesOfReversed(px, w, h, tile);
+      for (let b = 0; b < 20; b++){
+        const s = 1 + rnd() * 40, box = [(rnd() - 0.5) * 300, (rnd() - 0.5) * 200, rnd() * 400 - 20, s];
+        if (!hiddenByTiles(M, box, tiles, { w, h, tile, near, reversed: true })){ shown++; continue; }
+        hidden++;
+        for (let k = 0; k < 64; k++){
+          const p = [box[0] + rnd() * s, box[1] + rnd() * s, box[2] + rnd() * s], [sx, sy] = project(M, p, w, h), [z, cw] = depthReversed(M, p);
+          assert.ok(cw > near, 'a hidden box reaches the near plane');
+          if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+          const drawn = px[((sy | 0) * w) + (sx | 0)];
+          assert.ok(z < drawn, `trial ${trial}: a point of a hidden box shows (${z} vs ${drawn})`);
+        }
+      }
+    }
+  }
+  assert.ok(hidden > 500 && shown > 500, `hidden ${hidden}, shown ${shown}`);
+}
+test('hiddenByTiles, reversed Z, never hides a point that would show', () => reversedProperty(hiddenByTiles));
+
+// The reversed branch's mutants, each a copy of occlusion-core.js imported from a temporary folder.
+const MUTANTS = [
+  ['remapped: reversed depth taken as −1…1', 'sz = reversed ? nz : nz * 0.5 + 0.5', 'sz = nz * 0.5 + 0.5'],
+  ['no margin', 'const zBox = zMax * (1 + margin);', 'const zBox = zMax;'],
+  ['the far corner', 'const zBox = zMax * (1 + margin);', 'const zBox = zMin * (1 + margin);'],
+];
+test('every mutant of the reversed tiles is caught', async t => {
+  const src = readFileSync(new URL('../occlusion-core.js', import.meta.url), 'utf8');
+  const dir = mkdtempSync(join(tmpdir(), 'occlusion-mutants-'));
+  try {
+    for (const [k, [name, from, to]] of MUTANTS.entries()){
+      assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in occlusion-core.js`);
+      const file = join(dir, `${k}.mjs`);
+      writeFileSync(file, src.replace(from, to));
+      const M = await import(pathToFileURL(file).href);
+      let caught = null;
+      try { reversedCases(M.hiddenByTiles); reversedProperty(M.hiddenByTiles); } catch (e){ caught = e; }
+      assert.ok(caught, `mutant ${name} survived`);
+      t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0]}`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

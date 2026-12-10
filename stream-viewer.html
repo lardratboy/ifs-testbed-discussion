@@ -285,7 +285,8 @@ drop .vdag files anywhere to open them</pre></section>
 ?rule=locked&amp;lock=0..14   every chunk at one lod (shadow's cells)
 ?density=0.27,0.025   ?stencil=0   ?raymiss=discard   ?bench   raySelftest()
 ?ssao=1 (or slices,steps,scale,radius)   ?ssaoshow=1   ?ssaobench
-?occlusion=queries|depth|off (by world)   occlusionSelftest()</pre></section>
+?occlusion=queries|depth|off (by world)   occlusionSelftest()
+?reversez=0   the old 24-bit depth (reversed Z where EXT_clip_control is)   depthSelftest()</pre></section>
   </div>
 </div></div>
 <div id="rowPicker" hidden><div id="rowPanel" role="dialog" aria-modal="true" aria-labelledby="rowTitle">
@@ -394,6 +395,49 @@ const canvas = $('gl');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: true });
 if (!gl) throw new Error('WebGL2 is required');
 const params = new URLSearchParams(location.search);
+
+/* ---- the depth mapping (docs/depth-precision.md §7) ---------------------------
+   Decided here and nowhere else. With EXT_clip_control (Chrome, Safari 17 on,
+   Firefox 159 on) it is **reversed Z**: clip space z from 0 to 1, the near plane
+   at depth 1 and the far plane at 0, a float32 depth target, GREATER. A float's
+   exponent then follows 1/t, so every distance gets about the same relative
+   precision, ~10⁻⁷: from inside a deep world the far walls seen through holes no
+   longer fight, which step 1's near plane couldn't fix (0.1% of pixels after
+   frame10's jump at D = 26). Without the extension, or with ?reversez=0, it is
+   the mapping the viewer always had: −1 to 1, 24 bits, LESS.
+
+   Clip control is the context's state, so every pass draws in the one mapping,
+   the canvas's included (the preview and the outline). Everything that writes
+   depth takes its matrix from viewProj and its compare and clear from DEPTH;
+   everything that reads depth goes through forwardOfDepth (JS) or GLSL_DEPTH's
+   forwardOfDepth (GLSL), which are the same formula. boundProbe and maskProbe
+   hold the GLSL to the JS on real frames. */
+const DEPTH = (() => {
+  const ext = params.get('reversez') === '0' ? null : gl.getExtension('EXT_clip_control');
+  if (ext) ext.clipControlEXT(ext.LOWER_LEFT_EXT, ext.ZERO_TO_ONE_EXT);
+  const reversed = !!ext;
+  return { reversed, clear: reversed ? 0 : 1, less: reversed ? gl.GREATER : gl.LESS, lequal: reversed ? gl.GEQUAL : gl.LEQUAL,
+           format: reversed ? gl.DEPTH_COMPONENT32F : gl.DEPTH_COMPONENT24, name: reversed ? 'reversed Z, float32' : '24-bit' };
+})();
+gl.clearDepth(DEPTH.clear); gl.depthFunc(DEPTH.less);
+/* A window depth z (drawn with near n, far f) back to the forward distance along
+   the view axis; Infinity for the clear, nothing drawn. Today's is written
+   f(1 − z) + z·n so that float32 keeps the far end; the reversed one as
+   z(f − n) + n, so that the small z of far surfaces keeps its bits (1 − z would
+   round them away). */
+function forwardOfDepth(z, n, f){
+  if (DEPTH.reversed) return z <= 0 ? Infinity : n * f / (z * (f - n) + n);
+  return z >= 1 ? Infinity : n * f / (f * (1 - z) + z * n);
+}
+const GLSL_DEPTH = `
+const bool REVERSED_Z = ${DEPTH.reversed};
+// forwardOfDepth's GLSL: the forward distance at window depth z, or −1 for the clear.
+float forwardOfDepth(float z, vec2 nearFar){
+  float n = nearFar.x, f = nearFar.y;
+  if (REVERSED_Z) return z <= 0.0 ? -1.0 : n * f / (z * (f - n) + n);
+  return z >= 1.0 ? -1.0 : n * f / (f * (1.0 - z) + z * n);
+}
+`;
 
 /* ---- shaders --------------------------------------------------------- */
 const FACE_OFF = [
@@ -560,20 +604,17 @@ vec3 rayDirAt(vec2 frag){
 }
 `;
 /* The raster's depth at this pixel as a distance along the pixel's ray d:
-   the window depth z back to the forward distance n·f / (f − z(f − n)) of
-   viewProj's projection, over d · forward. z = 1 is the clear, nothing
-   drawn: no bound. Written as f(1 − z) + z·n so that float32 keeps the far
-   end (f − z·f cancels). boundProbe holds it to the raster's own distances
+   the window depth back to the forward distance (GLSL_DEPTH's forwardOfDepth,
+   the one mapping), over d · forward. The clear, nothing drawn, is no
+   bound. boundProbe holds it to the raster's own distances
    and to ray-core's traceCPU with the same bound. markTraced's box shader
    reads it too (GLSL_RASTER_TMAX alone, without the march). */
-const GLSL_RASTER_TMAX = `
+const GLSL_RASTER_TMAX = GLSL_DEPTH + `
 uniform highp sampler2D uRasterDepth;
 uniform vec2 uNearFar;     // the raster's near and far planes, voxels
 float rasterTMax(vec2 frag, vec3 d){
-  float z = texelFetch(uRasterDepth, ivec2(frag), 0).r;
-  if (z >= 1.0) return 3.0e38;
-  float n = uNearFar.x, f = uNearFar.y;
-  return n * f / (f * (1.0 - z) + z * n) / dot(d, uFwd);
+  float t = forwardOfDepth(texelFetch(uRasterDepth, ivec2(frag), 0).r, uNearFar);
+  return t < 0.0 ? 3.0e38 : t / dot(d, uFwd);
 }
 `;
 const GLSL_RAY_BOUND = GLSL_RASTER_TMAX + `
@@ -711,15 +752,12 @@ uniform highp sampler2D uRasterDepth;
 uniform vec2 uNearFar;           // the raster's planes, voxels
 uniform vec3 uFwd, uRightT, uUpT;// rayBasis: a pixel's ray is fwd + ndc.x·rightT + ndc.y·upT
 uniform vec2 uSize;              // the frame, px
+${GLSL_DEPTH}
 // Forward distance at full-resolution pixel p, or −1 for nothing drawn: the
-// window depth back through viewProj (GLSL_RASTER_TMAX's formula, without
-// the division by d·fwd, which is 1 for these rays).
+// window depth back through the one mapping (GLSL_DEPTH).
 float linearAt(ivec2 p){
   p = clamp(p, ivec2(0), ivec2(uSize) - 1);
-  float z = texelFetch(uRasterDepth, p, 0).r;
-  if (z >= 1.0) return -1.0;
-  float n = uNearFar.x, f = uNearFar.y;
-  return n * f / (f * (1.0 - z) + z * n);
+  return forwardOfDepth(texelFetch(uRasterDepth, p, 0).r, uNearFar);
 }
 vec3 relAt(ivec2 p, float zf){
   vec2 ndc = (vec2(p) + 0.5) / uSize * 2.0 - 1.0;
@@ -954,7 +992,7 @@ function rasterTarget(w, h){
   gl.bindRenderbuffer(gl.RENDERBUFFER, T.stencil);
   gl.renderbufferStorage(gl.RENDERBUFFER, gl.STENCIL_INDEX8, w, h);
   gl.bindTexture(gl.TEXTURE_2D, T.depth);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, w, h);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, DEPTH.format, w, h);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
@@ -1134,7 +1172,7 @@ function queryRunner(occ, revisit = OCCLUSION.REVISIT){
       if (!asks.length) return;
       gl.useProgram(qboxProg);
       gl.uniformMatrix4fv(QU.uViewProj, false, M);
-      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(DEPTH.lequal); gl.depthMask(false);
       gl.enable(gl.CULL_FACE);
       gl.colorMask(false, false, false, false);
       gl.bindVertexArray(idVAO);
@@ -1151,7 +1189,7 @@ function queryRunner(occ, revisit = OCCLUSION.REVISIT){
       batches.push(batch);
       gl.bindVertexArray(null);
       gl.colorMask(true, true, true, true);
-      gl.depthMask(true); gl.depthFunc(gl.LESS);
+      gl.depthMask(true); gl.depthFunc(DEPTH.less);
     },
     dispose(){ for (const b of batches) for (const { q } of b) gl.deleteQuery(q); for (const q of free) gl.deleteQuery(q); batches.length = 0; free.length = 0; R.occ.clear(); },
   };
@@ -1161,7 +1199,8 @@ function queryRunner(occ, revisit = OCCLUSION.REVISIT){
 /* The depth readback (docs/occlusion.md §6; occlusion-core's hiddenByTiles
    has the argument). After the raster pass, TILE_FS reduces the raster's
    depth to the farthest value in each TILE × TILE pixels, into a small
-   RGBA8 target (24 bits of depth in r, g, b), and readPixels copies it
+   RGBA8 target (24 bits of depth in r, g, b; under reversed Z the least
+   depth, its float's 32 bits in r, g, b, a), and readPixels copies it
    into a pixel-pack buffer with a fence behind it. A later frame's poll
    finds the fence signalled, reads the buffer (getBufferSubData), and
    tests every box that frame asked about on the CPU. Two round trips a
@@ -1179,13 +1218,13 @@ uniform ivec2 uSize;
 out vec4 outColor;
 void main(){
   ivec2 p0 = ivec2(gl_FragCoord.xy) * ${TILE};
-  float m = 0.0;
+  float m = ${DEPTH.reversed ? '1.0' : '0.0'};
   for (int y = 0; y < ${TILE}; y++) for (int x = 0; x < ${TILE}; x++){
     ivec2 p = p0 + ivec2(x, y);
-    if (p.x < uSize.x && p.y < uSize.y) m = max(m, texelFetch(uRasterDepth, p, 0).r);
+    if (p.x < uSize.x && p.y < uSize.y) m = ${DEPTH.reversed ? 'min' : 'max'}(m, texelFetch(uRasterDepth, p, 0).r);
   }
-  uint k = uint(round(m * 16777215.0));
-  outColor = vec4(float(k >> 16u), float((k >> 8u) & 255u), float(k & 255u), 255.0) / 255.0;
+  uint k = ${DEPTH.reversed ? 'floatBitsToUint(m)' : 'uint(round(m * 16777215.0))'};
+  outColor = vec4(float(k >> 24u), float((k >> 16u) & 255u), float((k >> 8u) & 255u), float(k & 255u)) / 255.0;
 }`;
 const tileProg = link(RAY_VS, TILE_FS);
 const TU = uniformsOf(tileProg, ['uRasterDepth', 'uSize']);
@@ -1203,9 +1242,10 @@ function depthRunner(occ){
         gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, x.bytes, 0, 4 * n);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         gl.deleteSync(x.fence); x.fence = null; x.job = null;
-        const tiles = new Uint32Array(n), B = x.bytes;
-        for (let i = 0; i < n; i++) tiles[i] = B[4 * i] << 16 | B[4 * i + 1] << 8 | B[4 * i + 2];
-        for (const a of asks) R.occ.landed(a.state, !hiddenByTiles(M, a.box, tiles, { w, h, tile: TILE, near }));
+        const bits = new Uint32Array(n), B = x.bytes, reversed = DEPTH.reversed;
+        for (let i = 0; i < n; i++) bits[i] = (B[4 * i] << 24 | B[4 * i + 1] << 16 | B[4 * i + 2] << 8 | B[4 * i + 3]) >>> 0;
+        const tiles = reversed ? new Float32Array(bits.buffer) : bits;
+        for (const a of asks) R.occ.landed(a.state, !hiddenByTiles(M, a.box, tiles, { w, h, tile: TILE, near, reversed }));
       }
     },
     // The raster's depth in T (w × h, drawn with M) into the tiles, read
@@ -3101,19 +3141,28 @@ function pickUniverse(o, d, { tMin = 0 } = {}){
   }
   return best;
 }
+/* The view's clip matrix, eye-relative. Its z row is the depth mapping's
+   (DEPTH): today's takes the forward distance t to (f + n)/(f − n) − 2fn/((f − n)t)
+   in −1…1; reversed Z to n(f − t)/((f − n)t) in 0…1, the near plane 1 and the far
+   0. x, y and w are the same in both, so pointerRay, screenOf and the tests'
+   copies of them don't change. */
 function viewProj(aspect, near, far){
   const f = 1 / Math.tan(0.45);
-  const P = [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
+  const P = DEPTH.reversed
+    ? [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, near / (far - near), -1, 0, 0, far * near / (far - near), 0]
+    : [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0];
   const z = fwd().map(v => -v), x = norm(cross([0, 1, 0], z)), y = cross(z, x);
   const V = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, 0, 0, 0, 1];
   return mul4(P, V);
 }
 // The six planes of a clip matrix (Gribb–Hartmann), each [a, b, c, d] with inside ≥ 0.
+// Near and far are the depth mapping's: −w ≤ z ≤ w today, 0 ≤ z ≤ w reversed.
 function frustumPlanes(M){
   const r = i => [M[i], M[4 + i], M[8 + i], M[12 + i]];
   const r0 = r(0), r1 = r(1), r2 = r(2), r3 = r(3), out = [];
-  for (const [a, sgn] of [[r0, 1], [r0, -1], [r1, 1], [r1, -1], [r2, 1], [r2, -1]])
+  for (const [a, sgn] of [[r0, 1], [r0, -1], [r1, 1], [r1, -1]])
     out.push(r3.map((v, i) => v + sgn * a[i]));
+  out.push(DEPTH.reversed ? r2.slice() : r3.map((v, i) => v + r2[i]), r3.map((v, i) => v - r2[i]));
   return out;
 }
 function boxVisible(planes, lo, size){
@@ -4566,7 +4615,7 @@ function drawPreview(w, h, out = null, mode = 0, force = null){
   gl.bindFramebuffer(gl.FRAMEBUFFER, out);
   gl.viewport(0, 0, w, h);
   gl.disable(gl.STENCIL_TEST); gl.disable(gl.BLEND);
-  gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.depthMask(true); gl.clearDepth(DEPTH.clear); gl.clear(gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
   gl.frontFace(map.mirrored ? gl.CW : gl.CCW);
   gl.useProgram(previewProg);
@@ -4586,12 +4635,12 @@ function drawPreview(w, h, out = null, mode = 0, force = null){
   gl.activeTexture(gl.TEXTURE0 + RASTER_DEPTH_UNIT); gl.bindTexture(gl.TEXTURE_2D, T.depth); gl.activeTexture(gl.TEXTURE0);
   gl.uniform1i(u.uRasterDepth, RASTER_DEPTH_UNIT);
   gl.bindVertexArray(g.vao);
-  gl.colorMask(false, false, false, false); gl.depthFunc(gl.LESS);
+  gl.colorMask(false, false, false, false); gl.depthFunc(DEPTH.less);
   gl.drawElementsInstanced(gl.TRIANGLES, CUBE_TRIS, gl.UNSIGNED_BYTE, 0, g.n);
-  gl.colorMask(true, true, true, true); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+  gl.colorMask(true, true, true, true); gl.depthFunc(DEPTH.lequal); gl.depthMask(false);
   if (!mode){ gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); }
   gl.drawElementsInstanced(gl.TRIANGLES, CUBE_TRIS, gl.UNSIGNED_BYTE, 0, g.n);
-  gl.disable(gl.BLEND); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.frontFace(gl.CCW);
+  gl.disable(gl.BLEND); gl.depthMask(true); gl.depthFunc(DEPTH.less); gl.frontFace(gl.CCW);
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   gl.bindVertexArray(null);
   info.mirrored = map.mirrored;
@@ -5750,7 +5799,7 @@ function hud(){
     (W.file ? `<span class="sec">file</span> ${W.file.fileName ? esc(W.file.fileName) : 'added here'}, ${k(W.voxels)} voxels, ${colourNote(W.file.colourStatus)}\n` : '') +
     (W.kit ? `<span class="sec">kit</span> ${W.kit.desc.libs.length ? `libraries ${W.kit.desc.libs.join(', ')}` : 'no libraries'}, ${W.kit.desc.ornaments} ornaments, ${W.kit.desc.ground ? 'ground and gravity' : 'floating'}, ` +
       `colour in level-${W.kit.desc.colourLevel} frames: ${k(W.voxels)} voxels, ${W.classes ? `${W.classes.toLocaleString()} Oh classes, ` : ''}${k(W.kit.dropped)} nodes pruned, a real store in ${W.kit.realMs.toFixed(1)} ms\n` : '') +
-    `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}${view.clear === 0 && view.depth > 0 ? ` (in rock, ${k(view.depth)} deep)` : ''}  near ${view.near.toFixed(2)}  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}${walk.on && walk.w ? `  <span class="sec">walk</span> ${walk.w.ground ? 'on the ground' : walk.w.climbing ? 'climbing' : 'in the air'}${walk.holes ? `, ${walk.holes} secret door halves` : ''}` : ''}\n` +
+    `<span class="sec">eye</span> ${cam.eye.map(v => Math.round(v)).join(', ')}  clear ${k(view.clear)}${view.clear === 0 && view.depth > 0 ? ` (in rock, ${k(view.depth)} deep)` : ''}  near ${view.near.toFixed(2)} (${DEPTH.reversed ? 'reversed Z' : '24-bit depth'})  speed ×${cam.speedMul < 1 ? cam.speedMul.toFixed(2) : cam.speedMul.toFixed(1)}${padState.id ? '  <span class="sec">pad</span> ' + padState.id.replace(/[<&]/g, '').slice(0, 32) : ''}${state.freeze ? '  <span class="warn">cut frozen</span>' : ''}${walk.on && walk.w ? `  <span class="sec">walk</span> ${walk.w.ground ? 'on the ground' : walk.w.climbing ? 'climbing' : 'in the air'}${walk.holes ? `, ${walk.holes} secret door halves` : ''}` : ''}\n` +
     `<span class="sec">cut</span> ${sel ? sel.leaves.length : 0} leaves + ${sel ? sel.nodes.size - sel.leaves.length : 0} split  (lod ${lods})${S.cfg.lock != null ? `  locked at ${S.cfg.lock}` : ''}${sel && sel.capped ? `  <span class="warn">capped ${sel.capped}</span>` : ''}\n` +
     `<span class="sec">resident</span> ${S.cache.size} chunks, ${mb(S.cacheBytes)}  missing ${missing}${state.cache ? '' : '  <span class="warn">tiny cache</span>'}\n` +
     `<span class="sec">drawn</span> <b>${view.drawn}</b> chunks (${fr.draw.length} in cover, ${view.culled} culled)  <b>${k(view.instances)}</b> cubes  ${fr.draw.filter(d => d.open).length} with open sides\n` +
@@ -5777,7 +5826,7 @@ function hud(){
       `${W.edit.last.chunks} chunks, ${(W.edit.last.bytes / 1024).toFixed(0)} KB, ${W.edit.last.kind === 'drop' ? `bake ${W.edit.last.logMs.toFixed(1)} ms, ${W.store.size.toLocaleString()} nodes, place memo ${placeMemoSize(W.store).toLocaleString()}, ` : ''}setRoot ${W.edit.last.setRootMs.toFixed(2)} ms  ` +
       `median of ${W.edit.samples.length}: ${medianOf(W.edit.samples.map(x => x.ms)).toFixed(0)} ms` : '') +
     (benchHud.status || benchHud.text ? `\n<span class="bench">${benchHud.status || benchHud.text}</span>` : '');
-  window.__stream = { state: { ...state }, world: { id: W.id, D: W.D, nodes: W.nodes, buildMs: W.buildMs,
+  window.__stream = { state: { ...state }, depthMode: DEPTH.name, world: { id: W.id, D: W.D, nodes: W.nodes, buildMs: W.buildMs,
       grammar: W.grammar ? { name: W.grammar.name, situations: W.grammar.situations } : null,
       math: W.math ? { objects: W.math.layout.cells.length, blocks: W.math.blocks, threads: W.math.threads, fellBack: W.math.fellBack || null,
                        reused: !!W.math.reused, repeat: W.math.desc.repeat, ms: W.math.ms } : null,
@@ -7253,7 +7302,7 @@ function traceProbe(w = 128, h = 96){
    Two checks. GLSL_RAY_BOUND's formula, written again here in float64,
    must turn each covered pixel's depth into the raster's own distance
    (colour mode 5) within `tol`, and every uncovered pixel must read the
-   clear (1). And the bounded march must equal traceCPU with that tMax,
+   clear (DEPTH.clear: 1, or 0 under reversed Z). And the bounded march must equal traceCPU with that tMax,
    ray for ray, with the trace probe's excuses plus one more: a hit within
    float32 of the bound ("atBound"), which either side may keep. */
 function boundProbe(w = 160, h = 120){
@@ -7271,14 +7320,14 @@ function boundProbe(w = 160, h = 120){
     const p = y * w + x, i = 4 * p;
     bits[0] = depth[i];
     const z = asFloat[0], d = probeDir(B, x, y, w, h), along = d[0] * B.fwd[0] + d[1] * B.fwd[1] + d[2] * B.fwd[2];
-    const tMin = n / along, tMax = z >= 1 ? Infinity : n * f / (f * (1 - z) + z * n) / along;
+    const tMin = n / along, tMax = forwardOfDepth(z, n, f) / along;
     rep.rays++;
     if (rasterDist[p] >= 0){
       rep.covered++;
-      const rel = z >= 1 ? Infinity : Math.abs(tMax - rasterDist[p]) / rasterDist[p];
+      const rel = tMax === Infinity ? Infinity : Math.abs(tMax - rasterDist[p]) / rasterDist[p];
       rep.depthMaxRel = Math.max(rep.depthMaxRel, rel);
       if (!(rel <= 0.01)){ rep.depthBad++; if (rep.first.length < 8) rep.first.push({ px: [x, y], z, tMax, raster: rasterDist[p] }); }
-    } else if (z !== 1){ rep.depthBad++; if (rep.first.length < 8) rep.first.push({ px: [x, y], z, raster: 'none' }); }
+    } else if (z !== DEPTH.clear){ rep.depthBad++; if (rep.first.length < 8) rep.first.push({ px: [x, y], z, raster: 'none' }); }
     const flags = got[i], gHit = (flags & 1) === 1, gc = [got[i + 1], got[i + 2], got[i + 3]];
     bounded.push(flags >>> 2); unbounded.push(free[i] >>> 2);
     if (flags & 2){ rep.truncated++; continue; }
@@ -7330,7 +7379,7 @@ function maskProbe(w = 160, h = 120){
     const i = y * w + x, marked = px[4 * i + 3] > 0, steps = got[4 * i] >>> 2;
     const d = probeDir(B, x, y, w, h), along = d[0] * B.fwd[0] + d[1] * B.fwd[1] + d[2] * B.fwd[2], tMin = n / along;
     bits[0] = depth[4 * i];
-    const z = asFloat[0], tMax = z >= 1 ? Infinity : n * f / (f * (1 - z) + z * n) / along;
+    const z = asFloat[0], tMax = forwardOfDepth(z, n, f) / along;
     // Some box, grown by grow(q), that the ray is in past `after` and enters before `before`.
     const meets = (grow, after, before) => boxes.some(q => {
       const g = grow(q), r = rayBox(eye, d, q.lo.map(v => v - g), q.lo.map(v => v + q.size + g));
@@ -8996,18 +9045,21 @@ window.facesSelftest = async function facesSelftest({ size = [320, 200] } = {}){
    `clipped` where b differs from c (the near plane cut something drawn).
    With `jump`, the eye is also walked to a few voxels off what it looks at,
    and drawn there with view.clear left as it was at the first eye: the near
-   plane must take off how far the eye moved. With `swap` ({ world, depth }),
+   plane must take off how far the eye moved. Under reversed Z (DEPTH, §7 of
+   the doc) the reference is reversed too, and `planes` counts frustumPlanes'
+   misses on the view axis just inside and outside the near and far planes. With `swap` ({ world, depth }),
    the clearance is measured at the same eye in that world, and this world is
    loaded back and drawn with it, no move() between: the inequality says
    nothing across worlds, so the near plane must measure again. */
 let logDepth = null;
 window.depthSelftest = async function depthSelftest({ size = [401, 273], jump = false, swap = null } = {}){
   logDepth ??= (() => {
-    const fs = FS.replace(/\}\s*$/, '  gl_FragDepth = log2(1.0 + length(vRel)) / 64.0;\n}');
+    // Reversed Z compares GREATER, so the reference is reversed too: nearer is larger.
+    const fs = FS.replace(/\}\s*$/, `  gl_FragDepth = ${DEPTH.reversed ? '1.0 - ' : ''}log2(1.0 + length(vRel)) / 64.0;\n}`);
     const p = link(VS, fs); return { prog: p, U: uniformsOf(p, RASTER_UNIFORMS), tris: 18 };
   })();
   const saved = { eye: cam.eye.slice(), path: state.path };
-  const [w, h] = size, report = { world: W.id, D: W.D, converged: true };
+  const [w, h] = size, report = { world: W.id, D: W.D, depthMode: DEPTH.name, converged: true };
   const settle = async () => {
     const end = performance.now() + 120000;
     for (let f = 0; performance.now() < end; f++){ if (f > 2 && isConverged()) return true; await sleep(16); }
@@ -9021,7 +9073,14 @@ window.depthSelftest = async function depthSelftest({ size = [401, 273], jump = 
     nearOverride = null; rasterDraw = RASTER_DRAW;
     let covered = 0;
     for (let i = 3; i < c.length; i += 4) if (c[i]) covered++;
-    return { near, clear: view.clear, covered, precision: differ(a, b), clipped: differ(b, c), cubes: view.instances };
+    return { near, clear: view.clear, covered, precision: differ(a, b), clipped: differ(b, c), cubes: view.instances, planes: planesOff() };
+  };
+  // frustumPlanes against the mapping: points on the view axis just inside and
+  // outside the near and far planes. A plane of the other mapping culls wrongly.
+  const planesOff = () => {
+    const n = view.near, f = view.far, P = frustumPlanes(viewProj(w / h, n, f)), d = fwd();
+    const inside = t => P.every(p => p[0] * d[0] * t + p[1] * d[1] * t + p[2] * d[2] * t + p[3] >= 0);
+    return [[n * 0.999, false], [n * 1.001, true], [f * 0.999, true], [f * 1.001, false]].filter(([t, want]) => inside(t) !== want).length;
   };
   try {
     setPath('off');
