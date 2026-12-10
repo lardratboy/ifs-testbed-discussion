@@ -1,6 +1,6 @@
 # Depth precision in deep worlds (the z-fighting past D ≈ 24)
 
-*2026-12-09. You saw what looked like z-fighting in the grammar worlds at D ≥ 26, the same in Chrome, Firefox and Safari. This is the debugging: the cause, the measurement and the fixes on the table. Step 1, the near plane uncapped, was built the same day (§6).*
+*2026-12-09. You saw what looked like z-fighting in the grammar worlds at D ≥ 26, the same in Chrome, Firefox and Safari. This is the debugging: the cause, the measurement and the fixes on the table. Step 1, the near plane uncapped, was built the same day (§6), and step 2, reversed Z, after it (§7): with both, no view measured shows a wrong face, from outside or inside.*
 
 **What changes a decision: dive-alternatives.md §3 predicted the raster's depth buffer would not break with depth ("perspective depth precision is set by the near plane, which already follows the clearance"). It does break.** The near plane is half the clearance but capped at 64 voxels, and the depth buffer is 24-bit with the usual perspective mapping. So the depth step at distance z is about z² / (near · 2^24) voxels, while a cell at distance z is z / 256 to z / 512 voxels across (a chunk splits under detail × its side, and the viewer's detail is 4). The step reaches a whole cell at about near · 2^24 / 400 voxels from the eye: 2.7 million with the cap of 64. D = 20 opens 2.1 million voxels out, so it's just inside. D = 26 opens 136 million out, 50 times past it. The faces behind a front face then win the depth test on scattered pixels, which is the speckle you saw. 21% of the covered pixels at D = 26's opening view are wrong, and 60% at D = 38's. It's in every browser because it's arithmetic, not a driver.
 
@@ -118,3 +118,52 @@ Four page mutants each fail: the cap back (18,533 of 48,530 pixels the wrong fac
 I also checked whether traced pages need their own term (the ray pass starts at the near plane). They don't: a page entry keeps `gpu` buffers for the marking pass, so it is in the list `nearOf` reads already. With the eye inside a lod-6 page (`?ray=0` on the locked view) the near plane is 0.05 either way.
 
 Q2 (reversed Z, for the sparkle left from inside) and Q3 (whether your browsers have `EXT_clip_control`) are still open.
+
+## 7. Step 2, built: reversed Z
+
+*2026-12-09, your answer to Q2: "merge please, then build step 2 reversed Z". Step 1 merged as PR #187.*
+
+**From inside, nothing fights any more.** After the jump deep inside frame10 the old mapping still showed 179 wrong pixels at D = 26 and 246 at D = 38 (far walls through the holes, millions of voxels off, with the near plane at 0.05). Under reversed Z both are 0, against the same log-depth reference, and every view from outside stays 0. Where a browser lacks `EXT_clip_control` it draws exactly as after step 1.
+
+| view | old mapping (24-bit) | reversed Z |
+|---|---:|---:|
+| frame10 D = 26, opening | 0 | 0 |
+| after the jump inside (7.1 × 10⁷ voxels) | 179 | **0** |
+| frame10 D = 38, opening | 0 | 0 |
+| after the jump inside (2.9 × 10¹¹ voxels) | 246 | **0** |
+| the sphere, lock 6, 38 off (and the swap) | 0 | 0 |
+
+**The mapping is decided in one place**, the top of stream-viewer.html, before any shader:
+
+- `DEPTH`: whether it is reversed (the extension is there and the link doesn't say `?reversez=0`), and with it the clear (0 or 1), the compare (`GREATER`/`GEQUAL` or `LESS`/`LEQUAL`) and the target's format (`DEPTH_COMPONENT32F` or 24). `clipControlEXT(LOWER_LEFT, ZERO_TO_ONE)` is called once there. It's the context's state, so every pass draws in the one mapping, the canvas's too (the preview sorts its cubes there).
+- `forwardOfDepth(z, n, f)` (JS) and `GLSL_DEPTH`'s `forwardOfDepth` (GLSL): a window depth back to the forward distance. Reversed, it's n·f / (z(f − n) + n), written so that the tiny z of a far surface keeps its bits; a 1 − z anywhere would round them away. Today's is the old f(1 − z) + z·n.
+- `viewProj`'s z row: reversed, z = n(f − t) / ((f − n) t), near 1 and far 0. The far plane stays finite, so clipping is what it was, and x, y and w are the same in both, so `pointerRay` and the tests' copies of the camera don't change.
+
+**What reads depth now goes through it:** `rasterTMax` (the ray pass, `markTraced`), SSAO's `linearAt`, boundProbe's and maskProbe's float64 copies (now `forwardOfDepth` itself, so CLAUDE.md's twin is one function), and boundProbe's "an uncovered pixel reads the clear", which said 1. **What writes or compares it:** the query pass, the preview (its clear and both its compares), `frustumPlanes` (reversed, the far plane is z ≥ 0, not z ≥ −w).
+
+**The depth tiles** (`?occlusion=depth`) needed the most thought. They held each tile's farthest depth as a 24-bit integer. Reversed, the farthest is the least, and a far surface's depth is a small float that 24 integer bits would round to 0: no tile would hide anything past a few thousand voxels. So `TILE_FS` takes the minimum and sends the float's 32 bits, and `hiddenByTiles` (occlusion-core) has a `reversed` option. It compares the box's nearest corner (the largest depth, no remapping from −1…1) against each tile with a relative margin of 2^-16, since the GPU's float32 and the core's float64 projection of the same corner differ in the last bits. The old path is untouched.
+
+**It costs nothing measurable.** `streamBench` on §3's views (GPU timer, Apple M2 Max, Chrome 158, 1000 × 680, two rounds a mapping, interleaved), raster alone and with the depth tiles:
+
+| view | cubes | raster, old | raster, reversed | hidden by the tiles (both) |
+|---|---:|---:|---:|---:|
+| flakecube D = 32, opening | 0.56M | 1.92–1.96 ms | 1.93–1.94 ms | 0 |
+| at 2^16 | 7.84M | 20.4–20.5 ms | 20.7–21.1 ms | 211 |
+| at 2^8 | 6.99M | 17.7–17.8 ms | 17.8 ms | 190 |
+| frame10 D = 26, opening | 0.59M | 2.22–2.25 ms | 2.24–2.26 ms | 0 |
+| at 2^16 | 1.69M | 5.6–5.7 ms | 5.5 ms | 15 |
+| at 2^8 | 1.78M | 4.8–5.2 ms | 5.5–5.7 ms | 38 |
+
+The spread between rounds is as large as the gap between the mappings. The tiles hide exactly the same chunks in both, so the float bits lose nothing to the integers they replace.
+
+The full browser suite passes under reversed Z: 96 tests in 50 min.
+
+**Two things the tests turned up:**
+
+- **On the Apple GPU, `DEPTH_COMPONENT24` is float32.** Metal has no 24-bit depth (occlusion-core already said so). So the mutant "reversed Z into a 24-bit target" draws the same frames here and can't be caught on this machine. It isn't in the test. On a GPU with a real 24-bit depth it would lose most of the gain.
+- **The old mapping's far plane never culled in deep views.** Its z row is −(f + n)/(f − n) = −1 − 2n/f, and viewProj's matrix is float32: 2n/f keeps a digit or two (the locked view's far plane is a few percent out), and past f/n ≈ 10⁷ it rounds to 0 and the plane is lost. It's harmless, because the GPU clips there anyway, and it's as old as the viewer. Reversed, the z row is n/(f − n) and keeps its bits, and the planes are held exactly.
+
+**The checks are permanent.** `depth.test.js` runs every view in both mappings and asserts the mode it got. Under reversed Z it also holds the jumps to the reference, and `frustumPlanes` to points 0.1% either side of the near and far planes. Seven page mutants each fail: the four of step 1 (under the old mapping, since reversed Z would hide a near plane at 64), the matrix reversed with clip space not (117 wrong pixels after the jump), and today's far plane under reversed Z. `occlusion-core.test.js` holds the reversed tiles: a wall, a hole and the near plane, a wall 10⁸ off with the near plane at 0.05, the same no-point-shows property test, and three mutants of the reversed branch. ray.test.js's boundProbe holds the GLSL `forwardOfDepth` to the JS one. A wrong reversed formula in the GLSL alone fails it, checked once by hand.
+
+Q3 is still open: whether your browsers have the extension. The HUD now says it. Next to the near plane it reads "(reversed Z)" or "(24-bit depth)".
+

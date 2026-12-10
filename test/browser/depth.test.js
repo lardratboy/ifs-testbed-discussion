@@ -23,8 +23,17 @@
        raySelftest's cases follow one another. The near plane must measure
        again, not carry another world's clearance.
 
+   Every view runs twice (step 2, §7 of the doc): under reversed Z, where
+   the browser has EXT_clip_control (headless Chrome does), and under the
+   old 24-bit mapping (?reversez=0), which is what a browser without it
+   draws. Reversed Z must also hold the views from inside, the jumps, to the
+   reference, where the old mapping still fights (179 pixels at D = 26);
+   and frustumPlanes must cut at the mapping's own near and far planes.
+
    Then DEPTH_MUTANTS, copies of the page (mutant-depth-<k>.html, gitignored,
-   removed after), each of which must fail. STREAM_PAGE picks the page. */
+   removed after), each of which must fail, each in the mode it is about:
+   step 1's under the old mapping (reversed Z hides a near plane at 64),
+   step 2's under reversed Z. STREAM_PAGE picks the page. */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -57,25 +66,33 @@ after(async () => {
 
 const VIEWS = {
   deep26: { q: 'world=grammar:frame10&depth=26', jump: true },
-  deep38: { q: 'world=grammar:frame10&depth=38', jump: false },
+  deep38: { q: 'world=grammar:frame10&depth=38', jump: true },
   locked: { q: 'world=shape:sphere&depth=12&rule=locked&lock=6&eye=372,2048.3,2048.7&yaw=1.5708&pitch=0', jump: false,
             swap: { world: 'shape:sphere', depth: 13 } },
 };
-async function run(page, name){
+const MODES = { reversed: '', old: '&reversez=0' };
+async function run(page, name, mode = 'reversed'){
   const s = browser.session, { q, jump, swap = null } = VIEWS[name];
-  await s.send('Page.navigate', { url: `${server.origin}/${page}?${q}&workers=2` });
+  await s.send('Page.navigate', { url: `${server.origin}/${page}?${q}&workers=2${MODES[mode]}` });
   await s.waitFor('!!window.__stream?.world && !!window.depthSelftest', { timeout: 120000, label: `${page}: ${name}` });
   return s.evaluate(`depthSelftest({ jump: ${jump}, swap: ${JSON.stringify(swap)} })`, { awaitPromise: true });
 }
-const holds = (name, r) => {
+const holds = (name, r, mode = 'reversed') => {
+  assert.equal(r.depthMode, mode === 'reversed' ? 'reversed Z, float32' : '24-bit', `${name}: drawn in the wrong mode`);
   assert.ok(r.converged, `${name}: didn't converge`);
+  // Only reversed Z's: today's z row, (f + n)/(n − f), is −1 − 2n/f, and viewProj's float32
+  // matrix keeps 2n/f to a digit or two (the locked view's far plane cuts a few percent
+  // out) or, past f/n ~ 10^7 (D = 26 from outside), rounds it to 0 and never cuts.
+  // Harmless (the GPU clips there), and as old as the viewer.
+  if (mode === 'reversed') assert.equal(r.planes, 0, `${name}: frustumPlanes cut ${r.planes} of 4 points on the view axis wrongly`);
   assert.ok(r.covered > 1000, `${name}: drew almost nothing (${r.covered} pixels)`);
   assert.equal(r.precision, 0, `${name}: ${r.precision} of ${r.covered} pixels show the wrong face (near ${r.near})`);
   assert.equal(r.clipped, 0, `${name}: the near plane (${r.near}) cut ${r.clipped} pixels`);
   if (r.jump){
     assert.ok(r.jump.moved > r.clear / 2, `${name}: the jump moved only ${r.jump.moved}`);
     assert.ok(r.jump.covered > 1000, `${name}: drew almost nothing after the jump`);
-    // Not its precision: from inside, far walls through the holes still fight (step 2).
+    // From inside, under the old mapping far walls through the holes still fight: only reversed Z holds it.
+    if (mode === 'reversed') assert.equal(r.jump.precision, 0, `${name}: after the jump ${r.jump.precision} of ${r.jump.covered} pixels show the wrong face`);
     assert.equal(r.jump.clipped, 0, `${name}: after the jump the near plane (${r.jump.near}) cut ${r.jump.clipped} pixels`);
   }
   if (r.swap){
@@ -85,32 +102,36 @@ const holds = (name, r) => {
   }
 };
 
-test('the near plane: no wrong faces from the deep worlds\' opening views, nothing cut', { skip, timeout: 600000 }, async t => {
+test('the depth: no wrong faces, from outside in both mappings and from inside under reversed Z, nothing cut', { skip, timeout: 900000 }, async t => {
   consoleErrors.length = 0;
-  for (const name of Object.keys(VIEWS)){
-    const r = await run(PAGE, name);
-    t.diagnostic(JSON.stringify({ name, near: r.near, clear: r.clear, covered: r.covered, precision: r.precision, clipped: r.clipped, jump: r.jump && { moved: r.jump.moved, near: r.jump.near, precision: r.jump.precision, clipped: r.jump.clipped },
+  for (const mode of Object.keys(MODES)) for (const name of Object.keys(VIEWS)){
+    const r = await run(PAGE, name, mode);
+    t.diagnostic(JSON.stringify({ name, mode: r.depthMode, planes: r.planes, near: r.near, clear: r.clear, covered: r.covered, precision: r.precision, clipped: r.clipped, jump: r.jump && { moved: r.jump.moved, near: r.jump.near, precision: r.jump.precision, clipped: r.jump.clipped },
       swap: r.swap && { other: r.swap.other, here: r.swap.here, near: r.swap.near, clipped: r.swap.clipped } }));
-    holds(name, r);
+    holds(name, r, mode);
   }
   assert.deepEqual(consoleErrors, []);
 });
 
 const DEPTH_MUTANTS = [
-  ['the cap of 64', 'const near = 0.5 * Math.min(best, actorClear);', 'const near = Math.min(64, 0.5 * Math.min(best, actorClear));', 'deep26'],
-  ['the locked cell not taken off', 'best = Math.min(best, Math.max(box, clear - Math.sqrt(3) * (cell - voxel)));', 'best = Math.min(best, Math.max(box, clear));', 'locked'],
-  ['the eye\'s move not taken off', 'const clear = c0 ? c0 - Math.hypot(', 'const clear = c0 ? c0 - 0 * Math.hypot(', 'deep26'],
-  ['another world\'s clearance carried', 'cw && cw[0] === W && cw[1] === streamer.S.world && cw[2] === W.universe ? view.clear : 0', 'view.clear', 'locked'],
+  ['the cap of 64', 'const near = 0.5 * Math.min(best, actorClear);', 'const near = Math.min(64, 0.5 * Math.min(best, actorClear));', 'deep26', 'old'],
+  ['the locked cell not taken off', 'best = Math.min(best, Math.max(box, clear - Math.sqrt(3) * (cell - voxel)));', 'best = Math.min(best, Math.max(box, clear));', 'locked', 'old'],
+  ['the eye\'s move not taken off', 'const clear = c0 ? c0 - Math.hypot(', 'const clear = c0 ? c0 - 0 * Math.hypot(', 'deep26', 'old'],
+  ['another world\'s clearance carried', 'cw && cw[0] === W && cw[1] === streamer.S.world && cw[2] === W.universe ? view.clear : 0', 'view.clear', 'locked', 'old'],
+  ['the matrix reversed, clip space not', 'if (ext) ext.clipControlEXT(ext.LOWER_LEFT_EXT, ext.ZERO_TO_ONE_EXT);', ';', 'deep26', 'reversed'],
+  // (Not "reversed Z in 24 bits": Metal backs DEPTH_COMPONENT24 with float32, so on the
+  // Apple GPU that mutant is the page itself.)
+  ['today\'s far plane under reversed Z', 'out.push(DEPTH.reversed ? r2.slice() : r3.map((v, i) => v + r2[i]),', 'out.push(r3.map((v, i) => v + r2[i]),', 'locked', 'reversed'],
 ];
 test('the depth test catches every mutant of the page', { skip, timeout: 900000 }, async t => {
   const src = readFileSync(join(REPO_ROOT, PAGE), 'utf8');
-  for (const [k, [name, from, to, view]] of DEPTH_MUTANTS.entries()){
+  for (const [k, [name, from, to, view, mode]] of DEPTH_MUTANTS.entries()){
     assert.equal(src.split(from).length, 2, `mutant ${name}: its text must occur exactly once in ${PAGE}`);
     const file = `mutant-depth-${k}.html`;
     writeFileSync(join(REPO_ROOT, file), src.replace(from, to));
     try {
       let caught = null;
-      try { holds(view, await run(file, view)); } catch (e){ caught = e; }
+      try { holds(view, await run(file, view, mode), mode); } catch (e){ caught = e; }
       assert.ok(caught, `mutant ${name} survived`);
       t.diagnostic(`mutant ${name}: ${caught.message.split('\n')[0].slice(0, 200)}`);
     } finally { rmSync(join(REPO_ROOT, file), { force: true }); }
