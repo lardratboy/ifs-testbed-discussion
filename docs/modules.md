@@ -16,7 +16,7 @@ The tests and scripts are in [testing.md](testing.md), with the worlds whose cou
 
 ### sol-v4-tower-contact-sheet.html
 
-`sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page. Its `.obj` export (`o`, `encodeOBJ`, a rule stack only) writes a quad per exposed voxel face, each vertex `v x y z r g b` with the page's gamut colour, (xyz + 1) / 2 unshaded (since 2026-12-15; positions only before).
+`sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page. Its `.obj` export (`o`, `encodeOBJ`, a rule stack only) writes a quad per exposed voxel face (`exposedFaces`), each vertex `v x y z r g b` with the page's gamut colour, (xyz + 1) / 2 unshaded (since 2026-12-15; positions only before). **The `.glb` export** (`b`, `encodeGLB`, 2026-12-15, docs/tower-glb-log.md) is the same quads in glTF 2.0 core: grid-integer float32 positions under a node scaled 2/S and moved −1, the gamut as linear float32 VEC3 COLOR_0 (MeshLab misreads integer colours; it shows the linear values darker), indices uint16 below 65,535; `m` switches `GLB_FORMS` between *shared + normals* (a vertex per corner and direction, the default) and *smallest* (a vertex per corner, no NORMAL, so the reader's flat normals); cap `GLB_CAP` 2^18 voxels.
 
 **Rules**
 

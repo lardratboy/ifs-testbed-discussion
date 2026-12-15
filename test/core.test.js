@@ -16,7 +16,9 @@
    docs/measurements.md quotes. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadCore } from './load-core.js';
+import { readFileSync } from 'node:fs';
+import { loadCore, PAGE } from './load-core.js';
+import { sliceCore } from '../testbed-rows.js';
 
 const core = loadCore();
 const {
@@ -27,7 +29,7 @@ const {
   POLYHEDRA, GRAPH_SYSTEMS, countGraphVoxels, countPolyhedronVoxels,
   classifyCPU, solidExtentCPU, solidTails, voxelCount, enumerateVoxels,
   compileRuleBricks, compileGraphBricks, BRICK_WORDS, BRICK_NEXT_WORDS,
-  encodeStack, decodeStack, encodeOBJ,
+  encodeStack, decodeStack, encodeOBJ, encodeGLB, GLB_FORMS,
 } = core;
 
 const sideOf = L => RADIX ** L;
@@ -195,6 +197,155 @@ test('OBJ export: every vertex carries the gamut colour of its position', () => 
       }
     }
     if (L === 1 && base === MASK_FULL) assert.equal(res.quads, 6 * S * S, 'a solid cube shows 6 S^2 faces');
+  }
+});
+
+/* ---- the .glb export (2026-12-15, docs/tower-glb-log.md) ----------------
+   Read with a reader of this file's own, and held to things that don't go
+   through encodeGLB or exposedFaces: the faces a brute force over
+   classifyCPU finds (occupied behind, empty or outside in front), each
+   triangle's winding against its face's outward axis, the gamut by this
+   file's own sRGB curve (float32: MeshLab misreads integer colours), and glTF's rules (4-byte alignment, uint16
+   indices only below 65535). Then mutants of the page's text, sliced in
+   memory, which must each fail. */
+function readGlb(bytes){
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  assert.equal(dv.getUint32(0, true), 0x46546c67, 'magic glTF');
+  assert.equal(dv.getUint32(4, true), 2, 'version 2');
+  assert.equal(dv.getUint32(8, true), bytes.length, 'header length is the file');
+  const jl = dv.getUint32(12, true);
+  assert.equal(dv.getUint32(16, true), 0x4e4f534a, 'JSON chunk first');
+  assert.equal(jl % 4, 0);
+  const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jl)));
+  const bl = dv.getUint32(20 + jl, true);
+  assert.equal(dv.getUint32(24 + jl, true), 0x004e4942, 'BIN chunk second');
+  assert.equal(28 + jl + bl, bytes.length, 'two chunks and nothing after');
+  assert.equal(json.buffers[0].byteLength, bl);
+  const bin = bytes.slice(28 + jl, 28 + jl + bl);
+  const TYPES = { 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
+  const WIDTH = { SCALAR: 1, VEC3: 3, VEC4: 4 };
+  const read = k => {
+    const a = json.accessors[k], v = json.bufferViews[a.bufferView], T = TYPES[a.componentType];
+    assert.ok(T, `component type ${a.componentType}`);
+    assert.equal(v.byteOffset % 4, 0, 'views 4-byte aligned');
+    assert.equal(v.byteLength, a.count * WIDTH[a.type] * T.BYTES_PER_ELEMENT, 'a view holds its accessor exactly');
+    assert.ok(v.byteOffset + v.byteLength <= bl);
+    return new T(bin.buffer, v.byteOffset, a.count * WIDTH[a.type]);
+  };
+  return { json, read };
+}
+const linearOf = c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const firstDiff = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i] !== b[i]) return `${i}: ${a[i]} vs ${b[i]}`; return null; };
+// Faces as "x,y,z,axis,sign" of the cell behind them, by classifyCPU alone.
+function facesByBrute(st, L){
+  const S = sideOf(L), cfg = { rules: st, levels: L }, out = [];
+  const full = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < S && y < S && z < S && classifyCPU([x, y, z], S, cfg) === 0;
+  for (let z = 0; z < S; z++) for (let y = 0; y < S; y++) for (let x = 0; x < S; x++){
+    if (!full(x, y, z)) continue;
+    for (let a = 0; a < 3; a++) for (const sg of [1, -1]){
+      const n = [x, y, z]; n[a] += sg;
+      if (!full(...n)) out.push(`${x},${y},${z},${a},${sg}`);
+    }
+  }
+  return out.sort();
+}
+function checkGlb(C, st, L, normals, expect){
+  const S = sideOf(L), res = C.encodeGLB(st, L, { normals, name: 'tower', extras: { levels: L } });
+  const { json, read } = readGlb(res.bytes);
+  const prim = json.meshes[0].primitives[0], node = json.nodes[0];
+  assert.equal(prim.mode, 4);
+  assert.deepEqual(node.scale, [2 / S, 2 / S, 2 / S]);
+  assert.deepEqual(node.translation, [-1, -1, -1], 'the tower in [-1,1], as the OBJ');
+  assert.equal(node.extras.levels, L);
+  assert.equal(json.materials[0].pbrMetallicRoughness.metallicFactor, 0, 'not metallic, or the colours draw black');
+  assert.equal('NORMAL' in prim.attributes, normals);
+  const P = read(prim.attributes.POSITION), Cl = read(prim.attributes.COLOR_0), I = read(prim.indices);
+  const N = normals ? read(prim.attributes.NORMAL) : null, nv = P.length / 3;
+  assert.equal(nv, res.vertices);
+  const pa = json.accessors[prim.attributes.POSITION], ca = json.accessors[prim.attributes.COLOR_0];
+  // float: MeshLab scales a float colour by 255 and copies an integer one unscaled (§5)
+  assert.equal(ca.type, 'VEC3'); assert.equal(ca.componentType, 5126);
+  for (let a = 0; a < 3; a++){
+    let lo = Infinity, hi = -Infinity;
+    for (let v = 0; v < nv; v++){ lo = Math.min(lo, P[3*v + a]); hi = Math.max(hi, P[3*v + a]); }
+    assert.equal(pa.min[a], lo); assert.equal(pa.max[a], hi);
+  }
+  // indices: in range, uint16 exactly while every index fits below 65535
+  assert.equal(I instanceof Uint16Array, nv <= 65535, `index width at ${nv} vertices`);
+  for (const i of I) assert.ok(i < nv);
+  // vertices: integers on the grid, the gamut colour, written once per corner (and direction)
+  const seen = new Set();
+  for (let v = 0; v < nv; v++){
+    const k = [P[3*v], P[3*v+1], P[3*v+2]];
+    for (let a = 0; a < 3; a++){
+      assert.ok(Number.isInteger(k[a]) && k[a] >= 0 && k[a] <= S);
+      assert.equal(Cl[3*v + a], Math.fround(linearOf(k[a] / S)), 'gamut, linear');
+    }
+    const key = k.join() + (normals ? '|' + [N[3*v], N[3*v+1], N[3*v+2]].join() : '');
+    assert.ok(!seen.has(key), `vertex ${key} written twice`);
+    seen.add(key);
+  }
+  // triangles: wound outward, two to a unit face, faces as the brute force has them
+  const tri = new Map();
+  for (let t = 0; t < I.length; t += 3){
+    const p = [0, 1, 2].map(j => [P[3*I[t+j]], P[3*I[t+j]+1], P[3*I[t+j]+2]]);
+    const e1 = p[1].map((x, a) => x - p[0][a]), e2 = p[2].map((x, a) => x - p[0][a]);
+    const cr = [e1[1]*e2[2] - e1[2]*e2[1], e1[2]*e2[0] - e1[0]*e2[2], e1[0]*e2[1] - e1[1]*e2[0]];
+    const a = cr.findIndex(c => c !== 0);
+    assert.ok(a >= 0 && cr.filter(c => c !== 0).length === 1 && Math.abs(cr[a]) === 1, `triangle ${t / 3} is half a unit face`);
+    const sg = Math.sign(cr[a]);
+    if (normals) for (let j = 0; j < 3; j++)
+      for (let b = 0; b < 3; b++) assert.equal(N[3*I[t+j] + b], b === a ? sg : 0, 'NORMAL is the winding\'s');
+    const cell = [0, 1, 2].map(b => b === a ? p[0][a] - (sg > 0 ? 1 : 0) : Math.floor((p[0][b] + p[1][b] + p[2][b]) / 3));
+    const key = `${cell.join()},${a},${sg}`;
+    tri.set(key, (tri.get(key) || 0) + 1);
+  }
+  for (const [k, n] of tri) assert.equal(n, 2, `face ${k} has ${n} triangles`);
+  const got = [...tri.keys()].sort();
+  assert.equal(firstDiff(got, expect), null, 'faces against classifyCPU');
+  assert.equal(res.quads, expect.length);
+  return res;
+}
+const GLB_STACKS = [[decodeStack('r4.2.015636781e6c6a80.015636781e6c6a80'), 'S6:diag-6 L2'],
+                    [{ rules: stackOf(MASK_FULL, 1), L: 1 }, 'solid L1'],
+                    [{ rules: stackOf(ruleFromShells(6), 2), L: 2 }, 'shells 6 L2'],
+                    [{ rules: stackOf(randomMask(rng(5)), 2), L: 2 }, 'random L2']];
+
+test('GLB export: faces, winding, normals, gamut and sharing, read back by a reader of our own', t => {
+  for (const [{ rules, L }, label] of GLB_STACKS){
+    const expect = facesByBrute(rules, L);
+    const a = checkGlb(core, rules, L, true, expect), b = checkGlb(core, rules, L, false, expect);
+    assert.ok(b.vertices < a.vertices && b.bytes.length < a.bytes.length, `${label}: smallest is smaller`);
+    t.diagnostic(`${label}: ${a.quads} quads, ${GLB_FORMS[0]} ${a.vertices} vertices ${a.bytes.length} B, ${GLB_FORMS[1]} ${b.vertices} vertices ${b.bytes.length} B`);
+  }
+  // L3 (S = 64): the shared form passes 65,535 vertices, so uint32 indices; the smallest stays uint16
+  const { rules, L } = decodeStack('r4.3.015636781e6c6a80.015636781e6c6a80.015636781e6c6a80');
+  const expect = facesByBrute(rules, L);
+  assert.ok(checkGlb(core, rules, L, true, expect).vertices > 65535);
+  assert.ok(checkGlb(core, rules, L, false, expect).vertices <= 65535);
+  assert.equal(encodeGLB(rules, L, { cap: 100 }), null, 'the cap refuses');
+  assert.equal(encodeGLB(stackOf([0, 0], 1), 1, {}).quads, 0, 'an empty tower has no file');
+});
+
+test('GLB export: mutants of the page\'s text each fail', () => {
+  const html = readFileSync(PAGE, 'utf8');
+  const MUTANTS = [
+    ['winding', 'idx.set([a, b, c, a, c, d], 6 * q);', 'idx.set([a, c, b, a, d, c], 6 * q);'],
+    ['colour not linear', '(_, p) => srgbToLinear(p / S))', '(_, p) => p / S)'],
+    ['corners shared across directions', '(normals ? 6 : 1) + (normals ? fi : 0)', '(normals ? 6 : 1) + 0'],
+    ['a face hidden by the wrong neighbour', 'occ.has(nx + S * (ny + S * nz)));', 'occ.has(nx + S * (ny + S * ny)));'],
+    ['translation', 'translation: [-1, -1, -1],', 'translation: [-1, -1, 1],'],
+    ['accessor max', 'if (p > hi[a]) hi[a] = p;', 'if (p > hi[a]) hi[a] = p + 1;'],
+    ['index width', 'const wide = nv > 65535,', 'const wide = nv > 65535 * 4,'],
+    ['metallic', 'metallicFactor: 0, roughnessFactor: 1 } }],\n    buffers', 'metallicFactor: 1, roughnessFactor: 1 } }],\n    buffers'],
+  ];
+  const L3 = decodeStack('r4.3.015636781e6c6a80.015636781e6c6a80.015636781e6c6a80');
+  const cases = [...GLB_STACKS.map(([st]) => st), L3].map(st => ({ ...st, expect: facesByBrute(st.rules, st.L) }));
+  for (const [name, from, to] of MUTANTS){
+    assert.equal(html.split(from).length, 2, `mutant "${name}": its text must occur exactly once`);
+    const M = sliceCore(html.replace(from, to), `mutant ${name}`);
+    assert.throws(() => { for (const c of cases) for (const nm of [true, false]) checkGlb(M, c.rules, c.L, nm, c.expect); },
+                  undefined, `mutant "${name}" survived`);
   }
 });
 

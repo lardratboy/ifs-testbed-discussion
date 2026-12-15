@@ -131,6 +131,7 @@ The port is [sol-v4-tower-contact-sheet.html](../sol-v4-tower-contact-sheet.html
 | [tracer-cell-carry.md](tracer-cell-carry.md) | The one real tracer bug found on the way (a v3 bug), how it was found, and why the planned fix wouldn't have worked |
 | [measurements.md](measurements.md) | Every number quoted anywhere, with the command that produced it |
 | [port-log.md](port-log.md) | What happened, in order, including my own mistakes the tests caught |
+| [tower-glb-log.md](tower-glb-log.md) | The tower's .glb export (2026-12-15): the two forms, sizes against the OBJ, the checks, MeshLab's shading open |
 | [archive/follow-ups.md](archive/follow-ups.md) | Open threads and questions worth asking at the end of the port (historical; the open ones are in [open-questions.md](open-questions.md) §7) |
 | [images/](images/) | v3 and v4 screenshots of every axis (`v3-axisN.png`, `v4-axisN.png`) |
 

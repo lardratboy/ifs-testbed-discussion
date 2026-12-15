@@ -1,6 +1,6 @@
 /* The contact sheet's non-render surface after the radix-4 port: permalinks
    (including a v3 base-3 link, which must be refused rather than decoded),
-   the JSON and OBJ exports, the isolated-cell label and the level keys.
+   the JSON, OBJ and GLB exports, the isolated-cell label and the level keys.
 
    Downloads are intercepted in the page, as in block-showroom's
    marks.test.js: URL.createObjectURL keeps the Blob and the anchor's click is
@@ -44,6 +44,14 @@ async function intercept(s){
   })()`);
 }
 const downloaded = s => s.evaluate(`window.__blob.text().then(text => ({ name: window.__download, text }))`);
+const downloadedBytes = async s => Uint8Array.from(await s.evaluate(`window.__blob.arrayBuffer().then(b => Array.from(new Uint8Array(b)))`));
+// The .glb's JSON chunk (test/core.test.js reads the rest of the file).
+function glbJson(b){
+  const dv = new DataView(b.buffer);
+  assert.equal(dv.getUint32(0, true), 0x46546c67, 'glTF magic');
+  assert.equal(dv.getUint32(8, true), b.length);
+  return JSON.parse(new TextDecoder().decode(b.subarray(20, 20 + dv.getUint32(12, true))));
+}
 
 test('a radix-4 permalink imports; a v3 link is refused by name', { skip }, async () => {
   const s = browser.session;
@@ -76,7 +84,7 @@ test('JSON export describes the radix-4 sheet, with real counts for graph rows',
   assert.deepEqual(await s.evaluate('window.__errors'), []);
 });
 
-test('isolating a cell labels it; OBJ export of a rule row has the right voxel count', { skip }, async () => {
+test('isolating a cell labels it; OBJ and GLB exports of a rule row have the right counts', { skip }, async () => {
   const s = browser.session;
   await loadSheet(s, `${server.origin}/${PAGE}`);
   // first row (OFEV, all 64) x first column (L=1): the cell at the grid origin
@@ -93,6 +101,28 @@ test('isolating a cell labels it; OBJ export of a rule row has the right voxel c
   assert.match(obj, /# levels 1\s+side 4\s+k 64/);
   assert.equal((obj.match(/^f /gm) || []).length, 6 * 16, 'a solid 4^3 has 6 x 16 exposed faces');
   assert.equal((obj.match(/^v( -?[\d.]+){6}$/gm) || []).length, 4 * 6 * 16, 'every vertex has x y z r g b');
+
+  // .glb, both forms: b exports, m switches the form (the HUD says which)
+  assert.match(await text(s, 'hud'), /glb\s+shared \+ normals\s+m/);
+  await intercept(s);
+  await key(s, 'b');
+  await s.waitFor('window.__download', { label: 'glb export' });
+  assert.match(await s.evaluate('window.__download'), /\.glb$/);
+  let J = glbJson(await downloadedBytes(s)), prim = J.meshes[0].primitives[0];
+  assert.ok('NORMAL' in prim.attributes && 'COLOR_0' in prim.attributes);
+  assert.equal(J.accessors[prim.attributes.POSITION].count, 6 * 5 * 5, 'a solid 4^3: 25 corners a side, per direction');
+  assert.equal(J.accessors[prim.indices].count, 6 * 6 * 16, 'two triangles a face');
+  assert.equal(J.nodes[0].extras.stack, 'r4.1.ffffffffffffffff');
+  await key(s, 'm');
+  assert.match(await text(s, 'hud'), /glb\s+smallest\s+m/);
+  await intercept(s);
+  await key(s, 'b');
+  await s.waitFor('window.__download', { label: 'glb export, smallest' });
+  J = glbJson(await downloadedBytes(s)); prim = J.meshes[0].primitives[0];
+  assert.ok(!('NORMAL' in prim.attributes), 'the smallest form has no NORMAL');
+  assert.equal(J.accessors[prim.attributes.POSITION].count, 5 ** 3 - 3 ** 3, 'each surface corner once');
+  await key(s, 'm');
+  assert.deepEqual(await s.evaluate('window.__errors'), []);
   await key(s, 'Escape');
 });
 
