@@ -16,7 +16,7 @@ The tests and scripts are in [testing.md](testing.md), with the worlds whose cou
 
 ### sol-v4-tower-contact-sheet.html
 
-`sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page.
+`sol-v4-tower-contact-sheet.html`: the **radix-4** port (two binary levels per level, Morton digits). This is the working page. Its `.obj` export (`o`, `encodeOBJ`, a rule stack only) writes a quad per exposed voxel face, each vertex `v x y z r g b` with the page's gamut colour, (xyz + 1) / 2 unshaded (since 2026-12-15; positions only before).
 
 **Rules**
 

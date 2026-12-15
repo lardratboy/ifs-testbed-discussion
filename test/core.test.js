@@ -27,7 +27,7 @@ const {
   POLYHEDRA, GRAPH_SYSTEMS, countGraphVoxels, countPolyhedronVoxels,
   classifyCPU, solidExtentCPU, solidTails, voxelCount, enumerateVoxels,
   compileRuleBricks, compileGraphBricks, BRICK_WORDS, BRICK_NEXT_WORDS,
-  encodeStack, decodeStack,
+  encodeStack, decodeStack, encodeOBJ,
 } = core;
 
 const sideOf = L => RADIX ** L;
@@ -172,6 +172,29 @@ test('rule stacks: classifyCPU counts = product of popcounts = enumerateVoxels',
     assert.equal(E.xyz.length / 3, expect);
     for (let i = 0; i < E.xyz.length; i += 3 * 97)         // every 97th voxel classifies as occupied
       assert.equal(classifyCPU([E.xyz[i], E.xyz[i+1], E.xyz[i+2]], S, { rules: st, levels: L }), 0);
+  }
+});
+
+test('OBJ export: every vertex carries the gamut colour of its position', () => {
+  // The page colours by colorize(W) = W/2 + 1/2 (GLSL_SHADE). The export must
+  // write that colour on each vertex ("v x y z r g b"); until 2026-12-15 it
+  // wrote positions only. Checked from the text alone: six numbers a vertex,
+  // rgb from xyz by this test's own arithmetic, and the faces still counted.
+  const r = rng(11);
+  for (const [base, L] of [[MASK_FULL, 1], [ruleFromShells(6), 2], [randomMask(r), 2]]){
+    const st = stackOf(base, L), S = sideOf(L);
+    const res = encodeOBJ(st, L, ['# test'], 1e6);
+    const vs = res.text.split('\n').filter(l => l.startsWith('v '));
+    assert.equal(vs.length, 4 * res.quads, 'four vertices a quad');
+    for (const l of vs){
+      const n = l.slice(2).trim().split(/\s+/).map(Number);
+      assert.equal(n.length, 6, `six numbers a vertex: ${l}`);
+      for (let a = 0; a < 3; a++){
+        assert.ok(n[a] >= -1 && n[a] <= 1, l);
+        assert.ok(Math.abs(n[a + 3] - (n[a] + 1) / 2) <= 1e-5, `gamut colour on ${l}`);
+      }
+    }
+    if (L === 1 && base === MASK_FULL) assert.equal(res.quads, 6 * S * S, 'a solid cube shows 6 S^2 faces');
   }
 });
 
