@@ -185,6 +185,7 @@ All answered. What's left is marked "future" or "hold off":
 - Clouds deeper than D = 10 ("D ≤ 10 for now"); a splat's size in the scan's own units ("will eventually need to be upgraded"). [convert.md](convert.md) "Questions (2026-11-18)".
 - VDB volumes that aren't cubes in the world (resample in world space) and runs of frames: held until a file needs them. [vdb/README.md](../vdb/README.md) Q3–4.
 - destroy/: bigger arenas paged from the DAG ("I do want to stream eventually"). [destroy/README.md](../destroy/README.md) Q4.
+- **unanswered**: does MeshLab shade the tower's smallest .glb (no normals, shared corners) flat? Blender does. [tower-glb-log.md](tower-glb-log.md) Q1.
 
 ---
 

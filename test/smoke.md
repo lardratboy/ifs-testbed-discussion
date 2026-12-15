@@ -9,7 +9,7 @@ Run `npm run serve`, open http://localhost:8000/sol-v4-tower-contact-sheet.html,
 5. Click a cell: it isolates, the label shows side, k, dim and voxel count, and L=1 says `← bimoblock (4³ node)`. Wheel moves through it; `Esc` returns.
 6. Hover a cell, right-click, *copy permalink*. Open the link: "imported rule stack". Its `?t=` starts with `r4.`.
 7. Open `…v4…html?t=6.ak8r.ak8r.ak8r.ak8r.ak8r.ak8r` (a v3 link): a toast says it's a base-3 stack from v3, and the sheet shows normally.
-8. `j` downloads a `.json` with `"radix": 4`. `o` with a rule cell hovered downloads an `.obj`.
+8. `j` downloads a `.json` with `"radix": 4`. `o` with a rule cell hovered downloads an `.obj`. `b` downloads a `.glb` of the same cell, and `m` switches the HUD's glb form between *shared + normals* and *smallest*.
 9. Open `…v4…html?selftest`. After ~20 s a toast says `selftest ok — 41,148,160 cells, 5,111,808 rays`. This is the one check that runs on **your** GPU rather than SwiftShader, so if it ever fails here and not in `npm run test:browser`, that's a driver difference worth reporting. `?selftest=full` takes ~1 min.
 10. Console: `__selftest` holds the report. `await towerSelftest.explain(__selftest.trace.first[0])` explains a ray, if there is one.
 

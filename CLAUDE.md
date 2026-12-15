@@ -118,7 +118,7 @@ Full entries are in `docs/modules.md`, in the same order.
 **Pages and the testbed**
 - `index.html`: the front page, a card a page; thumbnails in `index/*.jpg`. No scripts.
 - `sol-v3-tower-contact-sheet.html`: the base-3 testbed. Frozen.
-- `sol-v4-tower-contact-sheet.html`: the radix-4 port, the working testbed page; its probes reuse the sheet's shader pieces. docs/port-log.md, radix4-*.md.
+- `sol-v4-tower-contact-sheet.html`: the radix-4 port, the working testbed page; its probes reuse the sheet's shader pieces; .obj and .glb exports. docs/port-log.md, radix4-*.md, tower-glb-log.md.
 - `testbed-rows.js`: `sliceCore`, `rowsOf`, `automatonOf` (the twin of `classifyCPU`).
 - `specimen-core.js`: block-showroom's specimen generator, a verbatim port, plus the recipe sampler.
 
