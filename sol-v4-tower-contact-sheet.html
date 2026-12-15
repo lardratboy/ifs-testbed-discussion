@@ -1393,10 +1393,15 @@ function encodeOBJ(rules, L, headerLines, cap){
    POSITION is the corner's grid coordinate, an integer to S = 4^L, so
    float32 holds it exactly; the node's scale 2/S and translation -1 put
    the tower in [-1,1] as the OBJ has it. COLOR_0 is glTF's linear colour,
-   the gamut (grid / S, the sRGB value the page shows) taken to linear as
-   unsigned short normalized: eight linear bits would merge the dark end's
-   steps (export/'s reason too). VEC4 with alpha 1, since a vertex
-   attribute's element must be a multiple of 4 bytes. Triangles 0 1 2 and
+   the gamut (grid / S, the sRGB value the page shows) taken to linear, as
+   float32 VEC3 (12 bytes, so a multiple of 4 as a vertex attribute must
+   be). Not unsigned short normalized, export/'s type, which was the first
+   try: MeshLab 2025.07's loader copies an integer channel into a byte
+   without scaling, so 0-65535 wrapped into noise; it scales a float by
+   255. And eight linear bits would merge the dark end's steps. MeshLab
+   applies no gamma, so it shows this linear colour darker than the page;
+   you chose linear anyway, the spec's and Blender's and three.js's
+   reading (docs/tower-glb-log.md §5). Triangles 0 1 2 and
    0 2 3 of OBJ_FACES's corners, which wind counter-clockwise seen from
    outside. Indices are uint16 while every index is below 65535: glTF
    forbids the type's largest value in an index (primitive restart).     */
@@ -1408,10 +1413,10 @@ function encodeGLB(rules, L, opts){
   if (E.overflow) return null;
   const S = E.S, G = S + 1, xyz = E.xyz, faces = exposedFaces(E), Q = faces.length;
   if (!Q) return { bytes: null, quads: 0, voxels: 0, vertices: 0, normals };
-  const lin = Uint16Array.from({ length: G }, (_, p) => Math.round(65535 * srgbToLinear(p / S)));
+  const lin = Float32Array.from({ length: G }, (_, p) => srgbToLinear(p / S));
   // Worst case four new vertices a quad; trimmed to the real count below.
   const pos = new Float32Array(12 * Q), nrm = normals ? new Float32Array(12 * Q) : null;
-  const col = new Uint16Array(16 * Q), corner = new Uint32Array(4 * Q), index = new Map();
+  const col = new Float32Array(12 * Q), corner = new Uint32Array(4 * Q), index = new Map();
   let nv = 0;
   for (let q = 0; q < Q; q++){
     const i = 3 * Math.floor(faces[q] / 6), fi = faces[q] % 6, f = OBJ_FACES[fi];
@@ -1423,7 +1428,7 @@ function encodeGLB(rules, L, opts){
         v = nv++; index.set(key, v);
         pos[3*v] = gx; pos[3*v+1] = gy; pos[3*v+2] = gz;
         if (normals){ nrm[3*v] = f.d[0]; nrm[3*v+1] = f.d[1]; nrm[3*v+2] = f.d[2]; }
-        col[4*v] = lin[gx]; col[4*v+1] = lin[gy]; col[4*v+2] = lin[gz]; col[4*v+3] = 65535;
+        col[3*v] = lin[gx]; col[3*v+1] = lin[gy]; col[3*v+2] = lin[gz];
       }
       corner[4*q + c] = v;
     }
@@ -1439,7 +1444,7 @@ function encodeGLB(rules, L, opts){
   }
   const arrays = [pos.subarray(0, 3 * nv)];
   if (normals) arrays.push(nrm.subarray(0, 3 * nv));
-  arrays.push(col.subarray(0, 4 * nv), idx);
+  arrays.push(col.subarray(0, 3 * nv), idx);
   const pad4 = n => (n + 3) & ~3, bufferViews = [];
   let binLen = 0;
   arrays.forEach((a, k) => {
@@ -1450,7 +1455,7 @@ function encodeGLB(rules, L, opts){
   const attributes = { POSITION: 0 };
   if (normals){ attributes.NORMAL = 1; accessors.push({ bufferView: 1, componentType: 5126, count: nv, type: "VEC3" }); }
   attributes.COLOR_0 = accessors.length;
-  accessors.push({ bufferView: accessors.length, componentType: 5123, normalized: true, count: nv, type: "VEC4" });
+  accessors.push({ bufferView: accessors.length, componentType: 5126, count: nv, type: "VEC3" });
   accessors.push({ bufferView: accessors.length, componentType: wide ? 5125 : 5123, count: 6 * Q, type: "SCALAR" });
   const title = String(name), sc = 2 / S;
   const json = {

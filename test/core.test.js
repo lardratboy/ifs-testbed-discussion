@@ -205,7 +205,7 @@ test('OBJ export: every vertex carries the gamut colour of its position', () => 
    through encodeGLB or exposedFaces: the faces a brute force over
    classifyCPU finds (occupied behind, empty or outside in front), each
    triangle's winding against its face's outward axis, the gamut by this
-   file's own sRGB curve, and glTF's rules (4-byte alignment, uint16
+   file's own sRGB curve (float32: MeshLab misreads integer colours), and glTF's rules (4-byte alignment, uint16
    indices only below 65535). Then mutants of the page's text, sliced in
    memory, which must each fail. */
 function readGlb(bytes){
@@ -263,7 +263,8 @@ function checkGlb(C, st, L, normals, expect){
   const N = normals ? read(prim.attributes.NORMAL) : null, nv = P.length / 3;
   assert.equal(nv, res.vertices);
   const pa = json.accessors[prim.attributes.POSITION], ca = json.accessors[prim.attributes.COLOR_0];
-  assert.equal(ca.type, 'VEC4'); assert.equal(ca.normalized, true);
+  // float: MeshLab scales a float colour by 255 and copies an integer one unscaled (§5)
+  assert.equal(ca.type, 'VEC3'); assert.equal(ca.componentType, 5126);
   for (let a = 0; a < 3; a++){
     let lo = Infinity, hi = -Infinity;
     for (let v = 0; v < nv; v++){ lo = Math.min(lo, P[3*v + a]); hi = Math.max(hi, P[3*v + a]); }
@@ -278,9 +279,8 @@ function checkGlb(C, st, L, normals, expect){
     const k = [P[3*v], P[3*v+1], P[3*v+2]];
     for (let a = 0; a < 3; a++){
       assert.ok(Number.isInteger(k[a]) && k[a] >= 0 && k[a] <= S);
-      assert.equal(Cl[4*v + a], Math.round(65535 * linearOf(k[a] / S)), 'gamut, linear');
+      assert.equal(Cl[3*v + a], Math.fround(linearOf(k[a] / S)), 'gamut, linear');
     }
-    assert.equal(Cl[4*v + 3], 65535);
     const key = k.join() + (normals ? '|' + [N[3*v], N[3*v+1], N[3*v+2]].join() : '');
     assert.ok(!seen.has(key), `vertex ${key} written twice`);
     seen.add(key);
@@ -331,7 +331,7 @@ test('GLB export: mutants of the page\'s text each fail', () => {
   const html = readFileSync(PAGE, 'utf8');
   const MUTANTS = [
     ['winding', 'idx.set([a, b, c, a, c, d], 6 * q);', 'idx.set([a, c, b, a, d, c], 6 * q);'],
-    ['colour not linear', 'Math.round(65535 * srgbToLinear(p / S))', 'Math.round(65535 * (p / S))'],
+    ['colour not linear', '(_, p) => srgbToLinear(p / S))', '(_, p) => p / S)'],
     ['corners shared across directions', '(normals ? 6 : 1) + (normals ? fi : 0)', '(normals ? 6 : 1) + 0'],
     ['a face hidden by the wrong neighbour', 'occ.has(nx + S * (ny + S * nz)));', 'occ.has(nx + S * (ny + S * ny)));'],
     ['translation', 'translation: [-1, -1, -1],', 'translation: [-1, -1, 1],'],
