@@ -92,6 +92,7 @@ test('isolating a cell labels it; OBJ export of a rule row has the right voxel c
   const obj = (await downloaded(s)).text;
   assert.match(obj, /# levels 1\s+side 4\s+k 64/);
   assert.equal((obj.match(/^f /gm) || []).length, 6 * 16, 'a solid 4^3 has 6 x 16 exposed faces');
+  assert.equal((obj.match(/^v( -?[\d.]+){6}$/gm) || []).length, 4 * 6 * 16, 'every vertex has x y z r g b');
   await key(s, 'Escape');
 });
 

@@ -30,7 +30,7 @@ These counts are pinned in the tests. A change to a world's layout, plan, recipe
 
 ### test/core.test.js
 
-`npm test`: CPU invariants for v4's pure core under Node (`test/core.test.js`, ~2 s). `test/load-core.js` slices the script between the `TOWER CORE (pure) BEGIN` and `END` marker lines and evaluates it, so **keep that slice free of DOM and gl at load time**.
+`npm test`: CPU invariants for v4's pure core under Node (`test/core.test.js`, ~2 s). `test/load-core.js` slices the script between the `TOWER CORE (pure) BEGIN` and `END` marker lines and evaluates it, so **keep that slice free of DOM and gl at load time**. The OBJ export's colour (since 2026-12-15): every vertex six numbers, rgb (xyz + 1) / 2 by the test's own arithmetic, on three stacks; it fails on the page before the fix.
 
 ### test/dag-core.test.js
 
@@ -210,7 +210,7 @@ These counts are pinned in the tests. A change to a world's layout, plan, recipe
 
 ### ui.test.js
 
-`ui.test.js` covers permalinks, exports and keys;
+`ui.test.js` covers permalinks, exports (the OBJ's vertices `x y z r g b`) and keys;
 
 ### chunk.test.js
 
