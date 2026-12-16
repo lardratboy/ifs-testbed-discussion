@@ -19,7 +19,7 @@
 - **The node** scales by 2/S and translates by −1, so the tower spans [−1, 1] as the OBJ does, and positions stay exact integers in float32.
 - **The colour** is the page's gamut, `colorize()` in `GLSL_SHADE`: the sRGB value is (xyz + 1) / 2, unshaded. glTF's COLOR_0 is linear, so the value is taken to linear, as float32 (§5: MeshLab misreads integers, and 8 linear bits would merge the dark steps). The gamut depends on the position alone, so sharing a corner among faces costs nothing.
 - **VEC3.** A vertex attribute's element must be a multiple of 4 bytes in glTF; three float32 are 12. (The first round's three uint16 were 6, so it wrote VEC4 with alpha 1.)
-- **The largest uint16 is never an index.** glTF forbids it (primitive restart), so uint16 holds up to 65,535 vertices, not 65,536. export/export-core.js's `wideOf` (`4 · quads > 65536`) allows exactly 65,536, so a mesh of 16,384 quads would write index 65,535. That's a one-quad-count edge, noted here and not changed.
+- **The largest uint16 is never an index.** glTF forbids it (primitive restart), so uint16 holds up to 65,535 vertices, not 65,536. export/export-core.js's `wideOf` (`4 · quads > 65536`) allowed exactly 65,536, so a mesh of 16,384 quads wrote index 65,535; fixed the same day (docs/export.md §9).
 - **The material** is white, not metallic, roughness 1: glTF's default material is fully metallic and draws vertex colours nearly black.
 - **The node's extras** carry the cell's label, its levels, k, the rule stack, S, the form and the colour rule.
 - **The cap** is 2^18 voxels (`GLB_CAP`; the OBJ's is 40,000). The worst tower at that size, every voxel alone, is 6.3M vertices in the index Map, under V8's 2^24 entries.
@@ -59,4 +59,4 @@ You opened the first files in MeshLab 2025.07 and the colours didn't match the p
 
 The choice put to you: sRGB values in COLOR_0 (MeshLab matches the page; Blender and three.js show it paler), linear (the reverse), or a key to switch. You chose **linear always**. In MeshLab the gamut now reads in order but darker than the page.
 
-**The same trap is in export/.** `export/export-core.js` writes COLOR_0 as unsigned short normalized too, so its files' colours are noise in MeshLab as well. Not changed here.
+**The same trap was in export/.** `export/export-core.js` wrote COLOR_0 as unsigned short normalized too. Fixed the same day the same way, with its uint16 index edge (docs/export.md §9).

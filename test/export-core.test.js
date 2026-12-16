@@ -13,13 +13,14 @@
      the world (expandWorld), its records' masks and words as faces.
 
    Every .glb is read back by experiments/glb-core.mjs's reader (parseGlb and
-   glbMesh: the node's TRS, the indices, COLOR_0 normalized), and turned back
+   glbMesh: the node's TRS, the indices, COLOR_0), and turned back
    into unit faces: each quad's two triangles must tile one axis-aligned
    rectangle with the same winding, NORMAL must be that winding's normal,
    every face may be covered once, and COLOR_0 must be the face's six-bit
-   sRGB colour made linear by the formula written here. The container's
-   promises are checked too (chunk types, lengths, padding, alignment,
-   accessor bounds, index type), and so is the placement (centred in x and z,
+   sRGB colour made linear by the formula written here, as float32 VEC3
+   (MeshLab copies an integer colour channel unscaled, docs/export.md §9).
+   The container's promises are checked too (chunk types, lengths, padding,
+   alignment, accessor bounds, index type, uint16 never past 65,535), and so is the placement (centred in x and z,
    standing on y = 0, a voxel the size asked). The file written a few quads
    at a time (glbParts' slices) must be the same bytes as written whole, and
    a file past 4 GB is refused before anything is made.
@@ -71,8 +72,8 @@ const testField = (x, y, z) => {
 const to6 = v => Math.min(63, Math.max(0, Math.round(v * 63 / 255)));
 const word6 = (r, g, b) => (to6(r) << 2 | to6(g) << 10 | to6(b) << 18) >>> 0;
 const lin = s => s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-const LIN = Array.from({ length: 64 }, (_, c) => Math.round(65535 * lin(c / 63)));
-const LIN8 = Array.from({ length: 256 }, (_, c) => Math.round(65535 * lin(c / 255)));
+const LIN = Array.from({ length: 64 }, (_, c) => Math.fround(lin(c / 63)));
+const LIN8 = Array.from({ length: 256 }, (_, c) => Math.fround(lin(c / 255)));
 const ch8 = v => Math.min(255, Math.max(0, Math.round(v)));
 const word8 = (r, g, b) => ch8(r) | ch8(g) << 8 | ch8(b) << 16;
 const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -157,7 +158,11 @@ function readBack(bytes, { D, lod, voxel, bits = 6, gamut = false, normals = tru
   assert.equal(J.bufferViews.length, Object.keys(pr.attributes).length + 1, 'a view an attribute, and the indices');
   const pos = raw(pr.attributes.POSITION), nor = normals ? raw(pr.attributes.NORMAL) : null, idx = raw(pr.indices), A = J.accessors[pr.attributes.POSITION];
   const vertices = pos.length / 3;
-  assert.equal(J.accessors[pr.indices].componentType, vertices > 65536 ? 5125 : 5123, 'uint16 indices exactly when they fit');
+  assert.equal(J.accessors[pr.indices].componentType, vertices > 65535 ? 5125 : 5123, 'uint16 indices exactly when they fit below 65,535');
+  if ('COLOR_0' in pr.attributes){
+    const ca = J.accessors[pr.attributes.COLOR_0];
+    assert.ok(ca.componentType === 5126 && ca.type === 'VEC3' && !ca.normalized, 'COLOR_0 float32 VEC3: MeshLab copies integer channels unscaled');
+  }
   for (let a = 0; a < 3; a++){
     let lo = Infinity, hi = -Infinity;
     for (let i = a; i < pos.length; i += 3){ lo = Math.min(lo, pos[i]); hi = Math.max(hi, pos[i]); }
@@ -175,9 +180,9 @@ function readBack(bytes, { D, lod, voxel, bits = 6, gamut = false, normals = tru
   const N = 2 ** (D - lod), faces = new Map(), coloured = !!G.CO;
   const cellOfP = i => [0, 1, 2].map(a => { const v = (G.P[i + a] - t[a]) / s, r = Math.round(v); assert.ok(Math.abs(v - r) < 1e-6, 'corners on the grid'); return r; });
   const TABLE = bits === 8 ? LIN8 : LIN;
-  const c6 = v => { const u = Math.round(v * 65535), c = TABLE.indexOf(u); assert.ok(c >= 0, `COLOR_0 ${u} isn't a ${bits}-bit sRGB step made linear`); return c; };
+  const c6 = v => { const c = TABLE.indexOf(v); assert.ok(c >= 0, `COLOR_0 ${v} isn't a ${bits}-bit sRGB step made linear`); return c; };
   // The gamut: a corner's colour is its place in cells over the side in cells, sRGB made linear.
-  const gamutAt = (p, k) => { for (let a = 0; a < 3; a++) assert.equal(Math.round(G.CO[k + a] * 65535), Math.round(65535 * lin(p[a] / N)), `gamut at ${p}`); assert.equal(G.CO[k + 3], 1, 'opaque'); };
+  const gamutAt = (p, k) => { for (let a = 0; a < 3; a++) assert.equal(G.CO[k + a], Math.fround(lin(p[a] / N)), `gamut at ${p}`); assert.equal(G.CO[k + 3], 1, 'opaque'); };
   assert.equal(G.P.length % 18, 0, 'two triangles a quad');
   for (let q = 0; q < G.P.length / 18; q++){
     const corners = [], normals = [];
@@ -332,6 +337,10 @@ async function suite(core, quick = false){
     assert.ok(core.glbParts(huge(16e6)).total < 2 ** 32, '16 million coloured quads fit a .glb');
     assert.equal(core.glbParts(huge(16e6)).total, 12 + 8 + 8 + core.binBytesOf(16e6, true) + (core.glbParts(huge(16e6)).total - 28 - core.binBytesOf(16e6, true)), 'the size is the binary chunk and the JSON');
     assert.throws(() => core.glbParts(huge(2 ** 25)), /over a \.glb's 4 GB/);
+    // 16,384 quads are 65,536 vertices, the first count whose last index (65,535) uint16 may not hold.
+    assert.equal(core.binBytesOf(16383, false, false), 16383 * (48 + 12), '65,532 vertices: uint16');
+    assert.equal(core.binBytesOf(16384, false, false), 16384 * (48 + 24), '65,536 vertices: uint32');
+    assert.equal(core.binBytesOf(1, true), 4 * 36 + 12, 'a coloured vertex is 36 bytes: COLOR_0 float32 VEC3');
     assert.throws(() => core.surfaceMesh(w, { lod: 2 }), /outside/);
   }
 }
@@ -393,9 +402,10 @@ const MUTANTS = [
   ['the winding flipped', 'neg ? [u0, v0, u0, v1, u1, v1, u1, v0] : [u0, v0, u1, v0, u1, v1, u0, v1];', 'neg ? [u0, v0, u1, v0, u1, v1, u0, v1] : [u0, v0, u0, v1, u1, v1, u1, v0];'],
   ['every normal points up the axis', '3 * k + a] = neg ? -1 : 1;', '3 * k + a] = 1;'],
   ['the second triangle', 'out[i + 4] = v + 2;', 'out[i + 4] = v + 1;'],
-  ['colour not made linear', 'Math.round(65535 * srgbToLinear(c / 63))', 'Math.round(65535 * c / 63)'],
+  ['colour not made linear', '(_, c) => srgbToLinear(c / 63))', '(_, c) => c / 63)'],
   ['sRGB\'s linear toe dropped', 's <= 0.04045 ? s / 12.92 : ', ''],
-  ['uint16 past 65,536 vertices', 'const wideOf = quads => 4 * quads > 65536;', 'const wideOf = quads => 4 * quads > 655360;'],
+  ['uint16 past 65,536 vertices', 'const wideOf = quads => 4 * quads > 65535;', 'const wideOf = quads => 4 * quads > 655350;'],
+  ['uint16 at exactly 65,536 vertices', 'const wideOf = quads => 4 * quads > 65535;', 'const wideOf = quads => 4 * quads > 65536;'],
   ['centred in y', '-b[1] * s', '-(b[1] + b[4]) / 2 * s'],
   ['the shell forgets its top row', 'const edge = z === 0 || z === n - 1 || y === 0 || y === n - 1;', 'const edge = z === 0 || z === n - 1 || y === 0;'],
   ['buried by the wrong neighbour', 'fullAt(x, y, z + 1) && fullAt(x, y, z - 1)', 'fullAt(x, y, z + 1) && fullAt(x, y, z + 1)'],
@@ -406,13 +416,15 @@ const MUTANTS = [
   ['merging by default', 'gamut = false, merge = false,', 'gamut = false, merge = true,'],
   ['the limit off by one', 'if (sink.n > maxQuads) return', 'if (sink.n >= maxQuads) return'],
   ['the scale forgets the lod', 'const s = voxel * 2 ** mesh.lod', 'const s = voxel'],
-  ['eight-bit words read as six', 'const g = eight ? LINEAR16_8[w >> 8 & 255]', 'const g = eight ? LINEAR16[w >>> G_SHIFT & 63]'],
+  ['eight-bit words read as six', 'const g = eight ? LINEAR_8[w >> 8 & 255]', 'const g = eight ? LINEAR_6[w >>> G_SHIFT & 63]'],
   ['eight bits rounded down', 'return rgb8(MEAN[0], MEAN[1], MEAN[2]);', 'return rgb8(Math.floor(MEAN[0]), MEAN[1], MEAN[2]);'],
   ['the cell\'s node from the root', 'nodeAt(store, chunk.id, chunk.level, lod, x, y, z)', 'nodeAt(store, root, D, lod, x, y, z)'],
   ['eight bits\' mean at the wrong corner', '(C[1] + y) * cs, (C[2] + z) * cs, MEAN', '(C[1] + y) * cs, C[2] * cs, MEAN'],
   ['the gamut over the world in voxels', 'const N = 2 ** (mesh.D - mesh.lod);', 'const N = 2 ** mesh.D;'],
-  ['the gamut\'s green is x', 'out[c + 1] = gamut(P[1]);', 'out[c + 1] = gamut(P[0]);'],
-  ['the gamut not made linear', 'const linear16 = s => Math.round(65535 * srgbToLinear(s));', 'const linear16 = s => Math.round(65535 * s);'],
+  ['the gamut\'s green is x', 'out[p + 1] = gamut(P[1]);', 'out[p + 1] = gamut(P[0]);'],
+  ['the gamut not made linear', '(_, p) => srgbToLinear(p / N));', '(_, p) => p / N);'],
+  ['colour as unsigned short, which MeshLab misreads', "attributes.COLOR_0 = accessors.length; accessors.push({ bufferView: accessors.length, componentType: 5126, count: n, type: 'VEC3' });", "attributes.COLOR_0 = accessors.length; accessors.push({ bufferView: accessors.length, componentType: 5123, normalized: true, count: n, type: 'VEC3' });"],
+  ['the size forgets the colour is float', '(coloured ? 36 : 24)', '(coloured ? 32 : 24)'],
   ['gamut has no COLOR_0', "coloured: !!colour || !!gamut,", "coloured: !!colour,"],
   ['gamut beats a field', 'gamut: !colour && !!gamut,', 'gamut: !!gamut,'],
   ['a slice\'s indices count from its own first quad', 'const i = 6 * (q - q0), v = 4 * q;', 'const i = 6 * (q - q0), v = 4 * (q - q0);'],
