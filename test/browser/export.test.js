@@ -6,7 +6,7 @@
    settings kept across a reload (an old checkbox setting read as the menu).
    A world with no colour opens in gamut; an 8-bit baked file saves at eight
    bits when asked. Then, on its own, a big save: a D = 10 sphere's lod 0,
-   3.2 million quads and 480 MB, more than one of the writer's slices and
+   3.2 million quads and 540 MB, more than one of the writer's slices and
    Blob folds, still Node's bytes.
 
    Every .glb the page makes must be the bytes export-core.js makes in Node
@@ -285,7 +285,7 @@ test('the export page, by its controls, makes Node\'s bytes', { skip, timeout: 3
   await drive(browser.session, PAGE);
 });
 
-/* A big save: 3.2 million quads, 480 MB, so the writer goes more than one
+/* A big save: 3.2 million quads, 540 MB, so the writer goes more than one
    slice (2^18 quads) and folds its Blob more than once (256 MB); the
    download must be Node's bytes. */
 test('a big save is Node\'s bytes', { skip, timeout: 300000 }, async () => {
